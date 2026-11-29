@@ -87,6 +87,10 @@ choices = [
 food_ends = [
     "con", "sobre", "para", "y", "luego", "hasta",
 ]
+not_in_a_long_name = [
+    "más", "si", "como", "por", "que", "cuando", "mientras", "según", "pero",
+    "cada", "es", "son", "en",
+]
 
 # --- Timers and ovens in a Step's text ---
 degrees = [

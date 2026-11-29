@@ -164,6 +164,10 @@ food_ends = [
     "door", "over", "uit", "onder", "naar", "tegen", "erbij", "erdoor", "erop",
     "erin", "eraan",
 ]
+not_in_a_long_name = [
+    "plus", "als", "die", "dat", "zoals", "zodat", "wanneer", "terwijl",
+    "maar", "per", "elk", "elke", "liefst", "ongeveer", "is", "zijn", "om",
+]
 
 # --- Timers and ovens in a Step's text ---
 degrees = ["graden", "graad"]

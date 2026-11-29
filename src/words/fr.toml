@@ -122,6 +122,10 @@ food_ends = [
     "dans", "sur", "avec", "pour", "et", "puis", "jusqu'à", "a", "au", "aux",
     "en",
 ]
+not_in_a_long_name = [
+    "plus", "si", "comme", "par", "que", "qui", "quand", "lorsque", "selon",
+    "environ", "mais", "chaque", "est", "sont",
+]
 
 # --- Timers and ovens in a Step's text ---
 degrees = [

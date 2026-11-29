@@ -121,6 +121,11 @@ food_ends = [
     "to", "into", "onto", "over", "with", "in", "on", "for", "from", "and",
     "then", "until",
 ]
+not_in_a_long_name = [
+    "plus", "more", "as", "if", "at", "but", "by", "so", "that", "which",
+    "when", "while", "once", "like", "such", "preferably", "ideally",
+    "optionally", "about", "per", "each", "is", "are",
+]
 
 # --- Timers and ovens in a Step's text ---
 degrees = [
