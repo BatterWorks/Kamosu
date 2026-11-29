@@ -240,6 +240,18 @@ word_lists! {
     /// spelling covers them.
     open_units: List,
 
+    /// What a shop sells a food in: a can, a jar, a packet. A measure straight
+    /// before one is the container's size, `28oz can crushed tomatoes`, and a
+    /// scaled line counts the containers (#708). Not every
+    /// [`open_units`](Self::open_units) word is one: nobody buys a clove of a
+    /// size.
+    containers: List,
+
+    /// Foods whose name opens with a word of
+    /// [`containers`](Self::containers) and that come in no container:
+    /// `2 lb pot roast`.
+    container_foods: Phrases,
+
     /// Words that stand exactly where a Unit stands and are not one: they
     /// describe the thing rather than measure it. Dropped so `1 large onion`
     /// and `2 onions` point at one Food rather than two.

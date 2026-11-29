@@ -1671,6 +1671,22 @@ pub(super) fn measured_for_version(
         readings.iter().filter_map(|r| r.unit.as_deref()),
     );
 
+    // The sizes of can the lines name, which a Step naming the can keeps at
+    // any Yield as the line does (#708).
+    let container_sizes: Vec<(String, String)> = readings
+        .iter()
+        .filter_map(|reading| {
+            let line = ingredient_lines.get(usize::try_from(reading.line_index).ok()?)?;
+            let text = line["text"].as_str()?;
+            Some(units::container_sizes_in(
+                text,
+                &reading.written_in_language,
+                reading.unit.as_deref(),
+            ))
+        })
+        .flatten()
+        .collect();
+
     // A Step's truth is its text, so everything here is an addition beside it
     // and never written into it (GLOSSARY.md, ADR 0016): the oven in the other
     // system, and each amount the Step writes, converted and scaled exactly as
@@ -1704,6 +1720,15 @@ pub(super) fn measured_for_version(
                         .as_deref()
                         .and_then(|food| line_named_first(&readings, food));
                     let cup_weight = line.and_then(|reading| reading.cup_weight);
+                    let a_cans_size =
+                        units::opens_with_a_container(&text[amount.end..], written_in_language)
+                            && container_sizes.iter().any(|(size, unit)| {
+                                units::same_measure(
+                                    written_in_language,
+                                    (&amount.amount, &amount.unit),
+                                    (size, unit),
+                                )
+                            });
                     // Where the Step restates the amount in the reader's own
                     // system, that is the figure they are given (#698).
                     let step_restates = amount
@@ -1726,8 +1751,13 @@ pub(super) fn measured_for_version(
                                 measures,
                             )
                         });
-                    // One piece's share is as much at any Yield (#698).
-                    let scale = if amount.each { 1.0 } else { scale };
+                    // One piece's share is as much at any Yield (#698), and so
+                    // is a can of a size the lines name (#708).
+                    let scale = if amount.each || a_cans_size {
+                        1.0
+                    } else {
+                        scale
+                    };
                     let measured = match (&line_restates, step_restates) {
                         // The line's measure is said even where it is already
                         // the reader's own, since the Step's words do not say it.

@@ -591,6 +591,11 @@ fn phrase_at(phrases: &Phrases, words: &[&str], end: End) -> usize {
         .unwrap_or(0)
 }
 
+/// Whether the words open with one of `phrases`.
+pub(crate) fn opens_with_one_of(phrases: &Phrases, words: &[&str]) -> bool {
+    phrase_at(phrases, words, End::Start) > 0
+}
+
 /// Whether two runs of words are the same once folded.
 fn same_words(expected: &[String], words: &[&str]) -> bool {
     expected.len() == words.len()
@@ -663,7 +668,7 @@ fn warmth_at(lists: &Words, words: &[&str], end: End) -> usize {
 }
 
 fn opens_a_fixed_name(lists: &Words, words: &[&str]) -> bool {
-    phrase_at(&lists.fixed_names, words, End::Start) > 0
+    opens_with_one_of(&lists.fixed_names, words)
 }
 
 /// **Whether a Food still carries a [`Words::to_taste`] phrase** anywhere in its

@@ -712,6 +712,10 @@ pub fn measured_said_in(
 /// changes only where the line spells its name out, so `tbsp` stays `tbsp`.
 /// Other Languages keep their words as written.
 ///
+/// A measure straight before a container's word, `28oz can`, is the size of
+/// the container. It is kept and the containers are counted, `2 × 28oz can`
+/// (#708).
+///
 /// Where the amount cannot be found in the line, as after a Reading corrected
 /// by hand, the figure is followed by the Food. Nothing is answered where the
 /// amount could not be read.
@@ -759,6 +763,40 @@ pub fn scaled_line_in(
         return Some(figure.about_if_due(said, language));
     };
     let before = &text[..at];
+    // A can's size is never scaled, so the cans are counted (#708).
+    if let Some(size) = container_size(text, written_in_language, amount, unit) {
+        let count = figure_in(
+            written_in_language,
+            "1",
+            None,
+            scale,
+            Measures::AsWritten,
+            None,
+        )?;
+        let count = count.about_if_due(count.number(language), language);
+        // Said in the reader's measures, unless the line says the size again
+        // or in two parts, `1 lb 8 oz jar`, or it would come out as cups,
+        // which no can is sold by, or as a range, rounded at both ends.
+        let converted = figure_in(
+            written_in_language,
+            amount,
+            unit,
+            1.0,
+            measures,
+            cup_weight_grams,
+        )
+        .filter(|figure| {
+            figure.converted
+                && figure.low.is_none()
+                && figure.unit.is_some_and(sizes_containers)
+                && !size.said_again
+        });
+        let size_said = match converted {
+            Some(figure) => format!("{}{}", figure.said(language), &text[size.end..]),
+            None => text[at..].to_string(),
+        };
+        return Some(format!("{before}{count} × {size_said}"));
+    }
     let mut rest = text[at + amount.len()..].to_string();
 
     // The Unit, where the line writes it straight after the amount, or a
@@ -856,6 +894,106 @@ pub fn scaled_line_in(
     };
     let figure_said = figure.about_if_due(figure_said, language);
     Some(format!("{before}{figure_said}{rest}"))
+}
+
+/// **The size of the container an Ingredient Line names**, the `28oz` of
+/// `28oz can crushed tomatoes` (#708).
+struct ContainerSize {
+    /// Where its Unit ends in the line, in bytes.
+    end: usize,
+    /// The line holds another measure after it: the size again, `14 oz can
+    /// (400 g)`, or the rest of it, `1 lb 8 oz jar`.
+    said_again: bool,
+}
+
+/// [`ContainerSize`] where the line's amount and Unit are one, and nothing
+/// where they measure the Food.
+fn container_size(
+    text: &str,
+    written_in_language: &str,
+    amount: &str,
+    unit: Option<&str>,
+) -> Option<ContainerSize> {
+    let unit = unit?;
+    let source = words::of(written_in_language)
+        .unit(unit)
+        .filter(|source| sizes_containers(source))?;
+    let at = amount_at(text, amount, Some(unit))?;
+    let after = text[at + amount.len()..].trim_start();
+    let rest = after.strip_prefix(whole_unit_word(after, unit, written_in_language))?;
+    opens_with_a_container(rest, written_in_language).then(|| ContainerSize {
+        end: text.len() - rest.len(),
+        said_again: restated_after(rest, written_in_language, source, false).is_some()
+            || !crate::reading::amounts_in_step(rest, written_in_language).is_empty(),
+    })
+}
+
+/// Whether a shop sells containers by this Unit. It sells none by the spoon
+/// or the cup, so `2 tbsp jar pesto` measures the pesto.
+fn sizes_containers(unit: &Unit) -> bool {
+    !unit.is_spoon() && unit.id != "cup"
+}
+
+/// **Every container's size an Ingredient Line names**, as its amount and
+/// Unit: the `28oz` of `28oz can`, and where the line counts them, read as
+/// `unit`, the `14 oz` of `1 can (14 oz)` (#708).
+pub fn container_sizes_in(text: &str, language: &str, unit: Option<&str>) -> Vec<(String, String)> {
+    let lists = words::of(language);
+    let counted = unit.is_some_and(|unit| lists.containers.has(unit));
+    crate::reading::amounts_in_step(text, language)
+        .into_iter()
+        .filter(|size| {
+            lists.unit(&size.unit).is_some_and(sizes_containers)
+                && (counted || opens_with_a_container(&text[size.end..], language))
+        })
+        .map(|size| (size.amount, size.unit))
+        .collect()
+}
+
+/// **Whether `rest`, the text after a measure, opens with a container's word**:
+/// ` can crushed tomatoes` (#708). The measure may be said again first,
+/// ` / 14oz can`, ` (14 oz) can`, ` or 14 oz can`, and a size word may stand
+/// before the container, ` large can`.
+pub fn opens_with_a_container(rest: &str, language: &str) -> bool {
+    let lists = words::of(language);
+    let mut rest = rest.trim_start();
+    loop {
+        if let Some(inside) = rest.strip_prefix('(') {
+            let Some(close) = inside.find(')') else {
+                return false;
+            };
+            rest = inside[close + 1..].trim_start();
+            continue;
+        }
+        let Some(first) = rest.split_whitespace().next() else {
+            return false;
+        };
+        if lists.sizes.has(first) {
+            rest = rest[first.len()..].trim_start();
+            continue;
+        }
+        let again = match rest.strip_prefix('/') {
+            Some(again) => again,
+            None if lists.choices.has(first) => &rest[first.len()..],
+            None => rest,
+        };
+        let spans = word_spans(again);
+        let texts: Vec<&str> = spans.iter().map(|(_, word)| *word).collect();
+        let Some(taken) = measure_words(language, &texts) else {
+            break;
+        };
+        let (last, word) = spans[taken - 1];
+        rest = again[last + word.len()..].trim_start();
+    }
+    // `pot-au-feu` is one word, and `can/jar` is two.
+    let end = rest
+        .find(|c: char| !c.is_alphanumeric() && c != '-')
+        .unwrap_or(rest.len());
+    let opens_a_name = || {
+        let texts: Vec<&str> = rest.split_whitespace().collect();
+        crate::reading::opens_with_one_of(&lists.container_foods, &texts)
+    };
+    lists.containers.has(&rest[..end]) && !opens_a_name()
 }
 
 /// The Unit word at the start of `text`, which starts with `unit`: the whole
@@ -3526,6 +3664,107 @@ mod tests {
             metric("1 cup (plus 2 tbsp) milk", "1", "cup", "milk"),
             Some("about 470 ml (plus 2 tbsp) milk".into()),
             "a measure that adds to the amount is no restatement"
+        );
+    }
+
+    /// A measure straight before a container's word is the container's size:
+    /// it is kept, and the containers are counted (#708). The first line is
+    /// the Sample Library's pizza sauce, the second its ratatouille.
+    #[test]
+    fn a_scaled_line_counts_cans_rather_than_growing_one() {
+        let scaled = |text: &str, language: &str, scale, measures| {
+            let read = crate::reading::read_line(text, language).expect(text);
+            scaled_line_in(
+                text,
+                language,
+                read.amount.as_deref(),
+                read.unit.as_deref(),
+                read.target.as_deref(),
+                scale,
+                measures,
+                "en",
+                None,
+            )
+            .expect(text)
+        };
+        let us = |text: &str, scale| scaled(text, "en", scale, Measures::Us);
+        let metric = |text: &str, scale| scaled(text, "en", scale, Measures::Metric);
+
+        let sauce = "28oz can crushed tomatoes";
+        assert_eq!(us(sauce, 2.0), "2 × 28oz can crushed tomatoes");
+        assert_eq!(us(sauce, 0.5), "½ × 28oz can crushed tomatoes");
+        assert_eq!(us(sauce, 1.3), "about 1⅓ × 28oz can crushed tomatoes");
+        assert_eq!(
+            metric(sauce, 2.0),
+            "2 × about 795 g can crushed tomatoes",
+            "the size is said in the reader's measures, and never scaled"
+        );
+        assert_eq!(
+            scaled(sauce, "en", 2.0, Measures::AsWritten),
+            "2 × 28oz can crushed tomatoes"
+        );
+        let tin = "400 g tin chopped tomatoes";
+        assert_eq!(metric(tin, 2.0), "2 × 400 g tin chopped tomatoes");
+        assert_eq!(us(tin, 2.0), "2 × about 14 oz tin chopped tomatoes");
+
+        // A size the line says in both systems is left as it is.
+        for both in [
+            "400g / 14oz can tomatoes",
+            "400 g (14 oz) can tomatoes",
+            "400 g or 14 oz can tomatoes",
+            "14 oz can (400 g) tomatoes",
+            "14 oz can tomatoes (400 g)",
+            "14 oz can / 400 g tin tomatoes",
+            "400 g large (14 oz) tin tomatoes",
+            "1 lb 8 oz jar passata",
+            "400 ml can coconut milk",
+            "400-500 g tin beans",
+        ] {
+            assert_eq!(us(both, 2.0), format!("2 × {both}"));
+            assert_eq!(metric(both, 2.0), format!("2 × {both}"));
+        }
+        assert_eq!(
+            metric("400 g large tin tomatoes, drained", 2.0),
+            "2 × 400 g large tin tomatoes, drained"
+        );
+        assert_eq!(
+            scaled("400g blik tomatenblokjes", "nl", 2.0, Measures::Metric),
+            "2 × 400g blik tomatenblokjes"
+        );
+        assert_eq!(
+            scaled("400 g lata de tomate", "es", 0.5, Measures::Metric),
+            "½ × 400 g lata de tomate"
+        );
+
+        assert_eq!(
+            metric("14 fl oz can coconut milk", 2.0),
+            "2 × about 410 ml can coconut milk"
+        );
+
+        // Counted already, and scaled as it always was.
+        assert_eq!(us("1 can (14 oz) tomatoes", 2.0), "2 cans (14 oz) tomatoes");
+        assert_eq!(
+            metric("1 can (14 oz) tomatoes", 0.5),
+            "½ can (14 oz) tomatoes"
+        );
+        // No container's size: a food's name, a spoon, a word further on.
+        assert_eq!(us("2 lb pot roast", 2.0), "4 lb pot roast");
+        assert_eq!(
+            scaled("300 g pak choi", "nl", 2.0, Measures::Metric),
+            "600 g pak choi"
+        );
+        assert_eq!(
+            scaled("500 g pot au feu", "fr", 2.0, Measures::Metric),
+            "1000 g pot au feu"
+        );
+        assert_eq!(us("1 tbsp jar pesto", 2.0), "2 tbsp jar pesto");
+        assert_eq!(
+            metric("400 g canned tomatoes", 2.0),
+            "800 g canned tomatoes"
+        );
+        assert_eq!(
+            metric("400 g tomatoes from a can", 2.0),
+            "800 g tomatoes from a can"
         );
     }
 

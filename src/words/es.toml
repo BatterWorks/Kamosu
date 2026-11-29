@@ -9,6 +9,13 @@ open_units = [
     "ramitas", "chorrito", "chorritos", "pastilla", "pastillas", "cubito",
     "cubitos", "botella", "botellas", "tableta", "tabletas",
 ]
+# What a food is sold in, so a measure before one is its size (#708).
+containers = [
+    "lata", "latas", "bote", "botes", "tarro", "tarros", "frasco", "frascos",
+    "botella", "botellas", "paquete", "paquetes", "bolsa", "bolsas", "caja",
+    "cajas", "brik", "briks", "tetrabrik", "cartón", "cartones", "tarrina",
+    "tarrinas",
+]
 sizes = [
     "grande", "grandes", "pequeno", "pequena", "pequenos", "pequenas",
     "mediano", "mediana", "medianos", "medianas",
