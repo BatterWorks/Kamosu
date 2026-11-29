@@ -239,16 +239,29 @@ function inCustomaryMass(grams: number): Measured {
 	return grams < pound ? at(grams, 'ounce', unit('ounce').base) : at(grams, 'pound', pound);
 }
 
-/** `units::round_to`: to something a scale or a jug can show. */
+/** `units::step_of`: the mark an amount is rounded to. */
+function stepOf(quantity: number, id: string | null): number {
+	if (id === 'gram') return quantity < 100 ? 1 : 5;
+	if (id === 'kilogram' || id === 'litre') return 0.05;
+	if (id === 'millilitre') return quantity < 25 ? 1 : quantity < 100 ? 5 : 10;
+	if (id === 'teaspoon') return quantity < 1 ? 0.125 : 0.25;
+	if (id === 'tablespoon' || id === 'ounce' || id === 'pound') return 0.25;
+	return 0.125;
+}
+
+/** `units::rounds_to_nothing`: under half the smallest mark (#702). */
+function roundsToNothing(quantity: number, id: string | null): boolean {
+	return quantity > 0 && roundHalfAway(quantity / stepOf(quantity, id)) === 0;
+}
+
+/** `units::round_to`: to something a scale or a jug can show, and never to nothing. */
 function roundTo(quantity: number, id: string | null): number {
-	let step = 0.125;
-	if (id === 'gram') step = quantity < 100 ? 1 : 5;
-	else if (id === 'kilogram' || id === 'litre') step = 0.05;
-	else if (id === 'millilitre') step = quantity < 25 ? 1 : quantity < 100 ? 5 : 10;
-	else if (id === 'cup') step = 0.125;
-	else if (id === 'teaspoon' || id === 'tablespoon' || id === 'ounce' || id === 'pound')
-		step = 0.25;
-	return roundHalfAway(quantity / step) * step;
+	const step = stepOf(quantity, id);
+	if (roundsToNothing(quantity, id)) return step;
+	const rounded = roundHalfAway(quantity / step) * step;
+	const thirds = roundHalfAway(quantity * 3) / 3;
+	const nearer = Math.abs(thirds - quantity) < Math.abs(rounded - quantity);
+	return (id === null || id === 'cup') && thirds > 0 && nearer ? thirds : rounded;
 }
 
 /** Rust's `f64::round`: halves go away from zero, where `Math.round` sends -0.5 up. */
@@ -332,8 +345,11 @@ function wordIt(measured: Measured, language: string): string {
 	return `${about(language)} ${number} ${display(measured.unit, language, plural(quantity, language))}`;
 }
 
+/** `units::worded_mass`: too little for an ounce mark is said in grams (#702). */
 function wordedMass(grams: number, measures: Measures, language: string): string {
-	return wordIt(measures === 'us' ? inCustomaryMass(grams) : inMetricMass(grams), language);
+	const ounces = inCustomaryMass(grams);
+	const customary = measures === 'us' && !roundsToNothing(ounces.quantity, ounces.unit.id);
+	return wordIt(customary ? ounces : inMetricMass(grams), language);
 }
 
 export function wordedVolume(millilitres: number, measures: Measures, language: string): string {
@@ -344,8 +360,23 @@ export function wordedVolume(millilitres: number, measures: Measures, language: 
 }
 
 /** `units::plain_number`: a count, or the figure before a word Kamosu does not know. */
-export function plainNumber(quantity: number): string {
+function plainNumber(quantity: number): string {
+	if (roundsToNothing(quantity, null)) return smallestDecimal(quantity);
 	return asFraction(roundTo(quantity, null));
+}
+
+/** `units::smallest_decimal`: as many places as two figures take. */
+function smallestDecimal(quantity: number): string {
+	for (let places = 2; places <= 9; places++) {
+		if (/[1-9]/.test(quantity.toFixed(places)))
+			return quantity.toFixed(places + 1).replace(/0+$/, '');
+	}
+	return '0';
+}
+
+/** `units::plain_number_in`: `plainNumber` with its reader's decimal mark. */
+export function plainNumberIn(quantity: number, language: string): string {
+	return withDecimalMark(plainNumber(quantity), language);
 }
 
 function noAmountWritten(language: string): string {
@@ -435,11 +466,11 @@ function partsFor(contributions: Contribution[], measures: Measures, language: s
 			sources: volumeFrom,
 		});
 	if (countFrom.length > 0)
-		parts.push({ kind: 'count', text: plainNumber(count), sources: countFrom });
+		parts.push({ kind: 'count', text: plainNumberIn(count, language), sources: countFrom });
 	for (const entry of asWritten)
 		parts.push({
 			kind: 'as_written',
-			text: `${plainNumber(entry.total)} ${entry.word}`,
+			text: `${plainNumberIn(entry.total, language)} ${entry.word}`,
 			sources: entry.sources,
 		});
 	if (unstatedFrom.length > 0)

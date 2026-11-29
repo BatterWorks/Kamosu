@@ -415,8 +415,8 @@ pub(super) fn add_to_choosing(
     })
 }
 
-/// A sum written as a cook writes one, in eighths, where an eighth says it
-/// within a hundredth; otherwise as planned, to two places, never rounded to
+/// A sum written as a cook writes one, in eighths or thirds, where one says
+/// it within a hundredth; otherwise as planned, to two places, never rounded to
 /// nothing: ×0.3 stays 0.3 rather than a quarter.
 fn figure(total: f64) -> String {
     let written = units::plain_number(total);

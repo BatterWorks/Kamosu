@@ -183,14 +183,18 @@ fn parts_read(
     if !count_from.is_empty() {
         parts.push(Part {
             kind: "count",
-            text: units::plain_number(count),
+            text: units::plain_number_in(count, language),
             sources: count_from,
         });
     }
     for entry in as_written {
         parts.push(Part {
             kind: "as_written",
-            text: format!("{} {}", units::plain_number(entry.total), entry.word),
+            text: format!(
+                "{} {}",
+                units::plain_number_in(entry.total, language),
+                entry.word
+            ),
             sources: entry.sources,
         });
     }
@@ -597,6 +601,55 @@ mod tests {
         assert_eq!(parts[0].sources, vec!["Coq au Vin", "Loaf Cake"]);
     }
 
+    /// What one recipe's line of `amount` `unit` says on its row.
+    fn row_says(amount: f64, unit: Option<&str>, measures: Measures, language: &str) -> String {
+        let parts = parts_for(&[line("Brioche", Some(amount), unit)], measures, language);
+        assert_eq!(parts.len(), 1);
+        parts[0].text.clone()
+    }
+
+    #[test]
+    fn a_row_never_says_an_amount_as_nothing() {
+        // (amount, unit, measures, language, what the row says), #702.
+        for (amount, unit, measures, language, says) in [
+            // Too little for an ounce mark: the grams.
+            (0.3, Some("g"), Measures::Us, "en", "about 1 g"),
+            (3.0, Some("g"), Measures::Us, "en", "about 3 g"),
+            (3.0, Some("g"), Measures::Us, "fr", "environ 3 g"),
+            (7.0, Some("g"), Measures::Us, "en", "about ¼ oz"),
+            // Under half the smallest mark: that mark.
+            (0.3, Some("g"), Measures::Metric, "en", "about 1 g"),
+            (0.3, Some("ml"), Measures::Metric, "en", "about 1 ml"),
+            (0.3, Some("ml"), Measures::Us, "en", "about ⅛ tsp"),
+            (0.125, Some("tsp"), Measures::Us, "en", "about ⅛ tsp"),
+            // A count or a cook's own word says no "about", so one too little
+            // for an eighth is written out.
+            (0.01, Some("kg"), Measures::AsWritten, "en", "0.01 kg"),
+            (0.01, Some("kg"), Measures::AsWritten, "nl", "0,01 kg"),
+            (0.005, Some("kg"), Measures::AsWritten, "en", "0.005 kg"),
+            (0.0251, Some("kg"), Measures::AsWritten, "en", "0.025 kg"),
+            (0.004, Some("sachet"), Measures::Us, "en", "0.004 sachet"),
+            (0.05, None, Measures::Metric, "en", "0.05"),
+            (0.125, Some("sachet"), Measures::Metric, "en", "⅛ sachet"),
+        ] {
+            assert_eq!(row_says(amount, unit, measures, language), says);
+        }
+    }
+
+    #[test]
+    fn a_third_is_said_as_a_third() {
+        let third = 1.0 / 3.0;
+        for (amount, unit, measures, says) in [
+            (third, Some("cup"), Measures::Us, "about ⅓ cup"),
+            (5.0 * third, Some("cups"), Measures::Us, "about 1⅔ cups"),
+            (0.375, Some("cup"), Measures::Us, "about ⅜ cup"),
+            (third, Some("cup"), Measures::AsWritten, "⅓ cup"),
+            (2.0 * third, None, Measures::Metric, "⅔"),
+        ] {
+            assert_eq!(row_says(amount, unit, measures, "en"), says);
+        }
+    }
+
     #[test]
     fn amounts_that_do_not_convert_ride_side_by_side() {
         // The real corpus case: 2 tbsp of minced garlic in one recipe, 4 cloves
@@ -952,7 +1005,7 @@ mod tests {
             ("as_written", Measures::AsWritten),
         ];
         let languages = ["en", "fr", "es", "nl"];
-        let amounts = [0.3, 1.0, 7.0, 99.0, 1234.5];
+        let amounts = [0.3, 1.0, 7.0, 99.0, 1234.5, 0.01, 1.0 / 3.0, 3.0, 0.0051];
 
         // One recipe per Unit, at every amount, with and without a Cup Weight
         // — each on its own Food, so each is its own row.

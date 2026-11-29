@@ -1332,7 +1332,10 @@ fn figure_in(
     // Too little for the reader's Unit, `about 0 oz` of yeast: the Unit
     // written says it better than a figure of nothing (#698).
     if measured.unit.map(|u| u.system) != source.map(|u| u.system)
-        && rounds_to_nothing(measured.quantity, measured.unit)
+        && rounds_to_nothing(
+            measured.quantity,
+            line_step(measured.quantity, measured.unit),
+        )
     {
         measured = Measured {
             quantity: high * scale,
@@ -1840,11 +1843,17 @@ fn crossed_into_grams(
         .then(|| base / unit_by_id("cup").base * per_cup)
 }
 
-/// A Shopping Row's mass, worded for one reader (#73).
+/// A Shopping Row's mass, worded for one reader (#73). A weight too little
+/// for an ounce mark is said in grams, as a recipe line keeps the Unit written
+/// (#702): 3 g of yeast is *about 3 g*, never *about 0 oz*.
 pub fn worded_mass(grams: f64, measures: Measures, language: &str) -> String {
-    let measured = match measures {
-        Measures::Us => in_customary_mass(grams),
-        _ => in_metric_mass(grams),
+    let ounces = in_customary_mass(grams);
+    let customary = measures == Measures::Us
+        && !rounds_to_nothing(ounces.quantity, step_of(ounces.quantity, ounces.unit));
+    let measured = if customary {
+        ounces
+    } else {
+        in_metric_mass(grams)
     };
     word_it(measured, language)
 }
@@ -1859,11 +1868,31 @@ pub fn worded_volume(millilitres: f64, measures: Measures, language: &str) -> St
 }
 
 /// A number with no Unit of Kamosu's own beside it: a count of eggs, or the
-/// figure in front of a word Kamosu does not know. Written the way an unknown
-/// measure is written everywhere else — in eighths, because a cook's own
-/// measure is as likely to be halved as anything else.
+/// figure in front of a word Kamosu does not know. Written in eighths or
+/// thirds, because a cook's own measure is as likely to be halved as anything
+/// else. A figure too little for an eighth is written out, `0.01`: no "about"
+/// stands before it, so an eighth in its place would be read as exact (#702).
 pub fn plain_number(quantity: f64) -> String {
+    if rounds_to_nothing(quantity, step_of(quantity, None)) {
+        return smallest_decimal(quantity);
+    }
     as_fraction(round_to(quantity, None))
+}
+
+/// [`as_decimal`] for an amount under a sixteenth, with as many places as two
+/// figures take: `0.0051`, where one would round `0.005` up to `0.01`.
+fn smallest_decimal(quantity: f64) -> String {
+    let says_something = |said: &str| said.contains(|digit: char| ('1'..='9').contains(&digit));
+    (2..=9)
+        .find(|&places| says_something(&format!("{quantity:.places$}")))
+        .map(|places| format!("{quantity:.*}", places + 1))
+        .map(|said| said.trim_end_matches('0').to_string())
+        .unwrap_or_else(|| "0".to_string())
+}
+
+/// [`plain_number`] with its reader's decimal mark.
+pub fn plain_number_in(quantity: f64, language: &str) -> String {
+    with_decimal_mark(plain_number(quantity), language)
 }
 
 /// **What a row says where nobody wrote an amount** (ADR 0024) — 28% of real
@@ -1892,7 +1921,7 @@ pub fn by_id(id: &str) -> Option<&'static Unit> {
 
 // --- Rounding, which happens last and once -----------------------------------
 
-/// Round to something a scale or a jug can actually show.
+/// Round to something a scale or a jug can actually show, and never to nothing.
 ///
 /// Every ladder here is equipment, not arithmetic. A kitchen scale reads to the
 /// gram under 100 g and nobody trusts its last digit above that; a measuring jug
@@ -1906,8 +1935,7 @@ pub fn by_id(id: &str) -> Option<&'static Unit> {
 /// still needed reading here. One table of equipment, read top to bottom, is
 /// what makes it checkable against a real drawer.
 fn round_to(quantity: f64, unit: Option<&'static Unit>) -> f64 {
-    let step = step_of(quantity, unit);
-    (quantity / step).round() * step
+    round_on(quantity, unit, step_of(quantity, unit))
 }
 
 /// The mark [`round_to`] rounds to, which is the equipment's.
@@ -1920,6 +1948,8 @@ fn step_of(quantity: f64, unit: Option<&'static Unit>) -> f64 {
         Some("millilitre") if quantity < 100.0 => 5.0,
         Some("millilitre") => 10.0,
         Some("cup") => 0.125,
+        // A set of spoons goes down to an eighth of a teaspoon (#698).
+        Some("teaspoon") if quantity < 1.0 => 0.125,
         Some("teaspoon") | Some("tablespoon") | Some("ounce") | Some("pound") => 0.25,
         // A Unit Kamosu does not know still scales, and the cook's own measure
         // is as likely to be halved as anything else.
@@ -1927,25 +1957,19 @@ fn step_of(quantity: f64, unit: Option<&'static Unit>) -> f64 {
     }
 }
 
-/// **[`round_to`] for one amount of one line**, an Ingredient Line's or a
-/// Step's, which a cook measures out (#698). Three marks are finer or coarser
-/// than a sum on the Shopping List needs, which keeps [`round_to`]:
+/// `quantity` on the marks `step` apart, and on two more rules every figure
+/// keeps, a line's (#698) and a Shopping Row's sum (#702):
 ///
-/// - a set of spoons goes down to an eighth of a teaspoon, and a set of
-///   cups holds a third and two thirds;
-/// - a count, or a Unit Kamosu does not know, is cut in quarters, since nobody
-///   cuts ⅜ of a chile, and a count in thirds too, whichever is nearer: ⅜ of
-///   a chile is ⅓, not ½ (#712);
+/// - a set of cups holds a third and two thirds, and a count is cut in
+///   thirds too, whichever is nearer;
 /// - a positive amount is never said as nothing: under half the smallest mark
-///   it is that mark, and "about" says so.
-fn round_line(quantity: f64, unit: Option<&'static Unit>) -> f64 {
-    let step = line_step(quantity, unit);
-    if rounds_to_nothing(quantity, unit) {
+///   it is that mark. [`plain_number`], which says no "about", writes such an
+///   amount out instead.
+fn round_on(quantity: f64, unit: Option<&'static Unit>, step: f64) -> f64 {
+    if rounds_to_nothing(quantity, step) {
         return step;
     }
     let rounded = (quantity / step).round() * step;
-    // A set of cups has a third and two thirds beside its eighths, and a
-    // knife cuts a thing in three as readily as in four.
     let thirds = (quantity * 3.0).round() / 3.0;
     if unit.is_none_or(|unit| unit.id == "cup")
         && thirds > 0.0
@@ -1956,18 +1980,26 @@ fn round_line(quantity: f64, unit: Option<&'static Unit>) -> f64 {
     rounded
 }
 
-/// Whether one line's `quantity` is under half of the smallest mark
-/// [`round_line`] reads its Unit to, so rounding would say it as nothing.
-fn rounds_to_nothing(quantity: f64, unit: Option<&'static Unit>) -> bool {
-    quantity > 0.0 && (quantity / line_step(quantity, unit)).round() == 0.0
+/// Whether `quantity` is under half of the smallest mark it is rounded to, so
+/// rounding would say it as nothing.
+fn rounds_to_nothing(quantity: f64, step: f64) -> bool {
+    quantity > 0.0 && (quantity / step).round() == 0.0
+}
+
+/// **[`round_to`] for one amount of one line**, an Ingredient Line's or a
+/// Step's, which a cook measures out (#698). One mark differs from a sum's: a
+/// count, or a Unit Kamosu does not know, is cut in quarters or thirds, since
+/// nobody cuts ⅜ of a chile (#712), while a sum keeps the eighth a cook may
+/// have written.
+fn round_line(quantity: f64, unit: Option<&'static Unit>) -> f64 {
+    round_on(quantity, unit, line_step(quantity, unit))
 }
 
 /// The mark [`round_line`] rounds to.
 fn line_step(quantity: f64, unit: Option<&'static Unit>) -> f64 {
-    match unit.map(|unit| unit.id) {
-        Some("teaspoon") if quantity < 1.0 => 0.125,
+    match unit {
         None => 0.25,
-        _ => step_of(quantity, unit),
+        Some(_) => step_of(quantity, unit),
     }
 }
 
