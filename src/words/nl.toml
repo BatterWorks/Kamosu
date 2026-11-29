@@ -43,6 +43,15 @@ open_units = [
     # A length of ginger, as in the other files.
     "cm",
 ]
+# What a food is sold in, so a measure before one is its size (#708).
+containers = [
+    "blik", "blikje", "blikjes", "blikken", "pot", "potje", "potjes",
+    "potten", "fles", "flesje", "flesjes", "flessen", "pak", "pakje",
+    "pakjes", "pakken", "zak", "zakje", "zakjes", "zakken", "doos", "doosje",
+    "doosjes", "dozen", "kuipje", "kuipjes", "beker", "bekertje", "bekers",
+    "bekertjes", "bakje", "bakjes", "tube", "tubes",
+]
+container_foods = ["pak choi", "pak soi"]
 # Dutch writes an adjective before the noun, so a word that says nothing about
 # what to buy is a size here wherever it says that: `verse peterselie` is
 # *peterselie*, and `fijngehakte ui` is *ui*. A word that does say what to buy

@@ -18,6 +18,18 @@ open_units = [
     # nothing, as a *gousse* does.
     "cm",
 ]
+# What a food is sold in, so a measure before one is its size (#708).
+containers = [
+    "can", "cans", "tin", "tins", "jar", "jars", "bottle", "bottles", "box",
+    "boxes", "bag", "bags", "packet", "packets", "package", "packages",
+    "pack", "packs", "pkg", "pkgs", "sachet", "sachets", "pouch", "pouches",
+    "carton", "cartons", "tub", "tubs", "tube", "tubes", "pot", "pots",
+    "punnet", "punnets", "container", "containers",
+]
+container_foods = [
+    "pot roast", "pot barley", "pot sticker", "pot stickers", "pot pie",
+    "pot pies", "bottle gourd", "bottle gourds", "tube pasta", "pot cheese",
+]
 sizes = [
     "large", "small", "medium", "big", "whole", "extra", "jumbo",
 ]

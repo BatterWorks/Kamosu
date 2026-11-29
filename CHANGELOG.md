@@ -45,6 +45,7 @@
 - A line you change or add while cooking at another amount is scaled with the rest, and converted to your measures: *2 heads of garlic* written over the recipe's line at 6 servings of a recipe for 4 reads *3 heads of garlic*, and agents read it on the Attempt's `as_cooked` as `measured`. Before, the line stood as you typed it. [#713]
 - A line that opens with an amount and a unit and names its ingredient in seven or eight words, such as *30 g Sui Mi Ya Cai preserved mustard greens*, is read with that ingredient: the shopping list buys it by name, and a Step saying *the mustard greens* lists it. Before, a name of more than six words was read as no ingredient. [#700]
 - The shopping list never gives an amount as nothing. Read in US measures, a weight too small for an ounce is in grams, so 3 g of yeast is *about 3 g*; a little of anything measured by volume is the smallest spoon, *about ⅛ tsp*, and less than a teaspoon is counted in eighths; and 0.01 kg read as written stays *0.01 kg*. A third is said as a third, *about ⅓ cup*, here and in how much of a recipe the Meal Plan makes. Before, the yeast was *about 0 oz* and the third of a cup *about ⅜ cup*. [#702]
+- A recipe scaled to another amount counts the cans a line names by their size, and any other container: *28oz can crushed tomatoes* doubled is *2 × 28oz can crushed tomatoes*, halved is *½ × 28oz can*, and in grams *2 × about 795 g can*. A step naming that can keeps its size too. Before, the can itself grew, to 3½ lb. [#708]
 
 [#632]: https://github.com/BatterWorks/Kamosu/issues/632
 [#634]: https://github.com/BatterWorks/Kamosu/issues/634
@@ -72,6 +73,7 @@
 [#704]: https://github.com/BatterWorks/Kamosu/issues/704
 [#705]: https://github.com/BatterWorks/Kamosu/issues/705
 [#706]: https://github.com/BatterWorks/Kamosu/issues/706
+[#708]: https://github.com/BatterWorks/Kamosu/issues/708
 [#712]: https://github.com/BatterWorks/Kamosu/issues/712
 [#713]: https://github.com/BatterWorks/Kamosu/issues/713
 [#717]: https://github.com/BatterWorks/Kamosu/issues/717

@@ -18,6 +18,16 @@ open_units = [
     "bloc", "blocs", "bouteille", "bouteilles", "barquette", "barquettes",
     "brique", "briques", "tablette", "tablettes",
 ]
+# What a food is sold in, so a measure before one is its size (#708).
+containers = [
+    "boîte", "boîtes", "pot", "pots", "bocal", "bocaux", "bouteille",
+    "bouteilles", "paquet", "paquets", "sachet", "sachets", "brique",
+    "briques", "briquette", "briquettes", "barquette", "barquettes", "tube",
+    "tubes", "flacon", "flacons",
+]
+container_foods = [
+    "pot au feu",
+]
 sizes = [
     "gros", "grosse", "grosses", "petit", "petite", "petits", "petites",
     "moyen", "moyenne", "moyens", "moyennes", "grand", "grande", "grands",

@@ -23885,6 +23885,93 @@ async fn a_scaled_line_reads_whole_with_its_food_and_its_range() {
     );
 }
 
+/// The Sample Library's pizza sauce names a can by its size, and twice the
+/// recipe is two of that can rather than one nobody sells (#708). A Step
+/// naming the can keeps its size too, whatever the Yield.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn twice_a_recipe_is_two_cans_of_the_size_the_line_names() {
+    let app = support::spawn_app();
+    let (_person, key, _) = person_with_kitchen(&app, "Stéphane");
+    let (_, created) = app.post_op(
+        "create_recipe",
+        Some(&key),
+        &json!({
+            "title": "Easiest Actually Good Pizza Dough",
+            "yield": { "amount": "4", "noun": "pizzas" },
+            "ingredients": [
+                { "kind": "ingredient", "text": "28oz can crushed tomatoes" },
+                { "kind": "ingredient", "text": "1 can (14 oz) tomatoes" },
+                { "kind": "ingredient", "text": "800 g (28 oz) can chickpeas" },
+            ],
+            "steps": [
+                { "kind": "step", "text": "Pour the 28oz can of crushed tomatoes into a bowl." },
+                { "kind": "step", "text": "Set 28 oz of the sauce aside." },
+                { "kind": "step", "text": "Add the 14 oz can of tomatoes." },
+                { "kind": "step", "text": "Add the 800 g can chickpeas." },
+            ],
+        })
+        .to_string(),
+    );
+    let branch_id = created["result"]["branch_id"].as_str().unwrap();
+    let measured = |amount: &str| {
+        let (_, read) = app.post_op(
+            "get_recipe",
+            Some(&key),
+            &json!({
+                "branch_id": branch_id,
+                "wanted_yield": { "amount": amount, "noun": "pizzas" },
+            })
+            .to_string(),
+        );
+        read["result"]["versions"][0]["measured"].clone()
+    };
+
+    reads_in(&app, &key, "en", "us");
+    let eight = measured("8");
+    assert_eq!(
+        eight["ingredients"],
+        json!([
+            "2 × 28oz can crushed tomatoes",
+            "2 cans (14 oz) tomatoes",
+            "2 × 800 g (28 oz) can chickpeas"
+        ])
+    );
+    assert_eq!(
+        eight["steps"],
+        json!([
+            null,
+            [{ "written": "28 oz", "measured": "3½ lb" }],
+            null,
+            // The list's own ounces, as at the Yield as written (#705).
+            [{ "written": "800 g", "measured": "28 oz" }],
+        ]),
+        "only a can of a size the list names keeps it"
+    );
+    assert_eq!(
+        measured("2")["ingredients"],
+        json!([
+            "½ × 28oz can crushed tomatoes",
+            "½ can (14 oz) tomatoes",
+            "½ × 800 g (28 oz) can chickpeas"
+        ])
+    );
+
+    reads_in(&app, &key, "en", "metric");
+    let eight = measured("8");
+    assert_eq!(
+        eight["ingredients"],
+        json!([
+            "2 × about 795 g can crushed tomatoes",
+            "2 cans (14 oz) tomatoes",
+            "2 × 800 g (28 oz) can chickpeas",
+        ])
+    );
+    assert_eq!(
+        eight["steps"][0],
+        json!([{ "written": "28oz", "measured": "about 795 g" }])
+    );
+}
+
 /// The Sample Library's pizza dough, cooked at twice and half its Yield by a
 /// cook who reads in US measures (#698). Its lines write grams against the
 /// `g` and restate them in spoons and cups, and its Steps do the same.
