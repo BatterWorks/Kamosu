@@ -312,6 +312,14 @@ just ux-walk <folder> [task…]     # each audit task's path as pictures, its De
   dev instance's address, reached over HTTPS because a Session cookie is Secure.
   `KAMOSU_DEV_ADMIN_NAME` and `KAMOSU_DEV_ADMIN_PASSWORD` are the account. The
   browser is the Chrome on the path unless `KAMOSU_DEV_BROWSER` names another.
+- **Where no recipe fits, a one-off browser script opens its browser with
+  `openBrowser`** from `ui/tools/dev.mjs` (#685), then uses `signedInContext` and
+  `openSettled` from there as it needs, with `readSecret` for the cookie file.
+  It never calls `chromium.launch()` or another Playwright launcher itself:
+  Playwright's own Chromium is not installed, so the call fails. Safari's engine
+  is `openBrowser({ webkit: true })`. Only a run `openBrowser` cannot make, with
+  a window or a kept profile, calls a launcher, and gives it
+  `executablePath: chromePath(devEnv())` from the same file.
 - **A path with `?` in it is quoted** at the prompt, as in
   `just screens .dev/after '/recipes?q=tart'`, or the shell reads it as a pattern.
 - **`just proto-serve` serves a prototype by name and nothing else.** The whole
