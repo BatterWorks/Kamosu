@@ -42,7 +42,9 @@
 //!
 //! A line offering a choice, *coconut milk or heavy cream*, has a Reading that
 //! names no Food (#148), and a Step finds it by either option, each read as a
-//! line of its own. A Step may also call a food something its name never
+//! line of its own. An option written out in full, *the coconut milk*, keeps
+//! the line's place as a Food's whole name does, by section and beside another
+//! line of that Food (#695). A Step may also call a food something its name never
 //! holds, *the mince* for *ground pork*, from the word files'
 //! `step_other_names`. Both came from #697.
 //!
@@ -255,6 +257,9 @@ struct Run {
     words: Vec<String>,
     whole: bool,
     made_from: bool,
+    /// Whether the run is an option of a choice written out in full, *butter*
+    /// of *butter or oil* (#695).
+    option: bool,
     /// Whether the run is a name the line's own words never hold, one of
     /// [`Words::step_other_names`] (#697).
     other_name: bool,
@@ -373,6 +378,7 @@ fn runs_of(lists: &Words, target: &str, language: Option<&str>) -> (Vec<String>,
                     words: run.to_vec(),
                     whole,
                     made_from: left_out().any(|word| reading::made_from(lists, word)),
+                    option: false,
                     other_name: false,
                     kinds_left_out: left_out()
                         .filter(|word| lists.step_kinds.has(word))
@@ -406,6 +412,7 @@ fn runs_of(lists: &Words, target: &str, language: Option<&str>) -> (Vec<String>,
                 words: vec![folded_word(lists, other)],
                 whole: false,
                 made_from: false,
+                option: false,
                 other_name: true,
                 kinds_left_out: Vec::new(),
             });
@@ -424,6 +431,7 @@ struct Mention {
     len: usize,
     whole: bool,
     made_from: bool,
+    option: bool,
     other_name: bool,
 }
 
@@ -439,9 +447,16 @@ impl Mention {
 
     /// Whether `other` is the better reading of the words both cover: longer,
     /// or as long and the other line's whole name where this is only part of
-    /// its own.
+    /// its own. An option written out in full is a whole name there, so it
+    /// keeps its place beside a line of that Food (#695).
     fn beaten_by(&self, other: &Mention) -> bool {
-        other.len > self.len || (other.len == self.len && other.whole && !self.whole)
+        other.len > self.len || (other.len == self.len && other.whole && !self.names_in_full())
+    }
+
+    /// Whether this mention is of a Food's name in full: the line's own, or
+    /// one option of the choice it offers (#695).
+    fn names_in_full(&self) -> bool {
+        self.whole || self.option
     }
 }
 
@@ -536,6 +551,7 @@ fn mentions_of(lists: &Words, line: &Line, step: &[Word], language: Option<&str>
                     len: run.words.len(),
                     whole: run.whole,
                     made_from: run.made_from,
+                    option: run.option,
                     other_name: run.other_name,
                 });
             }
@@ -565,6 +581,7 @@ fn dutch_mentions(lists: &Words, line: &Line, step: &[Word]) -> Vec<Mention> {
                     len: 1,
                     whole: false,
                     made_from: run.made_from,
+                    option: false,
                     other_name: false,
                 });
             }
@@ -651,43 +668,8 @@ pub fn step_uses(
                         let one_food = name_words(lists, target).1.len() == 1;
                         (words, runs, one_food, false)
                     }
-                    // Each option is read as a name of its own, and none
-                    // is the line's whole name: *milk* in *milk or water*
-                    // is no more made from water than *soft* is a tofu.
                     _ => {
-                        let mut words = Vec::new();
-                        let mut runs = Vec::new();
-                        // *Chicken or vegetable stock* may be chicken stock:
-                        // a one-word option before a last option ending in
-                        // what is made from a food is, maybe, made from it
-                        // too, so *the chicken* is the chicken where a line
-                        // holds one (#697).
-                        let made_like_the_last = options.last().is_some_and(|last| {
-                            let last = split_words(lists, last, &[]);
-                            last.len() > 1
-                                && last[1..]
-                                    .iter()
-                                    .any(|(word, _)| reading::made_from(lists, word))
-                        });
-                        for (at, option) in options.iter().enumerate() {
-                            let (option_words, option_runs) = runs_of(lists, option, language);
-                            let maybe_made = made_like_the_last
-                                && at + 1 < options.len()
-                                && option_words.len() == 1;
-                            words.extend(option_words);
-                            runs.extend(
-                                option_runs
-                                    .into_iter()
-                                    .map(|run| Run {
-                                        whole: false,
-                                        made_from: run.made_from || maybe_made,
-                                        ..run
-                                    })
-                                    .filter(|run| {
-                                        run.other_name || names_the_food(lists, &run.words)
-                                    }),
-                            );
-                        }
+                        let (words, runs) = runs_of_choice(lists, &options, language);
                         (words, runs, false, true)
                     }
                 };
@@ -733,6 +715,73 @@ pub fn step_uses(
 struct Earlier {
     used: Vec<usize>,
     cooked: Vec<usize>,
+}
+
+/// The words of a choice's `options` and the runs a Step may name the line
+/// by, each option read as a name of its own: *milk* in *milk or water* is no
+/// more made from water than *soft* is a tofu.
+///
+/// One option may hold a word the others leave out: the last in *chicken or
+/// vegetable stock*, and in French and Spanish the first, as in *bouillon de
+/// volaille ou de légumes* (#695). Where that word is what something is
+/// [`reading::made_from`], a one-word option beside it may be short for the
+/// same: *the chicken* is maybe chicken stock, and gives way to the chicken
+/// where a line holds one (#697).
+///
+/// An option that cannot be short for anything is an [`Run::option`], a
+/// Food's name in full: one of several words, or one word where every option
+/// is. *Butter* of *butter or olive oil* is made as the oil is, and is one
+/// too. Such an option displaces no other line's partial name.
+fn runs_of_choice(
+    lists: &Words,
+    options: &[String],
+    language: Option<&str>,
+) -> (Vec<String>, Vec<Run>) {
+    let options: Vec<(Vec<String>, Vec<Run>, bool)> = options
+        .iter()
+        .map(|option| {
+            let (words, runs) = runs_of(lists, option, language);
+            let one_food = name_words(lists, option).1.len() == 1;
+            (words, runs, one_food)
+        })
+        .collect();
+    let makes = |words: &[String]| words.iter().any(|word| reading::made_from(lists, word));
+    let some_long = options.iter().any(|(words, ..)| words.len() > 1);
+    let some_long_made = options
+        .iter()
+        .any(|(words, ..)| words.len() > 1 && makes(words));
+    let head_first = matches!(language, Some("fr" | "es"));
+    let holder = if head_first {
+        0
+    } else {
+        options.len().saturating_sub(1)
+    };
+    let holds_made = match options.get(holder).map_or(&[][..], |(words, ..)| words) {
+        [] | [_] => false,
+        [first @ .., _] if head_first => makes(first),
+        [_, last @ ..] => makes(last),
+    };
+    let mut words = Vec::new();
+    let mut runs = Vec::new();
+    for (at, (option_words, option_runs, one_food)) in options.into_iter().enumerate() {
+        let one_word = option_words.len() == 1;
+        let made_alike = some_long_made && makes(&option_words);
+        let in_full = one_food && (!one_word || !some_long || made_alike);
+        let maybe_made = one_word && at != holder && holds_made && !made_alike;
+        words.extend(option_words);
+        runs.extend(
+            option_runs
+                .into_iter()
+                .map(|run| Run {
+                    whole: false,
+                    option: run.whole && in_full,
+                    made_from: run.made_from || maybe_made,
+                    ..run
+                })
+                .filter(|run| run.other_name || names_the_food(lists, &run.words)),
+        );
+    }
+    (words, runs)
 }
 
 /// The options a line offering a choice is found by, `ground pork` and
@@ -1103,6 +1152,7 @@ impl Recipe<'_> {
                         len: 1,
                         whole: true,
                         made_from: false,
+                        option: false,
                         other_name: false,
                     });
                 }
@@ -1147,7 +1197,9 @@ impl Recipe<'_> {
         // mention it overlaps, and only then is weighed itself. A whole name
         // gives way only to a longer whole name of one food: *the tomato
         // paste* is no mention of the line *Tomatoes*, though *salt and
-        // pepper* is still one of *Salt* (#439).
+        // pepper* is still one of *Salt* (#439). An option of a choice is such a
+        // name: *the tomato paste* is that of *tomato paste or ketchup*
+        // (#695).
         let kept: Vec<(Mention, bool)> = mentions
             .iter()
             .filter(|mention| {
@@ -1156,13 +1208,13 @@ impl Recipe<'_> {
                         && mention.overlaps(other)
                         && mention.beaten_by(other)
                         && (!mention.whole
-                            || (other.whole
-                                && other.len > mention.len
-                                && self.line(other.line).one_food))
+                            || (other.len > mention.len
+                                && (other.option
+                                    || (other.whole && self.line(other.line).one_food))))
                 })
             })
             .map(|mention| {
-                let by_the_dish = !mention.whole
+                let by_the_dish = !mention.names_in_full()
                     && names_the_dish(&step[mention.start..][..mention.len], &self.dish);
                 (*mention, by_the_dish)
             })
@@ -1311,7 +1363,7 @@ impl Recipe<'_> {
             *own_section = Some(*section);
         }
         let own = own_section.filter(|_| self.has_sections);
-        for (_, place) in &mut places {
+        for (at, place) in &mut places {
             if let Some(own) = own {
                 // A word of the title names the dish outside the section
                 // its line sits in: the serving Step's *bed of rice* is the
@@ -1329,14 +1381,25 @@ impl Recipe<'_> {
                     place.lines.retain(|&line| self.line(line).section == own);
                 }
             }
-            // One food on several lines: the first no earlier Step used.
+            // One food on several lines: the first no earlier Step used. Two
+            // lines this place names in full are one food, *butter* and
+            // *butter or oil* (#695).
+            let in_full = |line: usize| {
+                kept.iter().any(|(mention, _)| {
+                    mention.line == line
+                        && (mention.start, mention.len) == *at
+                        && mention.names_in_full()
+                })
+            };
             for &index in &place.lines {
                 let food = &self.line(index).food;
                 let same: Vec<usize> = place
                     .lines
                     .iter()
                     .copied()
-                    .filter(|&other| self.line(other).food == *food)
+                    .filter(|&other| {
+                        self.line(other).food == *food || (in_full(index) && in_full(other))
+                    })
                     .collect();
                 let chosen = same
                     .iter()
@@ -3039,6 +3102,200 @@ mod tests {
             uses_as_read(NO_DISH, "en", &["Keep it soft."], lines),
             [step(&[])]
         );
+    }
+
+    /// One Step alone, so a mention an earlier Step took cannot answer for it
+    /// (#695). The line's Reading names no Food in any of them (#148).
+    #[test]
+    fn a_step_naming_either_option_of_a_choice_uses_the_line_in_every_language() {
+        let cases = [
+            (
+                "en",
+                "½ cup full fat canned coconut milk or heavy cream",
+                ["Stir in the coconut milk.", "Pour in the cream."],
+            ),
+            (
+                "fr",
+                "20 cl de lait de coco ou de crème liquide",
+                ["Ajoutez le lait de coco.", "Versez la crème."],
+            ),
+            (
+                "es",
+                "1 taza de leche de coco o nata para cocinar",
+                ["Añade la leche de coco.", "Vierte la nata."],
+            ),
+            (
+                "nl",
+                "200 ml kokosmelk of slagroom",
+                ["Voeg de kokosmelk toe.", "Schenk de slagroom erbij."],
+            ),
+        ];
+        for (language, line, steps) in cases {
+            let read = reading::read_line(line, language).expect("an amount is read");
+            assert_eq!(read.target, None, "{line}");
+            for text in steps {
+                assert_eq!(
+                    uses_as_read(NO_DISH, language, &[text], &[line]),
+                    [step(&[0])],
+                    "{language}: {text} / {line}"
+                );
+            }
+        }
+    }
+
+    /// An option written out whole holds its place as a line naming that Food
+    /// alone does (#695).
+    #[test]
+    fn a_whole_option_of_a_choice_follows_the_rules_of_a_line_with_a_food() {
+        // The section the Step works in settles two lines of butter.
+        assert_eq!(
+            uses_as_read(
+                NO_DISH,
+                "en",
+                &["For the sauce, melt the butter and stir in the flour."],
+                &[
+                    "#Fish",
+                    "2 tbsp butter",
+                    "1 fish fillet",
+                    "#Sauce",
+                    "¼ cup butter or oil",
+                    "1 tbsp flour",
+                ]
+            ),
+            [step(&[4, 5])]
+        );
+        // A whole name the title holds is the food, in any section.
+        assert_eq!(
+            uses_as_read(
+                "Coconut milk chicken",
+                "en",
+                &["Add the chicken, garlic and coconut milk."],
+                &[
+                    "#Marinade",
+                    "500 g chicken thighs",
+                    "2 cloves garlic",
+                    "#Sauce",
+                    "½ cup coconut milk or cream",
+                ]
+            ),
+            [step(&[1, 2, 4])]
+        );
+        // One food on two lines: the first no earlier Step used.
+        assert_eq!(
+            uses_as_read(
+                NO_DISH,
+                "en",
+                &["Melt the butter.", "Add the butter."],
+                &["2 tbsp butter", "1 tbsp oil or butter"]
+            ),
+            [step(&[0]), step(&[1])]
+        );
+        // A longer option takes the word from a plain line.
+        assert_eq!(
+            uses_as_read(
+                NO_DISH,
+                "en",
+                &["Add the tomato paste."],
+                &["4 tomatoes", "2 tbsp tomato paste or ketchup"]
+            ),
+            [step(&[1])]
+        );
+        // A longer mention of another line still takes the word.
+        assert_eq!(
+            uses_as_read(
+                NO_DISH,
+                "en",
+                &["Add the olive oil."],
+                &["3 tbsp extra virgin olive oil", "1 tbsp butter or oil"]
+            ),
+            [step(&[0])]
+        );
+    }
+
+    /// French and Spanish write what the options share first, so the last
+    /// option is the one that may be short for it (#695).
+    #[test]
+    fn a_one_word_option_after_a_made_food_gives_way_to_the_food_itself() {
+        for (language, text, lines, uses) in [
+            (
+                "fr",
+                "Faites cuire le riz.",
+                [
+                    "20 cl de vinaigre de cidre ou de riz",
+                    "300 g de riz basmati",
+                ],
+                [1],
+            ),
+            (
+                "es",
+                "Añade las verduras.",
+                [
+                    "500 ml de caldo de pollo o verduras",
+                    "300 g de verduras variadas",
+                ],
+                [1],
+            ),
+        ] {
+            assert_eq!(
+                uses_as_read(NO_DISH, language, &[text], &lines),
+                [step(&uses)],
+                "{text}"
+            );
+        }
+    }
+
+    /// An option that may be short for something, or that a line names only
+    /// in part, takes no other line's place (#695).
+    #[test]
+    fn an_option_of_a_choice_displaces_no_other_line() {
+        for (language, text, lines, uses) in [
+            (
+                "nl",
+                "Bak de kip.",
+                ["1 kg kipfilet", "500 ml kippen- of groentebouillon"],
+                &[0, 1][..],
+            ),
+            (
+                "nl",
+                "Bak de kip.",
+                ["1 kg kip", "500 ml kippen- of groentebouillon"],
+                &[0],
+            ),
+            (
+                "en",
+                "Scatter over the almonds.",
+                ["50 g flaked almonds", "1 cup almond or whole milk"],
+                &[0, 1],
+            ),
+            (
+                "en",
+                "Slice the oranges.",
+                ["Zest of 1 lemon or orange", "2 oranges"],
+                &[1],
+            ),
+            (
+                "en",
+                "Add the green portion of the scallions.",
+                ["1 bunch kale or greens", "2 scallions"],
+                &[1],
+            ),
+            // The butter is made as the oil is, and short for nothing.
+            (
+                "fr",
+                "Faites fondre le beurre.",
+                [
+                    "2 cuillères à soupe d'huile d'olive ou de beurre",
+                    "50 g de beurre de cacahuète",
+                ],
+                &[0, 1],
+            ),
+        ] {
+            assert_eq!(
+                uses_as_read(NO_DISH, language, &[text], &lines),
+                [step(uses)],
+                "{text} / {lines:?}"
+            );
+        }
     }
 
     #[test]
