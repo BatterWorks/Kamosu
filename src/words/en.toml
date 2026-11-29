@@ -217,6 +217,13 @@ step_portions = [
     "rest", "remaining", "remainder", "half", "other", "portion", "part",
     "little", "bit", "some", "pinch", "splash", "dash", "drizzle", "handful",
 ]
+step_rest = [
+    "rest", "remaining", "remainder", "other",
+]
+step_other_forms = [
+    "powder", "paste", "extract", "seed", "seeds", "flake", "flakes",
+    "granule", "granules",
+]
 step_each = [
     "each", "apiece",
 ]
@@ -374,4 +381,23 @@ hour = [
     "sage", "thyme", "rosemary", "parsley", "basil", "oregano", "marjoram",
     "tarragon", "dill", "chives", "mint", "cilantro", "chervil",
     "bay leaf", "bay leaves", "savory",
+]
+# The vegetables a recipe cooks together. Tomatoes, potatoes, garlic and
+# chillies are left out, since a recipe as often adds them apart from *the
+# vegetables*, and a wrong link is worse than a missing one. Bare *pepper* and
+# *fennel* are as often the spice, and bare *pea* the split or the chick pea
+# (#706).
+"vegetables" = [
+    "artichoke", "asparagus", "aubergine", "beetroot", "bell pepper",
+    "bok choy", "broccoli", "broccolini", "brussels sprout", "cabbage",
+    "capsicum", "carrot", "cauliflower", "cavolo nero", "celeriac", "celery",
+    "chard",
+    "courgette", "cucumber", "eggplant", "endive", "fennel bulb",
+    "green bean", "green pepper", "kale", "leek", "mangetout", "mushroom",
+    "okra", "onion",
+    "orange pepper", "pak choi", "parsnip", "garden pea", "green pea", "frozen pea", "pumpkin", "radish",
+    "red pepper", "romanesco",
+    "rutabaga", "shallot", "snow pea", "spinach", "squash",
+    "sugar snap", "swede", "sweet pepper", "sweetcorn", "turnip",
+    "yellow pepper", "zucchini",
 ]

@@ -673,6 +673,16 @@ word_lists! {
     /// earlier Step used, named after one, is going in again (#704).
     step_portions: Loose,
 
+    /// The [`step_portions`](Self::step_portions) words for all that is left,
+    /// which before *the vegetables* means the lines no earlier Step used
+    /// rather than more of each: *the rest of the vegetables* (#706).
+    step_rest: Loose,
+
+    /// The words of a name that make it something else than the food a
+    /// [`step_other_names`](Self::step_other_names) word stands for: *onion
+    /// powder* and *celery seeds* are no vegetables (#706).
+    step_other_forms: Loose,
+
     /// The words that make an amount in a Step one piece's share, *divide
     /// into four pieces, **each** weighing about 280g*: more pizzas are more
     /// pieces of the same weight, so the amount converts and never scales
