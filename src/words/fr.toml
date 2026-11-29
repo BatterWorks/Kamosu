@@ -219,7 +219,15 @@ step_back = [
 ]
 step_portions = [
     "reste", "restant", "restante", "restants", "restantes", "moitie", "autre",
+    "autres",
     "partie", "peu", "pincee", "filet", "poignee", "quelques",
+]
+step_rest = [
+    "reste", "restant", "restante", "restants", "restantes", "autre", "autres",
+]
+step_other_forms = [
+    "poudre", "extrait", "graine", "graines", "flocon", "flocons", "granulé",
+    "granulés", "semoule",
 ]
 step_each = [
     "chacun", "chacune", "chacuns", "chacunes",
@@ -354,4 +362,15 @@ hour = [
     "sauge", "thym", "romarin", "persil", "basilic", "origan", "marjolaine",
     "estragon", "aneth", "ciboulette", "menthe", "cerfeuil",
     "laurier", "sarriette",
+]
+# Les légumes qu'une recette cuit ensemble : ni tomates, ni pommes de terre,
+# ni ail, ni piments, souvent ajoutés à part. *Pois* seul est aussi le pois
+# chiche, et *fenouil* sa graine (#706).
+"légumes" = [
+    "artichaut", "asperge", "aubergine", "betterave", "blette", "brocoli",
+    "bulbe de fenouil", "carotte", "céleri", "champignon", "chou", "choux",
+    "concombre", "courge", "courgette", "échalote", "endive", "épinard",
+    "gombo", "haricot vert", "haricots verts", "navet", "oignon", "panais",
+    "petit pois", "petits pois", "poireau", "poireaux", "pois gourmands",
+    "poivron", "potimarron", "potiron", "radis", "rutabaga",
 ]

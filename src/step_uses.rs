@@ -56,6 +56,11 @@
 //! green portion of scallions*. Nor does a word beside a part of a name that
 //! says another kind of the food, *a sweet wine* against the line's *red
 //! wine*, find the line.
+//!
+//! A word of `step_other_names` may stand for several lines at once, *the
+//! vegetables* for the carrots and the leeks. After *the rest of* it stands
+//! only for those no earlier Step used, or, where each was used, for those no
+//! Step cooked (#706).
 
 use std::ops::Range;
 
@@ -388,25 +393,28 @@ fn runs_of(lists: &Words, target: &str, language: Option<&str>) -> (Vec<String>,
             }
         }
     }
+    // Onion powder and celery seeds are no vegetables (#706).
+    let other_form = words.iter().any(|word| lists.step_other_forms.has(word));
     // A name a Step calls the food by, where the line's name holds one of
     // the names it stands for, a main word of it among them: *the mince* of
     // *ground pork* (#697), and *the meat* of the beef but not of the beef
     // stock cubes (#704).
     for (other, stands_for) in &lists.step_other_names {
-        let holds = stands_for.iter().any(|name| {
-            let name: Vec<String> = split_words(lists, name, &[])
-                .into_iter()
-                .map(|(word, _)| word)
-                .collect();
-            !name.is_empty()
-                && words.windows(name.len()).enumerate().any(|(at, there)| {
-                    main[at..at + name.len()].contains(&true)
-                        && there
-                            .iter()
-                            .zip(&name)
-                            .all(|(word, want)| same_word(lists, word, want))
-                })
-        });
+        let holds = !other_form
+            && stands_for.iter().any(|name| {
+                let name: Vec<String> = split_words(lists, name, &[])
+                    .into_iter()
+                    .map(|(word, _)| word)
+                    .collect();
+                !name.is_empty()
+                    && words.windows(name.len()).enumerate().any(|(at, there)| {
+                        main[at..at + name.len()].contains(&true)
+                            && there
+                                .iter()
+                                .zip(&name)
+                                .all(|(word, want)| same_word(lists, word, want))
+                    })
+            });
         if holds {
             runs.push(Run {
                 words: vec![folded_word(lists, other)],
@@ -502,6 +510,9 @@ fn mentions_of(lists: &Words, line: &Line, step: &[Word], language: Option<&str>
         let same = |word: &str, want: &str| {
             if by_accent {
                 same_to_the_accent(word, want)
+            } else if run.other_name && want.ends_with('s') {
+                // *The vegetables* are a group, *vegetable oil* is not (#706).
+                word == want
             } else {
                 same_word(lists, word, want)
             }
@@ -972,6 +983,13 @@ impl Recipe<'_> {
             .rev()
             .take_while(|word| word.clause == clause)
             .find(|word| !adverb(word));
+        // *Roast the vegetables a few minutes*: what follows an article or
+        // *the rest of* is the noun (#706).
+        if before.is_some_and(|word| lists.step_articles.has(&word.text))
+            || self.rest_of_a_group(step, mention)
+        {
+            return false;
+        }
         // After *and* it is the verb only before what it is done to: *peel
         // and mince the garlic*, but *brown the onion and mince*. With
         // nothing before it in its clause, it opens the Step, or it is one
@@ -1060,6 +1078,52 @@ impl Recipe<'_> {
                 lists.step_portions.has(&word.text)
                     || word.text.starts_with(|c: char| c.is_ascii_digit())
             })
+    }
+
+    /// Whether a mention is of what is left of a group, *the rest of the
+    /// vegetables* or *les légumes restants*, rather than of a part of each
+    /// line's amount (#706). Only articles, joining words and words saying how
+    /// the food is may stand between.
+    fn rest_of_a_group(&self, step: &[Word], mention: &Mention) -> bool {
+        let lists = self.lists;
+        if !mention.other_name {
+            return false;
+        }
+        let clause = step[mention.start].clause;
+        let before = step[..mention.start]
+            .iter()
+            .rev()
+            .take_while(|word| word.clause == clause)
+            .find(|word| {
+                lists.step_rest.has(&word.text)
+                    || lists.step_and.has(&word.text)
+                    // *Pour the rest over the vegetables* is the rest of
+                    // something else.
+                    || lists.food_ends.has(&word.text)
+                    || !reading::names_nothing_alone(lists, &word.text)
+            })
+            .is_some_and(|word| lists.step_rest.has(&word.text));
+        let after = !self.english()
+            && step
+                .get(mention.start + mention.len)
+                .is_some_and(|word| word.clause == clause && lists.step_rest.has(&word.text));
+        before || after
+    }
+
+    /// Whether [`rest_of_a_group`](Self::rest_of_a_group) says all of it: not
+    /// *half of the remaining vegetables*, whose other half goes in later.
+    fn takes_all_that_is_left(&self, step: &[Word], mention: &Mention) -> bool {
+        let lists = self.lists;
+        let clause = step[mention.start].clause;
+        self.rest_of_a_group(step, mention)
+            && !step[..mention.start]
+                .iter()
+                .rev()
+                .take_while(|word| word.clause == clause)
+                .any(|word| {
+                    word.text.starts_with(|c: char| c.is_ascii_digit())
+                        || (lists.step_portions.has(&word.text) && !lists.step_rest.has(&word.text))
+                })
     }
 
     /// Whether a mention names what an earlier Step already made of its line,
@@ -1300,6 +1364,27 @@ impl Recipe<'_> {
                     .any(|made| (made.start, made.len) == *at && made.line == line)
             });
         }
+        // *The rest of the vegetables* are those no earlier Step used. Where
+        // each was used, as when all were chopped first, they are those no
+        // Step cooked, and where each was cooked too, what is left of each
+        // (#706).
+        for (at, place) in &mut places {
+            let rest: Vec<usize> = kept
+                .iter()
+                .filter(|(mention, _)| {
+                    (mention.start, mention.len) == *at && self.rest_of_a_group(step, mention)
+                })
+                .map(|(mention, _)| mention.line)
+                .collect();
+            let left = [&earlier.used, &earlier.cooked]
+                .into_iter()
+                .find(|gone| rest.iter().any(|line| !gone.contains(line)));
+            if let Some(gone) = left {
+                place
+                    .lines
+                    .retain(|line| !rest.contains(line) || !gone.contains(line));
+            }
+        }
         places.retain(|(_, place)| !place.lines.is_empty());
 
         // The section this Step works in: the one most of the places it names
@@ -1419,7 +1504,8 @@ impl Recipe<'_> {
             .filter(|&line| {
                 kept.iter().any(|(mention, _)| {
                     mention.line == line
-                        && !self.named_in_part(step, mention)
+                        && (!self.named_in_part(step, mention)
+                            || self.takes_all_that_is_left(step, mention))
                         && self.cooks(step, step[mention.start].sentence)
                 })
             })
@@ -3632,7 +3718,9 @@ mod tests {
         // The beef fat is no beef, and the onions are the sliced ones, not
         // the carrot and onion mix.
         &[1, 5],
-        &[2, 3, 10],
+        // *The rest of the vegetables* is the carrot and onion mix, and not
+        // the onions cooked the Step before (#706).
+        &[2, 3, 4, 10],
         // *The herbs* are the sage and the thyme, and what is put back went
         // in before.
         &[6, 7, 8, 9, 10, 11],
@@ -3856,6 +3944,219 @@ mod tests {
                 &["beef", "salt"]
             ),
             [step(&[0, 1]), step(&[1])]
+        );
+    }
+
+    #[test]
+    fn the_vegetables_are_the_vegetable_lines() {
+        let lines = &["carrots", "leeks", "beef", "salt"];
+        assert_eq!(
+            uses_in(Some("en"), &["Add the vegetables and the salt."], lines),
+            [step(&[0, 1, 3])]
+        );
+        assert_eq!(
+            uses_in(
+                Some("en"),
+                &["Roast the vegetables a few minutes longer."],
+                lines
+            ),
+            [step(&[0, 1])],
+            "a word after an article is no verb, whatever follows it"
+        );
+        assert_eq!(
+            uses_in(
+                Some("fr"),
+                &["Ajoutez les légumes."],
+                &["carottes", "poireaux", "bœuf"]
+            ),
+            [step(&[0, 1])]
+        );
+    }
+
+    #[test]
+    fn the_vegetables_of_a_recipe_with_none_list_nothing() {
+        let cases: [(&str, &str, &[&str]); 2] = [
+            (
+                "en",
+                "Add the vegetables, then the rest of the vegetables.",
+                &[
+                    "vegetable stock",
+                    "onion powder",
+                    "onion granules",
+                    "celery seeds",
+                    "split peas",
+                    "pepper",
+                    "red pepper flakes",
+                    "beef",
+                ],
+            ),
+            (
+                "fr",
+                "Ajoutez les légumes, puis le reste des légumes.",
+                &[
+                    "bouillon de légumes",
+                    "oignon en poudre",
+                    "graines de céleri",
+                    "poivre",
+                    "bœuf",
+                ],
+            ),
+        ];
+        for (language, text, lines) in cases {
+            assert_eq!(
+                uses_in(Some(language), &[text], lines),
+                [step(&[])],
+                "{language}"
+            );
+        }
+    }
+
+    #[test]
+    fn vegetable_in_the_singular_names_no_group() {
+        assert_eq!(
+            uses_in(
+                Some("en"),
+                &["Heat the vegetable oil in a pan."],
+                &["carrots", "neutral oil"]
+            ),
+            [step(&[1])]
+        );
+    }
+
+    #[test]
+    fn the_rest_of_the_vegetables_leaves_out_those_an_earlier_step_used() {
+        let lines = &["onions", "carrots", "leeks"];
+        for rest in [
+            "Add the rest of the vegetables.",
+            "Add the remaining vegetables.",
+            "Add the other chopped vegetables.",
+        ] {
+            assert_eq!(
+                uses_in(Some("en"), &["Soften the onions.", rest], lines),
+                [step(&[0]), step(&[1, 2])],
+                "{rest}"
+            );
+        }
+        for rest in [
+            "Ajoutez le reste des légumes.",
+            "Ajoutez les légumes restants.",
+            "Ajoutez les autres légumes.",
+        ] {
+            assert_eq!(
+                uses_in(
+                    Some("fr"),
+                    &["Attendrissez les oignons.", rest],
+                    &["oignons", "carottes", "poireaux"]
+                ),
+                [step(&[0]), step(&[1, 2])],
+                "{rest}"
+            );
+        }
+        for other_rest in [
+            "Add the rest of the stock and the vegetables.",
+            "Pour the rest of the stock over the vegetables.",
+            "Pour the rest over the vegetables with the stock.",
+        ] {
+            assert_eq!(
+                uses_in(
+                    Some("en"),
+                    &["Rinse the onions.", other_rest],
+                    &["onions", "carrots", "stock"]
+                ),
+                [step(&[0]), step(&[0, 1, 2])],
+                "the rest is no rest of the vegetables: {other_rest}"
+            );
+        }
+        assert_eq!(
+            uses_in(
+                Some("en"),
+                &[
+                    "Soften the onions.",
+                    "Cook the remaining vegetables a few minutes."
+                ],
+                lines
+            ),
+            [step(&[0]), step(&[1, 2])]
+        );
+        assert_eq!(
+            uses_in(
+                Some("fr"),
+                &[
+                    "Attendrissez les oignons.",
+                    "Faites cuire le reste des légumes une dizaine de minutes."
+                ],
+                &["oignons", "carottes"]
+            ),
+            [step(&[0]), step(&[1])]
+        );
+    }
+
+    #[test]
+    fn the_rest_of_the_herbs_or_the_meat_leaves_out_those_used_too() {
+        assert_eq!(
+            uses_in(
+                Some("en"),
+                &[
+                    "Brown the pork with the thyme.",
+                    "Add the rest of the meat and the rest of the herbs.",
+                ],
+                &["pork", "beef", "thyme", "parsley"]
+            ),
+            [step(&[0, 2]), step(&[1, 3])]
+        );
+        assert_eq!(
+            uses_in(
+                Some("en"),
+                &[
+                    "Simmer with most of the herbs.",
+                    "Stir in the rest of the herbs."
+                ],
+                &["thyme", "parsley"]
+            ),
+            [step(&[0, 1]), step(&[0, 1])],
+            "all went in and were cooked, so the rest is of each"
+        );
+    }
+
+    #[test]
+    fn the_rest_of_vegetables_all_cut_first_is_those_not_cooked() {
+        let lines = &["onions", "carrots", "leeks"];
+        assert_eq!(
+            uses_in(
+                Some("en"),
+                &[
+                    "Chop the vegetables.",
+                    "Fry the onions.",
+                    "Fry the rest of the vegetables.",
+                    "Stir the vegetables into the pot.",
+                ],
+                lines
+            ),
+            [step(&[0, 1, 2]), step(&[0]), step(&[1, 2]), step(&[])],
+            "the rest is all that was left, so nothing goes in after it"
+        );
+        assert_eq!(
+            uses_in(
+                Some("en"),
+                &[
+                    "Add half the vegetables.",
+                    "Add the rest of the vegetables."
+                ],
+                lines
+            ),
+            [step(&[0, 1, 2]), step(&[0, 1, 2])]
+        );
+        assert_eq!(
+            uses_in(
+                Some("en"),
+                &[
+                    "Fry the onions.",
+                    "Fry half of the remaining vegetables.",
+                    "Add the rest of the vegetables.",
+                ],
+                lines
+            ),
+            [step(&[0]), step(&[1, 2]), step(&[1, 2])]
         );
     }
 }
