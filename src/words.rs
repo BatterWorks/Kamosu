@@ -491,6 +491,12 @@ word_lists! {
     /// marinara sauce* is one Food.
     food_ends: List,
 
+    /// The words, beside those that only join, that no Food's name of more
+    /// than six words holds: they open an aside with no comma before it, as in
+    /// *all-purpose flour plus more as needed* (#700). *Without* is not one,
+    /// in any Language: it sits inside names, as in *sans gluten*.
+    not_in_a_long_name: List,
+
     /// What a degree is called, between a number and its `C` or `F`.
     degrees: Exact,
 

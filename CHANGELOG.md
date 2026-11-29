@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### After upgrading
+
+- An Operator presses *Read every line again* on the Operator page once, so a line already saved with a long ingredient name is read with it. A Reading somebody set by hand is left alone. [#700]
+
 ### Added
 
 - A recipe's link and every invite can be sent through your phone's share menu, to Messages or Mail in one tap, as well as copied. [#648]
@@ -39,6 +43,7 @@
 - The cooking screen lists more of the right ingredients beside each step. A line offering a choice, such as *coconut milk or heavy cream*, is found by either option, *mince* finds *ground pork*, *light and dark soy sauce* finds both soy sauces, *the meat* finds the beef and *the herbs* the sage and thyme, an ingredient a step leaves out (*besides the thyme*) is left off that step, and one a step adds *more* of after an earlier step used it is not listed again. An ingredient an earlier step cooked is not listed again where a later step comes back to it (*combine the noodles* after boiling them), puts it back or calls it *the cooked mince*, unless the step takes another part of it, such as *the green portion of scallions*. *A sweet wine* is no longer the recipe's red wine, nor *the beef fat* its beef, nor *the onions* its carrot and onion mix. Before, a line with a choice was never listed, a first step saying *oil* listed the sauce's oils too, and a bourguignon offered the red wine at the step that deglazes with sweet wine. [#697] [#704]
 - A recipe scaled to another amount is given the measure it already writes in your system: in US measures *7g (2t) Instant Yeast* halved is *1 tsp Instant Yeast*, in grams *1 cup (240 ml) milk* doubled is *480 ml milk*, *3 tsp* doubled is *2 tbsp*, *5 tbsp* doubled is *½ cup + 2 tbsp*, and a cup no measuring cup holds is said the same way, so *½ cup* at 5 servings of 4 is *½ cup + 2 tbsp*. *½ lbs* doubled is *1 lb*, also where the line's reading was corrected by hand. A step naming the same amount as an ingredient gives the ingredient's figure, so the pizza dough's flour at 8 pizzas is *11½ cups* in the list and in the step alike. A range converted to ounces is said in whole ounces, *about 9-12 oz*, and *How much are you making?* says *1 serving*. An amount written against its unit, such as *680g*, scales, inside a step too, where its conversion goes after the recipe's own bracket; a step's *each weighing about 280g* converts but stays 280 g at any amount; no amount is said as *0*, a count is cut in quarters or thirds rather than eighths, so *¼ red chile* at half again is *about ⅓*, and *275 °C* is *about 525 °F*. A step that names a wait already over, such as *After the total fermentation time of 90 minutes*, offers no timer. Before, the yeast was *about 0 oz*, *Warm* and *86F/30C* fell off a scaled water line, the cups landed inside the recipe's brackets, *6 tsp*, *⅝ cup* and *⅜ red chile* were said as such, a pound corrected by hand read *1 lbs*, the timer offered a second 90-minute wait, the list and the step gave the flour as *11½* and *10⅔ cups*, and one serving read *1 servings*. [#698] [#705] [#712]
 - A line you change or add while cooking at another amount is scaled with the rest, and converted to your measures: *2 heads of garlic* written over the recipe's line at 6 servings of a recipe for 4 reads *3 heads of garlic*, and agents read it on the Attempt's `as_cooked` as `measured`. Before, the line stood as you typed it. [#713]
+- A line that opens with an amount and a unit and names its ingredient in seven or eight words, such as *30 g Sui Mi Ya Cai preserved mustard greens*, is read with that ingredient: the shopping list buys it by name, and a Step saying *the mustard greens* lists it. Before, a name of more than six words was read as no ingredient. [#700]
 
 [#632]: https://github.com/BatterWorks/Kamosu/issues/632
 [#634]: https://github.com/BatterWorks/Kamosu/issues/634
@@ -61,6 +66,7 @@
 [#689]: https://github.com/BatterWorks/Kamosu/issues/689
 [#697]: https://github.com/BatterWorks/Kamosu/issues/697
 [#698]: https://github.com/BatterWorks/Kamosu/issues/698
+[#700]: https://github.com/BatterWorks/Kamosu/issues/700
 [#704]: https://github.com/BatterWorks/Kamosu/issues/704
 [#705]: https://github.com/BatterWorks/Kamosu/issues/705
 [#712]: https://github.com/BatterWorks/Kamosu/issues/712

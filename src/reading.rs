@@ -403,7 +403,8 @@ fn read_clauses(lists: &Words, line: &str) -> (Option<Reading>, bool) {
     // than promoting the Unit or a describing word into one (ADR 0002).
     let mut named = &rest[unit_taken..];
     let mut restating = pack_restated;
-    if reading.amount.is_some() && reading.unit.is_some() {
+    let has_amount_and_unit = reading.amount.is_some() && reading.unit.is_some();
+    if has_amount_and_unit {
         while let Some(taken) = restated(lists, named) {
             named = &named[taken..];
             restating = true;
@@ -420,9 +421,9 @@ fn read_clauses(lists: &Words, line: &str) -> (Option<Reading>, bool) {
     reading.target = if offers_a_choice(lists, named) {
         None
     } else if !food.is_empty() && !only_describing(lists, food) {
-        rejoin(food)
+        rejoin(lists, food, has_amount_and_unit)
     } else if !food.is_empty() || measured {
-        food_past_the_comma(lists, food, &later)
+        food_past_the_comma(lists, food, &later, has_amount_and_unit)
     } else {
         None
     };
@@ -469,7 +470,12 @@ fn measure_at_the_end(lists: &Words, words: &[&str]) -> Option<usize> {
 /// a measure straight before the comma, the first clause is the Food, as
 /// #160 made it. A choice, an empty clause, or running out of clauses before
 /// anything is named leaves the Reading naming no Food.
-fn food_past_the_comma(lists: &Words, describing: &[&str], later: &[String]) -> Option<String> {
+fn food_past_the_comma(
+    lists: &Words,
+    describing: &[&str],
+    later: &[String],
+    has_amount_and_unit: bool,
+) -> Option<String> {
     let mut name: Vec<String> = describing.iter().map(|word| word.to_string()).collect();
     for clause in later {
         let words: Vec<&str> = clause.split_whitespace().collect();
@@ -488,7 +494,7 @@ fn food_past_the_comma(lists: &Words, describing: &[&str], later: &[String]) -> 
         name.extend(words.iter().map(|word| word.to_string()));
         if !only_describing(lists, words) {
             let name: Vec<&str> = name.iter().map(String::as_str).collect();
-            return rejoin(&name);
+            return rejoin(lists, &name, has_amount_and_unit);
         }
     }
     None
@@ -1218,19 +1224,48 @@ fn split_elisions(lists: &Words, head: &str) -> String {
 /// `de`: the one in `On pourrait presque faire de l'ASMR !` still counts. A
 /// sentence of seven words that opens the same way, `Assez de sel pour
 /// relever le goût`, now reads as a Food: the words cannot tell it apart.
+///
+/// Behind an amount and its Unit a name may run to [`LONGEST_MEASURED_NAME`].
 const LONGEST_FOOD_NAME: usize = 6;
+
+/// **How long a name may be behind an amount and its Unit**, where the words
+/// are one run of names (#700). `30 g Sui Mi Ya Cai preserved mustard greens`
+/// is seven words and all of them the name. A measure says something to buy
+/// follows, and [`is_one_run_of_names`] says where the cook went on to speak
+/// of it: of the real lines this long behind a measure, every other one holds
+/// a word that joins, as in `fresh cilantro leaves torn into little pieces`.
+const LONGEST_MEASURED_NAME: usize = 8;
+
+/// Whether nothing among the words opens an aside or a sentence: no word that
+/// joins, none of [`Words::not_in_a_long_name`], no number, no mark standing alone,
+/// and no word ending as a sentence or a heading does. The `de` that makes
+/// one name of two nouns is no such word (#353).
+fn is_one_run_of_names(lists: &Words, words: &[&str], joins_two_nouns: bool) -> bool {
+    words.iter().enumerate().all(|(at, word)| {
+        let joins = only_joins(lists, word) && !(at == 1 && joins_two_nouns);
+        !joins
+            && !lists.not_in_a_long_name.has(word)
+            && !word.ends_with(['.', '!', '?', ':', ';'])
+            && !word.contains(char::is_numeric)
+            && word.contains(char::is_alphabetic)
+    })
+}
 
 /// The Food's name, put back together: elisions re-glued to their own word,
 /// nothing left if what remains is punctuation, and nothing left if what
 /// remains is prose. Refusing to name a Food is ADR 0002's "shown whole rather
 /// than guessed at" — the line still reads exactly as written.
-fn rejoin(words: &[&str]) -> Option<String> {
+fn rejoin(lists: &Words, words: &[&str], has_amount_and_unit: bool) -> Option<String> {
     use unicode_normalization::char::is_combining_mark;
     let joins_two_nouns = words.get(1).is_some_and(|word| {
         let elided = word.ends_with(['\'', '\u{2019}']);
         folded(word) == if elided { "d" } else { "de" }
     });
-    if words.len() - usize::from(joins_two_nouns) > LONGEST_FOOD_NAME {
+    let counted = words.len() - usize::from(joins_two_nouns);
+    let a_long_name = has_amount_and_unit
+        && counted <= LONGEST_MEASURED_NAME
+        && is_one_run_of_names(lists, words, joins_two_nouns);
+    if counted > LONGEST_FOOD_NAME && !a_long_name {
         return None;
     }
     let name = words
@@ -1985,6 +2020,97 @@ mod tests {
         // Kamosu cannot tell it from the name, and `from` can be part of what
         // is bought. Left unread on purpose (#148).
         assert_eq!(read("Thick bellota steak burgers from the market"), None);
+    }
+
+    #[test]
+    fn a_long_name_behind_a_measure_is_a_food() {
+        // A line of an imported Dan Dan Noodles recipe (#700).
+        assert_eq!(
+            read("30 g Sui Mi Ya Cai preserved mustard greens , finely chopped Note 8 (1/4 cup)"),
+            parts(
+                Some("30"),
+                Some("g"),
+                Some("Sui Mi Ya Cai preserved mustard greens")
+            )
+        );
+        assert_eq!(
+            read("30 g Sui Mi Ya Cai preserved mustard greens"),
+            read("30 g Sui Mi Ya Cai preserved mustard greens, finely chopped")
+        );
+        // A comma straight after the measure ends nothing (#160).
+        assert_eq!(
+            read("30 g, Sui Mi Ya Cai preserved mustard greens"),
+            read("30 g Sui Mi Ya Cai preserved mustard greens")
+        );
+        // The `de` joining two nouns is no more a joining word here (#353).
+        assert_eq!(
+            read("50 ml d'huile d'olive vierge extra bio non filtrée"),
+            parts(
+                Some("50"),
+                Some("ml"),
+                Some("huile d'olive vierge extra bio non filtrée")
+            )
+        );
+        // With no measure, nothing says the words are a name.
+        assert_eq!(read("Sui Mi Ya Cai preserved mustard greens"), None);
+        assert_eq!(
+            read("2 Sui Mi Ya Cai preserved mustard greens"),
+            parts(Some("2"), None, None)
+        );
+    }
+
+    #[test]
+    fn a_measure_before_a_sentence_makes_it_no_food() {
+        // The first two are lines of real recipes: a word that only joins
+        // says an aside has begun.
+        for (line, language) in [
+            (
+                "1 Handful fresh cilantro leaves torn into little pieces",
+                "en",
+            ),
+            ("200 grammes lard fumé coupé en tout petits dés", "fr"),
+            (
+                "1 kg tomaten en een klein beetje zout erover gestrooid",
+                "nl",
+            ),
+            (
+                "2 tbsp brown butter melts While nobody stirs anything",
+                "en",
+            ),
+            ("200 g firm white fish like cod haddock pollock", "en"),
+            (
+                "1 cup all-purpose flour plus more as needed if sticky",
+                "en",
+            ),
+            ("200 g unsalted butter at room temperature cut small", "en"),
+            ("2 cups leftover cooked white rice preferably day old", "en"),
+            (
+                "200 g farine blanche bio tamisée plus quelques pincées supplémentaires",
+                "fr",
+            ),
+            ("200 g harina blanca tamizada según haga mucha falta", "es"),
+            (
+                "200 g witte bloem liefst gezeefde biologische soort thuis",
+                "nl",
+            ),
+            ("200 g plain white flour sifted 50g rye flour", "en"),
+            ("200 g soft salted butter + extra melted butter", "en"),
+            (
+                "200 g tomatoes peeled seeded. Drain them well afterwards",
+                "en",
+            ),
+            ("200 g hard yellow cheese: grate it very coarsely", "en"),
+            // Nine words naming one thing to buy have yet to be met.
+            (
+                "30 g Sui Mi Ya Cai preserved chopped salted mustard greens",
+                "en",
+            ),
+        ] {
+            let reading = read_line(line, language).expect("the measure is read");
+            assert!(reading.amount.is_some(), "{line}");
+            assert!(reading.unit.is_some(), "{line}");
+            assert_eq!(reading.target, None, "{line}");
+        }
     }
 
     #[test]
