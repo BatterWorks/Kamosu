@@ -25271,6 +25271,58 @@ async fn a_step_names_a_food_as_a_whole_word_and_never_as_a_fragment() {
     );
 }
 
+/// A Step finds a line offering a choice by either option (#695), while the
+/// line's Reading names no Food (#148) and its row on the Shopping List is the
+/// line as written.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_step_uses_a_choice_line_that_the_shopping_list_gives_no_food() {
+    let app = support::spawn_app();
+    let (_person, key, _) = person_with_kitchen(&app, "Stéphane");
+    let line = "½ cup full fat canned coconut milk or heavy cream";
+    for (step, title) in [
+        ("Stir in the coconut milk.", "Tomato soup"),
+        ("Pour in the cream.", "Tomato bisque"),
+    ] {
+        let (status, created) = app.post_op(
+            "create_recipe",
+            Some(&key),
+            &json!({
+                "title": title,
+                "language": "en",
+                "ingredients": [{ "kind": "ingredient", "text": line }],
+                "steps": [{ "kind": "step", "text": step }],
+            })
+            .to_string(),
+        );
+        assert_eq!(status, 200, "{created}");
+        let branch_id = created["result"]["branch_id"].as_str().unwrap();
+
+        let (_, fetched) = app.post_op(
+            "get_recipe",
+            Some(&key),
+            &json!({ "branch_id": branch_id }).to_string(),
+        );
+        let version = &fetched["result"]["versions"][0];
+        assert_eq!(version["cooking"]["steps"][0]["uses"], json!([0]), "{step}");
+        assert_eq!(version["readings"][0]["amount"], json!("½"));
+        assert_eq!(version["readings"][0]["target"], json!(null));
+
+        app.post_op(
+            "add_to_shopping_list",
+            Some(&key),
+            &json!({ "branch_id": branch_id }).to_string(),
+        );
+    }
+
+    let (_, list) = app.post_op("get_shopping_list", Some(&key), "{}");
+    let rows = list["result"]["rows"].as_array().unwrap();
+    assert_eq!(rows.len(), 2, "two lines with no Food never merge: {list}");
+    for row in rows {
+        assert_eq!(row["kind"], json!("line"), "{list}");
+        assert_eq!(row["name"], json!(line), "{list}");
+    }
+}
+
 /// A Step links a Food by the main word of its name, and which end of the
 /// name that sits at is the Branch's Language (#212): the last word in
 /// English, the first in French. *Steamed rice* is no mention of the rice
