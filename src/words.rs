@@ -476,9 +476,10 @@ word_lists! {
 
     /// The words that join the two ends of a range written out, in each
     /// Language: `2 to 3`, `2 ou 3`, `2 o 3`, and `2 a 3`, which the fold
-    /// makes French `2 à 3` too. `or`, `ou` and `o` are
-    /// [`choices`](Self::choices) as well: between two numbers they join a
-    /// range, and anywhere else they offer a choice.
+    /// makes French `2 à 3` too. `or`, `ou`, `o` and
+    /// `u` are [`choices`](Self::choices) as well: between two numbers they
+    /// join a range, and anywhere else they offer a choice, `u` only before an
+    /// *o* sound.
     amount_ranges: List,
 
     /// The words that say a figure is only about right, `about` and `approx.`,
@@ -488,6 +489,11 @@ word_lists! {
 
     /// The word that offers the cook a choice.
     choices: List,
+
+    /// The [`choices`](Self::choices) words that offer a choice between two
+    /// foods only before an *o* sound: Spanish writes *u* for *o* there,
+    /// *albahaca u orégano* (#725).
+    choices_before_o: List,
 
     /// The words after a French `c.` that say it is a *cuillère* and not the
     /// cup of an American card (#326): `à`, a spoon's name written without
@@ -707,7 +713,8 @@ word_lists! {
     step_each_time: Loose,
 
     /// What a Step may call a food by that its name never holds, each with
-    /// the names it stands for: *the mince* is the *ground pork* (#697).
+    /// the names it stands for: *the mince* is the *ground pork* (#697). Beside
+    /// a stock in a choice, a food named here is what the stock is of (#725).
     /// Folded as [`List`] folds.
     step_other_names: HashMap<String, Vec<String>>,
 

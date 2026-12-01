@@ -83,13 +83,16 @@ made_here = [
     "salsa", "mezcla", "marinada", "aliño", "glaseado", "relleno",
 ]
 amount_ranges = [
-    "a", "o",
+    "a", "o", "u",
 ]
 approximately = [
     "aprox", "aproximadamente", "unos", "unas", "ca",
 ]
 choices = [
-    "o", "y/o",
+    "o", "u", "y/o",
+]
+choices_before_o = [
+    "u",
 ]
 food_ends = [
     "con", "sobre", "para", "y", "luego", "hasta",

@@ -12,6 +12,7 @@
 //! that does that, and it errs towards keeping two words apart.
 
 use crate::core::folded_for_search;
+use crate::reading;
 use crate::words::Words;
 
 fn is_vowel(c: char) -> bool {
@@ -234,6 +235,17 @@ pub fn is_main_word_of(lists: &Words, word: &str, whole: &str) -> bool {
         .skip(2)
         .map(|(at, _)| &whole[at..])
         .any(|tail| tail.chars().count() >= length && stem(lists, tail) == wanted)
+}
+
+/// Whether the compound `whole` is something [`reading::made_from`] its other
+/// part, as *groentebouillon* is. As in [`is_main_word_of`], only a word of
+/// [`Words::compound_heads`] can be its main word.
+pub fn is_made_from(lists: &Words, whole: &str) -> bool {
+    !lists.not_compounds.has(whole)
+        && whole.char_indices().skip(2).any(|(at, _)| {
+            let tail = &whole[at..];
+            lists.compound_heads.has(tail) && reading::made_from(lists, tail)
+        })
 }
 
 /// Whether a Step's `word` is what the line's compound `whole` is a part of:
