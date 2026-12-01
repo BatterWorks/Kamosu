@@ -180,12 +180,11 @@
 					     so #98's card is drawn after all, on the bare page the boundary
 					     left, with the way back the cooking screen would have offered. -->
 					<WentWrong />
-					<a
-						href="/recipes/{page.params.branchId}"
-						class="mx-gutter block min-h-12 rounded-sm bg-accent px-4 py-3 text-center font-semibold text-on-accent"
-					>
-						{m.cook_back_to_recipe()}
-					</a>
+					<div class="px-gutter">
+						<a href="/recipes/{page.params.branchId}" class="main-button w-full">
+							{m.cook_back_to_recipe()}
+						</a>
+					</div>
 				{/if}
 
 				<!--

@@ -50,8 +50,7 @@ describe('under the pointer', () => {
 		expect(fills).toContain('bg-accent');
 
 		const unnamed = [...fills].filter((fill) => !underPointer.includes(`.${fill}`)).sort();
-		// The sidebar's current place, and a control lying over a photograph:
-		// both stay as they are on purpose.
-		expect(unnamed).toEqual(['bg-cook-ground', 'bg-transparent']);
+		// A control lying over a photograph stays as it is on purpose.
+		expect(unnamed).toEqual(['bg-transparent']);
 	});
 });

@@ -76,10 +76,10 @@ on its own (`ui/src/testing/main-buttons.ts`).
 screen shows one notice card at a time.** The cooking screen shows none. A
 notice never arrives on top of the confirmation of what the person just did.
 Audit: Room at 16.9% on 48 of 55 screens, G9. Note: Room; Notices; Banner
-blindness. *Measured.* The header and tab bar alone break the 15% today. #655
-chooses what gives, from a prototype, weighing that hidden navigation is found
-less often and that Apple keeps a tab bar visible (Note: Hidden navigation;
-Apple's Human Interface Guidelines).
+blindness. *Measured*, and *test* for the header and tab bar together
+(`ui/src/lib/shell/navigation-fits.spec.ts`). They took 16.9% until #655 made
+the header one 48 px row and kept the tab bar visible and labelled (Note: Hidden
+navigation; Apple's Human Interface Guidelines), and take 14.1% since.
 
 ## Controls
 
@@ -101,8 +101,9 @@ sheet or a card is not a section heading, and an empty list's title is
 what is happening. Never draw a heading or a button style of your own, and draw
 and word the same job the same way on every screen. 58 filled indigo controls
 were drawn 13 ways and 42 headings bypassed `Section` when the audit was charted
-(#627). The pieces are drawn on the tokens page (`/tokens`), as chosen on #632.
-Audit: S8 (the share link and the invite link worded and drawn apart), V6
+(#627). The round back arrow (`BackArrow`) and a place of the tab bar or the
+rail (`PlaceLink`) have one shape each, drawn by their one component. The pieces are drawn on the tokens page (`/tokens`), as
+chosen on #632. Audit: S8 (the share link and the invite link worded and drawn apart), V6
 (dates written two ways). Note: Visual hierarchy. *Review*, and *test* for
 buttons: `ui/src/lib/hand-styled.spec.ts` fails on a button or link given a
 fill or a border of its own in a file not on its list, and the list only

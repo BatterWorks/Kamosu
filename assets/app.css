@@ -56,6 +56,10 @@
     --text-panel-figure-mid: calc(19 * var(--type-unit));
     --text-body: calc(16 * var(--type-unit));
     --text-body--line-height: 1.55;
+    --text-name: calc(20 * var(--type-unit));
+    --text-name--line-height: 1.2;
+    --text-place: calc(13 * var(--type-unit));
+    --text-place--line-height: 1.35;
     --text-read: calc(12.5 * var(--type-unit));
     --text-step-reading: calc(15 * var(--type-unit));
     --text-step-reading--letter-spacing: 0em;
@@ -311,6 +315,11 @@
     font-weight: 500;
     white-space: nowrap;
     --under-pointer: var(--color-ground-2);
+    &[aria-current="page"] {
+      border-color: var(--color-accent);
+      background: var(--color-accent);
+      color: var(--color-on-accent);
+    }
     &::after {
       content: "";
       position: absolute;
@@ -361,7 +370,6 @@
     position: absolute;
     top: var(--spacing-3);
     left: var(--spacing-3);
-    border-radius: 50%;
     box-shadow: 0 2px 8px color-mix(in srgb, #1d2b4c 12%, transparent);
     @supports (color: color-mix(in lab, red, red)) {
       box-shadow: 0 2px 8px color-mix(in srgb, var(--color-accent) 12%, transparent);
@@ -371,7 +379,6 @@
     position: sticky;
     top: calc(var(--spacing-3) + env(safe-area-inset-top));
     margin: var(--spacing-3) 0 0 var(--spacing-3);
-    border-radius: 50%;
     box-shadow: 0 2px 8px color-mix(in srgb, #1d2b4c 12%, transparent);
     @supports (color: color-mix(in lab, red, red)) {
       box-shadow: 0 2px 8px color-mix(in srgb, var(--color-accent) 12%, transparent);
@@ -449,10 +456,9 @@
   .end-0 {
     inset-inline-end: var(--spacing-0);
   }
-  .back-arrow {
+  .back-arrow-wide {
     top: calc(var(--spacing-4) + env(safe-area-inset-top));
     left: calc(var(--spacing-rail) + var(--spacing-4));
-    border-radius: 50%;
   }
   .sheet-window {
     top: 50%;
@@ -824,6 +830,17 @@
       }
     }
   }
+  .back-arrow {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: var(--spacing-12);
+    height: var(--spacing-12);
+    border: 1px solid var(--color-rule);
+    border-radius: 50%;
+    background: var(--color-card);
+    --under-pointer: var(--color-ground-2);
+  }
   .list-row {
     display: flex;
     width: 100%;
@@ -908,6 +925,18 @@
       background: none;
     }
   }
+  .header-name {
+    display: inline-flex;
+    min-height: var(--spacing-12);
+    align-items: center;
+    gap: 10px;
+    font-family: var(--font-display);
+    font-size: var(--text-name);
+    line-height: var(--text-name--line-height);
+    font-weight: 600;
+    white-space: nowrap;
+    color: var(--color-ink);
+  }
   @media (min-width: 700px) and (min-height: 560px) {
     .diary-grid {
       display: grid;
@@ -946,6 +975,25 @@
   .list-beside {
     display: grid;
     grid-template-columns: var(--list-column) minmax(0, 1fr);
+  }
+  .place-link {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: var(--spacing-1);
+    padding-inline: 2px;
+    border-color: transparent;
+    font-size: var(--text-place);
+    line-height: var(--text-place--line-height);
+    text-align: center;
+    color: var(--color-cook-soft);
+    &[aria-current="page"] {
+      border-color: var(--color-on-accent);
+      background: var(--color-cook-ground);
+      font-weight: 700;
+      color: var(--color-on-accent);
+    }
   }
   .line-clamp-2 {
     overflow: hidden;
@@ -3018,6 +3066,10 @@
     border-color: var(--color-accent-2);
     background-color: var(--color-accent-2);
   }
+  :where(a[href]).quiet-button[aria-current="page"]:hover {
+    border-color: var(--color-accent-2);
+    background-color: var(--color-accent-2);
+  }
   :where(.segmented > button:enabled)[aria-pressed="true"]:hover {
     background-color: var(--color-accent-2);
   }
@@ -3040,25 +3092,15 @@
     background-color: transparent;
     filter: brightness(1.14);
   }
-  .bg-accent :where(a[href]).text-cook-ink-2:hover {
+  :where(a[href]).place-link:hover {
     color: var(--color-on-accent);
   }
-}
-.place-link {
-  --text-label--letter-spacing: calc(0.15em - (var(--type-unit) - 1px) * 5.55);
-  text-align: center;
-}
-.place-bar .place-link:not(:lang(nl)) {
-  padding-inline: max( clamp(0px, calc((var(--type-unit) - 1px) * 1000), 2px), calc((var(--type-unit) - 1px) * 8.6) );
+  :where(a[href]).place-link[aria-current="page"]:hover {
+    background-color: var(--color-cook-ground);
+  }
 }
 :root:lang(nl) {
   --spacing-rail: 128px;
-}
-:lang(nl) .place-link {
-  --text-label--letter-spacing: 0.08em;
-}
-:lang(nl) .place-bar .place-link {
-  padding-inline: 2px;
 }
 @property --tw-translate-x {
   syntax: "*";

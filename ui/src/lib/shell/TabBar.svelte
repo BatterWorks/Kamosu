@@ -2,8 +2,8 @@
 	The tab bar: Home · Recipes · Plan · Shopping · Cooked.
 
 	Five sections, fixed to the bottom of the screen, sized for a thumb at arm's
-	length with wet hands. Settings are not here — they live behind the gear in
-	the header (#102, #218), because they are not somewhere you go while
+	length with wet hands. Settings are not here — they are opened from
+	the header (#102, #218, #655), because they are not somewhere you go while
 	cooking (ADR 0011). The Plan is the fifth, since #486 (ADR 0058): the days
 	ahead are somewhere a cook goes every week, as the shopping is.
 
@@ -33,7 +33,7 @@
 <div class="fixed inset-x-0 bottom-0 z-20">
 	{@render above?.()}
 	<nav aria-label={m.nav_sections()} class="bg-accent pb-safe">
-		<ul class="place-bar mx-auto flex max-w-2xl">
+		<ul class="mx-auto flex max-w-2xl">
 			{#each places as place (place.href)}
 				<li class="flex flex-1 flex-col">
 					<PlaceLink {place} current={isCurrent(place.href, pathname)} edge="top" />

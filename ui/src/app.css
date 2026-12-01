@@ -103,8 +103,9 @@
   --color-cook-accent: #f4efe3;
   --color-cook-on-accent: #131c33;
   /* The room's words a cook reads beside the Step, at arm's length (#651,
-     C4): 10.7:1 on the ground, where `cook-ink-2` is 7.1:1. The sidebar and
-     a Demo's strip keep `cook-ink-2`. */
+     C4): 10.7:1 on the ground, where `cook-ink-2` is 7.1:1. The tab bar's and
+     the rail's places wear it too since #655, 8.8:1 on their indigo. A
+     Demo's strip keeps `cook-ink-2`. */
   --color-cook-soft: #c6cee0;
   /* The outline of a button in the room, 3.0:1 on the ground where the
      hairline is 1.5:1, so it reads as a control (#651, U8). */
@@ -181,6 +182,10 @@
   --text-panel-figure-mid: calc(19 * var(--type-unit)); /* the same on a busy Step, before two columns (round 4 of #681's climb) */
   --text-body: calc(16 * var(--type-unit));            /* interface body text */
   --text-body--line-height: 1.55;
+  --text-name: calc(20 * var(--type-unit));            /* Kamosu's name in the phone's header (#655, option A) */
+  --text-name--line-height: 1.2;
+  --text-place: calc(13 * var(--type-unit));           /* a place's word in the tab bar and the rail (#655, tabs 2) */
+  --text-place--line-height: 1.35;
   --text-read: calc(12.5 * var(--type-unit));          /* a reading, subordinate under its line */
   --text-step-reading: calc(15 * var(--type-unit));    /* a reading inside the 26px Step at the stove (#150, option A) */
   --text-step-reading--letter-spacing: 0em; /* undoes the Step's tightening around it */
@@ -931,14 +936,27 @@
   }
 }
 
-/* The back arrow on the wide layout (#195, ADR 0044): at the top left of the
-   page, a step in from the rail. Every other shape in Kamosu is near-square
-   and this one is round, as chosen on the prototype, which is why its radius
-   is written here and is no token. */
+/* The back arrow (#195, #219): a round button, 48 across, on the card's
+   white. Every other shape in Kamosu is near-square and this one is round, as
+   chosen on the prototype, which is why its radius is written here and is no
+   token. `BackArrow.svelte` draws it and one of the three below places it. */
 @utility back-arrow {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: var(--spacing-12);
+  height: var(--spacing-12);
+  border: 1px solid var(--color-rule);
+  border-radius: 50%;
+  background: var(--color-card);
+  --under-pointer: var(--color-ground-2);
+}
+
+/* On the wide layout (ADR 0044): at the top left of the page, a step in from
+   the rail. */
+@utility back-arrow-wide {
   top: calc(var(--spacing-4) + env(safe-area-inset-top));
   left: calc(var(--spacing-rail) + var(--spacing-4));
-  border-radius: 50%;
 }
 
 /* A small round mark (#452): the numbers of the steps that set a phone up,
@@ -958,7 +976,6 @@
   position: sticky;
   top: calc(var(--spacing-3) + env(safe-area-inset-top));
   margin: var(--spacing-3) 0 0 var(--spacing-3);
-  border-radius: 50%;
   box-shadow: 0 2px 8px color-mix(in srgb, var(--color-accent) 12%, transparent);
 }
 
@@ -970,7 +987,6 @@
   position: absolute;
   top: var(--spacing-3);
   left: var(--spacing-3);
-  border-radius: 50%;
   box-shadow: 0 2px 8px color-mix(in srgb, var(--color-accent) 12%, transparent);
 }
 
@@ -1209,13 +1225,64 @@
   }
 }
 
+/* Kamosu's mark and name in the phone's header (#655, option A): as tall as
+   the row, so the link it is for somebody signed in is tapped at 48. */
+@utility header-name {
+  display: inline-flex;
+  min-height: var(--spacing-12);
+  align-items: center;
+  gap: 10px;
+  font-family: var(--font-display);
+  font-size: var(--text-name);
+  line-height: var(--text-name--line-height);
+  font-weight: 600;
+  white-space: nowrap;
+  color: var(--color-ink);
+}
+
+/* A place in the tab bar or the rail (#194, #218): an icon over its word. A
+   piece of its own because nothing else is that shape, drawn by
+   `PlaceLink.svelte` alone, which says which edge its line runs along.
+
+   The word is in ordinary letters at 13 since #655 (tabs 2 of 1 December
+   2026). It was capitals at 12 with 0.15em between its letters, whose French
+   ran edge to edge (G11) and which could be kept apart at larger text sizes
+   only by closing the letters up, breaking French and Dutch words at soft
+   hyphens and growing the room beside them (#600, #605, #608). In ordinary
+   letters every word stays on one line at every text size on a 360px phone.
+
+   A tab is as wide as its word or its fifth of the bar, whichever is wider,
+   so the 2px at its sides is the least two words can be from their tabs'
+   edges: 4px apart (#605). `navigation-fits.spec.ts` holds all of it. */
+@utility place-link {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--spacing-1);
+  padding-inline: 2px;
+  border-color: transparent;
+  font-size: var(--text-place);
+  line-height: var(--text-place--line-height);
+  text-align: center;
+  color: var(--color-cook-soft);
+
+  &[aria-current="page"] {
+    border-color: var(--color-on-accent);
+    background: var(--color-cook-ground);
+    font-weight: 700;
+    color: var(--color-on-accent);
+  }
+}
+
 /* A word that does something, drawn as a small button (#225): a hairline on
    the card's ground, 40px tall, in the colour the caller gives its words.
    The rule it enforces: an underlined word goes somewhere, a link into
    another page; a thing that does something is a button. Sign out, Rename,
    Save, Keep it, Change your name and their kind were 12.5px underlined words
    until the audit of 9 October 2026 found them hard to hit and hard to tell
-   from a link. No colour here, so a beni one and an indigo one share it.
+   from a link. No colour here but the page on screen's, so a beni one and an indigo one
+   share it.
 
    Drawn at 40 and tapped at 48 (ADR 0044, 10 October 2026): a secondary
    control may be drawn smaller than 48, never tapped smaller. The 4px round
@@ -1237,6 +1304,14 @@
   white-space: nowrap;
   /* Its own white darkens as a card's does, on indigo too (#666). */
   --under-pointer: var(--color-ground-2);
+
+  /* The page it opens is the one on screen: Settings in the phone's header,
+     filled so it says where the cook is (#655). */
+  &[aria-current="page"] {
+    border-color: var(--color-accent);
+    background: var(--color-accent);
+    color: var(--color-on-accent);
+  }
 
   &::after {
     content: "";
@@ -1737,6 +1812,11 @@
     border-color: var(--color-accent-2);
     background-color: var(--color-accent-2);
   }
+  /* The quiet button of the page on screen keeps its fill too (#655). */
+  :where(a[href]).quiet-button[aria-current="page"]:hover {
+    border-color: var(--color-accent-2);
+    background-color: var(--color-accent-2);
+  }
   /* The chosen part of a row of choices keeps its fill (#653). */
   :where(.segmented > button:enabled)[aria-pressed="true"]:hover {
     background-color: var(--color-accent-2);
@@ -1763,91 +1843,23 @@
     filter: brightness(1.14);
   }
 
-  /* A place on the sidebar that is not the current one: its quiet words turn
-     to the paper's colour over the faint patch. The current place has the
-     room's darker ground for its fill, which no line above names, so it stays
-     as it is. */
-  .bg-accent :where(a[href]).text-cook-ink-2:hover {
+  /* A place in the tab bar or the rail that is not the current one: its quiet
+     words turn to the paper's colour over the faint patch. The current place
+     keeps the room's darker ground. */
+  :where(a[href]).place-link:hover {
     color: var(--color-on-accent);
   }
-}
-
-/* ── The navigation at large text sizes (#600, #608) ──────────────────────
-   Each place's word is 12 type units with 0.15em between its letters, so it
-   grows with the reader's text and runs out of room before the type does: at
-   the largest size, "COOKED" ran off a 360px phone and "SHOPPING" and
-   "SETTINGS" out of the 88px rail, and French was 50px too wide for a 390px
-   phone. Rather than make the bar or the rail wider, which would move them at
-   the ordinary size too, the letters close up as the text grows: 0.15em while
-   the type unit is 1px, falling evenly to 0.03em at its 1.35px top, where
-   0.12em of a 16.2px word is the 5.55 times (unit - 1px) taken off. The
-   5.55 rests on `--text-label` being 12 units and on the unit's 1.35px top,
-   so it is worked out again if either moves. At the ordinary size the
-   subtraction is zero and nothing moves.
-
-   That fits every word in English and Spanish. French still needs about
-   400px across five tabs, so three of its words carry a soft hyphen
-   ("Ac-cueil", "Cour-ses", "Cui-siné") and break onto a second line, centred,
-   where their tab is too narrow. Only those three: "Recettes" and "Planning"
-   are 73px at the ordinary size on a 360px phone, where a tab is 72, and a
-   break in them would put them on two lines there. Dutch keeps its own
-   spacing, below, whose rule is the more particular one. */
-.place-link {
-  --text-label--letter-spacing: calc(0.15em - (var(--type-unit) - 1px) * 5.55);
-  text-align: center;
-}
-
-/* Closed up, two words side by side in the bar would touch, "SHOPPINGCOOKED",
-   as a tab is only as narrow as its word allows. Each tab keeps room at its
-   sides that grows from nothing with the text, to 3px each at the top (8.6
-   times the 0.35px the unit can grow, which rests on that top as the 5.55
-   above does), so at the ordinary size it is nothing again. A tab is as
-   wide as its word or its fifth of the bar, whichever is wider, so the room
-   at its sides is the least two words side by side can be apart. Grown that
-   evenly, it was under 2px a side up to about 19.7px, and French and
-   Spanish words came 2.5px apart there (#608). So it is never under 2px
-   once the text is any larger than the ordinary size: the 1000 takes it
-   from nothing to 2px within the first 0.002px of the unit's growth, and
-   the 8.6 takes it on from 2px to 3px. At the ordinary size it is still
-   nothing, and no word moves. The rail has no neighbour beside a
-   word and keeps its whole width for it. Dutch keeps a fixed 2px instead,
-   below, which room that grows would break onto two lines sooner. */
-.place-bar .place-link:not(:lang(nl)) {
-  padding-inline: max(
-    clamp(0px, calc((var(--type-unit) - 1px) * 1000), 2px),
-    calc((var(--type-unit) - 1px) * 8.6)
-  );
+  :where(a[href]).place-link[aria-current="page"]:hover {
+    background-color: var(--color-cook-ground);
+  }
 }
 
 /* ── The navigation in Dutch ──────────────────────────────────────────────
    Dutch names a place with twelve letters, "Instellingen", which does not fit
-   the 88px rail, so in Dutch the rail is 128px and the labels' letter spacing
-   0.08em instead of 0.15em. The bar once had a second, "Boodschappen", and on
-   9 November 2026 (#496, option B) each phone tab was made as wide as its
-   word to hold it. On a phone that read as one tab a third of the bar wide
-   and the others crowded, so on 11 November 2026 the maintainer chose the
-   shorter word instead: the bar says "Lijstje", and its five tabs share the
-   bar evenly again, as in every other Language. `place-bar` and `place-link`
-   are hooks on `TabBar` and `PlaceLink`, and these rules sit outside every
-   layer so they beat the utilities those were written with. */
+   the 88px rail, so in Dutch the rail is 128px. The bar says "Lijstje" rather
+   than "Boodschappen", the maintainer's choice of 11 November 2026 (#496), so
+   its five tabs share the bar evenly as in every other Language. This rule
+   sits outside every layer so it beats the theme's own. */
 :root:lang(nl) {
   --spacing-rail: 128px;
-}
-
-/* At the largest text size a word can still outgrow its fifth of the bar. It
-   then breaks onto a second line at the soft hyphen its phrase carries
-   ("Recep-ten", "Plan-ning", "Instel-lingen"), as Dutch hyphenates it, rather
-   than running off the screen. */
-:lang(nl) .place-link {
-  --text-label--letter-spacing: 0.08em;
-}
-
-/* A word wider than its fifth makes its tab as wide as the word, and two
-   such words side by side came under 2px apart, "THUISRECEP-" on a 360px
-   phone (#605). Each tab keeps 2px at its sides, at every text size, so two
-   words are always 4px apart. At the ordinary size every Dutch word fits its
-   fifth, and the 2px comes out of the room beside it, so no word moves.
-   Why the room does not grow, as the other Languages' does, is said above. */
-:lang(nl) .place-bar .place-link {
-  padding-inline: 2px;
 }

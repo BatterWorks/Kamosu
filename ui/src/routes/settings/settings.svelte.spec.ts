@@ -1027,7 +1027,7 @@ describe('the settings screen', () => {
 		});
 
 		// The menu reads nothing (#221): the six Kitchens are listed on their own
-		// page, and the title here is the one the gear grows into.
+		// page, and the title here is the one the header’s button grows into.
 		const title = await screen.findByRole('heading', { level: 1, name: 'Settings' });
 		expect(title.getAttribute('style')).toContain('view-transition-name: settings');
 		expect(title.getAttribute('style')).toContain('view-transition-class: expanding');
