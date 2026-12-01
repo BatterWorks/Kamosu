@@ -57,6 +57,7 @@
 - The Cooked tab says one serving in the singular, *1 serving · the recipe makes 4 servings*, in the recipe's own Language and with no network too, and agents read the noun for one and for many as `yield_nouns` in `list_attempts`. Before, it said *1 servings*. [#737]
 - A Spanish step whose time is a range written with *u*, such as *7 u 8 minutos*, offers a timer for the lower end, 7 minutes, as one written with *o* does. Before, it offered 8. [#744]
 - The back arrow on a page opened straight from a link always leads up and out, to its list and then Home. Before, on a Food or a page of Import history opened that way, its arrow and its list's led to each other without end. [#655]
+- In French and Spanish, the words about a recipe's method say *préparation* and *preparación*, as the heading over its steps does: checking a pasted recipe, adding one from copied text or a PDF, and writing one. Before, they said *méthode* and *método*. [#765]
 
 [#632]: https://github.com/BatterWorks/Kamosu/issues/632
 [#634]: https://github.com/BatterWorks/Kamosu/issues/634
@@ -102,6 +103,7 @@
 [#744]: https://github.com/BatterWorks/Kamosu/issues/744
 [#762]: https://github.com/BatterWorks/Kamosu/issues/762
 [#763]: https://github.com/BatterWorks/Kamosu/issues/763
+[#765]: https://github.com/BatterWorks/Kamosu/issues/765
 
 ## v0.6.0 - 2026-11-13
 
