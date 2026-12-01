@@ -44,7 +44,9 @@
 //! names no Food (#148), and a Step finds it by either option, each read as a
 //! line of its own. An option written out in full, *the coconut milk*, keeps
 //! the line's place as a Food's whole name does, by section and beside another
-//! line of that Food (#695). A Step may also call a food something its name never
+//! line of that Food (#695). An option that is only short for a made food the
+//! other names in full is no mention of the food itself where the line tells
+//! so: *the vegetables* are no *vegetable or canola oil* (#725). A Step may also call a food something its name never
 //! holds, *the mince* for *ground pork*, from the word files'
 //! `step_other_names`. Both came from #697.
 //!
@@ -69,7 +71,7 @@ use serde_json::Value;
 use crate::core::folded_for_search;
 use crate::dutch;
 use crate::language::UNKNOWN;
-use crate::reading;
+use crate::reading::{self, ChoiceOption};
 use crate::words::{self, Grammar, Words};
 
 /// Whether a folded word is one of [`Words::step_for`] on a Branch in `language`.
@@ -265,6 +267,10 @@ struct Run {
     /// Whether the run is an option of a choice written out in full, *butter*
     /// of *butter or oil* (#695).
     option: bool,
+    /// Whether a Step's plural of the run names another food: *the
+    /// vegetables* are not the *vegetable* of *vegetable or canola oil*
+    /// ([`Short::NotInPlural`], #725).
+    not_in_plural: bool,
     /// Whether the run is a name the line's own words never hold, one of
     /// [`Words::step_other_names`] (#697).
     other_name: bool,
@@ -384,6 +390,7 @@ fn runs_of(lists: &Words, target: &str, language: Option<&str>) -> (Vec<String>,
                     whole,
                     made_from: left_out().any(|word| reading::made_from(lists, word)),
                     option: false,
+                    not_in_plural: false,
                     other_name: false,
                     kinds_left_out: left_out()
                         .filter(|word| lists.step_kinds.has(word))
@@ -421,6 +428,7 @@ fn runs_of(lists: &Words, target: &str, language: Option<&str>) -> (Vec<String>,
                 whole: false,
                 made_from: false,
                 option: false,
+                not_in_plural: false,
                 other_name: true,
                 kinds_left_out: Vec::new(),
             });
@@ -510,7 +518,7 @@ fn mentions_of(lists: &Words, line: &Line, step: &[Word], language: Option<&str>
         let same = |word: &str, want: &str| {
             if by_accent {
                 same_to_the_accent(word, want)
-            } else if run.other_name && want.ends_with('s') {
+            } else if run.not_in_plural || (run.other_name && want.ends_with('s')) {
                 // *The vegetables* are a group, *vegetable oil* is not (#706).
                 word == want
             } else {
@@ -670,7 +678,7 @@ pub fn step_uses(
                 // choice it is.
                 let target = reading.get("target").and_then(Value::as_str);
                 let options = match target {
-                    Some(target) => reading::choice_names(target, language.unwrap_or(UNKNOWN)),
+                    Some(target) => reading::options_offered(target, language.unwrap_or(UNKNOWN)),
                     None => choice_options(ingredients.get(index)?, reading, language),
                 };
                 let (words, runs, one_food, choice) = match target {
@@ -737,7 +745,8 @@ struct Earlier {
 /// volaille ou de légumes* (#695). Where that word is what something is
 /// [`reading::made_from`], a one-word option beside it may be short for the
 /// same: *the chicken* is maybe chicken stock, and gives way to the chicken
-/// where a line holds one (#697).
+/// where a line holds one (#697). Where [`Short`] tells that it is, the
+/// food of its own is no mention of the line at all (#725).
 ///
 /// An option that cannot be short for anything is an [`Run::option`], a
 /// Food's name in full: one of several words, or one word where every option
@@ -745,14 +754,14 @@ struct Earlier {
 /// too. Such an option displaces no other line's partial name.
 fn runs_of_choice(
     lists: &Words,
-    options: &[String],
+    offered: &[ChoiceOption],
     language: Option<&str>,
 ) -> (Vec<String>, Vec<Run>) {
-    let options: Vec<(Vec<String>, Vec<Run>, bool)> = options
+    let options: Vec<(Vec<String>, Vec<Run>, bool)> = offered
         .iter()
         .map(|option| {
-            let (words, runs) = runs_of(lists, option, language);
-            let one_food = name_words(lists, option).1.len() == 1;
+            let (words, runs) = runs_of(lists, &option.name, language);
+            let one_food = name_words(lists, &option.name).1.len() == 1;
             (words, runs, one_food)
         })
         .collect();
@@ -772,6 +781,12 @@ fn runs_of_choice(
         [first @ .., _] if head_first => makes(first),
         [_, last @ ..] => makes(last),
     };
+    let holder_words: Vec<String> = options
+        .get(holder)
+        .map_or_else(Vec::new, |(words, ..)| words.clone());
+    // *1 onion or 1 tsp garlic powder* measures two foods, and the first is
+    // short for nothing.
+    let one_measure = offered.iter().skip(1).all(|option| !option.measured);
     let mut words = Vec::new();
     let mut runs = Vec::new();
     for (at, (option_words, option_runs, one_food)) in options.into_iter().enumerate() {
@@ -779,7 +794,19 @@ fn runs_of_choice(
         let made_alike = some_long_made && makes(&option_words);
         let in_full = one_food && (!one_word || !some_long || made_alike);
         let maybe_made = one_word && at != holder && holds_made && !made_alike;
+        let short = match option_words.as_slice() {
+            [_] if lists.is_dutch() => {
+                Short::in_dutch(lists, offered[at].hyphen_hangs, &holder_words)
+            }
+            [only] if maybe_made && one_measure => {
+                Short::beside(lists, only, &holder_words, language)
+            }
+            _ => Short::Untold,
+        };
         words.extend(option_words);
+        if short == Short::Always {
+            continue;
+        }
         runs.extend(
             option_runs
                 .into_iter()
@@ -787,24 +814,84 @@ fn runs_of_choice(
                     whole: false,
                     option: run.whole && in_full,
                     made_from: run.made_from || maybe_made,
+                    not_in_plural: short == Short::NotInPlural,
                     ..run
                 })
-                .filter(|run| run.other_name || names_the_food(lists, &run.words)),
+                .filter(|run| match run.other_name {
+                    // *The vegetables* are no *onion or garlic powder*.
+                    true => short == Short::Untold,
+                    false => names_the_food(lists, &run.words),
+                }),
         );
     }
     (words, runs)
+}
+
+/// Whether a one-word option of a choice is told to be short for the made
+/// food another option, the `holder`, names in full: *vegetable* of
+/// *vegetable or canola oil* is the oil, and *honey* of *honey or maple
+/// syrup* is honey, which nothing in the line tells apart (#725).
+#[derive(Clone, Copy, PartialEq)]
+enum Short {
+    /// The option names a food of its own, or nothing tells that it does not.
+    Untold,
+    /// English writes a word short for a made food in the singular, *almond
+    /// or oat milk*, so a Step's *almonds* are the food itself.
+    NotInPlural,
+    /// The option is short for the made food wherever a Step writes it.
+    Always,
+}
+
+impl Short {
+    /// In Dutch, which writes the made food as one word, and hangs a hyphen
+    /// on what is short for it: *kippen- of groentebouillon*.
+    fn in_dutch(lists: &Words, hyphen_hangs: bool, holder: &[String]) -> Self {
+        let made = || {
+            holder
+                .last()
+                .is_some_and(|whole| dutch::is_made_from(lists, whole))
+        };
+        if hyphen_hangs && made() {
+            Short::Always
+        } else {
+            Short::Untold
+        }
+    }
+
+    /// In a Language that writes the made food as several words, for an
+    /// option that may be made as the `holder` is.
+    fn beside(lists: &Words, word: &str, holder: &[String], language: Option<&str>) -> Self {
+        // *Onion or onion powder* offers the onion itself.
+        if holder.iter().any(|other| same_word(lists, other, word)) {
+            return Short::Untold;
+        }
+        // Beside a stock, a meat or a vegetable is what the stock is of.
+        let a_stock = holder.iter().any(|word| lists.step_stocks.has(word));
+        let same = |name: &str| same_word(lists, &folded_word(lists, name), word);
+        let of_a_stock = lists
+            .step_other_names
+            .iter()
+            .any(|(group, names)| same(group) || names.iter().any(|name| same(name)));
+        if a_stock && of_a_stock {
+            Short::Always
+        } else if language == Some("en") && !word.ends_with('s') {
+            Short::NotInPlural
+        } else {
+            Short::Untold
+        }
+    }
 }
 
 /// The options a line offering a choice is found by, `ground pork` and
 /// `beef` (#697). Its Reading names no Food, on purpose (#148), and a Step
 /// names it by either option. Nothing for a line pointing at a recipe, or one
 /// offering no choice.
-fn choice_options(row: &Value, reading: &Value, language: Option<&str>) -> Vec<String> {
+fn choice_options(row: &Value, reading: &Value, language: Option<&str>) -> Vec<ChoiceOption> {
     if row["kind"] != "ingredient" || reading["lineage_id"].is_string() {
         return Vec::new();
     }
     let text = row["text"].as_str().unwrap_or_default();
-    reading::choice_names(text, language.unwrap_or(UNKNOWN))
+    reading::options_offered(text, language.unwrap_or(UNKNOWN))
 }
 
 /// What every Step of one recipe is read against: the words of its title,
@@ -3339,7 +3426,7 @@ mod tests {
                 "nl",
                 "Bak de kip.",
                 ["1 kg kipfilet", "500 ml kippen- of groentebouillon"],
-                &[0, 1][..],
+                &[0][..],
             ),
             (
                 "nl",
@@ -3380,6 +3467,142 @@ mod tests {
                 uses_as_read(NO_DISH, language, &[text], &lines),
                 [step(uses)],
                 "{text} / {lines:?}"
+            );
+        }
+    }
+
+    /// A one-word option short for the made food another option names in full
+    /// is that food alone, where the line or the Step tells so (#725).
+    #[test]
+    fn an_option_short_for_a_made_food_is_no_mention_of_the_food_itself() {
+        for (language, text, line, uses) in [
+            // English writes it in the singular, and the food as a plural.
+            (
+                "en",
+                "Stir-fry the vegetables.",
+                "1 tbsp vegetable or canola oil",
+                &[][..],
+            ),
+            (
+                "en",
+                "Heat the oil.",
+                "1 tbsp vegetable or canola oil",
+                &[0],
+            ),
+            (
+                "en",
+                "Heat the vegetable oil.",
+                "1 tbsp vegetable or canola oil",
+                &[0],
+            ),
+            ("en", "Toast the almonds.", "1 cup almond or oat milk", &[]),
+            // Beside a stock, a meat or a vegetable is short for the stock.
+            (
+                "en",
+                "Brown the chicken.",
+                "2 cups chicken or vegetable stock",
+                &[],
+            ),
+            (
+                "en",
+                "Brown the meat.",
+                "2 cups chicken or vegetable stock",
+                &[],
+            ),
+            (
+                "en",
+                "Pour in the stock.",
+                "2 cups chicken or vegetable stock",
+                &[0],
+            ),
+            (
+                "fr",
+                "Faites revenir les légumes.",
+                "50 cl de bouillon de volaille ou de légumes",
+                &[],
+            ),
+            // Dutch hangs a hyphen on it.
+            (
+                "nl",
+                "Bak de kip.",
+                "500 ml kippen- of groentebouillon",
+                &[],
+            ),
+            (
+                "nl",
+                "Schenk de bouillon erbij.",
+                "500 ml kippen- of groentebouillon",
+                &[0],
+            ),
+            ("nl", "Bak de kip.", "500 g kip- of kalkoengehakt", &[0]),
+            // Nothing tells these from a food of their own.
+            (
+                "en",
+                "Drizzle with the honey.",
+                "2 tbsp honey or maple syrup",
+                &[0],
+            ),
+            ("en", "Pour in the wine.", "1 cup wine or beef stock", &[0]),
+            (
+                "en",
+                "Chop the tomatoes.",
+                "4 tomatoes or 2 tbsp tomato paste",
+                &[0],
+            ),
+            ("en", "Fry the onions.", "1 onion or onion powder", &[0]),
+            (
+                "en",
+                "Fry the onions.",
+                "1 onion or 1 tsp garlic powder",
+                &[0],
+            ),
+            ("en", "Beat the eggs.", "1 egg or ¼ cup soy milk", &[0]),
+            (
+                "en",
+                "Chop the onion.",
+                "1 onion or 1 vegetable stock cube",
+                &[0],
+            ),
+            (
+                "en",
+                "Roast the vegetables.",
+                "2 tsp onion or garlic powder",
+                &[],
+            ),
+        ] {
+            assert_eq!(
+                uses_as_read(NO_DISH, language, &[text], &[line]),
+                [step(uses)],
+                "{language}: {text} / {line}"
+            );
+        }
+    }
+
+    #[test]
+    fn what_follows_the_comma_after_a_choice_names_no_line() {
+        let lines = &["2 tbsp butter or oil, for the pan or grill"];
+        assert_eq!(
+            uses_as_read(NO_DISH, "en", &["Heat the grill."], lines),
+            [step(&[])]
+        );
+        assert_eq!(
+            uses_as_read(NO_DISH, "en", &["Melt the butter."], lines),
+            [step(&[0])]
+        );
+        assert_eq!(
+            uses_as_read(NO_DISH, "en", &["Heat the oil."], lines),
+            [step(&[0])]
+        );
+    }
+
+    #[test]
+    fn a_spanish_choice_written_with_u_is_named_by_either_option() {
+        let lines = &["1 cucharada de albahaca u orégano"];
+        for text in ["Añade la albahaca.", "Añade el orégano."] {
+            assert_eq!(
+                uses_as_read(NO_DISH, "es", &[text], lines),
+                [step(&[0])],
+                "{text}"
             );
         }
     }

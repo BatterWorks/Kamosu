@@ -509,6 +509,18 @@ fn only_describing(lists: &Words, words: &[&str]) -> bool {
             .all(|word| lists.describing.has(word) || lists.describing_joins.has(word))
 }
 
+/// One option of a choice ([`options_offered`]).
+pub struct ChoiceOption {
+    /// The Food it names.
+    pub name: String,
+    /// Whether it has a measure of its own, as both of `1 onion or 1 tsp
+    /// garlic powder` have.
+    pub measured: bool,
+    /// Whether a hyphen hangs on it. In Dutch that says the name goes on in
+    /// the other option: `kippen-` of `kippen- of groentebouillon` (#725).
+    pub hyphen_hangs: bool,
+}
+
 /// **The Foods a line offering a choice names, one per option**, each option
 /// read as a line of its own: `½ cup full fat canned coconut milk or heavy
 /// cream` names *full fat canned coconut milk* and *heavy cream* (#697).
@@ -520,18 +532,36 @@ fn only_describing(lists: &Words, words: &[&str]) -> bool {
 /// in `4 g or 1 tsp yeast`, gives nothing. An option that is only a word
 /// such as *soft* is kept: what may name a line is the Step linker's to
 /// judge. A line offering no choice gives nothing at all. What brackets
-/// hold is the cook's aside and offers no choice.
-pub fn choice_names(line: &str, language: &str) -> Vec<String> {
+/// hold is the cook's aside and offers no choice, and so is what follows the
+/// comma after a finished choice, `butter or oil, for the pan or grill` (#725).
+pub fn options_offered(line: &str, language: &str) -> Vec<ChoiceOption> {
     let lists = words::of(language);
     let line = without_brackets(line);
-    let words: Vec<&str> = line.split_whitespace().collect();
-    let mut options: Vec<Vec<&str>> = vec![Vec::new()];
-    for (at, word) in words.iter().enumerate() {
-        let a_choice = lists.choices.has(word) && at > 0 && at + 1 < words.len();
-        if a_choice {
-            options.push(Vec::new());
-        } else {
-            options.last_mut().expect("never empty").push(word);
+    let clauses = split_clauses(&line);
+    let mut options: Vec<String> = vec![String::new()];
+    for (nth, clause) in clauses.iter().enumerate() {
+        let words: Vec<&str> = clause.split_whitespace().collect();
+        let last_clause = nth + 1 == clauses.len();
+        // `butter or margarine, softened, or oil` goes on offering.
+        let opens_with_a_choice = words.len() > 1 && is_a_choice(lists, &words, 0);
+        if nth > 0 && options.len() > 1 && !opens_with_a_choice {
+            let option = options.last().expect("never empty");
+            if is_a_finished_option(lists, option, language) {
+                continue;
+            }
+        }
+        if nth > 0 {
+            options.last_mut().expect("never empty").push(',');
+        }
+        for (at, word) in words.iter().enumerate() {
+            let inside = (nth > 0 || at > 0) && !(last_clause && at + 1 == words.len());
+            if inside && is_a_choice(lists, &words, at) {
+                options.push(String::new());
+            } else {
+                let option = options.last_mut().expect("never empty");
+                option.push(' ');
+                option.push_str(word);
+            }
         }
     }
     if options.len() < 2 {
@@ -539,14 +569,30 @@ pub fn choice_names(line: &str, language: &str) -> Vec<String> {
     }
     options
         .iter()
-        .filter_map(|option| {
-            let option = option.join(" ");
-            let option = option.trim_matches(|c: char| c == ',' || c.is_whitespace());
-            read_line(option, language)?
-                .target
-                .filter(|name| !is_a_unit_word(name))
-        })
+        .filter_map(|option| option_read(option, language))
         .collect()
+}
+
+/// One option of a choice, read as a line of its own.
+fn option_read(option: &str, language: &str) -> Option<ChoiceOption> {
+    let option = option.trim_matches(|c: char| c == ',' || c.is_whitespace());
+    let read = read_line(option, language)?;
+    Some(ChoiceOption {
+        name: read.target.filter(|name| !is_a_unit_word(name))?,
+        measured: read.amount.is_some() || read.unit.is_some(),
+        hyphen_hangs: option.ends_with('-'),
+    })
+}
+
+/// Whether an option names a food a comma can end it on: not a measure alone,
+/// `1 tsp`, nor only words that describe what follows the comma, `bone-in`.
+fn is_a_finished_option(lists: &Words, option: &str, language: &str) -> bool {
+    option_read(option, language).is_some_and(|option| {
+        option
+            .name
+            .split_whitespace()
+            .any(|word| !names_nothing_alone(lists, word))
+    })
 }
 
 /// **Whether a Food is made only of describing words**, `boneless` or
@@ -965,7 +1011,7 @@ fn range_words(lists: &Words, words: &[&str]) -> Option<usize> {
         let words = &words[..take];
         let joined = words
             .iter()
-            .position(|word| lists.amount_ranges.has(word))
+            .position(|word| lists.amount_ranges.has(word) && !word.ends_with('.'))
             .map(|at| (words[..at].join(" "), words[at + 1..].join(" ")));
         let dashed = || {
             let text = words.join(" ");
@@ -1013,12 +1059,34 @@ fn slashes_apart(head: &str) -> String {
 /// French and Spanish forms offer the same choice.
 fn offers_a_choice(lists: &Words, words: &[&str]) -> bool {
     (0..words.len().saturating_sub(1)).any(|at| {
-        lists.choices.has(words[at])
+        is_a_choice(lists, words, at)
+            // `2 u hojas` is two units of leaves, and offers nothing.
+            && !(at == 0 && lists.choices_before_o.has(words[0]))
             && !at.checked_sub(1).is_some_and(|before| {
                 let word = words[before].to_lowercase().replace('\u{2019}', "'");
                 lists.elisions.has(&word)
             })
     })
+}
+
+/// Whether the word at `at` is one of [`Words::choices`]. One that is also in
+/// [`Words::choices_before_o`], Spanish *u*, is only before an *o* sound:
+/// *albahaca u orégano*, *8 u 11*. With a full stop on it such a letter is no *or*:
+/// *2 u. ostras* is two of them (#725).
+fn is_a_choice(lists: &Words, words: &[&str], at: usize) -> bool {
+    let word = words[at];
+    if !lists.choices.has(word) {
+        return false;
+    }
+    if !lists.choices_before_o.has(word) {
+        return true;
+    }
+    let before_o = words.get(at + 1).is_some_and(|next| {
+        let next = folded(next);
+        // `8` is *ocho* and `11` is *once*.
+        next == "11" || ["o", "ho", "8"].iter().any(|o| next.starts_with(o))
+    });
+    before_o && !word.ends_with('.')
 }
 
 /// How many words at the start of `words` are a Unit, looking at no more than
@@ -1904,9 +1972,16 @@ mod tests {
         assert_eq!(amounts[0].food.as_deref(), Some("beurre"));
     }
 
+    fn names_offered(line: &str, language: &str) -> Vec<String> {
+        options_offered(line, language)
+            .into_iter()
+            .map(|option| option.name)
+            .collect()
+    }
+
     #[test]
     fn a_line_offering_a_choice_names_each_option_for_a_step() {
-        let names = |line: &str| choice_names(line, "en");
+        let names = |line: &str| names_offered(line, "en");
         assert_eq!(
             names("½ cup full fat canned coconut milk or heavy cream"),
             ["full fat canned coconut milk", "heavy cream"]
@@ -1925,11 +2000,79 @@ mod tests {
         assert!(names("1 cup milk (whole or skimmed)").is_empty());
         // French gold is no choice: `or` against its elided article is one
         // word with it, `d'or`, and a line breaks only at a word.
-        assert!(choice_names("1 pincée de poudre d'or", "fr").is_empty());
+        assert!(names_offered("1 pincée de poudre d'or", "fr").is_empty());
         assert_eq!(
-            choice_names("200 g de beurre ou d'huile", "fr"),
+            names_offered("200 g de beurre ou d'huile", "fr"),
             ["beurre", "huile"]
         );
+    }
+
+    #[test]
+    fn an_aside_after_a_choice_offers_no_option() {
+        let names = |line: &str| names_offered(line, "en");
+        assert_eq!(
+            names("2 tbsp butter or oil, for the pan or grill"),
+            ["butter", "oil"]
+        );
+        assert_eq!(
+            names("500 g beef or pork, minced, with or without fat"),
+            ["beef", "pork"]
+        );
+        // A comma before the choice is made ends nothing.
+        assert_eq!(names("1 cup, butter or oil"), ["butter", "oil"]);
+        assert_eq!(names("1 cup butter, or oil"), ["butter", "oil"]);
+        assert_eq!(names("butter, margarine or oil"), ["butter", "oil"]);
+        assert_eq!(
+            names("butter or margarine, softened, or oil"),
+            ["butter", "margarine", "oil"]
+        );
+        // Nor one the comma cut before it named a food.
+        assert_eq!(
+            names("4 g or 1 tsp, instant yeast or baking powder"),
+            ["instant yeast", "baking powder"]
+        );
+        assert!(
+            names("boneless or bone-in, skin-on chicken thighs")
+                .iter()
+                .any(|name| name.ends_with("chicken thighs"))
+        );
+        assert_eq!(
+            names_offered("albahaca o perejil, u orégano", "es"),
+            ["albahaca", "perejil", "orégano"]
+        );
+        // A decimal comma ends nothing.
+        assert_eq!(
+            names_offered("1,5 dl de lait ou 2,5 dl de crème", "fr"),
+            ["lait", "crème"]
+        );
+    }
+
+    #[test]
+    fn a_spanish_u_before_an_o_sound_offers_a_choice() {
+        let es = |line: &str| {
+            read_line(line, "es").map(|reading| (reading.amount, reading.unit, reading.target))
+        };
+        assert_eq!(
+            es("1 cucharada de albahaca u orégano"),
+            parts(Some("1"), Some("cucharada"), None)
+        );
+        assert_eq!(
+            es("1 taza de pan u hojaldre"),
+            es("1 taza de pan o hojaldre")
+        );
+        // Between two numbers it joins a range, as *o* does.
+        assert_eq!(
+            es("7 u 8 hojas de albahaca"),
+            parts(Some("7 u 8"), Some("hojas"), Some("albahaca"))
+        );
+        // Before any other sound it is no *or*, nor is the *u* of a unit.
+        assert!(es("2 u hojas de laurel").is_some_and(|read| read.2.is_some()));
+        assert_eq!(
+            es("1 u. 200 g queso").and_then(|read| read.0),
+            Some("1".to_string())
+        );
+        assert_ne!(es("pasta u like"), es("pasta o like"));
+        assert_ne!(es("2 u. ostras"), parts(Some("2"), None, None));
     }
 
     #[test]
