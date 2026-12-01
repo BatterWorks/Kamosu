@@ -70,7 +70,9 @@ impl Core {
                 ));
             }
 
-            let secret = generate_secret();
+            let head = branch_head(conn, branch_id)?.head_version_id;
+            let name = name_in_a_link(&branch_title(conn, &head)?);
+            let secret = unminted_secret(conn, &name, random_part)?;
             let id = format!("sl_{}", hex::encode(random_bytes(8)));
             // The Secret is kept beside its hash, so the share screen can show
             // the address for as long as the link lives (#171, ADR 0031 as
@@ -319,9 +321,9 @@ impl Core {
             // *ended* is a different answer and is deliberately not an error:
             // somebody holding a real link that has since been withdrawn is
             // owed "this was ended", because "no such page" reads as a mistake
-            // they might keep retrying. Enumeration is answered by the size of
-            // the Secret (ADR 0031, ADR 0032), never by being coy about a
-            // token the asker demonstrably already holds.
+            // they might keep retrying. What guessing a Secret takes is
+            // answered by its random part (ADR 0031, #682), never by being coy
+            // about a token the asker demonstrably already holds.
             let Some((share_id, branch_id, shared_by, ended_at)) = found else {
                 return Err(OpError::not_found("no such Share Link"));
             };
@@ -403,6 +405,105 @@ fn normalise_public_address(address: &str) -> Result<String, OpError> {
         ));
     }
     Ok(trimmed.to_string())
+}
+
+// ── A Share Link's Secret (#682, ADR 0031 as amended) ─────────────────────
+//
+// The recipe's name and a few random characters, as in `tomato-soup-k7m2xq`,
+// the whole of it one Secret: hashed, looked up and compared as one string, so
+// nothing anywhere splits it back into the two.
+
+/// What the random part is drawn from: no `0`, `o`, `1`, `i` or `l`, which are
+/// taken for one another when a link is read out or typed.
+const LINK_ALPHABET: &[u8; 31] = b"abcdefghjkmnpqrstuvwxyz23456789";
+
+/// How many random characters follow the name.
+const RANDOM_AFTER_A_NAME: usize = 6;
+
+/// How many there are where the title leaves no name, since nothing else is
+/// there to be guessed.
+const RANDOM_ALONE: usize = 10;
+
+/// The longest a name in a link may be.
+const LONGEST_NAME_IN_A_LINK: usize = 40;
+
+/// How many times a Secret is drawn before giving up. One clash is a chance in
+/// hundreds of millions, so reaching this says something is wrong.
+const DRAWS: usize = 16;
+
+/// A recipe's title as it is written in its link: lowercase, accents dropped,
+/// anything outside `a-z0-9` a hyphen, and cut at a whole word. Empty where the
+/// title holds no Latin letter or digit.
+fn name_in_a_link(title: &str) -> String {
+    let mut name = String::new();
+    for c in folded_for_search(title).chars() {
+        match c {
+            'a'..='z' | '0'..='9' => name.push(c),
+            // Letters of their own to Unicode, so no fold takes them apart.
+            // `ß` is already `ss` by here.
+            'œ' => name.push_str("oe"),
+            'æ' => name.push_str("ae"),
+            'ø' => name.push('o'),
+            _ if name.is_empty() || name.ends_with('-') => {}
+            _ => name.push('-'),
+        }
+    }
+    let name = name.trim_end_matches('-');
+    if name.len() <= LONGEST_NAME_IN_A_LINK {
+        return name.to_string();
+    }
+    // One past the limit, so a word ending exactly on it is kept.
+    let end = name[..=LONGEST_NAME_IN_A_LINK]
+        .rfind('-')
+        .unwrap_or(LONGEST_NAME_IN_A_LINK);
+    name[..end].to_string()
+}
+
+/// So many characters of [`LINK_ALPHABET`], each as likely as any other: a byte
+/// past the last whole run of the alphabet is drawn again rather than folded
+/// onto its first letters.
+fn random_part(length: usize) -> String {
+    let letters = LINK_ALPHABET.len();
+    let fair = u8::MAX as usize / letters * letters;
+    let mut part = String::with_capacity(length);
+    while part.len() < length {
+        for byte in random_bytes(length - part.len()) {
+            if usize::from(byte) < fair {
+                part.push(char::from(LINK_ALPHABET[usize::from(byte) % letters]));
+            }
+        }
+    }
+    part
+}
+
+/// A Secret for a new Share Link that no link here has, an ended one included:
+/// its address says "this link was ended", and must never come to open
+/// something else.
+fn unminted_secret(
+    conn: &Connection,
+    name: &str,
+    mut draw: impl FnMut(usize) -> String,
+) -> Result<String, OpError> {
+    for _ in 0..DRAWS {
+        let secret = if name.is_empty() {
+            draw(RANDOM_ALONE)
+        } else {
+            format!("{name}-{}", draw(RANDOM_AFTER_A_NAME))
+        };
+        let minted: bool = conn
+            .query_row(
+                "SELECT EXISTS (SELECT 1 FROM share_links WHERE secret_hash = ?1)",
+                params![hash_secret(&secret)],
+                |row| row.get(0),
+            )
+            .map_err(|e| OpError::internal(format!("cannot read Share Links: {e}")))?;
+        if !minted {
+            return Ok(secret);
+        }
+    }
+    Err(OpError::internal(format!(
+        "cannot mint a Share Link: {DRAWS} draws in a row were already minted"
+    )))
 }
 
 /// The live Share Link on a Branch.
@@ -665,4 +766,68 @@ fn shared_version(
         "readings": readings,
         "components": components,
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::db::Db;
+
+    #[test]
+    fn a_random_part_is_drawn_evenly_from_letters_nobody_mistakes() {
+        let drawn = random_part(31 * 20_000);
+        for letter in LINK_ALPHABET {
+            let times = drawn.bytes().filter(|byte| byte == letter).count();
+            // Twenty thousand expected, and six standard deviations either
+            // side. A byte folded onto the alphabet instead of drawn again
+            // would put its first letters near 21,800.
+            assert!((19_100..=20_900).contains(&times), "{letter}: {times}");
+        }
+        assert!(!drawn.contains(['0', 'o', '1', 'i', 'l']));
+        assert_eq!(drawn.len(), 31 * 20_000);
+    }
+
+    /// Links already minted under these Secrets, the second one ended.
+    fn with_links(check: impl FnOnce(&Connection)) {
+        let dir = tempfile::tempdir().expect("a folder");
+        let db = Db::open(dir.path()).expect("a database");
+        db.with_conn(|conn| {
+            conn.execute_batch("PRAGMA foreign_keys = OFF")
+                .expect("links to no recipe");
+            for (id, secret, ended_at) in [
+                ("sl_live", "tomato-soup-aaaaaa", None),
+                ("sl_ended", "tomato-soup-bbbbbb", Some("2026-01-01")),
+            ] {
+                conn.execute(
+                    "INSERT INTO share_links (id, branch_id, secret_hash, shared_by, ended_at) \
+                     VALUES (?1, 'b_1', ?2, 'p_1', ?3)",
+                    params![id, hash_secret(secret), ended_at],
+                )
+                .expect("a link");
+            }
+            check(conn);
+            Ok(())
+        })
+        .expect("a connection");
+    }
+
+    #[test]
+    fn a_secret_already_minted_is_drawn_again_live_or_ended() {
+        with_links(|conn| {
+            let mut draws = ["aaaaaa", "bbbbbb", "cccccc"].into_iter();
+            let secret = unminted_secret(conn, "tomato-soup", |length| {
+                assert_eq!(length, 6);
+                draws.next().expect("no more than three draws").to_string()
+            });
+            assert_eq!(secret.expect("a Secret"), "tomato-soup-cccccc");
+        });
+    }
+
+    #[test]
+    fn drawing_the_same_secret_for_ever_is_given_up_on() {
+        with_links(|conn| {
+            let refused = unminted_secret(conn, "tomato-soup", |_| "bbbbbb".to_string());
+            assert_eq!(refused.expect_err("no Secret").kind, ErrorKind::Internal);
+        });
+    }
 }

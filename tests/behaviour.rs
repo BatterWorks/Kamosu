@@ -26995,6 +26995,232 @@ fn share(app: &support::TestApp, key: &str, branch_id: &str) -> (String, String)
     (token, url)
 }
 
+/// The random end of a Share Link's Secret: this many characters, none of them
+/// mistaken for another when it is read out or typed (#682).
+fn assert_random_part(random: &str, length: usize) {
+    assert_eq!(random.len(), length, "{random}");
+    assert!(
+        random
+            .chars()
+            .all(|c| "abcdefghjkmnpqrstuvwxyz23456789".contains(c)),
+        "{random}"
+    );
+}
+
+/// A recipe written with this title, shared: (branch_id, token).
+fn shared_as(app: &support::TestApp, key: &str, title: &str) -> (String, String) {
+    let branch_id = written(app, key, title);
+    let (token, _url) = share(app, key, &branch_id);
+    (branch_id, token)
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_share_link_is_named_after_its_recipe_and_the_name_is_part_of_the_key() {
+    let app = support::spawn_app();
+    let (_person, key, _) = person_with_kitchen(&app, "Stéphane");
+    let photograph = upload_a_picture(&app, &key, 12);
+    let (status, created) = app.post_op(
+        "create_recipe",
+        Some(&key),
+        &json!({
+            "title": "Œufs à la crème",
+            "main_photo": photograph,
+            "ingredients": [{ "kind": "ingredient", "text": "6 œufs" }],
+        })
+        .to_string(),
+    );
+    assert_eq!(status, 200, "{created}");
+    let branch_id = created["result"]["branch_id"].as_str().unwrap().to_string();
+    let (status, translated) = app.post_op(
+        "start_translation",
+        Some(&key),
+        &json!({ "branch_id": branch_id, "language": "en", "title": "Eggs in cream" }).to_string(),
+    );
+    assert_eq!(status, 200, "{translated}");
+    let (token, _url) = share(&app, &key, &branch_id);
+    let random = token
+        .strip_prefix("oeufs-a-la-creme-")
+        .unwrap_or_else(|| panic!("the link names its recipe: {token}"));
+    assert_random_part(random, 6);
+
+    // The address opens everything a Share Link opens. The Translation's page
+    // stays under the original's name.
+    let pages = |token: &str| {
+        [
+            format!("/s/{token}"),
+            format!("/s/{token}/in/en"),
+            format!("/s/{token}/photo/{photograph}"),
+            format!("/s/{token}/card"),
+            format!("/s/{token}/bundle"),
+        ]
+    };
+    for page in pages(&token) {
+        let (status, _type, _body) = app.get_bytes(&page, None);
+        assert_eq!(status, 200, "{page}");
+    }
+    let (_status, _type, page) = app.get(&format!("/s/{token}/in/en"));
+    assert!(page.contains("Eggs in cream"), "the Translation: {page}");
+    let sheet_of = |token: &str| {
+        let (status, asked) = app.post_op(
+            "make_shared_sheet",
+            None,
+            &json!({ "token": token }).to_string(),
+        );
+        assert_eq!(status, 200, "{asked}");
+        let job_id = asked["result"]["job_id"].as_str().unwrap().to_string();
+        let job = support::wait_terminal(&app, None, &job_id);
+        (job, format!("/s/{token}/sheet/{job_id}"))
+    };
+    let (_job, sheet) = sheet_of(&token);
+    let (status, content_type, _pdf) = app.get_bytes(&sheet, None);
+    assert_eq!((status, content_type.as_str()), (200, "application/pdf"));
+
+    // With the name cut off or changed, nothing opens, and the answer is that
+    // of a link never made.
+    let never = "soupe-au-pistou-k7m2xq";
+    let body = |page: &str| {
+        let (status, _type, body) = app.get_bytes(page, None);
+        (status, String::from_utf8_lossy(&body).into_owned())
+    };
+    for wrong in [
+        random.to_string(),
+        format!("-{random}"),
+        format!("oeufs-{random}"),
+        format!("oeufs-a-la-neige-{random}"),
+        format!("OEUFS-A-LA-CREME-{random}"),
+    ] {
+        for (page, unminted) in pages(&wrong).iter().zip(pages(never).iter()) {
+            let (status, said) = body(page);
+            assert_eq!(status, 404, "{page}: {said}");
+            assert_eq!(
+                said.replace(&wrong, never),
+                body(unminted).1,
+                "{page} answers as a link that was never made"
+            );
+        }
+        let (job, _sheet) = sheet_of(&wrong);
+        assert_eq!(job["error"], sheet_of(never).0["error"], "{wrong}: {job}");
+        assert_eq!(job["status"], json!("failed"), "{wrong}: {job}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_share_links_name_comes_from_the_title_whatever_the_title_is() {
+    let app = support::spawn_app();
+    let (_person, key, _) = person_with_kitchen(&app, "Stéphane");
+    for (title, name) in [
+        (
+            "  Grandma's “Best” Crème Brûlée!  ",
+            "grandma-s-best-creme-brulee-",
+        ),
+        ("Smørrebrød", "smorrebrod-"),
+        ("Æblekage", "aeblekage-"),
+        ("Grünkohl & Straßenfest", "grunkohl-strassenfest-"),
+        // Exactly 40 stays whole, though more follows it.
+        (
+            "Slow roasted shoulder of spring lamb, and with rosemary",
+            "slow-roasted-shoulder-of-spring-lamb-and-",
+        ),
+        // A word that would reach 41 is left out whole.
+        (
+            "Slow roasted shoulder of spring lamb thym rosemary",
+            "slow-roasted-shoulder-of-spring-lamb-",
+        ),
+        (
+            "Rindfleischetikettierungsueberwachungsaufgabenuebertragung",
+            "rindfleischetikettierungsueberwachungsau-",
+        ),
+    ] {
+        let (_branch, token) = shared_as(&app, &key, title);
+        let random = token
+            .strip_prefix(name)
+            .unwrap_or_else(|| panic!("{title}: {token}"));
+        assert_random_part(random, 6);
+    }
+
+    // Nothing of this title can be written in an address, so nothing but the
+    // random part protects it, and it is longer.
+    let (_branch, token) = shared_as(&app, &key, "肉じゃが");
+    assert_random_part(&token, 10);
+    let (status, _type, page) = app.get(&format!("/s/{token}"));
+    assert_eq!(status, 200);
+    assert!(page.contains("肉じゃが"), "{page}");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_share_links_name_is_the_title_it_was_made_with() {
+    let app = support::spawn_app();
+    let (_person, key, _) = person_with_kitchen(&app, "Stéphane");
+    let (branch_id, first) = shared_as(&app, &key, "Daube");
+    let (status, renamed) = app.post_op(
+        "edit_recipe",
+        Some(&key),
+        &json!({ "branch_id": branch_id, "title": "Daube provençale" }).to_string(),
+    );
+    assert_eq!(status, 200, "{renamed}");
+
+    // Renamed, the recipe's link is the one already sent.
+    let (status, _type, page) = app.get(&format!("/s/{first}"));
+    assert_eq!(status, 200);
+    assert!(page.contains("Daube provençale"), "{page}");
+    let (web, _mcp) = share_link_at_both_doors(&app, &key, &branch_id);
+    assert_eq!(
+        web["url"],
+        json!(format!("https://kamosu.example/s/{first}"))
+    );
+
+    // Ended and shared again, it is named for the title as it stands now.
+    let (status, ended) = app.post_op(
+        "end_share_link",
+        Some(&key),
+        &json!({ "branch_id": branch_id }).to_string(),
+    );
+    assert_eq!(status, 200, "{ended}");
+    let (second, _url) = share(&app, &key, &branch_id);
+    assert_random_part(
+        second
+            .strip_prefix("daube-provencale-")
+            .unwrap_or_else(|| panic!("{second}")),
+        6,
+    );
+    let (_status, _type, page) = app.get(&format!("/s/{first}"));
+    assert!(page.contains("This link was ended"), "{page}");
+}
+
+/// A link minted before #682 is 64 hexadecimal characters, and stays the
+/// recipe's link: it opens, and the share screen shows the same address.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_share_link_from_before_it_was_named_opens_and_is_shown() {
+    let app = support::spawn_app();
+    let (_person, key, _) = person_with_kitchen(&app, "Stéphane");
+    let (branch_id, _token) = shared_as(&app, &key, "Pot-au-feu");
+    let old = "4b8c6f26".repeat(8);
+    app.core
+        .db()
+        .with_conn(|conn| {
+            conn.execute(
+                "UPDATE share_links SET secret = ?1, secret_hash = ?2 WHERE branch_id = ?3",
+                rusqlite::params![old, kamosu::core::hash_secret(&old), branch_id],
+            )
+            .map_err(|e| kamosu::core::OpError::internal(e.to_string()))
+        })
+        .expect("a link as it was minted before");
+
+    let (status, _type, page) = app.get(&format!("/s/{old}"));
+    assert_eq!(status, 200);
+    assert!(page.contains("Pot-au-feu"), "{page}");
+    let url = json!(format!("https://kamosu.example/s/{old}"));
+    let (web, mcp) = share_link_at_both_doors(&app, &key, &branch_id);
+    assert_eq!((&web["url"], &mcp["url"]), (&url, &url));
+    let (status, again) = app.post_op(
+        "share_recipe",
+        Some(&key),
+        &json!({ "branch_id": branch_id }).to_string(),
+    );
+    assert_eq!(status, 200, "{again}");
+    assert_eq!(again["result"]["url"], url);
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_share_link_is_one_permanent_address_and_asking_twice_does_not_mint_a_second() {
     let app = support::spawn_app();
@@ -27008,10 +27234,12 @@ async fn a_share_link_is_one_permanent_address_and_asking_twice_does_not_mint_a_
 
     let (token, url) = share(&app, &key, &branch_id);
     assert!(url.starts_with("https://kamosu.example/s/"));
-    // 256 bits of Secret, as hex. Enumeration is answered by the size of the
-    // Secret and by nothing else (ADR 0031, ADR 0032).
-    assert_eq!(token.len(), 64, "a Share Link token is 256 bits");
-    assert!(token.chars().all(|c| c.is_ascii_hexdigit()));
+    // The dish's name and six random characters, the whole of it the Secret
+    // (#682, ADR 0031 as amended).
+    let random = token
+        .strip_prefix("tarte-aux-pommes-")
+        .unwrap_or_else(|| panic!("the link names its recipe: {token}"));
+    assert_random_part(random, 6);
 
     // Asking again is one intention, not two: the same link comes back, and a
     // second live link is never minted.

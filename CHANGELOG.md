@@ -32,6 +32,7 @@
 - On a phone, the bar at the top is shorter, its gear says *Settings* and is filled while you are in Settings, and tapping Kamosu's mark or name goes Home. Settings has a back arrow. The words under the tab bar's icons, and in the bar down the side on a tablet or computer, are ordinary letters, larger and brighter, the current one in bold, and stay on one line at every text size. Before, the two bars took 17% of the first screen, the gear had no word, Settings had no way back and the spaced capitals ran edge to edge in French. [#655]
 - The last hand-drawn section headings are drawn as every other: *Ingredients* and *Method* while writing a recipe, the method of a recipe used in another, each month on Cooked, the two ways to take in a shared recipe, *Members* on a Kitchen invite and a Cookbook join waiting on answers. Before, some were set in the recipe's serif face, some had no line under them, *Members* was grey and the method of a recipe used in another was green. [#762]
 - Checking a pasted recipe or a PDF, the lines are plain text to read, and *Choose the line* turns them into rows tall enough to tap, with a filled dot on the line the method starts at; tapping one moves the split there and *Cancel* leaves it. *A line earlier* and *A line later* stand beside it. A screen reader says each line's own words with what choosing it, or moving by one, does. Before, every line was a short row that moved the split when tapped, nothing showed that it could be, and a screen reader said the same words for each. [#763]
+- A new recipe link says which recipe it opens: it ends in the recipe's name and six random characters, as in `/s/tomato-soup-k7m2xq`. It keeps that name when the recipe is renamed, and every link already sent keeps its address and still opens. Before, a link was 64 letters and figures that said nothing. A link can now be guessed by somebody patient enough, and gives one recipe to read; `SECURITY.md` says how long that takes. [#682]
 
 ### Fixed
 
@@ -76,6 +77,7 @@
 [#674]: https://github.com/BatterWorks/Kamosu/issues/674
 [#680]: https://github.com/BatterWorks/Kamosu/issues/680
 [#681]: https://github.com/BatterWorks/Kamosu/issues/681
+[#682]: https://github.com/BatterWorks/Kamosu/issues/682
 [#687]: https://github.com/BatterWorks/Kamosu/issues/687
 [#688]: https://github.com/BatterWorks/Kamosu/issues/688
 [#689]: https://github.com/BatterWorks/Kamosu/issues/689

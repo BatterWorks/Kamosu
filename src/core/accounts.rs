@@ -1437,7 +1437,8 @@ pub fn hash_secret(secret: &str) -> String {
     hex::encode(Sha256::digest(secret.as_bytes()))
 }
 
-/// 256 bits of randomness — every Secret in Kamosu is this size (ADR 0031).
+/// 256 bits of randomness. Every Secret in Kamosu is this size (ADR 0031) save a
+/// Share Link's, which is named after its recipe and minted beside it (#682).
 pub fn generate_secret() -> String {
     hex::encode(random_bytes(32))
 }

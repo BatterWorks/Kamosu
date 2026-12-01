@@ -520,8 +520,9 @@ date** refreshes them.
 ## Security
 
 Authorisation happens in one place and depends only on who you signed in as.
-Every secret is 256 bits and revocable one at a time, passwords need 15
-characters, and URLs Kamosu fetches for you can only reach public addresses.
+Every secret is revocable one at a time, and 256 bits but for a Share Link's,
+which is named after its recipe. Passwords need 15 characters, and URLs Kamosu
+fetches for you can only reach public addresses.
 You can sign in with a passkey where the public address is `https://`, and
 change your own password in **Settings › Signing in**. Kamosu keeps a Security
 Record of sign-ins, keys and changes to the instance for 90 days, in Settings

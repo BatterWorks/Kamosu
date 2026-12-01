@@ -1631,8 +1631,9 @@ pub fn import(core: &Core, invocation: &Invocation, input: Value) -> Result<Valu
 /// One that hands over nothing is refused in its own page's words.
 ///
 /// A link this instance minted is answered here, with no fetch at all. Its
-/// Secret is long enough that finding it here settles whose it is, whatever
-/// host the pasted address names; and the guarded client refuses a
+/// Secret found here is taken as settling whose it is, whatever host the
+/// pasted address names: two instances minting one Secret is a chance in
+/// hundreds of millions for each two links of one name (#682). And the guarded client refuses a
 /// home-network address (ADR 0033), which is where most instances live.
 pub fn import_web_link(
     core: &Core,

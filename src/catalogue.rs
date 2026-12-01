@@ -3707,8 +3707,8 @@ pub static OPERATIONS: LazyLock<Vec<Operation>> = LazyLock::new(|| {
         Operation {
             name: "share_recipe",
             summary: "Turn a Recipe's Share Link on, and answer the link. One \
-                      permanent, unguessable address per Recipe, never \
-                      expiring, freely passed on. Asking twice for a Recipe \
+                      permanent address per Recipe, named after it as it \
+                      is called now, never expiring, freely passed on. Asking twice for a Recipe \
                       already shared answers the link it already has rather \
                       than minting a second one, with its `url` again. The \
                       instance's public address is asked for at the first \

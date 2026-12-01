@@ -27,7 +27,7 @@ afterEach(() => {
 });
 
 const ORIGIN = 'https://recipes.stephane.example';
-const TOKEN = 'a'.repeat(64);
+const TOKEN = 'yogurt-flatbread-k7m2xq';
 const LINK = `/s/${TOKEN}`;
 const WHOLE = `${ORIGIN}/s/${TOKEN}`;
 
