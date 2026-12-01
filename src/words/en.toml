@@ -220,7 +220,15 @@ step_more = [
 step_cooks = [
     "cook", "boil", "fry", "brown", "sear", "roast", "bake", "grill", "toast",
     "simmer", "saute", "poach", "steam", "braise", "stew", "blanch", "render",
-    "caramelise", "caramelize",
+    "caramelise", "caramelize", "soften", "sweat",
+]
+step_softens = [
+    "soften",
+]
+step_softened_foods = [
+    "butter", "margarine", "shortening", "lard", "cheese", "cheeses", "ice",
+    "gelatin", "gelatine", "yeast", "raisins", "sultanas", "currants", "dates",
+    "prunes", "figs", "apricots", "tortilla", "tortillas",
 ]
 step_back = [
     "back", "return",

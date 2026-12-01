@@ -1660,7 +1660,7 @@ impl Recipe<'_> {
                     mention.line == line
                         && (!self.named_in_part(step, mention)
                             || self.takes_all_that_is_left(step, mention))
-                        && self.cooks(step, step[mention.start].sentence)
+                        && self.cooks(step, mention, &kept)
                 })
             })
             .collect();
@@ -1670,25 +1670,63 @@ impl Recipe<'_> {
         }
     }
 
-    /// Whether a sentence of a Step cooks what it names: one of
-    /// [`Words::step_cooks`] stands where a verb does, opening a clause or
-    /// after *then* or *and*. *Bring the water to the boil*, *off the heat*
-    /// and *add the brown sugar* cook nothing (#704).
-    fn cooks(&self, step: &[Word], sentence: usize) -> bool {
+    /// Whether the sentence a mention sits in cooks it: one of
+    /// [`Words::step_cooks`] stands where a verb does, or straight after a
+    /// [`Words::step_make`] word that does, as *faites revenir* (#733). *Bring
+    /// the water to the boil*, *off the heat* and *add the brown sugar* cook
+    /// nothing (#704), and nor does *soften the butter*. `kept` is every
+    /// mention in the Step.
+    fn cooks(&self, step: &[Word], mention: &Mention, kept: &[(Mention, bool)]) -> bool {
         let lists = self.lists;
+        let sentence = step[mention.start].sentence;
         step.iter().enumerate().any(|(at, word)| {
             word.sentence == sentence
                 && !word.not_going_in
                 && lists.step_cooks.has(&word.text)
-                && at
-                    .checked_sub(1)
-                    .map(|before| &step[before])
-                    .is_none_or(|before| {
-                        before.clause != word.clause
-                            || lists.step_then.has(&before.text)
-                            || lists.step_and.has(&before.text)
-                    })
+                && !self.only_softens(step, at, kept)
+                && (self.stands_as_a_verb(step, at)
+                    || at.checked_sub(1).is_some_and(|make_at| {
+                        step[make_at].clause == word.clause
+                            && lists.step_make.has(&step[make_at].text)
+                            && self.stands_as_a_verb(step, make_at)
+                    }))
         })
+    }
+
+    /// Whether the cooking word at `at` is a softening one that cooks
+    /// nothing, since the first food after it, the one it softens, is one of
+    /// [`Words::step_softened_foods`]: *soften the butter and sift the flour*
+    /// leaves both to go in, where *soften the onions in the butter* cooks
+    /// the butter (#733).
+    fn only_softens(&self, step: &[Word], at: usize, kept: &[(Mention, bool)]) -> bool {
+        let lists = self.lists;
+        lists.step_softens.has(&step[at].text)
+            && kept
+                .iter()
+                .map(|(mention, _)| mention)
+                .filter(|mention| {
+                    mention.start > at && step[mention.start].clause == step[at].clause
+                })
+                .map(|mention| mention.start + mention.len)
+                .min()
+                .is_some_and(|end| {
+                    step[at + 1..end]
+                        .iter()
+                        .any(|word| lists.step_softened_foods.has(&word.text))
+                })
+    }
+
+    /// Whether the word at `at` stands where the verb of what the cook does
+    /// stands: opening a clause or after *then* or *and*.
+    fn stands_as_a_verb(&self, step: &[Word], at: usize) -> bool {
+        let lists = self.lists;
+        at.checked_sub(1)
+            .map(|before| &step[before])
+            .is_none_or(|before| {
+                before.clause != step[at].clause
+                    || lists.step_then.has(&before.text)
+                    || lists.step_and.has(&before.text)
+            })
     }
 }
 
@@ -4219,6 +4257,152 @@ mod tests {
             ),
             [step(&[0]), step(&[0])],
             "*het fruit* is the noun, not *fruit* as in fry"
+        );
+    }
+
+    #[test]
+    fn faites_and_an_infinitive_cooks_its_sentence() {
+        let lines = &["nouilles", "cacahuètes"];
+        for cooking in [
+            "Faites bouillir les nouilles.",
+            "Faire revenir les nouilles.",
+            "Fais dorer les nouilles.",
+            "Salez, puis faites suer les nouilles.",
+            "Coupez et faites attendrir les nouilles.",
+        ] {
+            assert_eq!(
+                uses_in(
+                    Some("fr"),
+                    &[cooking, "Mélangez les nouilles et les cacahuètes."],
+                    lines
+                ),
+                [step(&[0]), step(&[1])],
+                "{cooking}"
+            );
+        }
+        assert_eq!(
+            uses_in(
+                Some("fr"),
+                &["Faites fondre le beurre.", "Ajoutez le beurre à la farine."],
+                &["beurre", "farine"]
+            ),
+            [step(&[0]), step(&[0, 1])],
+            "melted butter is no finished part"
+        );
+        assert_eq!(
+            uses_in(
+                Some("fr"),
+                &[
+                    "Coupez les nouilles pour faire cuire plus vite.",
+                    "Mélangez les nouilles et les cacahuètes.",
+                ],
+                lines
+            ),
+            [step(&[0]), step(&[0, 1])],
+            "*faire* stands where no verb the cook does stands"
+        );
+    }
+
+    #[test]
+    fn softening_and_sweating_cook_what_they_name() {
+        for cooking in [
+            "Soften the onions in the oil.",
+            "Sweat the onions in the oil.",
+        ] {
+            assert_eq!(
+                uses_in(
+                    Some("en"),
+                    &[cooking, "Combine the onions with the rice."],
+                    &["onions", "oil", "rice"]
+                ),
+                [step(&[0, 1]), step(&[2])],
+                "{cooking}"
+            );
+        }
+        assert_eq!(
+            uses_in(
+                Some("fr"),
+                &[
+                    "Attendrissez les oignons.",
+                    "Mélangez les oignons et le riz."
+                ],
+                &["oignons", "riz"]
+            ),
+            [step(&[0]), step(&[1])]
+        );
+    }
+
+    #[test]
+    fn softened_butter_and_gelatine_are_still_to_go_in() {
+        let cases: [(&str, &str, &str, &[&str]); 8] = [
+            (
+                "en",
+                "Soften the butter and sift the flour.",
+                "Rub the butter into the flour.",
+                &["butter", "flour"],
+            ),
+            (
+                "en",
+                "Soften the gelatine in the milk.",
+                "Warm the gelatine and the milk.",
+                &["gelatine", "milk"],
+            ),
+            (
+                "en",
+                "Soften the cream cheese.",
+                "Beat the cream cheese.",
+                &["cream cheese"],
+            ),
+            (
+                "en",
+                "Soften the yeast in the water.",
+                "Add the yeast and the water.",
+                &["yeast", "water"],
+            ),
+            (
+                "fr",
+                "Faites attendrir le beurre.",
+                "Battez le beurre.",
+                &["beurre"],
+            ),
+            (
+                "fr",
+                "Attendrissez la viande.",
+                "Saisissez la viande.",
+                &["bœuf"],
+            ),
+            (
+                "fr",
+                "Attendrissez le bœuf.",
+                "Saisissez le bœuf.",
+                &["bœuf"],
+            ),
+            (
+                "fr",
+                "Attendrissez les escalopes.",
+                "Saisissez les escalopes.",
+                &["escalopes de veau"],
+            ),
+        ];
+        for (language, first, second, lines) in cases {
+            let all: Vec<usize> = (0..lines.len()).collect();
+            assert_eq!(
+                uses_in(Some(language), &[first, second], lines),
+                [step(&all), step(&all)],
+                "{first}"
+            );
+        }
+        assert_eq!(
+            uses_in(
+                Some("en"),
+                &[
+                    "Soften the onions in the butter.",
+                    "Stir the flour into the butter."
+                ],
+                &["onions", "butter", "flour"]
+            ),
+            [step(&[0, 1]), step(&[2])],
+            "the onions are what softens"
         );
     }
 
