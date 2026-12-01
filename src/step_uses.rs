@@ -9,8 +9,9 @@
 //! long as it holds a word a cook would call the food by
 //! ([`reading::names_nothing_alone`] is the rest) and the name's main word,
 //! the thing the Food is (#212): *vinegar* stands for *rice vinegar*, and
-//! *rice* does not. Four rules then keep that looseness from linking what
-//! the Step never adds:
+//! *rice* does not. A foreign name written before its English gloss counts
+//! too, *Sui Mi Ya Cai* of *Sui Mi Ya Cai preserved mustard greens* (#727).
+//! Four rules then keep that looseness from linking what the Step never adds:
 //!
 //! - **The longer mention wins.** *The vegetable oil* is one mention of the
 //!   vegetable oil, not also one of the sesame oil's *oil*. A match on an
@@ -101,17 +102,25 @@ struct Word {
 /// ([`reading::joins_two_foods`]).
 const NAME_BREAKS: &[char] = &[',', '&', '/', '+', ';', '(', ')'];
 
-/// The folded words of `text`, split at anything that is not a letter, a
-/// digit or an accent typed as its own character, each with the number of
-/// `breaks` that came before it.
+/// The folded words of `text`, as [`written_words`] splits it.
 fn split_words(lists: &Words, text: &str, breaks: &[char]) -> Vec<(String, usize)> {
+    written_words(lists, text, breaks)
+        .into_iter()
+        .map(|(word, part)| (folded_word(lists, &word), part))
+        .collect()
+}
+
+/// The words of `text` as it writes them, split at anything that is not a
+/// letter, a digit or an accent typed as its own character, each with the
+/// number of `breaks` that came before it.
+fn written_words(lists: &Words, text: &str, breaks: &[char]) -> Vec<(String, usize)> {
     use unicode_normalization::char::is_combining_mark;
     let mut words: Vec<(String, usize)> = Vec::new();
     let mut part = 0;
     let mut current = String::new();
     let mut close = |current: &mut String, part: usize| {
-        let word = folded_word(lists, &std::mem::take(current));
-        if !word.is_empty() {
+        let word = std::mem::take(current);
+        if !folded_word(lists, &word).is_empty() {
             words.push((word, part));
         }
     };
@@ -269,14 +278,15 @@ struct Run {
     option: bool,
     /// Whether a Step's plural of the run names another food: *the
     /// vegetables* are not the *vegetable* of *vegetable or canola oil*
-    /// ([`Short::NotInPlural`], #725).
+    /// ([`Short::NotInPlural`], #725). Nor is one a [`foreign_names`] name.
     not_in_plural: bool,
     /// Whether the run is a name the line's own words never hold, one of
     /// [`Words::step_other_names`] (#697).
     other_name: bool,
     /// The words of the name the run leaves out that say which kind of the
     /// food it is, the *red* of *red wine*: a Step naming another kind,
-    /// *a sweet wine*, names another food (#704).
+    /// *a sweet wine*, names another food (#704). A foreign name leaves out
+    /// none: its gloss only says over again what it names.
     kinds_left_out: Vec<String>,
 }
 
@@ -304,7 +314,8 @@ fn name_words(lists: &Words, target: &str) -> (Vec<String>, Vec<Range<usize>>) {
 }
 
 /// Which words of a name are its **main words**: the thing the Food is, which
-/// a part of the name must hold to stand for it (#212). *Vinegar* in *rice
+/// a part of the name must hold to stand for it, unless it is one of its
+/// [`foreign_names`] (#212). *Vinegar* in *rice
 /// vinegar*, so a Step's *steamed rice* is no mention of it.
 ///
 /// Which end the main word sits at is the Language's: the last word in
@@ -370,30 +381,86 @@ fn main_words(
     main
 }
 
+/// The **foreign name** each food of an English name opens with, before its
+/// English gloss: *Sui Mi Ya Cai* of *Sui Mi Ya Cai preserved mustard greens*
+/// (#727). A Step may call the food by it, though it holds no main word.
+///
+/// What tells it is the line's own capitals: three or more capitalised words,
+/// then two or more words with none. Two would take *Blue Cheese salad
+/// dressing* for blue cheese. Nor is it a name where the word file knows one
+/// of its words as what a food is made into, a cut, a word that describes, or
+/// a food a Step groups, as *chicken* is the meat. A word that only joins is
+/// let be, since a foreign name may hold one.
+fn foreign_names(
+    lists: &Words,
+    target: &str,
+    foods: &[Range<usize>],
+    language: Option<&str>,
+) -> Vec<Range<usize>> {
+    if language != Some("en") {
+        return Vec::new();
+    }
+    // Split as `name_words` splits it, so `foods` says where each food sits.
+    let written = written_words(lists, target, NAME_BREAKS);
+    let capitalised = |at: &usize| written[*at].0.starts_with(char::is_uppercase);
+    let joins = |word: &str| reading::only_joins(lists, &folded_word(lists, word));
+    let known = |word: &str| {
+        let word = folded_word(lists, word);
+        let a_group_holds_it = || {
+            lists
+                .step_other_names
+                .iter()
+                .any(|(_, names)| names.iter().any(|name| same_word(lists, name, &word)))
+        };
+        reading::gives_way(lists, &word) || reading::made_from(lists, &word) || a_group_holds_it()
+    };
+    foods
+        .iter()
+        .filter_map(|food| {
+            // A second food begins at the word that joins it to the first.
+            let start = food.clone().find(|&at| !joins(&written[at].0))?;
+            let gloss = (start..food.end).find(|at| !capitalised(at))?;
+            let long_enough = gloss - start >= 3 && food.end - gloss >= 2;
+            let foreign = !written[start..gloss]
+                .iter()
+                .any(|(word, _)| !joins(word) && known(word));
+            let plain_gloss = !(gloss..food.end).any(|at| capitalised(&at));
+            (long_enough && foreign && plain_gloss).then_some(start..gloss)
+        })
+        .collect()
+}
+
 /// The runs of a name's words a Step may name it by: the whole name, and
 /// every shorter run that [`names_the_food`] allows and that holds one of the
-/// name's [`main_words`]. Worked out once per line rather than once per Step,
-/// since it depends on nothing a Step says.
+/// name's [`main_words`] or is one of its [`foreign_names`]. Worked out once
+/// per line rather than once per Step, since it depends on nothing a Step says.
 fn runs_of(lists: &Words, target: &str, language: Option<&str>) -> (Vec<String>, Vec<Run>) {
     let (words, foods) = name_words(lists, target);
     let n = words.len();
     let main = main_words(lists, &words, &foods, language);
+    let foreign = foreign_names(lists, target, &foods, language);
     let mut runs = Vec::new();
     for from in 0..n {
         for to in (from + 1)..=n {
             let run = &words[from..to];
             let whole = from == 0 && to == n;
-            if whole || (main[from..to].contains(&true) && names_the_food(lists, run)) {
+            let holds_a_main_word = main[from..to].contains(&true);
+            let a_foreign_name = !holds_a_main_word && foreign.contains(&(from..to));
+            if whole || ((holds_a_main_word || a_foreign_name) && names_the_food(lists, run)) {
                 let left_out = || words[..from].iter().chain(&words[to..]);
                 runs.push(Run {
                     words: run.to_vec(),
                     whole,
                     made_from: left_out().any(|word| reading::made_from(lists, word)),
                     option: false,
-                    not_in_plural: false,
+                    // English writes a word before a food in the singular, so a
+                    // Step's *chocolate chip cookies* are no name of a line's
+                    // *Chocolate Chip Cookie ice cream mix*.
+                    not_in_plural: a_foreign_name,
                     other_name: false,
+                    // A kind the gloss says tells nothing against the name.
                     kinds_left_out: left_out()
-                        .filter(|word| lists.step_kinds.has(word))
+                        .filter(|word| !a_foreign_name && lists.step_kinds.has(word))
                         .cloned()
                         .collect(),
                 });
@@ -814,7 +881,7 @@ fn runs_of_choice(
                     whole: false,
                     option: run.whole && in_full,
                     made_from: run.made_from || maybe_made,
-                    not_in_plural: short == Short::NotInPlural,
+                    not_in_plural: run.not_in_plural || short == Short::NotInPlural,
                     ..run
                 })
                 .filter(|run| match run.other_name {
@@ -4381,5 +4448,110 @@ mod tests {
             ),
             [step(&[0]), step(&[1, 2]), step(&[1, 2])]
         );
+    }
+
+    #[test]
+    fn a_step_finds_a_food_by_the_foreign_name_before_its_english_gloss() {
+        let line = "30 g Sui Mi Ya Cai preserved mustard greens , finely chopped Note 8 (1/4 cup)";
+        assert_eq!(
+            uses_as_read(
+                "Dan Dan Noodles",
+                "en",
+                &[
+                    "Add Sui mi ya cai and stir for 30 seconds.",
+                    "Add the mustard greens.",
+                    "Add the cai.",
+                    "Add the ya cai.",
+                ],
+                &[line]
+            ),
+            [step(&[0]), step(&[0]), step(&[]), step(&[])],
+            "the foreign name is found whole, and the gloss as before"
+        );
+    }
+
+    #[test]
+    fn a_foreign_name_is_found_beside_a_kind_in_a_second_food_and_not_as_the_dish() {
+        assert_eq!(
+            uses_as_read(
+                "Dinner",
+                "en",
+                &["Brown lap cheong kon in the wok."],
+                &["2 Lap Cheong Kon sweet pork sausages"]
+            ),
+            [step(&[0])],
+            "a kind the gloss says tells nothing against the name"
+        );
+        assert_eq!(
+            uses_in(
+                Some("en"),
+                &["Add the sui mi ya cai."],
+                &["salt and Sui Mi Ya Cai preserved mustard greens"]
+            ),
+            [step(&[0])],
+            "the second food of a name"
+        );
+        for (title, uses) in [("Dinner", &[0][..]), ("Nuoc Mam Nhi Chicken", &[])] {
+            assert_eq!(
+                uses_as_read(
+                    title,
+                    "en",
+                    &["Add the nuoc mam nhi."],
+                    &["3 tbsp Nuoc Mam Nhi fish sauce"]
+                ),
+                [step(uses)],
+                "a name the title holds is the dish, not the sauce: {title}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_leading_words_of_an_ordinary_english_name_still_name_nothing() {
+        for (said, line) in [
+            ("the chicken", "500 ml chicken stock"),
+            // Two capitals are as often English.
+            ("the blue cheese", "1 cup Blue Cheese salad dressing"),
+            ("the chocolate chips", "200 g Chocolate Chip cookie dough"),
+            ("the graham crackers", "1 Graham Cracker pie crust"),
+            // A gloss of one word may be the food itself.
+            (
+                "the chocolate chip cookie",
+                "200 g Chocolate Chip Cookie dough",
+            ),
+            // English writes the word before a food in the singular.
+            (
+                "the granny smith apples",
+                "400 g Granny Smith Apple pie filling",
+            ),
+            // A word English knows: made into, a cut, a description, a meat.
+            (
+                "the coconut milk yoghurt",
+                "1 cup Coconut Milk Yoghurt frozen drink",
+            ),
+            (
+                "the goose breast pastrami",
+                "2 Goose Breast Pastrami sandwich rolls",
+            ),
+            (
+                "the thai peanut satay",
+                "1 cup Thai Peanut Satay noodle salad",
+            ),
+            (
+                "the chicken noodle soup",
+                "1 cup Chicken Noodle Soup ramen topping",
+            ),
+            // Capitals in the gloss too, or nowhere, tell nothing.
+            ("the sui mi ya", "30 g Sui Mi Ya cai Preserved greens"),
+            (
+                "the sui mi ya cai",
+                "30 g sui mi ya cai preserved mustard greens",
+            ),
+        ] {
+            assert_eq!(
+                uses_as_read("Dinner", "en", &[&format!("Add {said}.")], &[line]),
+                [step(&[])],
+                "{said} of {line}"
+            );
+        }
     }
 }
