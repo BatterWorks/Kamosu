@@ -186,6 +186,7 @@ const UNITS: Unit[] = [
 	{ id: 'teaspoon', family: 'volume', system: 'customary', base: CUP / 48 },
 	{ id: 'tablespoon', family: 'volume', system: 'customary', base: CUP / 16 },
 	{ id: 'cup', family: 'volume', system: 'customary', base: CUP },
+	{ id: 'quart', family: 'volume', system: 'customary', base: CUP * 4 },
 	{ id: 'fluid ounce', family: 'volume', system: 'customary', base: 29.5735295625 },
 	{ id: 'imperial tablespoon', family: 'volume', system: 'customary', base: 17.758164 },
 	{ id: 'australian tablespoon', family: 'volume', system: 'customary', base: 20 },
@@ -311,6 +312,7 @@ function display(of: Unit, language: string, plural: boolean): string {
 		ounce: 'oz',
 		pound: 'lb',
 		'fluid ounce': 'fl oz',
+		quart: 'qt',
 		'imperial tablespoon': 'imperial tbsp',
 		'australian tablespoon': 'australian tbsp',
 	};

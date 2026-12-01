@@ -49,6 +49,7 @@
 - A recipe scaled to another amount counts the cans a line names by their size, and any other container: *28oz can crushed tomatoes* doubled is *2 × 28oz can crushed tomatoes*, halved is *½ × 28oz can*, and in grams *2 × about 795 g can*. A step naming that can keeps its size too. Before, the can itself grew, to 3½ lb. [#708]
 - The Meal Plan, its panels and the Shopping List say one serving in the singular, *For 1 serving*, in the recipe's own Language, and agents read the noun for one and for many as `yield_nouns` in `get_meal_plan`, `get_shopping_list`, `send_to_shopping_list`, `shopping_basis` and every other answer holding a planned meal or the Shopping List. Before, these screens said *1 servings*. [#709]
 - In Spanish and French, planning a meal puts the article before its day, *Mover al sábado, 28 de noviembre*, *Déplacer au samedi 28 novembre*, and says *cualquier día de la semana que viene*, *n'importe quel jour de la semaine prochaine*. Before, the Meal Plan's buttons and the notes on a recipe left these words out. [#720]
+- With no network, the shopping list adds a quart to cups and millilitres as it does online: one quart is *about 4 cups*, or *about 950 ml* in metric. Before, it stood apart as *1 qt*. [#730]
 
 [#632]: https://github.com/BatterWorks/Kamosu/issues/632
 [#634]: https://github.com/BatterWorks/Kamosu/issues/634
@@ -86,6 +87,7 @@
 [#725]: https://github.com/BatterWorks/Kamosu/issues/725
 [#727]: https://github.com/BatterWorks/Kamosu/issues/727
 [#729]: https://github.com/BatterWorks/Kamosu/issues/729
+[#730]: https://github.com/BatterWorks/Kamosu/issues/730
 
 ## v0.6.0 - 2026-11-13
 
