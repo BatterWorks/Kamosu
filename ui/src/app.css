@@ -1604,6 +1604,77 @@
   }
 }
 
+/* A line of a pasted recipe, while the line its method starts at is being
+   chosen (#763, option B of 1 December 2026, `B-picking.html`): a row tapped
+   at 48px with a dot before its words, the dot filled on the line the method
+   starts at now. A piece of its own because `list-row` is 56 tall and opens
+   something; this one is picked. The dot stands in the middle of the first
+   line of words, at any text size. */
+@utility paste-line {
+  display: flex;
+  width: 100%;
+  min-height: 48px;
+  align-items: flex-start;
+  gap: var(--spacing-3);
+  padding: 11px 0;
+  border-bottom: 1px solid var(--color-rule);
+  text-align: start;
+
+  &::before {
+    content: "";
+    flex: none;
+    width: 18px;
+    height: 18px;
+    margin-top: calc((1lh - 18px) / 2);
+    border: 1.5px solid var(--color-accent);
+    border-radius: 50%;
+    background: var(--color-card);
+  }
+  /* A Section's small capitals stand in the middle of the row. */
+  &[data-kind="section"] {
+    align-items: center;
+  }
+  &[data-kind="section"]::before {
+    margin-top: 0;
+  }
+  &[aria-current] {
+    --under-pointer: var(--color-rule);
+    background: var(--color-ground-2);
+    font-weight: 500;
+  }
+  &[aria-current]::before {
+    border-width: 6px;
+  }
+}
+
+/* A picture to choose among several (#110, a piece since #763): outlined in
+   indigo when it is the one, by `aria-pressed`. The outline is there unseen on
+   the others, so choosing moves nothing. */
+@utility photo-choice {
+  padding: var(--spacing-1);
+  border: 2px solid transparent;
+  border-radius: var(--radius-sm);
+
+  &[aria-pressed="true"] {
+    border-color: var(--color-accent);
+  }
+}
+
+/* An example of the agent's work to watch, two tiles across in a Demo (#406,
+   a piece since #763): a picture or an excerpt over its name, on the card's
+   white. */
+@utility example-tile {
+  display: block;
+  width: 100%;
+  height: 100%;
+  padding: var(--spacing-2);
+  border: 1px solid var(--color-rule);
+  border-radius: var(--radius-sm);
+  background: var(--color-card);
+  text-align: left;
+  --under-pointer: var(--color-ground-2);
+}
+
 /* Drawn only where there is a pointer (#223): the earlier and later buttons
    on a shelf. A finger flicks a rail; a mouse has no way to scroll one
    sideways. The gate is the hover block's (#203), so an iPad gets them the

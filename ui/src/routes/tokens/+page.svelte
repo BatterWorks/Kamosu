@@ -130,6 +130,36 @@
 			</li>
 		</ul>
 
+		<!-- The three pieces with one shape each that #763 added. -->
+		<ul class="mt-6">
+			<li><button type="button" class="paste-line text-line text-ink">paste-line</button></li>
+			<li>
+				<button type="button" class="paste-line text-line text-ink" aria-current="true">
+					paste-line · aria-current
+				</button>
+			</li>
+			<li>
+				<button
+					type="button"
+					class="paste-line text-label text-ink-2 uppercase"
+					data-kind="section"
+				>
+					paste-line · section
+				</button>
+			</li>
+		</ul>
+		<div class="mt-6 flex gap-2">
+			<button type="button" class="photo-choice" aria-pressed="false">photo-choice</button>
+			<button type="button" class="photo-choice" aria-pressed="true">aria-pressed</button>
+		</div>
+		<div class="mt-6 grid grid-cols-2 gap-2">
+			<button type="button" class="example-tile">example-tile</button>
+			<button type="button" class="example-tile">
+				<span aria-hidden="true" class="mb-1 block aspect-[4/3] rounded-sm bg-ground-2"></span>
+				example-tile
+			</button>
+		</div>
+
 		<div class="mt-6 grid gap-4">
 			<NoticeCard title="NoticeCard · plain" actions={[{ label: 'second-button', act: () => {} }]}>
 				<p>tone="plain"</p>

@@ -2003,11 +2003,8 @@
 <!--
 	THE SHEET THAT SAYS WHAT KAMOSU MADE OF A PASTE, BEFORE IT LANDS (#94).
 
-	It is the whole reason the parser is allowed to guess at all. The boundary
-	is found exactly on 77.5% of the real 86-recipe export and within one line
-	on 95%, so the ordinary correction is one line — hence the two buttons —
-	and the occasional one is a long way, hence every line being able to take
-	the split itself.
+	It is the whole reason the parser is allowed to guess at all: `PasteCheck`
+	says how often the guess is right, and how it is moved.
 
 	Moving it re-splits an answer this screen already holds. No line is read a
 	second time and no request is made.

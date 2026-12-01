@@ -167,9 +167,7 @@
 								type="button"
 								aria-pressed={chosen === picture.photograph}
 								onclick={() => (chosen = picture.photograph)}
-								class="rounded-sm border-2 p-1 {chosen === picture.photograph
-									? 'border-accent'
-									: 'border-transparent'}"
+								class="photo-choice"
 							>
 								<AttemptPhoto
 									id={picture.photograph}

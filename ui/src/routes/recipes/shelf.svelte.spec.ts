@@ -14,6 +14,7 @@
 
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { cleanup, render, screen, fireEvent, within } from '@testing-library/svelte';
+import userEvent from '@testing-library/user-event';
 import Recipes from './+page.svelte';
 import { standIn, type StandIn } from '#lib/api/stand-in.js';
 import { renderScreen } from '../../testing/render';
@@ -1624,10 +1625,24 @@ describe('adding a recipe (#174, #650)', () => {
 		expect(sheet).toHaveTextContent('Ce gros gâteau est incroyablement léger.');
 
 		// The split moves, as it does for a paste.
-		await fireEvent.click(screen.getByRole('button', { name: 'A line earlier' }));
+		await fireEvent.click(screen.getByRole('button', { name: /^A line earlier/ }));
 		expect(sheet).toHaveTextContent('1 ingredients and 3 steps.');
-		await fireEvent.click(screen.getByRole('button', { name: 'A line later' }));
+		await fireEvent.click(screen.getByRole('button', { name: /^A line later/ }));
 		expect(sheet).toHaveTextContent('2 ingredients and 2 steps.');
+
+		// And to a line chosen among them all, by the keyboard, there and back (#763).
+		const user = userEvent.setup();
+		for (const [line, counts] of [
+			['Trois gros œufs', '0 ingredients and 4 steps.'],
+			['Préparation', '2 ingredients and 2 steps.'],
+		] as const) {
+			screen.getByRole('button', { name: 'Choose the line' }).focus();
+			await user.keyboard('{Enter}');
+			screen.getByRole('button', { name: `Start the method at: ${line}` }).focus();
+			await user.keyboard('{Enter}');
+			expect(sheet).toHaveTextContent(counts);
+			await new Promise((done) => setTimeout(done, 400));
+		}
 
 		await fireEvent.click(screen.getByRole('button', { name: 'Make this recipe' }));
 		await vi.waitFor(() => expect(went).toHaveBeenCalledWith('/recipes/b_new'));
