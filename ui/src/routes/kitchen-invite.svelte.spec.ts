@@ -74,6 +74,9 @@ describe('a Kitchen Invite link', () => {
 		expect(await screen.findByRole('heading', { name: 'Sunday kitchen' })).toBeInTheDocument();
 		expect(screen.getByText('Marie invites you')).toBeInTheDocument();
 		expect(screen.getByText('Nadia')).toBeInTheDocument();
+		// Drawn by `Section` (#762), who is in it under it.
+		const members = screen.getByRole('heading', { level: 2, name: 'Members' });
+		expect(members.closest('section')).toContainElement(screen.getByText('Nadia'));
 		expect(
 			screen.getByText('Recipes here: Marie’s Cookbook and Nadia’s Cookbook'),
 		).toBeInTheDocument();

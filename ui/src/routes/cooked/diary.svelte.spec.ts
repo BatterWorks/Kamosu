@@ -84,6 +84,10 @@ describe('the cooking diary', () => {
 		// not the shelf with a different sort on it.
 		const headings = screen.getAllByRole('heading', { level: 2 }).map((h) => h.textContent);
 		expect(headings).toEqual(['August 2026', 'July 2026']);
+		// Each month is drawn by `Section` (#762).
+		for (const heading of screen.getAllByRole('heading', { level: 2 })) {
+			expect(heading.closest('section')).toHaveClass('mt-8');
+		}
 	});
 
 	it('says how much was cooked, where it was not the recipe as written (#109)', async () => {

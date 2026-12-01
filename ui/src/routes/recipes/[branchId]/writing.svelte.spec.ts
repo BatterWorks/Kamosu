@@ -594,8 +594,13 @@ describe('writing a recipe', () => {
 
 		expect(await screen.findByText('No ingredients yet.')).toBeInTheDocument();
 		expect(screen.getByText('No method yet.')).toBeInTheDocument();
-		for (const name of ['Add a line', 'Add a step']) {
-			expect(screen.getByRole('button', { name })).toBeInTheDocument();
+		// Each list stands in the `Section` its heading is drawn by (#762).
+		for (const [heading, name] of [
+			['Ingredients', 'Add a line'],
+			['Method', 'Add a step'],
+		]) {
+			const section = screen.getByRole('heading', { level: 2, name: heading }).closest('section');
+			expect(section).toContainElement(screen.getByRole('button', { name }));
 		}
 		expect(screen.getAllByRole('button', { name: 'Add a heading' })).toHaveLength(2);
 

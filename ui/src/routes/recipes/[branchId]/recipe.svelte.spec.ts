@@ -2397,7 +2397,10 @@ describe('the recipe screen', () => {
 		// Its STEPS are NOT among them. Treatment B puts them at the foot, under
 		// a heading of their own, and the row says where they went.
 		const method = await screen.findByText('Knead for ten minutes.');
-		const heading = screen.getByText(/Neapolitan Pizza Dough · its own method/i);
+		const heading = screen.getByRole('heading', {
+			level: 2,
+			name: 'Neapolitan Pizza Dough · its own method',
+		});
 		expect(inner.compareDocumentPosition(heading) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 		expect(heading.compareDocumentPosition(method) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 
@@ -2411,6 +2414,8 @@ describe('the recipe screen', () => {
 		// And the row links to it, because the foot of the page is a long way off.
 		const link = screen.getByRole('link', { name: /at the foot of the page/i });
 		expect(link).toHaveAttribute('href', '#annexe-1');
+		// What it lands on is the `Section` that heading is drawn by (#762).
+		expect(heading.closest('section')).toHaveAttribute('id', 'annexe-1');
 	});
 
 	it('folds a Component away again, method and all', async () => {

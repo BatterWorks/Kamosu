@@ -403,9 +403,13 @@ describe('importing a shared recipe, signed out', () => {
 		expect(
 			screen.getByText('Shared by Stéphane. Where do you keep your recipes?'),
 		).toBeInTheDocument();
-		expect(screen.getByRole('heading', { name: 'Here, on this Kamosu' })).toBeInTheDocument();
+		// Each heading is drawn by `Section` (#762), over the form it introduces.
+		const here = screen.getByRole('heading', { level: 2, name: 'Here, on this Kamosu' });
+		expect(here.closest('section')).toContainElement(screen.getByLabelText('Password'));
 		expect(screen.getByRole('button', { name: 'Log in and import it' })).toBeInTheDocument();
-		expect(screen.getByRole('heading', { name: 'In another Kamosu' })).toBeInTheDocument();
+		const elsewhere = screen.getByRole('heading', { level: 2, name: 'In another Kamosu' });
+		expect(elsewhere.closest('section')).not.toContainElement(screen.getByLabelText('Password'));
+		expect(elsewhere.closest('section')?.querySelector('form')).not.toBeNull();
 		expect(screen.getByRole('link', { name: 'Download the recipe file' })).toHaveAttribute(
 			'href',
 			`${ORIGIN}/s/${TOKEN}/bundle`,
