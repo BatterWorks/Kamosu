@@ -41,6 +41,7 @@ const meal = (over: Partial<Meal> = {}): Meal => ({
 	gone: false,
 	planned_yield: { amount: '6', noun: 'servings' },
 	written_yield: { amount: '4', noun: 'servings' },
+	yield_nouns: { one: 'serving', many: 'servings' },
 	main_photo: null,
 	sent_factor: null,
 	sent_at: null,
@@ -109,6 +110,31 @@ describe('the Plan', () => {
 			operation: 'get_meal_plan',
 			input: { from: monday, to: addDays(monday, 6), time_zone: timeZoneHere() },
 		});
+	});
+
+	it('says one serving in the singular, on its day and in its change panel (#709)', async () => {
+		renderScreen(Page, {
+			get_meal_plan: weekOf([
+				meal({
+					planned_yield: { amount: '1', noun: 'servings' },
+					sent_factor: 0.25,
+					sent_at: '2026-10-24T09:00:00.000Z',
+				}),
+			]),
+		});
+
+		const katsu = await screen.findByRole('link', { name: /Katsu Curry/ });
+		expect(katsu).toHaveTextContent('For 1 serving');
+		expect(katsu).not.toHaveTextContent('servings');
+
+		await fireEvent.click(screen.getByRole('button', { name: 'Change' }));
+		const sheet = await screen.findByRole('dialog', { name: 'Katsu Curry' });
+		// The count between − and +, the button that opens it, and what it sent.
+		expect(sheet).toHaveTextContent(/1 serving(?!s)/);
+		expect(within(sheet).getByRole('link', { name: 'Open it for 1 serving' })).toBeVisible();
+		expect(sheet).toHaveTextContent('Sent to your Shopping List for 1 serving on');
+		expect(sheet).not.toHaveTextContent('1 servings');
+		expect(sheet).toHaveTextContent('2 servings');
 	});
 
 	it('says how to plan something in a week with nothing planned', async () => {
@@ -690,6 +716,7 @@ describe('sending the plan to the Shopping List (#488)', () => {
 						was_on_list: true,
 						shopping_yield: { amount: '10', noun: 'servings' },
 						written_yield: { amount: '4', noun: 'servings' },
+						yield_nouns: { one: 'serving', many: 'servings' },
 					},
 				],
 				already_sent: [
@@ -790,6 +817,7 @@ describe('sending the plan to the Shopping List (#488)', () => {
 						was_on_list: false,
 						shopping_yield: { amount: '2', noun: 'servings' },
 						written_yield: { amount: '4', noun: 'servings' },
+						yield_nouns: { one: 'serving', many: 'servings' },
 					},
 				],
 				already_sent: [

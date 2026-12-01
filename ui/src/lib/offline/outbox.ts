@@ -638,6 +638,8 @@ export class Outbox implements Keeping {
 					gone: false,
 					shopping_yield: wanted,
 					written_yield: basis?.written_yield ?? content!.yield,
+					// A copy the phone kept from before #709 has no nouns.
+					yield_nouns: basis?.yield_nouns ?? recipe?.versions.at(-1)?.yield_nouns ?? null,
 				});
 				break;
 			}
@@ -726,6 +728,7 @@ export class Outbox implements Keeping {
 					gone: false,
 					planned_yield: (input.planned_yield ?? null) as Meal['planned_yield'],
 					written_yield: content.yield,
+					yield_nouns: recipe.versions.at(-1)?.yield_nouns ?? null,
 					main_photo: content.main_photo ?? null,
 					sent_factor: null,
 					sent_at: null,
@@ -746,6 +749,7 @@ export class Outbox implements Keeping {
 					gone: false,
 					planned_yield: null,
 					written_yield: null,
+					yield_nouns: null,
 					main_photo: null,
 					sent_factor: null,
 					sent_at: null,

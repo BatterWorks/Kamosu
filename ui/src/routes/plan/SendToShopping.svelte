@@ -158,7 +158,9 @@
 		if (sent.kind === 'more')
 			return {
 				text: title,
-				more: m.plan_send_more({ amount: amountOf(meal.written_yield, sent.more) }),
+				more: m.plan_send_more({
+					amount: amountOf(meal.written_yield, sent.more, meal.yield_nouns),
+				}),
 				quiet: false,
 				sent: false,
 			};
@@ -166,7 +168,7 @@
 			return { text: title, more: m.plan_send_was_sent(), quiet: true, sent: true };
 		return {
 			text: title,
-			more: amountOf(meal.written_yield, factorOf(meal)),
+			more: amountOf(meal.written_yield, factorOf(meal), meal.yield_nouns),
 			quiet: false,
 			sent: false,
 		};

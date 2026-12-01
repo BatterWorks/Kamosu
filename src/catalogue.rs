@@ -5323,10 +5323,11 @@ pub static OPERATIONS: LazyLock<Vec<Operation>> = LazyLock::new(|| {
                                 // The Yield the list now holds for it.
                                 "shopping_yield": wanted_yield_schema(),
                                 "written_yield": yield_schema(),
+                                "yield_nouns": yield_nouns_schema(),
                             },
                             "required": [
                                 "branch_id", "title", "added_factor", "raised", "planned_meals",
-                                "was_on_list", "shopping_yield", "written_yield"
+                                "was_on_list", "shopping_yield", "written_yield", "yield_nouns"
                             ],
                             "additionalProperties": false,
                         },
@@ -6612,18 +6613,7 @@ fn recipe_schema() -> Value {
                         // The Yield `measured` and `components` were scaled
                         // to, or null where they are as written (#109).
                         "scaled_to": wanted_yield_schema(),
-                        // The Yield's noun worded for one and for many in
-                        // the recipe's Language, or null with no Yield, so a
-                        // screen counting it says `1 serving` (#705).
-                        "yield_nouns": {
-                            "type": ["object", "null"],
-                            "properties": {
-                                "one": { "type": "string" },
-                                "many": { "type": "string" },
-                            },
-                            "required": ["one", "many"],
-                            "additionalProperties": false,
-                        },
+                        "yield_nouns": yield_nouns_schema(),
                     },
                     "required": [
                         "sequence", "version_id", "parent_version_id", "hand_id",
@@ -6900,6 +6890,20 @@ fn yield_schema() -> Value {
             "noun": { "type": "string" },
         },
         "required": ["amount", "noun"],
+        "additionalProperties": false,
+    })
+}
+
+/// The Yield's noun worded for one and for many in the recipe's Language, or
+/// null with no Yield, so a screen counting it says `1 serving` (#705, #709).
+fn yield_nouns_schema() -> Value {
+    json!({
+        "type": ["object", "null"],
+        "properties": {
+            "one": { "type": "string" },
+            "many": { "type": "string" },
+        },
+        "required": ["one", "many"],
         "additionalProperties": false,
     })
 }
@@ -8874,6 +8878,7 @@ fn planned_meal_schema() -> Value {
             "gone": { "type": "boolean" },
             "planned_yield": wanted_yield_schema(),
             "written_yield": yield_schema(),
+            "yield_nouns": yield_nouns_schema(),
             // The recipe's main Photograph, or null where it has none or can
             // no longer be read.
             "main_photo": { "type": ["string", "null"] },
@@ -8885,7 +8890,8 @@ fn planned_meal_schema() -> Value {
         },
         "required": [
             "planned_meal_id", "week", "day", "position", "branch_id", "words", "title",
-            "gone", "planned_yield", "written_yield", "main_photo", "sent_factor", "sent_at"
+            "gone", "planned_yield", "written_yield", "yield_nouns", "main_photo", "sent_factor",
+            "sent_at"
         ],
         "additionalProperties": false,
     })
@@ -8972,9 +8978,11 @@ fn shopping_list_schema() -> Value {
                         "gone": { "type": "boolean" },
                         "shopping_yield": wanted_yield_schema(),
                         "written_yield": yield_schema(),
+                        "yield_nouns": yield_nouns_schema(),
                     },
                     "required": [
-                        "branch_id", "title", "gone", "shopping_yield", "written_yield"
+                        "branch_id", "title", "gone", "shopping_yield", "written_yield",
+                        "yield_nouns"
                     ],
                     "additionalProperties": false,
                 },
@@ -9077,6 +9085,8 @@ fn shopping_basis_schema() -> Value {
             "branch_id": { "type": "string" },
             "title": { "type": "string" },
             "written_yield": yield_schema(),
+            // So a phone adding it with no network has the list's own shape.
+            "yield_nouns": yield_nouns_schema(),
             // The Ingredient Lines in the recipe's order, Sections left out:
             // a Section heads a list and is not a thing to buy. **Every line
             // of every recipe this one composes is here too**, unfolded to the
@@ -9163,7 +9173,7 @@ fn shopping_basis_schema() -> Value {
                 },
             },
         },
-        "required": ["branch_id", "title", "written_yield", "lines"],
+        "required": ["branch_id", "title", "written_yield", "yield_nouns", "lines"],
         "additionalProperties": false,
     })
 }

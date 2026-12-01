@@ -10,6 +10,7 @@ import {
 	fromSearch,
 	nounFor,
 	said,
+	saidOf,
 	stepped,
 	timesOf,
 	toSearch,
@@ -77,8 +78,26 @@ describe('how much', () => {
 		expect(nounFor('2', four, nouns)).toBe('servings');
 		expect(said({ amount: '1', noun: 'servings' }, nouns)).toBe('1 serving');
 		expect(said({ amount: '2', noun: '' }, nouns)).toBe('×2');
+		// A part of one is said in the singular too, and a range never is.
+		expect(nounFor('½', four, nouns)).toBe('serving');
+		// Between one and two the Language decides, so it is as written.
+		const portion = { one: 'portion', many: 'portions' };
+		expect(nounFor('1½', { amount: '1½', noun: 'portion' }, portion)).toBe('portion');
+		expect(nounFor('1½', four, nouns)).toBe('servings');
+		expect(nounFor('1 to 2', four, nouns)).toBe('servings');
 		// With no nouns from the Core the noun is as the recipe wrote it.
 		expect(nounFor('1', four)).toBe('servings');
+	});
+
+	it('words only the noun the recipe counts in (#709)', () => {
+		const four = { amount: '4', noun: 'servings' };
+		const nouns = { one: 'serving', many: 'servings' };
+		expect(saidOf({ amount: '1', noun: 'servings' }, four, nouns)).toBe('1 serving');
+		expect(saidOf(null, four, nouns)).toBe('4 servings');
+		expect(saidOf(null, null, null)).toBeNull();
+		// Neither of these scales the recipe, so neither reads as if it did.
+		expect(saidOf({ amount: '1', noun: 'trays' }, four, nouns)).toBe('1 trays');
+		expect(saidOf({ amount: '8', noun: 'serving' }, four, nouns)).toBe('8 serving');
 	});
 
 	it('carries a choice from the recipe page to the cooking through the address', () => {

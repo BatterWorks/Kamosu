@@ -37,13 +37,19 @@ const recipe = {
 	branch_id: 'b_1',
 	lineage_id: 'l_1',
 	head_version_id: 'v_2',
-	versions: [{ content: { title: 'Katsu Curry', yield: { amount: '4', noun: 'servings' } } }],
+	versions: [
+		{
+			content: { title: 'Katsu Curry', yield: { amount: '4', noun: 'servings' } },
+			yield_nouns: { one: 'serving', many: 'servings' },
+		},
+	],
 } as unknown as GetRecipeOutput;
 
 const basis = (branch_id: string, title: string, grams: number): ShoppingBasisOutput => ({
 	branch_id,
 	title,
 	written_yield: { amount: '4', noun: 'servings' },
+	yield_nouns: { one: 'serving', many: 'servings' },
 	lines: [
 		{
 			path: [0],
@@ -499,6 +505,7 @@ describe('the Shopping List with no network', () => {
 						gone: false,
 						shopping_yield: null,
 						written_yield: { amount: '4', noun: 'servings' },
+						yield_nouns: { one: 'serving', many: 'servings' },
 					},
 				],
 				rows: [],
@@ -558,6 +565,7 @@ describe('the Meal Plan with no network (#486)', () => {
 		gone: false,
 		planned_yield: null,
 		written_yield: { amount: '4', noun: 'servings' },
+		yield_nouns: { one: 'serving', many: 'servings' },
 		main_photo: null,
 		...over,
 	});
@@ -584,6 +592,8 @@ describe('the Meal Plan with no network (#486)', () => {
 			planned_meal_id: expect.stringMatching(/^pm_[0-9a-f]{16}$/),
 			title: 'Katsu Curry',
 			planned_yield: { amount: '6', noun: 'servings' },
+			// Worded as the server would (#709).
+			yield_nouns: { one: 'serving', many: 'servings' },
 		});
 		const changed = await at.call('set_planned_yield', {
 			planned_meal_id: 'pm_server0000000001',

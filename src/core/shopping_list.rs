@@ -291,6 +291,7 @@ impl Core {
                 "branch_id": branch_id,
                 "title": content["title"],
                 "written_yield": content["yield"],
+                "yield_nouns": head_yield_nouns(conn, &head, &content)?,
                 "lines": lines,
             }))
         })
@@ -464,6 +465,8 @@ struct Chosen {
     gone: bool,
     shopping_yield: Value,
     written_yield: Value,
+    /// The Yield's noun for one and for many (#709), or null with no Yield.
+    yield_nouns: Value,
     /// The recipe's own content, where it could be read.
     content: Option<Value>,
     head_version_id: Option<String>,
@@ -525,6 +528,7 @@ pub(super) fn shopping_list(conn: &Connection, person_id: &str) -> Result<Value,
                 "gone": entry.gone,
                 "shopping_yield": entry.shopping_yield,
                 "written_yield": entry.written_yield,
+                "yield_nouns": entry.yield_nouns,
             }))
             .collect::<Vec<_>>(),
         "rows": rows,
@@ -868,6 +872,10 @@ fn chosen_recipes(conn: &Connection, person_id: &str) -> Result<Vec<Chosen>, OpE
             (Some(head), true) => Some(version_content(conn, &head.head_version_id)?),
             _ => None,
         };
+        let yield_nouns = match (&head, &content) {
+            (Some(head), Some(content)) => head_yield_nouns(conn, head, content)?,
+            _ => Value::Null,
+        };
         chosen.push(Chosen {
             title: content
                 .as_ref()
@@ -880,6 +888,7 @@ fn chosen_recipes(conn: &Connection, person_id: &str) -> Result<Vec<Chosen>, OpE
                 .as_ref()
                 .map(|content| content["yield"].clone())
                 .unwrap_or(Value::Null),
+            yield_nouns,
             head_version_id: head.as_ref().map(|head| head.head_version_id.clone()),
             lineage_id: head.as_ref().map(|head| head.lineage_id.clone()),
             gone: !readable,

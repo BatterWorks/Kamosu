@@ -127,7 +127,13 @@ const library = (): Answers => ({
 	// b_2's Thread names b_1 as its one other Branch, so its page would ask.
 	divergence: { refuse: 'not_found' },
 	list_kitchens: { kitchens: [kitchen('k_b_1'), kitchen('k_b_2')] },
-	shopping_basis: { branch_id: 'b_1', title: 'b_1', written_yield: null, lines: [] },
+	shopping_basis: {
+		branch_id: 'b_1',
+		title: 'b_1',
+		written_yield: null,
+		yield_nouns: null,
+		lines: [],
+	},
 });
 
 const device = (over: Partial<Device> = {}): Device => ({

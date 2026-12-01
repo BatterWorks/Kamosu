@@ -426,6 +426,7 @@ impl Core {
                             branch_id: branch_id.to_string(),
                             title: meal["title"].as_str().unwrap_or_default().to_string(),
                             written_yield: meal["written_yield"].clone(),
+                            yield_nouns: meal["yield_nouns"].clone(),
                             factor: 0.0,
                             raised: true,
                             meals: Vec::new(),
@@ -488,6 +489,7 @@ impl Core {
                     "was_on_list": added.was_on_list,
                     "shopping_yield": added.shopping_yield,
                     "written_yield": each.written_yield,
+                    "yield_nouns": each.yield_nouns,
                 }));
             }
             transaction
@@ -525,6 +527,7 @@ struct Sending {
     branch_id: String,
     title: String,
     written_yield: Value,
+    yield_nouns: Value,
     factor: f64,
     /// Whether every meal of it had gone before, so what goes is what they grew by.
     raised: bool,
@@ -687,6 +690,7 @@ fn planned_meal(conn: &Connection, person_id: &str, id: &str) -> Result<Option<V
             "gone": false,
             "planned_yield": Value::Null,
             "written_yield": Value::Null,
+            "yield_nouns": Value::Null,
             "main_photo": Value::Null,
             "sent_factor": Value::Null,
             "sent_at": Value::Null,
@@ -702,6 +706,10 @@ fn planned_meal(conn: &Connection, person_id: &str, id: &str) -> Result<Option<V
     let content = match (&head, readable) {
         (Some(head), true) => Some(version_content(conn, &head.head_version_id)?),
         _ => None,
+    };
+    let yield_nouns = match (&head, &content) {
+        (Some(head), Some(content)) => head_yield_nouns(conn, head, content)?,
+        _ => Value::Null,
     };
     Ok(Some(json!({
         "planned_meal_id": id,
@@ -723,6 +731,7 @@ fn planned_meal(conn: &Connection, person_id: &str, id: &str) -> Result<Option<V
             .as_ref()
             .map(|content| content["yield"].clone())
             .unwrap_or(Value::Null),
+        "yield_nouns": yield_nouns,
         // Its picture, for the day it is drawn on; none once it cannot be read.
         "main_photo": content
             .as_ref()

@@ -18,7 +18,7 @@
 	import PlanPicker from '#lib/PlanPicker.svelte';
 	import { OperationError } from '#lib/api/client.js';
 	import type { GetMealPlanOutput } from '#lib/api/catalogue.js';
-	import { said } from '#lib/how-much.js';
+	import { saidOf } from '#lib/how-much.js';
 	import { whereOf, type Where } from '#lib/plan-days.js';
 	import { mealName, whereSaid, whereTarget } from '#lib/plan-where.js';
 
@@ -41,7 +41,9 @@
 	let failed = $state(false);
 
 	const now = $derived(whereSaid(whereOf(meal)));
-	const amount = $derived(said(meal.planned_yield));
+	const amount = $derived(
+		meal.planned_yield && saidOf(meal.planned_yield, meal.written_yield, meal.yield_nouns),
+	);
 
 	async function go() {
 		if (!chosen || working) return;

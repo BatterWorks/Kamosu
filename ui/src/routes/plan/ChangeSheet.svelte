@@ -31,7 +31,7 @@
 	import { OperationError } from '#lib/api/client.js';
 	import type { GetMealPlanOutput } from '#lib/api/catalogue.js';
 	import { aPlannedDay } from '#lib/dates.js';
-	import { said, type Wanted } from '#lib/how-much.js';
+	import { saidOf, type Wanted } from '#lib/how-much.js';
 	import { mealName, whereStands } from '#lib/plan-where.js';
 	import { today, whereOf } from '#lib/plan-days.js';
 	import { TICK, amountOf, sentOf } from '#lib/plan-sent.js';
@@ -120,7 +120,7 @@
 		onClose();
 	}
 
-	const amount = $derived(said(meal.planned_yield ?? meal.written_yield));
+	const amount = $derived(saidOf(meal.planned_yield, meal.written_yield, meal.yield_nouns));
 	const sent = $derived(sentOf(meal));
 	const stands = $derived(whereStands(whereOf(meal)));
 </script>
@@ -149,6 +149,7 @@
 				<HowMuch
 					written={meal.written_yield}
 					wanted={meal.planned_yield}
+					nouns={meal.yield_nouns}
 					room="page"
 					onchoose={(wanted) => void choose(wanted)}
 				/>
@@ -167,11 +168,13 @@
 					>
 					<span>
 						{m.plan_sent_on({
-							amount: amountOf(meal.written_yield, meal.sent_factor),
+							amount: amountOf(meal.written_yield, meal.sent_factor, meal.yield_nouns),
 							day: aPlannedDay(today(new Date(meal.sent_at))),
 						})}
 						{#if sent.kind === 'more'}
-							{m.plan_sent_raised({ amount: amountOf(meal.written_yield, sent.more) })}
+							{m.plan_sent_raised({
+								amount: amountOf(meal.written_yield, sent.more, meal.yield_nouns),
+							})}
 						{:else if sent.kind === 'fewer'}
 							{m.plan_sent_lowered()}
 						{/if}

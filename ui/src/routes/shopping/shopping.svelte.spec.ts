@@ -30,6 +30,7 @@ const chosen = (over: Partial<Chosen> = {}): Chosen => ({
 	gone: false,
 	shopping_yield: null,
 	written_yield: { amount: '4', noun: 'servings' },
+	yield_nouns: { one: 'serving', many: 'servings' },
 	...over,
 });
 
@@ -123,6 +124,27 @@ describe('Shopping', () => {
 		const under = row.children[1] as HTMLElement;
 		expect(under.className).toContain('w-full');
 		expect(under.className).toContain('justify-between');
+	});
+
+	it('says one serving in the singular, and another noun as it was typed (#709)', async () => {
+		renderScreen(Page, {
+			get_shopping_list: list({
+				chosen: [
+					chosen({ shopping_yield: { amount: '1', noun: 'servings' } }),
+					chosen({
+						branch_id: 'b_coq',
+						title: 'Coq au Vin',
+						shopping_yield: { amount: '1', noun: 'big pot' },
+					}),
+				],
+			}),
+		});
+		expect(
+			(await screen.findByRole('button', { name: /How much of Korean/ })).textContent?.trim(),
+		).toBe('shopping for 1 serving');
+		expect(screen.getByRole('button', { name: /How much of Coq/ }).textContent?.trim()).toBe(
+			'shopping for 1 big pot',
+		);
 	});
 
 	it('says what the list is for when there is nothing on it', async () => {
@@ -514,6 +536,18 @@ describe('Shopping, on the wide layout', () => {
 		});
 		await screen.findByText('4 servings');
 		expect(screen.queryByText(/the recipe is written for/)).not.toBeInTheDocument();
+	});
+
+	it('says one serving in the singular (#709)', async () => {
+		wide({
+			get_shopping_list: list({
+				chosen: [chosen({ shopping_yield: { amount: '1', noun: 'servings' } })],
+			}),
+		});
+		await screen.findByText('soy sauce');
+		expect(screen.getByRole('button', { name: /How much of Korean/ }).textContent?.trim()).toBe(
+			'1 serving',
+		);
 	});
 
 	it('will not step below one', async () => {
