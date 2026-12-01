@@ -1,7 +1,8 @@
 <!--
 	THE ANNEXE (#50): one Component's own Steps, at the foot of the page, under
-	a heading in this page's own Section grammar but in matcha — so it reads as
-	belonging to the Component rather than to this recipe's method.
+	a section heading like every other on it (#762, chosen on #632), which names
+	the Component. The matcha line down the Steps is what says they belong to it
+	rather than to this recipe's method.
 
 	Never spliced into the Method above it. Composition says WHAT and never
 	WHEN: Kamosu does not know the dough is made the day before, and where the
@@ -9,6 +10,7 @@
 -->
 <script lang="ts">
 	import { m } from '#lib/paraglide/messages.js';
+	import Section from '#lib/shell/Section.svelte';
 	import { numbering } from './divergence';
 	import { pathKey, type Component } from './unfolding.svelte';
 
@@ -17,12 +19,13 @@
 
 {#if component.content}
 	{@const number = numbering()}
-	<div id="annexe-{pathKey(component.path)}" class="mt-8 scroll-mt-12">
-		<h2 class="mx-gutter mb-1 font-display text-label font-semibold text-support-2 uppercase">
-			{component.title} · {m.recipe_component_method()}
-		</h2>
-		<p class="mx-gutter mb-2 text-read text-ink-2">{component.said}</p>
-		<ol class="mx-gutter border-l-2 border-support-2 bg-ground-2 py-1 pl-3">
+	<Section
+		heading="{component.title} · {m.recipe_component_method()}"
+		id="annexe-{pathKey(component.path)}"
+		class="scroll-mt-12 px-gutter"
+	>
+		<p class="mb-2 text-read text-ink-2">{component.said}</p>
+		<ol class="border-l-2 border-support-2 bg-ground-2 py-1 pl-3">
 			{#each component.content.steps as item, index (index)}
 				{#if item.kind === 'section'}
 					<li class="border-b border-rule py-4 pb-1">
@@ -38,5 +41,5 @@
 				{/if}
 			{/each}
 		</ol>
-	</div>
+	</Section>
 {/if}

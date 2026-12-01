@@ -25,6 +25,7 @@
 	import { useKamosu } from '#lib/kamosu.js';
 	import { OperationError } from '#lib/api/client.js';
 	import { cookbookCalled, joinedNames } from '#lib/cookbook.js';
+	import Section from '#lib/shell/Section.svelte';
 	import { heardWhetherSignedIn } from '#lib/shell/signing-in.svelte.js';
 	import type { ReadKitchenInviteOutput } from '#lib/api/catalogue.js';
 	import Account from '../../Account.svelte';
@@ -94,8 +95,6 @@
 	}
 </script>
 
-{#snippet nothing()}{/snippet}
-
 {#snippet noAccount()}
 	<p class="mt-4 text-read text-ink-2">{m.kitchen_invite_no_account()}</p>
 {/snippet}
@@ -111,7 +110,6 @@
 			title: m.kitchen_invite_sign_in(),
 			blurb: '',
 			submit: m.account_login(),
-			before: nothing,
 			after: noAccount,
 		}}
 	/>
@@ -136,12 +134,14 @@
 				class="mt-2 min-w-0 rounded-sm border border-t-4 border-rule border-t-accent bg-card p-3"
 			>
 				<h1 class="font-display text-title font-semibold break-words text-ink">{kitchen.name}</h1>
-				<h2 class="mt-3 mb-1 text-label text-ink-2 uppercase">{m.kitchen_members()}</h2>
-				<ul class="grid gap-1">
-					{#each kitchen.members as member (member.person_id)}
-						<li class="text-body text-ink">{member.name}</li>
-					{/each}
-				</ul>
+				<!-- A card's tight gap above, not a page's. -->
+				<Section heading={m.kitchen_members()} class="mt-3!">
+					<ul class="grid gap-1">
+						{#each kitchen.members as member (member.person_id)}
+							<li class="text-body text-ink">{member.name}</li>
+						{/each}
+					</ul>
+				</Section>
 				{#if kitchen.cookbooks.length > 0}
 					<p class="mt-2 text-read text-ink-2">
 						{m.kitchen_recipes_here({

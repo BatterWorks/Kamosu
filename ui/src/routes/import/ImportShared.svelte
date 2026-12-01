@@ -32,6 +32,7 @@
 	import { StillRunning, waitForJob } from '#lib/api/job.js';
 	import { receiveStaged } from '#lib/receive.js';
 	import Screen from '#lib/shell/Screen.svelte';
+	import Section from '#lib/shell/Section.svelte';
 	import { heardWhetherSignedIn } from '#lib/shell/signing-in.svelte.js';
 	import type { PreviewSharedRecipeOutput } from '#lib/api/catalogue.js';
 	import Account from '../Account.svelte';
@@ -288,45 +289,38 @@
 	</Screen>
 {/snippet}
 
-{#snippet here()}
-	<h2 class="mb-3 font-display text-label font-semibold text-accent uppercase">
-		{m.import_shared_here()}
-	</h2>
-{/snippet}
-
 {#snippet elsewhere()}
 	{#if shared}
 		{@const url = shared.url}
-		<h2 class="mt-8 font-display text-label font-semibold text-accent uppercase">
-			{m.import_shared_elsewhere()}
-		</h2>
-		<form
-			class="mt-3 grid gap-3"
-			onsubmit={(event) => {
-				event.preventDefault();
-				takeItThere(url);
-			}}
-		>
-			<label class="grid gap-1 text-body text-ink">
-				{m.import_shared_address()}
-				<input
-					class="min-h-12 w-full rounded-sm border border-rule bg-card px-3"
-					bind:value={address}
-					required
-					inputmode="url"
-					autocapitalize="off"
-					autocomplete="url"
-					spellcheck="false"
-					placeholder={m.import_shared_address_example()}
-				/>
-			</label>
-			{#if addressProblem}
-				<p class="text-body text-accent" role="alert">{addressProblem}</p>
-			{/if}
-			<button class="second-button">
-				{m.import_shared_there()}
-			</button>
-		</form>
+		<Section heading={m.import_shared_elsewhere()}>
+			<form
+				class="grid gap-3"
+				onsubmit={(event) => {
+					event.preventDefault();
+					takeItThere(url);
+				}}
+			>
+				<label class="grid gap-1 text-body text-ink">
+					{m.import_shared_address()}
+					<input
+						class="min-h-12 w-full rounded-sm border border-rule bg-card px-3"
+						bind:value={address}
+						required
+						inputmode="url"
+						autocapitalize="off"
+						autocomplete="url"
+						spellcheck="false"
+						placeholder={m.import_shared_address_example()}
+					/>
+				</label>
+				{#if addressProblem}
+					<p class="text-body text-accent" role="alert">{addressProblem}</p>
+				{/if}
+				<button class="second-button">
+					{m.import_shared_there()}
+				</button>
+			</form>
+		</Section>
 		<p class="mt-8 text-read text-ink-2">
 			{m.import_shared_none()}
 			<a href={shared.file} class="text-accent underline underline-offset-4">
@@ -349,7 +343,7 @@
 				? m.import_shared_where_blurb_by({ name: step.sharer })
 				: m.import_shared_where_blurb(),
 			submit: m.import_shared_login(),
-			before: here,
+			heading: m.import_shared_here(),
 			after: elsewhere,
 		}}
 	/>

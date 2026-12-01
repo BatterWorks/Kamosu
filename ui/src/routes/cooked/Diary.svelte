@@ -24,6 +24,7 @@
 	import { longest } from '#lib/longest.js';
 	import type { ListAttemptsOutput, PromoteAsCookedOutput } from '#lib/api/catalogue.js';
 	import Screen from '#lib/shell/Screen.svelte';
+	import Section from '#lib/shell/Section.svelte';
 	import Empty from '#lib/shell/Empty.svelte';
 	import { rereads } from '#lib/offline/device.svelte.js';
 	import { useKeeping } from '#lib/offline/outbox.js';
@@ -282,10 +283,7 @@
 		</p>
 
 		{#each months as month (month.key)}
-			<section class="mt-6 first:mt-0">
-				<h2 class="mb-2 border-b border-rule pb-2 text-label font-medium text-accent uppercase">
-					{month.heading}
-				</h2>
+			<Section heading={month.heading} class="mt-6!">
 				<!--
 					On the wide layout a month is a grid of cards (#201), and a
 					cooking opens inside its own card. A card is as tall as the
@@ -552,7 +550,7 @@
 						</li>
 					{/each}
 				</ul>
-			</section>
+			</Section>
 		{/each}
 	{/if}
 

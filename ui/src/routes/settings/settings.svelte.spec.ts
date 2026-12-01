@@ -2374,9 +2374,16 @@ describe('your Cookbook (#131)', () => {
 				}),
 			);
 			const book = within(await card());
-			expect(book.getByText('One Cookbook with Hélène and Bob')).toBeInTheDocument();
-			expect(book.getByText('Waiting for Camille and Bob to say yes.')).toBeInTheDocument();
-			await fireEvent.click(book.getByRole('button', { name: 'Take my yes back' }));
+			const title = book.getByRole('heading', {
+				level: 2,
+				name: 'One Cookbook with Hélène and Bob',
+			});
+			// Drawn by `Section` (#762), which holds what it says and its act.
+			const section = title.closest('section');
+			const takeBack = book.getByRole('button', { name: 'Take my yes back' });
+			expect(section).toContainElement(book.getByText('Waiting for Camille and Bob to say yes.'));
+			expect(section).toContainElement(takeBack);
+			await fireEvent.click(takeBack);
 			await waitFor(() =>
 				expect(kamosu.calls).toContainEqual({
 					operation: 'answer_cookbook_join',
