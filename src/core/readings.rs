@@ -1729,6 +1729,8 @@ pub(super) fn measured_for_version(
                                     (size, unit),
                                 )
                             });
+                    // As on its line, a can's volume stays one (#735).
+                    let cup_weight = cup_weight.filter(|_| !a_cans_size);
                     // Where the Step restates the amount in the reader's own
                     // system, that is the figure they are given (#698).
                     let step_restates = amount

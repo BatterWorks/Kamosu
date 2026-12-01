@@ -51,7 +51,7 @@ containers = [
     "doosjes", "dozen", "kuipje", "kuipjes", "beker", "bekertje", "bekers",
     "bekertjes", "bakje", "bakjes", "tube", "tubes",
 ]
-container_foods = ["pak choi", "pak soi"]
+container_foods = ["pak choi", "pak choy", "pak soi"]
 # Dutch writes an adjective before the noun, so a word that says nothing about
 # what to buy is a size here wherever it says that: `verse peterselie` is
 # *peterselie*, and `fijngehakte ui` is *ui*. A word that does say what to buy

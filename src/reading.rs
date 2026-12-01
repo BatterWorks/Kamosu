@@ -405,9 +405,21 @@ fn read_clauses(lists: &Words, line: &str) -> (Option<Reading>, bool) {
     let mut restating = pack_restated;
     let has_amount_and_unit = reading.amount.is_some() && reading.unit.is_some();
     if has_amount_and_unit {
-        while let Some(taken) = restated(lists, named) {
-            named = &named[taken..];
-            restating = true;
+        let sizes_containers = reading
+            .unit
+            .as_deref()
+            .and_then(|unit| lists.unit(unit))
+            .is_some_and(units::sizes_containers);
+        // A measure restated may stand before the container or after it.
+        loop {
+            if let Some(taken) = restated(lists, named) {
+                named = &named[taken..];
+                restating = true;
+            } else if sizes_containers && let Some(inside) = past_a_container(lists, named) {
+                named = inside;
+            } else {
+                break;
+            }
         }
     }
     let measured = reading.amount.is_some() || reading.unit.is_some();
@@ -638,7 +650,7 @@ fn phrase_at(phrases: &Phrases, words: &[&str], end: End) -> usize {
 }
 
 /// Whether the words open with one of `phrases`.
-pub(crate) fn opens_with_one_of(phrases: &Phrases, words: &[&str]) -> bool {
+fn opens_with_one_of(phrases: &Phrases, words: &[&str]) -> bool {
     phrase_at(phrases, words, End::Start) > 0
 }
 
@@ -948,6 +960,46 @@ fn drop_the_pack_size<'a>(lists: &Words, words: &mut Vec<&'a str>) -> bool {
 fn is_times(word: &str) -> bool {
     let mut characters = word.chars();
     matches!((characters.next(), characters.next()), (Some(sign), None) if TIMES.contains(&sign))
+}
+
+/// The words after the container a measure is the size of, `crushed tomatoes`
+/// of `can crushed tomatoes`, and nothing where they open with no container
+/// (#735). A size or a word of praise may stand before it, `large can`, and
+/// so may the rest of the measure, the `8 oz` of `1 lb 8 oz jar`. Two
+/// containers may be offered, `can/jar` or `can / jar`.
+fn past_a_container<'a>(lists: &Words, words: &'a [&'a str]) -> Option<&'a [&'a str]> {
+    let words = without_praise(lists, words);
+    let words = words.strip_prefix(&["/"]).unwrap_or(words);
+    let glued = words
+        .first()
+        .and_then(|first| against_its_unit(lists, first))
+        .is_some_and(|(amount, _)| units::parse_amount(amount).is_some());
+    let rest_of_the_measure = match amount_words(lists, words) {
+        _ if glued => 1,
+        Some(amount) => match closed_unit_at(lists, &words[amount..]) {
+            0 => 0,
+            unit => amount + unit,
+        },
+        None => 0,
+    };
+    let words = without_praise(lists, &words[rest_of_the_measure..]);
+    let only_containers = words.first().is_some_and(|word| {
+        word.split('/')
+            .all(|part| lists.containers.has(part.trim_end_matches('.')))
+    });
+    (only_containers && starts_with_a_container(lists, words)).then(|| &words[1..])
+}
+
+/// Whether the words open with one of [`Words::containers`], `can` or the
+/// `can` of `can/jar`, and not with one of [`Words::container_foods`].
+pub(crate) fn starts_with_a_container(lists: &Words, words: &[&str]) -> bool {
+    // `pot-au-feu` is one word, and `can/jar` is two.
+    let first = words.first().and_then(|word| {
+        word.split(|c: char| !c.is_alphanumeric() && c != '-')
+            .next()
+    });
+    first.is_some_and(|word| lists.containers.has(word))
+        && !opens_with_one_of(&lists.container_foods, words)
 }
 
 /// A word cut either side of a [`TIMES`] sign written against a number,
@@ -1661,6 +1713,105 @@ mod tests {
             unit.map(str::to_string),
             target.map(str::to_string),
         ))
+    }
+
+    /// A measure straight before a container's word is the container's size,
+    /// and the Food is what is in it (#735).
+    #[test]
+    fn a_line_sizing_a_container_names_what_is_in_it() {
+        for (line, language, amount, unit, food) in [
+            (
+                "28oz can crushed tomatoes",
+                "en",
+                "28",
+                "oz",
+                "crushed tomatoes",
+            ),
+            (
+                "400 g tin chopped tomatoes",
+                "en",
+                "400",
+                "g",
+                "chopped tomatoes",
+            ),
+            ("400 g can of tomatoes", "en", "400", "g", "tomatoes"),
+            ("800 g (28 oz) can chickpeas", "en", "800", "g", "chickpeas"),
+            (
+                "400 g large tin tomatoes, drained",
+                "en",
+                "400",
+                "g",
+                "tomatoes",
+            ),
+            (
+                "14 oz can / 400 g tin tomatoes",
+                "en",
+                "14",
+                "oz",
+                "tomatoes",
+            ),
+            ("400g / 14oz can tomatoes", "en", "400", "g", "tomatoes"),
+            ("1 lb 8oz jar passata", "en", "1", "lb", "passata"),
+            ("400 g good tin tomatoes", "en", "400", "g", "tomatoes"),
+            ("3 lb pot roasts", "en", "3", "lb", "pot roasts"),
+            ("1 lb 8 oz jar passata", "en", "1", "lb", "passata"),
+            ("28 oz can / jar passata", "en", "28", "oz", "passata"),
+            ("28 oz can/jar passata", "en", "28", "oz", "passata"),
+            (
+                "28 oz can, crushed tomatoes",
+                "en",
+                "28",
+                "oz",
+                "crushed tomatoes",
+            ),
+            (
+                "400 g jar good roasted peppers",
+                "en",
+                "400",
+                "g",
+                "roasted peppers",
+            ),
+            (
+                "400g blik tomatenblokjes",
+                "nl",
+                "400",
+                "g",
+                "tomatenblokjes",
+            ),
+            ("400 g lata de tomate", "es", "400", "g", "tomate"),
+            ("400 g boîte de tomates", "fr", "400", "g", "tomates"),
+            ("400 g boîte d'abricots", "fr", "400", "g", "abricots"),
+            // A food's own name, a spoon, a word further on.
+            ("2 lb pot roast", "en", "2", "lb", "pot roast"),
+            ("300 g pak choi", "nl", "300", "g", "pak choi"),
+            ("300 g pak choy", "nl", "300", "g", "pak choy"),
+            ("500 g pot au feu", "fr", "500", "g", "pot au feu"),
+            ("1 tbsp jar pesto", "en", "1", "tbsp", "jar pesto"),
+            ("400 g canned tomatoes", "en", "400", "g", "canned tomatoes"),
+            (
+                "400 g tomatoes from a can",
+                "en",
+                "400",
+                "g",
+                "tomatoes from a can",
+            ),
+        ] {
+            let read = read_line(line, language).expect(line);
+            assert_eq!(
+                (
+                    read.amount.as_deref(),
+                    read.unit.as_deref(),
+                    read.target.as_deref()
+                ),
+                (Some(amount), Some(unit), Some(food)),
+                "{line}"
+            );
+        }
+        // A container's size with nothing said to be in it names no Food, and
+        // a choice still names none.
+        for line in ["28 oz can", "28 oz can tomatoes or passata"] {
+            assert_eq!(read_line(line, "en").expect(line).target, None, "{line}");
+        }
     }
 
     #[test]
@@ -3489,7 +3640,7 @@ mod tests {
             ("2càs d'huile", "2 càs d'huile"),
             ("1cup sugar", "1 cup sugar"),
             ("2tbsp honey", "2 tbsp honey"),
-            // The twin is followed even where it reads imperfectly.
+            // Sizing a container (#735).
             ("400g can tomatoes", "400 g can tomatoes"),
             // An amount of several words, its last one against the Unit.
             ("1 1/2tsp salt", "1 1/2 tsp salt"),
