@@ -23902,12 +23902,15 @@ async fn twice_a_recipe_is_two_cans_of_the_size_the_line_names() {
                 { "kind": "ingredient", "text": "28oz can crushed tomatoes" },
                 { "kind": "ingredient", "text": "1 can (14 oz) tomatoes" },
                 { "kind": "ingredient", "text": "800 g (28 oz) can chickpeas" },
+                { "kind": "ingredient", "text": "16 fl oz jar honey" },
             ],
             "steps": [
                 { "kind": "step", "text": "Pour the 28oz can of crushed tomatoes into a bowl." },
                 { "kind": "step", "text": "Set 28 oz of the sauce aside." },
                 { "kind": "step", "text": "Add the 14 oz can of tomatoes." },
+                { "kind": "step", "text": "Add the 800 g can of chickpeas." },
                 { "kind": "step", "text": "Add the 800 g can chickpeas." },
+                { "kind": "step", "text": "Stir in the 16 fl oz jar of honey." },
             ],
         })
         .to_string(),
@@ -23933,7 +23936,8 @@ async fn twice_a_recipe_is_two_cans_of_the_size_the_line_names() {
         json!([
             "2 × 28oz can crushed tomatoes",
             "2 cans (14 oz) tomatoes",
-            "2 × 800 g (28 oz) can chickpeas"
+            "2 × 800 g (28 oz) can chickpeas",
+            "2 × 16 fl oz jar honey"
         ])
     );
     assert_eq!(
@@ -23944,6 +23948,8 @@ async fn twice_a_recipe_is_two_cans_of_the_size_the_line_names() {
             null,
             // The list's own ounces, as at the Yield as written (#705).
             [{ "written": "800 g", "measured": "28 oz" }],
+            [{ "written": "800 g", "measured": "28 oz" }],
+            null,
         ]),
         "only a can of a size the list names keeps it"
     );
@@ -23952,7 +23958,8 @@ async fn twice_a_recipe_is_two_cans_of_the_size_the_line_names() {
         json!([
             "½ × 28oz can crushed tomatoes",
             "½ can (14 oz) tomatoes",
-            "½ × 800 g (28 oz) can chickpeas"
+            "½ × 800 g (28 oz) can chickpeas",
+            "½ × 16 fl oz jar honey"
         ])
     );
 
@@ -23964,11 +23971,17 @@ async fn twice_a_recipe_is_two_cans_of_the_size_the_line_names() {
             "2 × about 795 g can crushed tomatoes",
             "2 cans (14 oz) tomatoes",
             "2 × 800 g (28 oz) can chickpeas",
+            "2 × about 470 ml jar honey",
         ])
     );
     assert_eq!(
         eight["steps"][0],
         json!([{ "written": "28oz", "measured": "about 795 g" }])
+    );
+    // A jar's volume stays one, though honey has a Cup Weight (#735).
+    assert_eq!(
+        eight["steps"][5],
+        json!([{ "written": "16 fl oz", "measured": "about 470 ml" }])
     );
 }
 

@@ -27,8 +27,10 @@ containers = [
     "punnet", "punnets", "container", "containers",
 ]
 container_foods = [
-    "pot roast", "pot barley", "pot sticker", "pot stickers", "pot pie",
-    "pot pies", "bottle gourd", "bottle gourds", "tube pasta", "pot cheese",
+    "pot roast", "pot roasts", "pot barley", "pot sticker", "pot stickers",
+    "pot pie", "pot pies", "pot noodle", "pot noodles", "pot liquor",
+    "bottle gourd", "bottle gourds", "bottle masala", "tube pasta",
+    "tube steak", "tube steaks", "pot cheese",
 ]
 sizes = [
     "large", "small", "medium", "big", "whole", "extra", "jumbo",

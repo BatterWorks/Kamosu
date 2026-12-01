@@ -776,21 +776,15 @@ pub fn scaled_line_in(
         let count = count.about_if_due(count.number(language), language);
         // Said in the reader's measures, unless the line says the size again
         // or in two parts, `1 lb 8 oz jar`, or it would come out as cups,
-        // which no can is sold by, or as a range, rounded at both ends.
-        let converted = figure_in(
-            written_in_language,
-            amount,
-            unit,
-            1.0,
-            measures,
-            cup_weight_grams,
-        )
-        .filter(|figure| {
-            figure.converted
-                && figure.low.is_none()
-                && figure.unit.is_some_and(sizes_containers)
-                && !size.said_again
-        });
+        // which no can is sold by, or as a range, rounded at both ends. A
+        // volume stays one, whatever the Food's Cup Weight: the can says it.
+        let converted =
+            figure_in(written_in_language, amount, unit, 1.0, measures, None).filter(|figure| {
+                figure.converted
+                    && figure.low.is_none()
+                    && figure.unit.is_some_and(sizes_containers)
+                    && !size.said_again
+            });
         let size_said = match converted {
             Some(figure) => format!("{}{}", figure.said(language), &text[size.end..]),
             None => text[at..].to_string(),
@@ -930,7 +924,7 @@ fn container_size(
 
 /// Whether a shop sells containers by this Unit. It sells none by the spoon
 /// or the cup, so `2 tbsp jar pesto` measures the pesto.
-fn sizes_containers(unit: &Unit) -> bool {
+pub(crate) fn sizes_containers(unit: &Unit) -> bool {
     !unit.is_spoon() && unit.id != "cup"
 }
 
@@ -985,15 +979,8 @@ pub fn opens_with_a_container(rest: &str, language: &str) -> bool {
         let (last, word) = spans[taken - 1];
         rest = again[last + word.len()..].trim_start();
     }
-    // `pot-au-feu` is one word, and `can/jar` is two.
-    let end = rest
-        .find(|c: char| !c.is_alphanumeric() && c != '-')
-        .unwrap_or(rest.len());
-    let opens_a_name = || {
-        let texts: Vec<&str> = rest.split_whitespace().collect();
-        crate::reading::opens_with_one_of(&lists.container_foods, &texts)
-    };
-    lists.containers.has(&rest[..end]) && !opens_a_name()
+    let words: Vec<&str> = rest.split_whitespace().collect();
+    crate::reading::starts_with_a_container(lists, &words)
 }
 
 /// The Unit word at the start of `text`, which starts with `unit`: the whole
@@ -1244,6 +1231,12 @@ pub fn measured_line_of(
 ) -> Option<String> {
     let restated = amount.zip(unit).and_then(|(amount, unit)| {
         readers_own_in_line(text, written_in_language, amount, unit, measures)
+    });
+    // A can's volume stays one, as in [`scaled_line_in`] (#735).
+    let cup_weight_grams = cup_weight_grams.filter(|_| {
+        amount
+            .and_then(|amount| container_size(text, written_in_language, amount, unit))
+            .is_none()
     });
     let (amount, unit) = match &restated {
         Some(restated) => (Some(restated.amount.as_str()), Some(restated.unit.as_str())),
@@ -3796,6 +3789,37 @@ mod tests {
         assert_eq!(
             metric("14 fl oz can coconut milk", 2.0),
             "2 × about 410 ml can coconut milk"
+        );
+        // A jar's volume stays one, though sugar has a Cup Weight (#735).
+        let jar = "16 fl oz jar sugar";
+        assert_eq!(
+            scaled_line_in(
+                jar,
+                "en",
+                Some("16"),
+                Some("fl oz"),
+                Some("sugar"),
+                2.0,
+                Measures::Metric,
+                "en",
+                Some(200.0),
+            )
+            .as_deref(),
+            Some("2 × about 470 ml jar sugar")
+        );
+        assert_eq!(
+            measured_line_of(
+                jar,
+                "en",
+                Some("16"),
+                Some("fl oz"),
+                1.0,
+                Measures::Metric,
+                "en",
+                Some(200.0),
+            )
+            .as_deref(),
+            Some("about 470 ml")
         );
 
         // Counted already, and scaled as it always was.

@@ -242,7 +242,8 @@ word_lists! {
 
     /// What a shop sells a food in: a can, a jar, a packet. A measure straight
     /// before one is the container's size, `28oz can crushed tomatoes`, and a
-    /// scaled line counts the containers (#708). Not every
+    /// scaled line counts the containers (#708). The Food is what comes after
+    /// the container's word, *crushed tomatoes* (#735). Not every
     /// [`open_units`](Self::open_units) word is one: nobody buys a clove of a
     /// size.
     containers: List,
