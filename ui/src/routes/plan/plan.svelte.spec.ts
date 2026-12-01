@@ -14,7 +14,7 @@
  */
 
 import { describe, expect, it, vi } from 'vitest';
-import { fireEvent, screen, within } from '@testing-library/svelte';
+import { fireEvent, screen, waitFor, within } from '@testing-library/svelte';
 import Page from './+page.svelte';
 import { renderScreen } from '../../testing/render';
 import type {
@@ -25,6 +25,7 @@ import type {
 import { landedSend } from '#lib/offline/device.svelte.js';
 import { addDays, mondayOf, today } from '#lib/plan-days.js';
 import { aPlannedDay, timeZoneHere } from '#lib/dates.js';
+import { moveItTo } from '#lib/plan-where.js';
 import { m } from '#lib/paraglide/messages.js';
 import { setLocale } from '#lib/paraglide/runtime.js';
 
@@ -406,6 +407,74 @@ describe('the Plan, a week with no day and written words (#487)', () => {
 		await fireEvent.click(within(said).getByRole('button', { name: 'See next week' }));
 		expect(await screen.findByText('Next week')).toBeInTheDocument();
 	});
+
+	it.each([
+		[
+			'es',
+			[
+				'Cualquier día de la semana pasada',
+				'Cualquier día de esta semana',
+				'Cualquier día de la semana que viene',
+			],
+			/^Movido: Katsu Curry, cualquier día de la semana que viene\./,
+			/^Movido: Katsu Curry, cualquier día de la semana del \d+ de \p{L}+\./u,
+		],
+		[
+			'fr',
+			[
+				"N'importe quel jour de la semaine dernière",
+				"N'importe quel jour de cette semaine",
+				"N'importe quel jour de la semaine prochaine",
+			],
+			/^Déplacé : Katsu Curry, n'importe quel jour de la semaine prochaine\./,
+			/^Déplacé : Katsu Curry, n'importe quel jour de la semaine du \d+(er)? \p{L}+\./u,
+		],
+	] as const)(
+		'says de before the week of any day in %s (#740)',
+		async (locale, [last, current, next], movedNext, movedLater) => {
+			setLocale(locale, { reload: false });
+			try {
+				renderScreen(
+					Page,
+					{
+						get_meal_plan: weekOf([anyDay({ title: 'Katsu Curry' })]),
+						move_planned_meal: answered,
+					},
+					undefined,
+					'wide',
+				);
+				await screen.findByRole('link', { name: /Katsu Curry/ });
+				expect(screen.getByRole('heading', { name: current })).toBeInTheDocument();
+
+				for (const [row, weeks, said] of [
+					[next, 1, movedNext],
+					[m.plan_any_that_week(), 2, movedLater],
+				] as const) {
+					await fireEvent.click(screen.getByRole('button', { name: m.plan_change() }));
+					const change = await screen.findByRole('dialog', { name: 'Katsu Curry' });
+					expect(within(change).getByText(current)).toBeInTheDocument();
+					await fireEvent.click(within(change).getByRole('button', { name: m.plan_move() }));
+					const sheet = await screen.findByRole('dialog', {
+						name: m.plan_move_title({ title: 'Katsu Curry' }),
+					});
+					await fireEvent.click(
+						within(sheet).getAllByRole('radio', { name: new RegExp(`^${row}`) })[0],
+					);
+					await fireEvent.click(
+						within(sheet).getByRole('button', {
+							name: moveItTo({ week: addDays(monday, 7 * weeks) }),
+						}),
+					);
+					await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent(said));
+				}
+
+				await fireEvent.click(screen.getByRole('button', { name: m.plan_week_before() }));
+				expect(await screen.findByRole('heading', { name: last })).toBeInTheDocument();
+			} finally {
+				setLocale('en', { reload: false });
+			}
+		},
+	);
 
 	it('plans a recipe again at its amount and leaves the first where it is', async () => {
 		const { kamosu } = renderScreen(Page, {
