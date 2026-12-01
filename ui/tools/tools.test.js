@@ -35,7 +35,7 @@ import {
 } from './dev.mjs';
 import { secretFrom } from './dev-session.mjs';
 import { fileFor, folderOf, server } from './proto-serve.mjs';
-import { indexOf, pageOf, photoName } from './proto-new.mjs';
+import { captureScreen, indexOf, pageOf, photoName } from './proto-new.mjs';
 import { PICTURE_LIMIT, pictureName, piecesOf, takeScreen } from './screens.mjs';
 import { compare } from './screens-same.mjs';
 import { AUDIT_PHONES, SIZES } from './sizes.mjs';
@@ -646,6 +646,29 @@ describe('a screen photographed', () => {
 		expect(shown).toBe('none');
 		await page.close();
 	});
+
+	it.each(['en', 'fr', 'nl', 'es'])(
+		'is captured without the cards of the browser, in %s (#759)',
+		async (locale) => {
+			const titles = browserCardTitles(locale);
+			expect(titles.length).toBeGreaterThan(0);
+			const page = await browser.newPage();
+			await page.setContent('<p>the screen</p><section aria-label="Kept">Kept</section>');
+			await page.evaluate((labels) => {
+				for (const label of labels) {
+					const card = document.createElement('section');
+					card.setAttribute('aria-label', label);
+					card.textContent = label;
+					document.body.prepend(card);
+				}
+			}, titles);
+			const { body } = await captureScreen(page, locale);
+			for (const title of titles) expect(body).not.toContain(title);
+			expect(body).toContain('the screen');
+			expect(body).toContain('Kept');
+			await page.close();
+		},
+	);
 
 	it('waits for a request the page makes after the first quiet moment', async () => {
 		const page = await browser.newPage();
