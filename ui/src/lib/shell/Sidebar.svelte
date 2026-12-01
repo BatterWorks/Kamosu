@@ -13,7 +13,7 @@
 	alone and his one objection was that the name stood nowhere on the screen.
 
 	Settings is the sixth place, at the foot. The phone reaches it through the
-	gear in the header (#102, #218); with no header here there is no gear, and
+	button in the header (#102, #655); with no header here there is none, and
 	the rail is where a wide screen looks for it.
 
 	Indigo is the cooking screen's colour too, so the quieter ink, the darker

@@ -9,7 +9,7 @@
 	ink. The prototype is `.dev/prototypes/653-settings/menu-C.html`.
 
 	**On the phone it is the whole screen at `/settings`**, reached through the
-	gear in the header (#218), and each row opens its page. **On the wide
+	button in the header (#655), and each row opens its page. **On the wide
 	layout it stays in a column beside whichever page is open** (ADR 0044's
 	list beside what is open, #199), the page it is showing marked.
 
@@ -20,9 +20,9 @@
 	Sign out is set apart at the foot (#380, option A of 20 October 2026).
 	Signing out needs the server, so offline it waits for it, greyed.
 
-	On the phone the gear and this screen's title carry the same
-	`view-transition-name`, so the gear grows into the page rather than the
-	screen swapping (ADR 0012). The wide layout has no gear to start from.
+	On the phone that button and this screen's title carry the same
+	`view-transition-name`, so the button grows into the page rather than the
+	screen swapping (ADR 0012). The wide layout has no button to start from.
 -->
 <script lang="ts">
 	import { m } from '#lib/paraglide/messages.js';

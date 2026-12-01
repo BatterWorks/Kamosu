@@ -9,7 +9,7 @@
  * never does nothing.
  */
 
-import { places, settings } from './places';
+import { places } from './places';
 
 /** The parent of every page that has one, the first that matches. */
 const PARENTS: [RegExp, string][] = [
@@ -32,12 +32,13 @@ const PARENTS: [RegExp, string][] = [
 const OPENED_FROM_A_LINK = /^\/(cookbook|kitchen)-invite\//;
 
 /**
- * Where a page's back arrow goes when there is nothing behind it. The
- * sidebar's own destinations have no parent and so carry no arrow, and
- * neither does a page opened from a link.
+ * Where a page's back arrow goes when there is nothing behind it. The tab
+ * bar's places have no parent and so carry no arrow, and neither does a page
+ * opened from a link. Settings is no tab, so on the phone it has one (#655,
+ * G3). The wide layout lists it in the rail and asks for none.
  */
 export function parentOf(pathname: string): string | undefined {
-	if ([...places, settings].some((place) => place.href === pathname)) return undefined;
+	if (places.some((place) => place.href === pathname)) return undefined;
 	if (OPENED_FROM_A_LINK.test(pathname)) return undefined;
 	return PARENTS.find(([page]) => page.test(pathname))?.[1] ?? '/';
 }

@@ -1,12 +1,13 @@
 /**
- * The header, at the seam (#102, #218).
+ * The header, at the seam (#102, #218, #655).
  *
  * What this guards is #102's complaint: the header used to be a logo that
  * was secretly a settings button, because the only thing naming its destination
- * was hidden from everyone who can see. Since #218 the way in is a gear with no
- * word, so the sign is the icon and the name is the accessible one; what the
- * eye gets is still asked through `painted()`, which strips `.sr-only` first,
- * so a test cannot stay green on a word only a screen reader hears.
+ * was hidden from everyone who can see. #218 made the way in a gear with no
+ * word, and the audit of November 2026 found nobody could say what it opened
+ * (H6), so since #655 the word stands beside it. What the eye gets is asked
+ * through `painted()`, which strips `.sr-only` first, so a test cannot stay
+ * green on a word only a screen reader hears.
  *
  * The header takes no client. That is not an accident of testing but the design
  * (ADR 0027): nothing about a Kitchen reaches it, so no number of Kitchens can
@@ -23,8 +24,8 @@ function header(onSettings = false, bare = false) {
 	render(Header, { props: { onSettings, bare } });
 }
 
-/** The gear, found the way a screen reader finds it: by the room it opens. */
-function gear(): HTMLElement {
+/** The way into Settings, by the word anybody reads on it. */
+function way(): HTMLElement {
 	return screen.getByRole('link', { name: m.open_settings() });
 }
 
@@ -39,37 +40,37 @@ function painted(element: HTMLElement): string {
 }
 
 describe('the header', () => {
-	it('holds one way into Settings: a gear with no word, named for a reader who cannot see it', () => {
+	it('holds one way into Settings: a gear with its word beside it', () => {
 		header();
 
-		expect(gear()).toHaveAttribute('href', '/settings');
-		expect(painted(gear())).toBe('');
-		expect(gear().querySelector('svg')).not.toBeNull();
+		expect(way()).toHaveAttribute('href', '/settings');
+		expect(painted(way())).toBe(m.open_settings());
+		expect(way().querySelector('svg')).not.toBeNull();
 	});
 
-	it('is a 48px target, the size every control a thumb hits is', () => {
+	it('draws that way as the shared small button, which is tapped at 48px', () => {
 		header();
 
-		expect(gear().className).toContain('h-12');
-		expect(gear().className).toContain('w-12');
+		expect(way().className).toContain('quiet-button');
 	});
 
-	it('carries the mark, and the mark is not a second door', () => {
+	it('carries the mark and the name, and tapping them goes Home', () => {
 		header();
 
-		// One control in the header, not two. The wordmark stopped being a link
-		// in #102: it was the thing pretending to be a button.
-		expect(screen.getAllByRole('link')).toHaveLength(1);
-		expect(painted(screen.getByRole('banner'))).toContain(m.app_name());
+		expect(screen.getAllByRole('link')).toHaveLength(2);
+		const home = screen.getByRole('link', { name: `${m.app_name()}, ${m.nav_home()}` });
+		expect(home).toHaveAttribute('href', '/');
+		expect(home.querySelector('img')).not.toBeNull();
+		expect(painted(home)).toBe(m.app_name());
 	});
 
-	it('paints the name and nothing else', () => {
+	it('paints the name and the word Settings, and nothing else', () => {
 		header();
 
 		// Pinned whole, which is what forbids a Kitchen's name — or anything
 		// else — quietly appearing here later. ADR 0027 rules out a switcher,
 		// and filtering by Kitchen lives on the Recipes shelf (#62).
-		expect(painted(screen.getByRole('banner'))).toBe(m.app_name());
+		expect(painted(screen.getByRole('banner'))).toBe(`${m.app_name()} ${m.open_settings()}`);
 	});
 
 	it('scrolls away with the page rather than staying at the top (#218)', () => {
@@ -81,20 +82,20 @@ describe('the header', () => {
 	it('is the current page on Settings, and drops the expanding name there', () => {
 		header(true);
 
-		expect(gear()).toHaveAttribute('aria-current', 'page');
+		expect(way()).toHaveAttribute('aria-current', 'page');
 		// Naming both halves of an expanding pair on one screen is not a pair
-		// (ADR 0012): on Settings the gear *is* the page.
-		expect(gear().getAttribute('style') ?? '').not.toContain('view-transition-name');
+		// (ADR 0012): on Settings the button *is* the page.
+		expect(way().getAttribute('style') ?? '').not.toContain('view-transition-name');
 	});
 
 	it('is the other half of the expanding pair everywhere else', () => {
 		header();
 
 		// The same name the Settings screen puts on its title, which is what
-		// makes the gear grow into the page rather than the screen swapping.
-		expect(gear().getAttribute('style')).toContain('view-transition-name: settings');
-		expect(gear().getAttribute('style')).toContain('view-transition-class: expanding');
-		expect(gear()).not.toHaveAttribute('aria-current');
+		// makes the button grow into the page rather than the screen swapping.
+		expect(way().getAttribute('style')).toContain('view-transition-name: settings');
+		expect(way().getAttribute('style')).toContain('view-transition-class: expanding');
+		expect(way()).not.toHaveAttribute('aria-current');
 	});
 
 	it('drawn bare, for somebody not yet in the app, holds the name and no door at all', () => {

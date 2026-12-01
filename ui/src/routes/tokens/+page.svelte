@@ -12,6 +12,8 @@
 	import { m } from '#lib/paraglide/messages.js';
 	import Screen from '#lib/shell/Screen.svelte';
 	import Section from '#lib/shell/Section.svelte';
+	import PlaceLink from '#lib/shell/PlaceLink.svelte';
+	import { places } from '#lib/shell/places.js';
 	import ListRow from '#lib/ListRow.svelte';
 	import NoticeCard from '#lib/NoticeCard.svelte';
 	import {
@@ -96,6 +98,18 @@
 			<div class="flex gap-3">
 				<button type="button" class="quiet-button text-accent">quiet-button</button>
 				<button type="button" class="quiet-button text-support">quiet-button</button>
+				<a href="/tokens" aria-current="page" class="quiet-button text-accent">aria-current</a>
+			</div>
+		</div>
+
+		<div class="mt-6 flex items-center gap-6">
+			<a href="#tokens" aria-label="back-arrow" class="back-arrow text-accent">‹</a>
+			<div class="flex flex-1 bg-accent">
+				{#each places.slice(0, 2) as place, i (place.href)}
+					<div class="flex flex-1 flex-col">
+						<PlaceLink {place} current={i === 0} edge="top" />
+					</div>
+				{/each}
 			</div>
 		</div>
 

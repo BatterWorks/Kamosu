@@ -48,6 +48,8 @@ export const TYPE_ORDER = [
 	'--text-step',
 	'--text-title',
 	'--text-panel-figure',
+	// Kamosu's name in the phone's header (#655).
+	'--text-name',
 	'--text-shelf-heading',
 	'--text-line',
 	'--text-list-title',
@@ -56,6 +58,8 @@ export const TYPE_ORDER = [
 	'--text-step-reading',
 	// The letters down Recipes' edge on the wide layout, and on the phone (#650).
 	'--text-letter-wide',
+	// A place's word in the tab bar and the rail (#655).
+	'--text-place',
 	'--text-read',
 	'--text-label',
 	'--text-letter',

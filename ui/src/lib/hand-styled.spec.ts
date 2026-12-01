@@ -5,8 +5,8 @@
  * button drawn by hand: the audit of November 2026 counted 58 filled indigo
  * controls drawn 13 ways. The pieces are `main-button`, `second-button` and
  * `quiet-button`, with the controls that have one shape of their own
- * (`shelf-arrow`, `step-button`, `tap-out`, `version-chip`, `tag-chip`) and
- * the rows of a list (`list-row`).
+ * (`shelf-arrow`, `step-button`, `tap-out`, `version-chip`, `tag-chip`,
+ * `back-arrow`, `place-link`) and the rows of a list (`list-row`).
  *
  * The files that drew their own when the pieces arrived are listed below.
  * The list only shrinks: each area ticket of #627 moves its files onto the
@@ -36,19 +36,16 @@ const SRC = join(import.meta.dirname, '..');
 /**
  * The files #632 found drawing their own, less the share screen it moved, the
  * Kitchens page #648 did, Settings, Foods, Import history and the Operator's
- * pages #653 did, the Meal Plan and its sheets #654 did, and the files no
- * area ticket owned, which #688 did. Of those, three wait for a design
- * choice raised on #688: the pasted lines tapped to split a paste
- * (`PasteCheck`), the cooking pictures to choose from (`PhotoToRecipe`) and
- * the tiles of the examples to watch (`Replays`).
+ * pages #653 did, the Meal Plan and its sheets #654 did, the files no area
+ * ticket owned, which #688 did, and the shell, which #655 did. The three left
+ * wait for a design choice raised on #688: the pasted lines tapped to split a
+ * paste (`PasteCheck`), the cooking pictures to choose from (`PhotoToRecipe`)
+ * and the tiles of the examples to watch (`Replays`).
  */
 const STILL_HAND_STYLED: string[] = [
 	'lib/PasteCheck.svelte',
 	'lib/PhotoToRecipe.svelte',
 	'lib/adding/Replays.svelte',
-	'lib/shell/BackArrow.svelte',
-	'lib/shell/PlaceLink.svelte',
-	'routes/+layout.svelte',
 ];
 
 const PIECES = [
@@ -64,6 +61,10 @@ const PIECES = [
 	'version-chip',
 	// A recipe's Tag, today's outlined word, chosen over the quiet button (#666).
 	'tag-chip',
+	// The round back arrow, and a place in the tab bar or the rail: one shape
+	// each, drawn by one component each (#655).
+	'back-arrow',
+	'place-link',
 ];
 
 const FILL = /(?<![\w-])bg-(?!transparent(?![\w-]))[a-z]/;
