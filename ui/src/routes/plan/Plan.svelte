@@ -42,7 +42,7 @@
 	import { landedSend, rereads } from '#lib/offline/device.svelte.js';
 	import { useRoom } from '#lib/room.svelte.js';
 	import { aPlannedDay, aPlannedWeek, aPlannedWeekday, timeZoneHere } from '#lib/dates.js';
-	import { isMultiplier, said, toSearch } from '#lib/how-much.js';
+	import { isMultiplier, saidOf, toSearch } from '#lib/how-much.js';
 	import {
 		addDays,
 		isDay,
@@ -134,7 +134,7 @@
 	 * the list`, or `Katsu Curry, 2 servings more` for one planned for more.
 	 */
 	function wentLine(went: Went): string {
-		const amount = amountOf(went.written_yield, went.added_factor);
+		const amount = amountOf(went.written_yield, went.added_factor, went.yield_nouns);
 		let line: string = went.raised
 			? m.plan_sent_line_more({ title: went.title, amount })
 			: m.plan_sent_line({ title: went.title, amount });
@@ -142,7 +142,11 @@
 			line += m.plan_sent_days({ count: went.planned_meals.length });
 		if (went.was_on_list)
 			line += m.plan_sent_now({
-				amount: amountOf(went.written_yield, yieldScale(went.shopping_yield, went.written_yield)),
+				amount: amountOf(
+					went.written_yield,
+					yieldScale(went.shopping_yield, went.written_yield),
+					went.yield_nouns,
+				),
 			});
 		return line;
 	}
@@ -219,9 +223,8 @@
 		if (meal.gone) return m.plan_gone();
 		const wanted = meal.planned_yield ?? meal.written_yield;
 		if (!wanted) return m.plan_as_written();
-		return isMultiplier(wanted)
-			? m.plan_times({ amount: said(wanted) ?? '' })
-			: m.plan_for({ amount: said(wanted) ?? '' });
+		const amount = saidOf(meal.planned_yield, meal.written_yield, meal.yield_nouns) ?? '';
+		return isMultiplier(wanted) ? m.plan_times({ amount }) : m.plan_for({ amount });
 	}
 
 	/**
@@ -566,7 +569,7 @@
 				{:else}
 					{m.plan_sent_for_more({
 						amount: countOf(meal.written_yield, state.sent),
-						more: amountOf(meal.written_yield, state.more),
+						more: amountOf(meal.written_yield, state.more, meal.yield_nouns),
 					})}
 				{/if}
 			</span>

@@ -5544,6 +5544,10 @@ export type GetShoppingListOutput = {
 			amount: string;
 			noun: string;
 		} | null;
+		yield_nouns: {
+			many: string;
+			one: string;
+		} | null;
 	}[];
 	rows: {
 		id: string;
@@ -5595,6 +5599,10 @@ export type ShoppingBasisOutput = {
 		amount: string;
 		noun: string;
 	} | null;
+	yield_nouns: {
+		many: string;
+		one: string;
+	} | null;
 };
 
 /** Choose a recipe to shop for. It is chosen at a Yield, a multiplier (a Yield with an empty noun) or as it is written. It holds the Branch at its latest Version, never a Lineage and never pinned, so a recipe edited between the planning and the shopping is right in the shop. Choosing one already on the list is not an error and makes no second entry: it moves that entry to the Yield given here, or back to the recipe as written when none is. Answers the whole list. */
@@ -5620,6 +5628,10 @@ export type AddToShoppingListOutput = {
 		written_yield: {
 			amount: string;
 			noun: string;
+		} | null;
+		yield_nouns: {
+			many: string;
+			one: string;
 		} | null;
 	}[];
 	rows: {
@@ -5660,6 +5672,10 @@ export type RemoveFromShoppingListOutput = {
 		written_yield: {
 			amount: string;
 			noun: string;
+		} | null;
+		yield_nouns: {
+			many: string;
+			one: string;
 		} | null;
 	}[];
 	rows: {
@@ -5704,6 +5720,10 @@ export type SetShoppingYieldOutput = {
 		written_yield: {
 			amount: string;
 			noun: string;
+		} | null;
+		yield_nouns: {
+			many: string;
+			one: string;
 		} | null;
 	}[];
 	rows: {
@@ -5751,6 +5771,10 @@ export type EmptyShoppingListOutput = {
 			amount: string;
 			noun: string;
 		} | null;
+		yield_nouns: {
+			many: string;
+			one: string;
+		} | null;
 	}[];
 	rows: {
 		id: string;
@@ -5792,6 +5816,10 @@ export type AddLooseItemOutput = {
 			amount: string;
 			noun: string;
 		} | null;
+		yield_nouns: {
+			many: string;
+			one: string;
+		} | null;
 	}[];
 	rows: {
 		id: string;
@@ -5831,6 +5859,10 @@ export type RemoveLooseItemOutput = {
 		written_yield: {
 			amount: string;
 			noun: string;
+		} | null;
+		yield_nouns: {
+			many: string;
+			one: string;
 		} | null;
 	}[];
 	rows: {
@@ -5881,6 +5913,10 @@ export type GetMealPlanOutput = {
 			amount: string;
 			noun: string;
 		} | null;
+		yield_nouns: {
+			many: string;
+			one: string;
+		} | null;
 	}[];
 };
 
@@ -5919,6 +5955,10 @@ export type PlanRecipeOutput = {
 			amount: string;
 			noun: string;
 		} | null;
+		yield_nouns: {
+			many: string;
+			one: string;
+		} | null;
 	} | null;
 };
 
@@ -5954,6 +5994,10 @@ export type SetPlannedYieldOutput = {
 			amount: string;
 			noun: string;
 		} | null;
+		yield_nouns: {
+			many: string;
+			one: string;
+		} | null;
 	} | null;
 };
 
@@ -5988,6 +6032,10 @@ export type PlanWordsOutput = {
 			amount: string;
 			noun: string;
 		} | null;
+		yield_nouns: {
+			many: string;
+			one: string;
+		} | null;
 	} | null;
 };
 
@@ -6019,6 +6067,10 @@ export type SetPlannedWordsOutput = {
 		written_yield: {
 			amount: string;
 			noun: string;
+		} | null;
+		yield_nouns: {
+			many: string;
+			one: string;
 		} | null;
 	} | null;
 };
@@ -6054,6 +6106,10 @@ export type MovePlannedMealOutput = {
 			amount: string;
 			noun: string;
 		} | null;
+		yield_nouns: {
+			many: string;
+			one: string;
+		} | null;
 	} | null;
 };
 
@@ -6084,6 +6140,10 @@ export type RemovePlannedMealOutput = {
 		written_yield: {
 			amount: string;
 			noun: string;
+		} | null;
+		yield_nouns: {
+			many: string;
+			one: string;
 		} | null;
 	} | null;
 };
@@ -6125,6 +6185,10 @@ export type SendToShoppingListOutput = {
 			amount: string;
 			noun: string;
 		} | null;
+		yield_nouns: {
+			many: string;
+			one: string;
+		} | null;
 	}[];
 	sent: {
 		added_factor: number;
@@ -6141,6 +6205,10 @@ export type SendToShoppingListOutput = {
 			amount: string;
 			noun: string;
 		} | null;
+		yield_nouns: {
+			many: string;
+			one: string;
+		} | null;
 	}[];
 	shopping_list: {
 		chosen: {
@@ -6154,6 +6222,10 @@ export type SendToShoppingListOutput = {
 			written_yield: {
 				amount: string;
 				noun: string;
+			} | null;
+			yield_nouns: {
+				many: string;
+				one: string;
 			} | null;
 		}[];
 		rows: {
@@ -35787,6 +35859,25 @@ export const CATALOGUE = [
 									"object",
 									"null"
 								]
+							},
+							"yield_nouns": {
+								"additionalProperties": false,
+								"properties": {
+									"many": {
+										"type": "string"
+									},
+									"one": {
+										"type": "string"
+									}
+								},
+								"required": [
+									"one",
+									"many"
+								],
+								"type": [
+									"object",
+									"null"
+								]
 							}
 						},
 						"required": [
@@ -35794,7 +35885,8 @@ export const CATALOGUE = [
 							"title",
 							"gone",
 							"shopping_yield",
-							"written_yield"
+							"written_yield",
+							"yield_nouns"
 						],
 						"type": "object"
 					},
@@ -36064,12 +36156,32 @@ export const CATALOGUE = [
 						"object",
 						"null"
 					]
+				},
+				"yield_nouns": {
+					"additionalProperties": false,
+					"properties": {
+						"many": {
+							"type": "string"
+						},
+						"one": {
+							"type": "string"
+						}
+					},
+					"required": [
+						"one",
+						"many"
+					],
+					"type": [
+						"object",
+						"null"
+					]
 				}
 			},
 			"required": [
 				"branch_id",
 				"title",
 				"written_yield",
+				"yield_nouns",
 				"lines"
 			],
 			"type": "object"
@@ -36174,6 +36286,25 @@ export const CATALOGUE = [
 									"object",
 									"null"
 								]
+							},
+							"yield_nouns": {
+								"additionalProperties": false,
+								"properties": {
+									"many": {
+										"type": "string"
+									},
+									"one": {
+										"type": "string"
+									}
+								},
+								"required": [
+									"one",
+									"many"
+								],
+								"type": [
+									"object",
+									"null"
+								]
 							}
 						},
 						"required": [
@@ -36181,7 +36312,8 @@ export const CATALOGUE = [
 							"title",
 							"gone",
 							"shopping_yield",
-							"written_yield"
+							"written_yield",
+							"yield_nouns"
 						],
 						"type": "object"
 					},
@@ -36371,6 +36503,25 @@ export const CATALOGUE = [
 									"object",
 									"null"
 								]
+							},
+							"yield_nouns": {
+								"additionalProperties": false,
+								"properties": {
+									"many": {
+										"type": "string"
+									},
+									"one": {
+										"type": "string"
+									}
+								},
+								"required": [
+									"one",
+									"many"
+								],
+								"type": [
+									"object",
+									"null"
+								]
 							}
 						},
 						"required": [
@@ -36378,7 +36529,8 @@ export const CATALOGUE = [
 							"title",
 							"gone",
 							"shopping_yield",
-							"written_yield"
+							"written_yield",
+							"yield_nouns"
 						],
 						"type": "object"
 					},
@@ -36588,6 +36740,25 @@ export const CATALOGUE = [
 									"object",
 									"null"
 								]
+							},
+							"yield_nouns": {
+								"additionalProperties": false,
+								"properties": {
+									"many": {
+										"type": "string"
+									},
+									"one": {
+										"type": "string"
+									}
+								},
+								"required": [
+									"one",
+									"many"
+								],
+								"type": [
+									"object",
+									"null"
+								]
 							}
 						},
 						"required": [
@@ -36595,7 +36766,8 @@ export const CATALOGUE = [
 							"title",
 							"gone",
 							"shopping_yield",
-							"written_yield"
+							"written_yield",
+							"yield_nouns"
 						],
 						"type": "object"
 					},
@@ -36802,6 +36974,25 @@ export const CATALOGUE = [
 									"object",
 									"null"
 								]
+							},
+							"yield_nouns": {
+								"additionalProperties": false,
+								"properties": {
+									"many": {
+										"type": "string"
+									},
+									"one": {
+										"type": "string"
+									}
+								},
+								"required": [
+									"one",
+									"many"
+								],
+								"type": [
+									"object",
+									"null"
+								]
 							}
 						},
 						"required": [
@@ -36809,7 +37000,8 @@ export const CATALOGUE = [
 							"title",
 							"gone",
 							"shopping_yield",
-							"written_yield"
+							"written_yield",
+							"yield_nouns"
 						],
 						"type": "object"
 					},
@@ -37004,6 +37196,25 @@ export const CATALOGUE = [
 									"object",
 									"null"
 								]
+							},
+							"yield_nouns": {
+								"additionalProperties": false,
+								"properties": {
+									"many": {
+										"type": "string"
+									},
+									"one": {
+										"type": "string"
+									}
+								},
+								"required": [
+									"one",
+									"many"
+								],
+								"type": [
+									"object",
+									"null"
+								]
 							}
 						},
 						"required": [
@@ -37011,7 +37222,8 @@ export const CATALOGUE = [
 							"title",
 							"gone",
 							"shopping_yield",
-							"written_yield"
+							"written_yield",
+							"yield_nouns"
 						],
 						"type": "object"
 					},
@@ -37201,6 +37413,25 @@ export const CATALOGUE = [
 									"object",
 									"null"
 								]
+							},
+							"yield_nouns": {
+								"additionalProperties": false,
+								"properties": {
+									"many": {
+										"type": "string"
+									},
+									"one": {
+										"type": "string"
+									}
+								},
+								"required": [
+									"one",
+									"many"
+								],
+								"type": [
+									"object",
+									"null"
+								]
 							}
 						},
 						"required": [
@@ -37208,7 +37439,8 @@ export const CATALOGUE = [
 							"title",
 							"gone",
 							"shopping_yield",
-							"written_yield"
+							"written_yield",
+							"yield_nouns"
 						],
 						"type": "object"
 					},
@@ -37448,6 +37680,25 @@ export const CATALOGUE = [
 									"object",
 									"null"
 								]
+							},
+							"yield_nouns": {
+								"additionalProperties": false,
+								"properties": {
+									"many": {
+										"type": "string"
+									},
+									"one": {
+										"type": "string"
+									}
+								},
+								"required": [
+									"one",
+									"many"
+								],
+								"type": [
+									"object",
+									"null"
+								]
 							}
 						},
 						"required": [
@@ -37461,6 +37712,7 @@ export const CATALOGUE = [
 							"gone",
 							"planned_yield",
 							"written_yield",
+							"yield_nouns",
 							"main_photo",
 							"sent_factor",
 							"sent_at",
@@ -37632,6 +37884,25 @@ export const CATALOGUE = [
 								"object",
 								"null"
 							]
+						},
+						"yield_nouns": {
+							"additionalProperties": false,
+							"properties": {
+								"many": {
+									"type": "string"
+								},
+								"one": {
+									"type": "string"
+								}
+							},
+							"required": [
+								"one",
+								"many"
+							],
+							"type": [
+								"object",
+								"null"
+							]
 						}
 					},
 					"required": [
@@ -37645,6 +37916,7 @@ export const CATALOGUE = [
 						"gone",
 						"planned_yield",
 						"written_yield",
+						"yield_nouns",
 						"main_photo",
 						"sent_factor",
 						"sent_at"
@@ -37805,6 +38077,25 @@ export const CATALOGUE = [
 								"object",
 								"null"
 							]
+						},
+						"yield_nouns": {
+							"additionalProperties": false,
+							"properties": {
+								"many": {
+									"type": "string"
+								},
+								"one": {
+									"type": "string"
+								}
+							},
+							"required": [
+								"one",
+								"many"
+							],
+							"type": [
+								"object",
+								"null"
+							]
 						}
 					},
 					"required": [
@@ -37818,6 +38109,7 @@ export const CATALOGUE = [
 						"gone",
 						"planned_yield",
 						"written_yield",
+						"yield_nouns",
 						"main_photo",
 						"sent_factor",
 						"sent_at"
@@ -37970,6 +38262,25 @@ export const CATALOGUE = [
 								"object",
 								"null"
 							]
+						},
+						"yield_nouns": {
+							"additionalProperties": false,
+							"properties": {
+								"many": {
+									"type": "string"
+								},
+								"one": {
+									"type": "string"
+								}
+							},
+							"required": [
+								"one",
+								"many"
+							],
+							"type": [
+								"object",
+								"null"
+							]
 						}
 					},
 					"required": [
@@ -37983,6 +38294,7 @@ export const CATALOGUE = [
 						"gone",
 						"planned_yield",
 						"written_yield",
+						"yield_nouns",
 						"main_photo",
 						"sent_factor",
 						"sent_at"
@@ -38127,6 +38439,25 @@ export const CATALOGUE = [
 								"object",
 								"null"
 							]
+						},
+						"yield_nouns": {
+							"additionalProperties": false,
+							"properties": {
+								"many": {
+									"type": "string"
+								},
+								"one": {
+									"type": "string"
+								}
+							},
+							"required": [
+								"one",
+								"many"
+							],
+							"type": [
+								"object",
+								"null"
+							]
 						}
 					},
 					"required": [
@@ -38140,6 +38471,7 @@ export const CATALOGUE = [
 						"gone",
 						"planned_yield",
 						"written_yield",
+						"yield_nouns",
 						"main_photo",
 						"sent_factor",
 						"sent_at"
@@ -38291,6 +38623,25 @@ export const CATALOGUE = [
 								"object",
 								"null"
 							]
+						},
+						"yield_nouns": {
+							"additionalProperties": false,
+							"properties": {
+								"many": {
+									"type": "string"
+								},
+								"one": {
+									"type": "string"
+								}
+							},
+							"required": [
+								"one",
+								"many"
+							],
+							"type": [
+								"object",
+								"null"
+							]
 						}
 					},
 					"required": [
@@ -38304,6 +38655,7 @@ export const CATALOGUE = [
 						"gone",
 						"planned_yield",
 						"written_yield",
+						"yield_nouns",
 						"main_photo",
 						"sent_factor",
 						"sent_at"
@@ -38443,6 +38795,25 @@ export const CATALOGUE = [
 								"object",
 								"null"
 							]
+						},
+						"yield_nouns": {
+							"additionalProperties": false,
+							"properties": {
+								"many": {
+									"type": "string"
+								},
+								"one": {
+									"type": "string"
+								}
+							},
+							"required": [
+								"one",
+								"many"
+							],
+							"type": [
+								"object",
+								"null"
+							]
 						}
 					},
 					"required": [
@@ -38456,6 +38827,7 @@ export const CATALOGUE = [
 						"gone",
 						"planned_yield",
 						"written_yield",
+						"yield_nouns",
 						"main_photo",
 						"sent_factor",
 						"sent_at"
@@ -38645,6 +39017,25 @@ export const CATALOGUE = [
 									"object",
 									"null"
 								]
+							},
+							"yield_nouns": {
+								"additionalProperties": false,
+								"properties": {
+									"many": {
+										"type": "string"
+									},
+									"one": {
+										"type": "string"
+									}
+								},
+								"required": [
+									"one",
+									"many"
+								],
+								"type": [
+									"object",
+									"null"
+								]
 							}
 						},
 						"required": [
@@ -38658,6 +39049,7 @@ export const CATALOGUE = [
 							"gone",
 							"planned_yield",
 							"written_yield",
+							"yield_nouns",
 							"main_photo",
 							"sent_factor",
 							"sent_at"
@@ -38729,6 +39121,25 @@ export const CATALOGUE = [
 									"object",
 									"null"
 								]
+							},
+							"yield_nouns": {
+								"additionalProperties": false,
+								"properties": {
+									"many": {
+										"type": "string"
+									},
+									"one": {
+										"type": "string"
+									}
+								},
+								"required": [
+									"one",
+									"many"
+								],
+								"type": [
+									"object",
+									"null"
+								]
 							}
 						},
 						"required": [
@@ -38739,7 +39150,8 @@ export const CATALOGUE = [
 							"planned_meals",
 							"was_on_list",
 							"shopping_yield",
-							"written_yield"
+							"written_yield",
+							"yield_nouns"
 						],
 						"type": "object"
 					},
@@ -38799,6 +39211,25 @@ export const CATALOGUE = [
 											"object",
 											"null"
 										]
+									},
+									"yield_nouns": {
+										"additionalProperties": false,
+										"properties": {
+											"many": {
+												"type": "string"
+											},
+											"one": {
+												"type": "string"
+											}
+										},
+										"required": [
+											"one",
+											"many"
+										],
+										"type": [
+											"object",
+											"null"
+										]
 									}
 								},
 								"required": [
@@ -38806,7 +39237,8 @@ export const CATALOGUE = [
 									"title",
 									"gone",
 									"shopping_yield",
-									"written_yield"
+									"written_yield",
+									"yield_nouns"
 								],
 								"type": "object"
 							},

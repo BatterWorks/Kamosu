@@ -11,6 +11,14 @@ describe('how much a meal sent', () => {
 		expect(countOf(null, 2 / 3)).toBe('×⅔');
 	});
 
+	it('words the noun for its count (#709)', () => {
+		const four = { amount: '4', noun: 'servings' };
+		const nouns = { one: 'serving', many: 'servings' };
+		expect(amountOf(four, 0.25, nouns)).toBe('1 serving');
+		expect(amountOf(four, 0.5, nouns)).toBe('2 servings');
+		expect(amountOf(null, 2, null)).toBe('×2');
+	});
+
 	it('never says a little as nothing, and writes it with the decimal mark of the Language', () => {
 		expect(countOf(null, 0.05)).toBe('×0.05');
 		setLocale('fr', { reload: false });

@@ -1021,17 +1021,8 @@ impl Core {
                 )?;
                 // The Yield's noun for one and for many, so a screen counting
                 // it says `1 serving` (#705).
-                let written_yield = &version["content"]["yield"];
-                version["yield_nouns"] = match (
-                    written_yield["amount"].as_str(),
-                    written_yield["noun"].as_str(),
-                ) {
-                    (Some(amount), Some(noun)) => {
-                        let nouns = units::yield_nouns(amount, noun, &written_in_language);
-                        json!({ "one": nouns.one, "many": nouns.many })
-                    }
-                    _ => Value::Null,
-                };
+                version["yield_nouns"] =
+                    yield_nouns_of(&version["content"]["yield"], &written_in_language);
                 // And what the cooking screen reads out of each Step, from the
                 // Readings just laid alongside (ADR 0011). Derived here, on
                 // every read, so both Doors say the same thing, and stored
@@ -3021,6 +3012,46 @@ pub(super) fn branch_head(conn: &Connection, branch_id: &str) -> Result<BranchHe
     .optional()
     .map_err(|e| OpError::internal(format!("cannot read Branch: {e}")))?
     .ok_or_else(no_such_branch)
+}
+
+/// A written Yield's noun for one and for many, as every answer carries it
+/// (#705), or null where the recipe never said what it makes.
+fn yield_nouns_of(written_yield: &Value, language: &str) -> Value {
+    match (
+        written_yield["amount"].as_str(),
+        written_yield["noun"].as_str(),
+    ) {
+        (Some(amount), Some(noun)) => {
+            let nouns = units::yield_nouns(amount, noun, language);
+            json!({ "one": nouns.one, "many": nouns.many })
+        }
+        _ => Value::Null,
+    }
+}
+
+/// The nouns of a Branch's newest Version, `content` (#709): what
+/// `get_recipe` answers for it, for the Meal Plan and the Shopping List. The
+/// Language is the one that Version stood in, and the Branch's where an older
+/// one recorded none.
+pub(super) fn head_yield_nouns(
+    conn: &Connection,
+    head: &BranchHead,
+    content: &Value,
+) -> Result<Value, OpError> {
+    let stood_in: Option<String> = conn
+        .query_row(
+            "SELECT language FROM branch_versions WHERE branch_id = ?1 \
+              ORDER BY sequence DESC LIMIT 1",
+            params![head.branch_id],
+            |row| row.get(0),
+        )
+        .optional()
+        .map_err(|e| OpError::internal(format!("cannot read a Version's Language: {e}")))?
+        .flatten();
+    Ok(yield_nouns_of(
+        &content["yield"],
+        stood_in.as_deref().unwrap_or(&head.language),
+    ))
 }
 
 /// A Version's stored content in the shape the Catalogue declares, filling in

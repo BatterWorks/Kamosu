@@ -28180,6 +28180,7 @@ async fn a_recipe_planned_on_a_day_is_read_back_in_the_order_it_was_put_there() 
             "gone": false,
             "planned_yield": Value::Null,
             "written_yield": Value::Null,
+            "yield_nouns": Value::Null,
             "main_photo": Value::Null,
             "sent_factor": Value::Null,
             "sent_at": Value::Null,
@@ -28417,6 +28418,99 @@ async fn a_planned_recipe_is_its_branch_at_its_newest_version() {
         meal["written_yield"],
         json!({ "amount": "4", "noun": "bowls" })
     );
+}
+
+/// **The plan and the Shopping List carry the Yield's noun for one and for
+/// many** (#709), the same `get_recipe` answers, so one serving reads
+/// `1 serving` on both.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_plan_and_the_shopping_list_word_a_yields_noun_as_the_recipe_does() {
+    let app = support::spawn_app();
+    let (_, key) = someone(&app, "Stéphane");
+    // In a Language of its own: the grammar is the recipe's, not the reader's.
+    let (status, made) = app.post_op(
+        "create_recipe",
+        Some(&key),
+        &json!({
+            "title": "Stoofvlees",
+            "language": "nl",
+            "yield": { "amount": "4", "noun": "porties" },
+        })
+        .to_string(),
+    );
+    assert_eq!(status, 200, "{made}");
+    let stew = made["result"]["branch_id"].as_str().unwrap().to_string();
+    let nouns = json!({ "one": "portie", "many": "porties" });
+    assert_eq!(made["result"]["versions"][0]["yield_nouns"], nouns);
+
+    let one = json!({ "amount": "1", "noun": "porties" });
+    let meal = plan(
+        &app,
+        &key,
+        json!({ "branch_id": stew, "day": "2026-11-05", "planned_yield": one }),
+    );
+    assert_eq!(
+        planned(&app, &key, "2026-11-05", "2026-11-05")[0]["yield_nouns"],
+        nouns
+    );
+    let (_, set) = plan_op(
+        &app,
+        &key,
+        "set_planned_yield",
+        json!({ "planned_meal_id": meal, "planned_yield": one }),
+    );
+    assert_eq!(set["planned_meal"]["yield_nouns"], nouns, "{set}");
+
+    let sent = send_plan(&app, &key, json!({ "days": ["2026-11-05"] }));
+    assert_eq!(sent["sent"][0]["yield_nouns"], nouns, "{sent}");
+    assert_eq!(
+        on_list(&sent["shopping_list"], &stew)["yield_nouns"],
+        nouns,
+        "{sent}"
+    );
+    let (_, basis) = app.post_op(
+        "shopping_basis",
+        Some(&key),
+        &json!({ "branch_id": stew }).to_string(),
+    );
+    assert_eq!(basis["result"]["yield_nouns"], nouns, "{basis}");
+
+    // The same Version said to stand in another Language, and then a newer
+    // Version written in it: each time what `get_recipe` answers.
+    let agree = |expected: Value| {
+        let (_, read) = app.post_op(
+            "get_recipe",
+            Some(&key),
+            &json!({ "branch_id": stew }).to_string(),
+        );
+        let newest = read["result"]["versions"].as_array().unwrap().last();
+        assert_eq!(newest.unwrap()["yield_nouns"], expected, "{read}");
+        assert_eq!(
+            planned(&app, &key, "2026-11-05", "2026-11-05")[0]["yield_nouns"],
+            expected
+        );
+        let (_, list) = app.post_op("get_shopping_list", Some(&key), "{}");
+        assert_eq!(on_list(&list["result"], &stew)["yield_nouns"], expected);
+    };
+    let (status, set) = app.post_op(
+        "set_recipe_language",
+        Some(&key),
+        &json!({ "branch_id": stew, "language": "en" }).to_string(),
+    );
+    assert_eq!(status, 200, "{set}");
+    agree(json!({ "one": "porty", "many": "porties" }));
+    let (status, edited) = app.post_op(
+        "edit_recipe",
+        Some(&key),
+        &json!({
+            "branch_id": stew,
+            "title": "Beef stew",
+            "yield": { "amount": "4", "noun": "loaves" },
+        })
+        .to_string(),
+    );
+    assert_eq!(status, 200, "{edited}");
+    agree(json!({ "one": "loaf", "many": "loaves" }));
 }
 
 /// **A planned Yield follows the Shopping List's rule** (#109): a Yield in the
@@ -28746,6 +28840,7 @@ async fn written_words_on_the_plan_are_kept_as_written_and_never_read() {
             "gone": false,
             "planned_yield": Value::Null,
             "written_yield": Value::Null,
+            "yield_nouns": Value::Null,
             "main_photo": Value::Null,
             "sent_factor": Value::Null,
             "sent_at": Value::Null,
@@ -29344,6 +29439,7 @@ async fn sending_a_week_adds_its_recipes_to_what_the_shopping_list_holds() {
             "was_on_list": true,
             "shopping_yield": { "amount": "12", "noun": "people" },
             "written_yield": { "amount": "4", "noun": "people" },
+            "yield_nouns": { "one": "person", "many": "people" },
         }]),
         "4 people by hand, and 4 and 4 planned, read 12 people"
     );
@@ -29492,6 +29588,7 @@ async fn a_second_send_adds_only_what_was_raised_since_and_takes_nothing_off() {
             "was_on_list": false,
             "shopping_yield": { "amount": "2", "noun": "bowls" },
             "written_yield": { "amount": "4", "noun": "bowls" },
+            "yield_nouns": { "one": "bowl", "many": "bowls" },
         }]),
         "only the guest's share goes"
     );
@@ -30197,6 +30294,7 @@ async fn the_yield_being_shopped_for_moves_every_amount_with_it() {
             "gone": false,
             "shopping_yield": { "amount": "8", "noun": "servings" },
             "written_yield": { "amount": "4", "noun": "servings" },
+            "yield_nouns": { "one": "serving", "many": "servings" },
         })
     );
 
@@ -30319,6 +30417,7 @@ async fn a_recipe_that_can_no_longer_be_read_stays_on_the_list_and_says_so() {
             "gone": true,
             "shopping_yield": Value::Null,
             "written_yield": Value::Null,
+            "yield_nouns": Value::Null,
         })
     );
     assert_eq!(
@@ -40270,6 +40369,7 @@ async fn a_deleted_recipe_stays_on_the_shopping_list_and_says_it_cannot_be_read(
             "gone": true,
             "shopping_yield": Value::Null,
             "written_yield": Value::Null,
+            "yield_nouns": Value::Null,
         })
     );
     assert_eq!(

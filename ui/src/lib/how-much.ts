@@ -24,13 +24,17 @@ export type YieldNouns = GetRecipeOutput['versions'][number]['yield_nouns'];
 
 /**
  * The recipe's noun worded for `count` (#705): `1 serving`, `2 servings`.
- * The counts a reader is offered are whole and never under one, so one is
- * the one count that takes the singular. With no nouns from the Core the
- * noun is as the recipe wrote it.
+ * One and any part of one take the singular, and two and more the plural.
+ * Between the two a Language decides, French staying singular (*1½ portion*),
+ * and the Core sends no Language, so the noun is as the recipe wrote it
+ * (#709). So it is for a range, and with no nouns from the Core.
  */
 export function nounFor(count: string, written: Written, nouns?: YieldNouns): string {
-	if (!nouns) return written?.noun ?? '';
-	return parseAmount(count) === 1 ? nouns.one : nouns.many;
+	const noun = written?.noun ?? '';
+	const counted = parseAmount(count);
+	if (!nouns || counted === null || counted <= 0) return noun;
+	if (counted <= 1) return nouns.one;
+	return counted >= 2 ? nouns.many : noun;
 }
 
 /**
@@ -143,6 +147,17 @@ export function said(wanted: Wanted | Written, nouns?: YieldNouns): string | nul
 	if (!wanted) return null;
 	if (isMultiplier(wanted)) return `×${wanted.amount}`;
 	return `${wanted.amount} ${nounFor(wanted.amount, wanted, nouns)}`;
+}
+
+/**
+ * How much of a recipe is planned or shopped for, or what it makes where
+ * nothing was chosen (#709). Its noun is worded only where it is the recipe's
+ * own: one typed or sent by an agent, such as *trays*, scales nothing and
+ * stays as it was typed, so it never reads as an amount that does.
+ */
+export function saidOf(wanted: Wanted, written: Written, nouns?: YieldNouns): string | null {
+	const shown = wanted ?? written;
+	return said(shown, shown?.noun === written?.noun ? nouns : null);
 }
 
 /**
