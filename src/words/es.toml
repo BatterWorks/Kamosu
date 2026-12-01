@@ -107,7 +107,7 @@ degrees = [
     "grados",
 ]
 timer_ranges = [
-    "a", "y", "o", "hasta",
+    "a", "y", "o", "u", "hasta",
 ]
 timer_more = [
     "mas", "otros", "otras",
@@ -130,7 +130,7 @@ spoken_quarter = [
 ]
 timer_joins = [
     "de", "a", "en", "del", "por", "cada", "al", "con", "sin", "hasta", "y",
-    "o", "luego", "para", "sobre",
+    "o", "u", "luego", "para", "sobre",
 ]
 half_words = [
     "media", "medio",

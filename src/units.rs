@@ -39,7 +39,7 @@
 
 #[cfg(test)]
 use crate::language::UNKNOWN;
-use crate::words::{self, Words};
+use crate::words::{self, Loose, Words};
 
 /// Which arithmetic a Unit takes part in. Cross-family conversion — a volume of
 /// a dry good into grams — is the one crossing, and it runs off a Cup Weight.
@@ -3005,7 +3005,7 @@ fn rest_after_unit(lists: &Words, pieces: &[Piece], unit: usize, unit_seconds: i
 /// to the duration. A range is looked past to what names both its ends:
 /// *3 or 4 times* is a count, *1 h 30 - 2 h* a range of durations.
 fn claimed(lists: &Words, pieces: &[Piece], after: usize) -> bool {
-    if joins_a_range(lists, pieces.get(after))
+    if joins_a_range(lists, pieces, after)
         && matches!(pieces.get(after + 1), Some(Piece::Number(_)))
     {
         return !matches!(pieces.get(after + 2), Some(Piece::Word(word))
@@ -3013,7 +3013,7 @@ fn claimed(lists: &Words, pieces: &[Piece], after: usize) -> bool {
     }
     match pieces.get(after) {
         Some(Piece::Number(_)) => true,
-        Some(Piece::Word(word)) => !lists.timer_joins.has(word),
+        Some(Piece::Word(_)) => !is_a_join(lists, &lists.timer_joins, pieces, after),
         _ => false,
     }
 }
@@ -3039,7 +3039,7 @@ fn count_before(
     match at.map(|at| (at, pieces.get(at))) {
         // *Een uur of 2* is about two hours, which no timer can say.
         Some((_, Some(Piece::Word(word))))
-            if lists.timer_one.has(word) && joins_a_range(lists, pieces.get(unit + 1)) =>
+            if lists.timer_one.has(word) && joins_a_range(lists, pieces, unit + 1) =>
         {
             None
         }
@@ -3154,14 +3154,39 @@ fn spells(pieces: &[Piece], start: usize, words: &[String]) -> bool {
     })
 }
 
-/// Whether this piece joins the two ends of a range: a dash, a slash, or one
-/// of [`Words::timer_ranges`].
-fn joins_a_range(lists: &Words, piece: Option<&Piece>) -> bool {
-    match piece {
+/// Whether the piece at `at` joins the two ends of a range: a dash, a slash,
+/// or one of [`Words::timer_ranges`].
+fn joins_a_range(lists: &Words, pieces: &[Piece], at: usize) -> bool {
+    match pieces.get(at) {
         Some(Piece::Dash | Piece::Slash) => true,
-        Some(Piece::Word(word)) => lists.timer_ranges.has(word),
+        _ => is_a_join(lists, &lists.timer_ranges, pieces, at),
+    }
+}
+
+/// Whether the piece at `at` is one of these joining words. One that is also
+/// in [`Words::choices_before_o`], Spanish *u*, is only before an *o* sound,
+/// *7 u 8 minutos* (#744). Elsewhere a lone *u* is the Dutch hour of a recipe
+/// whose Language nobody knows, *1 u 30 min*. An hour before 8, 11 or 80s
+/// minutes cannot be told from the range, and reads as Spanish.
+fn is_a_join(lists: &Words, joins: &Loose, pieces: &[Piece], at: usize) -> bool {
+    let Some(Piece::Word(word)) = pieces.get(at) else {
+        return false;
+    };
+    if !joins.has(word) || !lists.choices_before_o.has(word) {
+        return joins.has(word);
+    }
+    match pieces.get(at + 1) {
+        Some(Piece::Number(number)) => opens_with_an_o(&number.to_string()),
+        Some(Piece::Word(next)) => opens_with_an_o(next),
         _ => false,
     }
+}
+
+/// Whether a folded Spanish word or number opens with an *o* sound, the one
+/// place Spanish writes *u* for *o*.
+pub fn opens_with_an_o(word: &str) -> bool {
+    // `8` is *ocho* and `11` is *once*.
+    word == "11" || ["o", "ho", "8"].iter().any(|o| word.starts_with(o))
 }
 
 /// The lower end of a range whose upper end, worth `upper`, begins at the
@@ -3170,7 +3195,7 @@ fn joins_a_range(lists: &Words, piece: Option<&Piece>) -> bool {
 /// nothing where the supposed lower end is not actually lower, since
 /// `30-20 minutes` is not a range anybody wrote.
 fn lower_end(lists: &Words, pieces: &[Piece], start: usize, upper: f64) -> Option<f64> {
-    if !joins_a_range(lists, pieces.get(start.checked_sub(1)?)) {
+    if !joins_a_range(lists, pieces, start.checked_sub(1)?) {
         return None;
     }
     match pieces.get(start.checked_sub(2)?)? {
@@ -3492,6 +3517,32 @@ mod tests {
             };
             assert_eq!(step_duration(text, language), Some(seconds), "{text}");
         }
+    }
+
+    #[test]
+    fn a_spanish_u_before_an_o_sound_joins_a_timers_range() {
+        for language in ["es", UNKNOWN] {
+            for (text, seconds) in [
+                ("Cuece 7 u 8 minutos.", 420),
+                ("Cuece 5 o 8 minutos.", 300),
+                ("Hornea de 10 u 11 minutos.", 600),
+                ("Deja reposar 70 u 80 minutos.", 4200),
+                ("Cuece 2 minutos 30 u hornea.", 150),
+            ] {
+                assert_eq!(
+                    step_duration(text, language),
+                    Some(seconds),
+                    "{text} {language}"
+                );
+            }
+        }
+        // A Dutch hour where nobody knows the Language is no *or*.
+        assert_eq!(step_duration("Bak 1 u 30 min.", UNKNOWN), Some(1800));
+        assert_eq!(
+            step_duration("Bak 30 min 12 u voor het eten.", UNKNOWN),
+            Some(1800)
+        );
+        assert_eq!(step_duration("Bak 1 u 30 min.", "nl"), Some(5400));
     }
 
     #[test]

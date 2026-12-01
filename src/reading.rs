@@ -1133,11 +1133,9 @@ fn is_a_choice(lists: &Words, words: &[&str], at: usize) -> bool {
     if !lists.choices_before_o.has(word) {
         return true;
     }
-    let before_o = words.get(at + 1).is_some_and(|next| {
-        let next = folded(next);
-        // `8` is *ocho* and `11` is *once*.
-        next == "11" || ["o", "ho", "8"].iter().any(|o| next.starts_with(o))
-    });
+    let before_o = words
+        .get(at + 1)
+        .is_some_and(|next| units::opens_with_an_o(&folded(next)));
     before_o && !word.ends_with('.')
 }
 
