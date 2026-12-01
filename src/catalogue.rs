@@ -8816,8 +8816,11 @@ fn diary_entry_schema() -> Value {
                 // What the Version cooked says it makes, so a cooking at another
                 // amount can say both (#109).
                 "written_yield": yield_schema(),
+                // Its noun for one and for many, in that Version's Language
+                // (#737).
+                "yield_nouns": yield_nouns_schema(),
             },
-            "required": ["branch_id", "title", "written_yield"],
+            "required": ["branch_id", "title", "written_yield", "yield_nouns"],
             "additionalProperties": false,
         }),
     )]);

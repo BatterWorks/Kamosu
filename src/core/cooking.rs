@@ -1305,42 +1305,71 @@ fn diary_recipe(
     // What the Version COOKED says it makes, off that Version rather than the
     // shelf's head, so a recipe edited since still says what it said then
     // beside how much was cooked (#109).
-    let written_yield: Option<String> = conn
+    let cooked: Value = conn
         .query_row(
-            "SELECT json_extract(content, '$.yield') FROM versions WHERE id = ?1",
+            "SELECT content FROM versions WHERE id = ?1",
             params![version_id],
-            |row| row.get(0),
+            |row| row.get::<_, String>(0),
         )
         .optional()
         .map_err(|e| OpError::internal(format!("cannot read the Version cooked: {e}")))?
-        .flatten();
-    let written_yield = written_yield
-        .and_then(|text| serde_json::from_str::<Value>(&text).ok())
+        .and_then(|text| serde_json::from_str(&text).ok())
         .unwrap_or(Value::Null);
+    let language = cooked_language(conn, person_id, lineage_id, version_id, &cooked)?;
 
-    // `title` is an `Option` only because `json_extract` is: every Version
-    // carries a non-empty title by construction (`parse_recipe_content`
+    // `title` is an `Option` only because reading it out of JSON is: every
+    // Version carries a non-empty title by construction (`parse_recipe_content`
     // refuses one without), so the empty string below is the shape of a
     // hand-edited database rather than anything a Door can produce.
     let (branch_id, title) = match on_the_shelf {
         Some((branch_id, title)) => (Some(branch_id), title),
-        None => {
-            let remembered: Option<String> = conn
-                .query_row(
-                    "SELECT json_extract(content, '$.title') FROM versions WHERE id = ?1",
-                    params![version_id],
-                    |row| row.get(0),
-                )
-                .optional()
-                .map_err(|e| OpError::internal(format!("cannot read the Version cooked: {e}")))?
-                .flatten();
-            (None, remembered)
-        }
+        None => (None, cooked["title"].as_str().map(str::to_string)),
     };
     Ok(json!({
         "branch_id": branch_id,
         "title": title.unwrap_or_default(),
-        "written_yield": written_yield,
+        "written_yield": cooked["yield"],
+        "yield_nouns": yield_nouns_of(&cooked["yield"], &language),
+    }))
+}
+
+/// The Language the Version cooked is written in, for its Yield's noun (#737).
+///
+/// Not [`written_language`], which asks every Branch holding the Version: a
+/// Version is its content (ADR 0004), so another recipe written alike, or
+/// somebody's Copy, holds the same one and may say another Language of it.
+/// This asks the Branches of this recipe the cook sees, their own first. A
+/// Branch holding it twice had its Language set, and the later occurrence
+/// says. Where the cook sees none, the recipe deleted for one, the text itself
+/// is read.
+fn cooked_language(
+    conn: &Connection,
+    person_id: &str,
+    lineage_id: &str,
+    version_id: &str,
+    content: &Value,
+) -> Result<String, OpError> {
+    let recorded: Option<String> = conn
+        .query_row(
+            &format!(
+                "SELECT COALESCE(branch_versions.language, branches.language) \
+                   FROM branch_versions \
+                   JOIN branches ON branches.id = branch_versions.branch_id \
+                  WHERE branches.lineage_id = ?2 AND {} \
+                    AND branch_versions.version_id = ?3 \
+                  ORDER BY {}, branch_versions.sequence DESC LIMIT 1",
+                visible_to("branches", "?1"),
+                own_first("branches", "?1"),
+            ),
+            params![person_id, lineage_id, version_id],
+            |row| row.get(0),
+        )
+        .optional()
+        .map_err(|e| OpError::internal(format!("cannot read a Version's Language: {e}")))?;
+    Ok(recorded.unwrap_or_else(|| {
+        crate::language::detect_content(content)
+            .unwrap_or(crate::language::UNKNOWN)
+            .to_string()
     }))
 }
 

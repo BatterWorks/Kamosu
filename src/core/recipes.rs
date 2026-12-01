@@ -3016,7 +3016,7 @@ pub(super) fn branch_head(conn: &Connection, branch_id: &str) -> Result<BranchHe
 
 /// A written Yield's noun for one and for many, as every answer carries it
 /// (#705), or null where the recipe never said what it makes.
-fn yield_nouns_of(written_yield: &Value, language: &str) -> Value {
+pub(super) fn yield_nouns_of(written_yield: &Value, language: &str) -> Value {
     match (
         written_yield["amount"].as_str(),
         written_yield["noun"].as_str(),

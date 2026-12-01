@@ -150,8 +150,8 @@ export function said(wanted: Wanted | Written, nouns?: YieldNouns): string | nul
 }
 
 /**
- * How much of a recipe is planned or shopped for, or what it makes where
- * nothing was chosen (#709). Its noun is worded only where it is the recipe's
+ * How much of a recipe is planned, shopped for or was cooked (#737), or what
+ * it makes where nothing was chosen (#709). Its noun is worded only where it is the recipe's
  * own: one typed or sent by an agent, such as *trays*, scales nothing and
  * stays as it was typed, so it never reads as an amount that does.
  */
