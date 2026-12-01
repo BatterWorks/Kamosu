@@ -47,6 +47,7 @@
 - The shopping list never gives an amount as nothing. Read in US measures, a weight too small for an ounce is in grams, so 3 g of yeast is *about 3 g*; a little of anything measured by volume is the smallest spoon, *about ⅛ tsp*, and less than a teaspoon is counted in eighths; and 0.01 kg read as written stays *0.01 kg*. A third is said as a third, *about ⅓ cup*, here and in how much of a recipe the Meal Plan makes. Before, the yeast was *about 0 oz* and the third of a cup *about ⅜ cup*. [#702]
 - A recipe scaled to another amount counts the cans a line names by their size, and any other container: *28oz can crushed tomatoes* doubled is *2 × 28oz can crushed tomatoes*, halved is *½ × 28oz can*, and in grams *2 × about 795 g can*. A step naming that can keeps its size too. Before, the can itself grew, to 3½ lb. [#708]
 - The Meal Plan, its panels and the Shopping List say one serving in the singular, *For 1 serving*, in the recipe's own Language, and agents read the noun for one and for many as `yield_nouns` in `get_meal_plan`, `get_shopping_list`, `send_to_shopping_list`, `shopping_basis` and every other answer holding a planned meal or the Shopping List. Before, these screens said *1 servings*. [#709]
+- In Spanish and French, planning a meal puts the article before its day, *Mover al sábado, 28 de noviembre*, *Déplacer au samedi 28 novembre*, and says *cualquier día de la semana que viene*, *n'importe quel jour de la semaine prochaine*. Before, the Meal Plan's buttons and the notes on a recipe left these words out. [#720]
 
 [#632]: https://github.com/BatterWorks/Kamosu/issues/632
 [#634]: https://github.com/BatterWorks/Kamosu/issues/634
@@ -80,6 +81,7 @@
 [#712]: https://github.com/BatterWorks/Kamosu/issues/712
 [#713]: https://github.com/BatterWorks/Kamosu/issues/713
 [#717]: https://github.com/BatterWorks/Kamosu/issues/717
+[#720]: https://github.com/BatterWorks/Kamosu/issues/720
 
 ## v0.6.0 - 2026-11-13
 

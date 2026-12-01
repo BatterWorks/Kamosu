@@ -23,7 +23,7 @@
 	import NoticeCard from '#lib/NoticeCard.svelte';
 	import { said, type Wanted, type Written, type YieldNouns } from '#lib/how-much.js';
 	import { weekOfWhere, type Where } from '#lib/plan-days.js';
-	import { whereName } from '#lib/plan-where.js';
+	import { plannedFor, takenOffFor } from '#lib/plan-where.js';
 	import ActIcon from './ActIcon.svelte';
 	import PlanThis from './PlanThis.svelte';
 	import ShoppingListButton from './ShoppingListButton.svelte';
@@ -157,11 +157,8 @@
 		true,
 	)}
 {:else if last?.kind === 'planned'}
-	{@const amount = said(last.wanted, plans?.nouns)}
 	{@render happened(
-		amount
-			? m.plan_planned_for_amount({ day: whereName(last.where), amount })
-			: m.plan_planned_for({ day: whereName(last.where) }),
+		plannedFor(last.where, said(last.wanted, plans?.nouns)),
 		m.plan_see(),
 		`/plan?week=${weekOfWhere(last.where)}`,
 		last.id !== null,
@@ -169,7 +166,7 @@
 {:else if last?.kind === 'unlisted'}
 	{@render undone(m.recipe_list_undone())}
 {:else if last?.kind === 'unplanned'}
-	{@render undone(m.plan_undone({ day: whereName(last.where) }))}
+	{@render undone(takenOffFor(last.where))}
 {/if}
 
 {#if planning && plans}

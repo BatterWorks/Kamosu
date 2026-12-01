@@ -14,6 +14,7 @@
 import { aDate } from '#lib/dates.js';
 import { addDays, mondayOf, today } from '#lib/plan-days.js';
 import { m } from '#lib/paraglide/messages.js';
+import { setLocale } from '#lib/paraglide/runtime.js';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, render, screen, fireEvent, within } from '@testing-library/svelte';
 import { tick, type ComponentProps } from 'svelte';
@@ -2506,6 +2507,89 @@ describe('the recipe screen', () => {
 		);
 		expect(screen.queryByRole('dialog')).toBeNull();
 	});
+
+	it.each([
+		[
+			'es',
+			/^Planificarla para el \p{L}+, \d+ de \p{L}+$/u,
+			/^Planificarla para la semana que viene$/,
+			/^Planificada para el \p{L}+, \d+ de \p{L}+\.$/u,
+			/^Planificada para el \p{L}+, \d+ de \p{L}+, para 5 servings\.$/u,
+			/^Quitada del plan para el \p{L}+, \d+ de \p{L}+\.$/u,
+			/^Planificada para cualquier día de la semana que viene\.$/,
+			/^Planificada para cualquier día de la semana que viene, para 5 servings\.$/,
+			/^Quitada del plan para cualquier día de la semana que viene\.$/,
+		],
+		[
+			'fr',
+			/^La planifier pour le \p{L}+ \d+(er)? \p{L}+$/u,
+			/^La planifier pour la semaine prochaine$/,
+			/^Planifiée pour le \p{L}+ \d+(er)? \p{L}+\.$/u,
+			/^Planifiée pour le \p{L}+ \d+(er)? \p{L}+, pour 5 servings\.$/u,
+			/^Retirée du planning pour le \p{L}+ \d+(er)? \p{L}+\.$/u,
+			/^Planifiée pour n'importe quel jour de la semaine prochaine\.$/,
+			/^Planifiée pour n'importe quel jour de la semaine prochaine, pour 5 servings\.$/,
+			/^Retirée du planning pour n'importe quel jour de la semaine prochaine\.$/,
+		],
+	] as const)(
+		'puts the article before a day it plans in %s (#720)',
+		async (
+			locale,
+			onDay,
+			inWeek,
+			plannedDay,
+			plannedDayAmount,
+			undoneDay,
+			plannedAny,
+			plannedAnyAmount,
+			undoneAny,
+		) => {
+			setLocale(locale, { reload: false });
+			try {
+				const { cooked, ...meal } = plannedOn(
+					addDays(today(), 1),
+					'mine',
+					'Korean Fried Chicken',
+					'pm_00000000000000aa',
+				);
+				void cooked;
+				scalable({
+					get_meal_plan: { planned_meals: [] },
+					plan_recipe: { planned_meal: meal },
+					remove_planned_meal: { planned_meal: meal },
+				});
+				const tomorrow = new RegExp(`^${m.plan_tomorrow_day({ day: '' })}`);
+				// Plans it as written, or at 5 servings, and answers the card that says so.
+				const plan = async (row: RegExp | string, button: RegExp, more: boolean, says: RegExp) => {
+					const act = await screen.findByRole('button', { name: m.recipe_act_plan() });
+					await vi.waitFor(() => expect(act).toBeEnabled());
+					await fireEvent.click(act);
+					const sheet = await screen.findByRole('dialog');
+					await fireEvent.click(within(sheet).getByRole('radio', { name: row }));
+					if (more) {
+						await fireEvent.click(
+							within(sheet).getByRole('button', { name: m.how_much_another() }),
+						);
+						await fireEvent.click(within(sheet).getByRole('button', { name: m.how_much_more() }));
+					}
+					await fireEvent.click(within(sheet).getByRole('button', { name: button }));
+					return (await screen.findByText(says)).closest('section')!;
+				};
+
+				for (const [row, button, planned, plannedAmount, undone] of [
+					[tomorrow, onDay, plannedDay, plannedDayAmount, undoneDay],
+					[m.plan_any_next_week(), inWeek, plannedAny, plannedAnyAmount, undoneAny],
+				] as const) {
+					await plan(row, button, false, planned);
+					const card = await plan(row, button, true, plannedAmount);
+					await fireEvent.click(within(card).getByRole('button', { name: m.recipe_added_undo() }));
+					expect(await screen.findByText(undone)).toBeInTheDocument();
+				}
+			} finally {
+				setLocale('en', { reload: false });
+			}
+		},
+	);
 
 	it('plans the version on screen on any day of a week, and says so (#487)', async () => {
 		const { kamosu } = scalable({

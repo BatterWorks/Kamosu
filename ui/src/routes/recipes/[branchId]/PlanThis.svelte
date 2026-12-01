@@ -24,7 +24,7 @@
 	import PlanPicker from '#lib/PlanPicker.svelte';
 	import { useKamosu } from '#lib/kamosu.js';
 	import { OperationError } from '#lib/api/client.js';
-	import { whereTarget } from '#lib/plan-where.js';
+	import { planItFor } from '#lib/plan-where.js';
 	import type { Wanted, Written, YieldNouns } from '#lib/how-much.js';
 	import type { Where } from '#lib/plan-days.js';
 
@@ -91,7 +91,7 @@
 			disabled={!chosen || working}
 			onclick={() => void plan()}
 		>
-			{chosen ? m.plan_it_for({ day: whereTarget(chosen) }) : m.plan_choose_a_day()}
+			{chosen ? planItFor(chosen) : m.plan_choose_a_day()}
 		</button>
 		<button type="button" class="second-button w-full" onclick={onClose}>
 			{m.plan_cancel()}

@@ -20,7 +20,7 @@
 	import type { GetMealPlanOutput } from '#lib/api/catalogue.js';
 	import { saidOf } from '#lib/how-much.js';
 	import { whereOf, type Where } from '#lib/plan-days.js';
-	import { mealName, whereSaid, whereTarget } from '#lib/plan-where.js';
+	import { mealName, moveItTo, planAgainFor, whereSaid } from '#lib/plan-where.js';
 
 	type Meal = GetMealPlanOutput['planned_meals'][number];
 
@@ -96,9 +96,9 @@
 			{#if !chosen}
 				{m.plan_choose_a_day()}
 			{:else if again}
-				{m.plan_again_for({ where: whereTarget(chosen) })}
+				{planAgainFor(chosen)}
 			{:else}
-				{m.plan_move_it_to({ where: whereTarget(chosen) })}
+				{moveItTo(chosen)}
 			{/if}
 		</button>
 		<button type="button" class="second-button w-full" onclick={onClose}>
