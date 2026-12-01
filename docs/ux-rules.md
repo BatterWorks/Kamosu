@@ -102,18 +102,20 @@ what is happening. Never draw a heading or a button style of your own, and draw
 and word the same job the same way on every screen. 58 filled indigo controls
 were drawn 13 ways and 42 headings bypassed `Section` when the audit was charted
 (#627). The round back arrow (`BackArrow`) and a place of the tab bar or the
-rail (`PlaceLink`) have one shape each, drawn by their one component. The pieces are drawn on the tokens page (`/tokens`), as
+rail (`PlaceLink`) have one shape each, drawn by their one component. A pasted line to choose
+(`paste-line`), a picture to choose (`photo-choice`) and a Demo's example to
+watch (`example-tile`) have one shape each too. The pieces are drawn on the tokens page (`/tokens`), as
 chosen on #632. Audit: S8 (the share link and the invite link worded and drawn apart), V6
 (dates written two ways). Note: Visual hierarchy. *Review*, and *test* for
 buttons: `ui/src/lib/hand-styled.spec.ts` fails on a button or link given a
-fill or a border of its own in a file not on its list, and the list only
-shrinks.
+fill or a border of its own. Its list of files still allowed one is empty.
 
 **U10. Tapped areas never overlap, and a control drawn under 48 px keeps 8 px
 from its neighbour.** Every control's tapped area is 48 px (ADR 0044) whatever
 its drawn size. Audit: R3 (filter chips 33 px tall), T3, C6, PL2, and the
 overlap on the Kitchens page. Note: Tap size; Gaps; Android and Material Design.
-*Measured.* `tap-area.spec.ts` tests the small-button styles alone.
+*Measured.* `tap-area.spec.ts` tests the small-button styles alone, and
+`paste-check.spec.ts` a pasted recipe's lines and the buttons over them.
 
 ## What could go wrong
 

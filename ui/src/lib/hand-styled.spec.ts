@@ -6,13 +6,12 @@
  * controls drawn 13 ways. The pieces are `main-button`, `second-button` and
  * `quiet-button`, with the controls that have one shape of their own
  * (`shelf-arrow`, `step-button`, `tap-out`, `version-chip`, `tag-chip`,
- * `back-arrow`, `place-link`) and the rows of a list (`list-row`).
+ * `back-arrow`, `place-link`, `paste-line`, `photo-choice`, `example-tile`) and the rows of
+ * a list (`list-row`).
  *
- * The files that drew their own when the pieces arrived are listed below.
- * The list only shrinks: each area ticket of #627 moves its files onto the
- * pieces and takes them off it, and a file that no longer draws its own
- * fails here until it is taken off. A file not on the list that draws its
- * own fails here too. Never add one to make this pass.
+ * The files that drew their own when the pieces arrived were listed below,
+ * and the area tickets of #627 moved them all: the list is empty (#763). A
+ * file that draws its own fails here. Never add one to make this pass.
  *
  * What counts is read off each `<button>`, `<a>` and `NeedsServer` in a
  * `.svelte` file's markup: its class, its `class:` directives, and a
@@ -34,19 +33,11 @@ import { describe, expect, it } from 'vitest';
 const SRC = join(import.meta.dirname, '..');
 
 /**
- * The files #632 found drawing their own, less the share screen it moved, the
- * Kitchens page #648 did, Settings, Foods, Import history and the Operator's
- * pages #653 did, the Meal Plan and its sheets #654 did, the files no area
- * ticket owned, which #688 did, and the shell, which #655 did. The three left
- * wait for a design choice raised on #688: the pasted lines tapped to split a
- * paste (`PasteCheck`), the cooking pictures to choose from (`PhotoToRecipe`)
- * and the tiles of the examples to watch (`Replays`).
+ * Empty since #763: every file #632 found drawing its own has moved onto the
+ * pieces, and it stays empty. A shape no piece has becomes a piece of its own,
+ * chosen first, as `tag-chip` did.
  */
-const STILL_HAND_STYLED: string[] = [
-	'lib/PasteCheck.svelte',
-	'lib/PhotoToRecipe.svelte',
-	'lib/adding/Replays.svelte',
-];
+const STILL_HAND_STYLED: string[] = [];
 
 const PIECES = [
 	'main-button',
@@ -65,6 +56,11 @@ const PIECES = [
 	// each, drawn by one component each (#655).
 	'back-arrow',
 	'place-link',
+	// A pasted line to choose, a picture to choose and a Demo's example to
+	// watch: no other piece is any of these (#763).
+	'paste-line',
+	'photo-choice',
+	'example-tile',
 ];
 
 const FILL = /(?<![\w-])bg-(?!transparent(?![\w-]))[a-z]/;
@@ -142,6 +138,13 @@ const found = new Map(
 );
 
 describe('buttons drawn by hand', () => {
+	// With the list empty, a scan that read nothing would pass all the rest.
+	it('are looked for in every screen', () => {
+		const files = svelteFiles(SRC).map((path) => relative(SRC, path));
+		expect(files).toContain('lib/PasteCheck.svelte');
+		expect(files.length).toBeGreaterThan(100);
+	});
+
 	it('are only in the files still allowed to draw their own', () => {
 		const newOnes = [...found]
 			.filter(([file]) => !STILL_HAND_STYLED.includes(file))

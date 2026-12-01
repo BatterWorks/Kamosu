@@ -65,11 +65,7 @@
 		{#each adding.replays as replay (replay.job_id)}
 			{@const [label, why] = WORDS[replay.kind]}
 			<li>
-				<button
-					type="button"
-					class="block h-full w-full rounded-sm border border-rule bg-card p-2 text-left"
-					onclick={() => pick(replay.job_id)}
-				>
+				<button type="button" class="example-tile" onclick={() => pick(replay.job_id)}>
 					{#if replay.photograph_id}
 						<img
 							src="/api/photographs/{replay.photograph_id}/card"
