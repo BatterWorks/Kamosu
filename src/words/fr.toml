@@ -222,7 +222,19 @@ step_cooks = [
     "rotir", "rotissez", "frire", "mijoter", "mijotez", "bouillir", "saisir",
     "saisissez", "griller", "grillez", "braiser", "braisez", "pocher",
     "pochez", "blanchir", "blanchissez", "poeler", "poelez", "colorer",
-    "colorez",
+    "colorez", "attendrir", "attendrissez", "suer",
+]
+step_make = [
+    "faites", "faire", "fais",
+]
+step_softens = [
+    "attendrir", "attendrissez",
+]
+step_softened_foods = [
+    "beurre", "margarine", "fromage", "gelatine", "levure",
+    # *Attendrir* beats a meat or marinates it.
+    "viande", "viandes", "boeuf", "bœuf", "veau", "porc", "agneau", "poulet", "dinde",
+    "canard", "escalope", "escalopes", "steak", "steaks", "poulpe",
 ]
 step_back = [
     "remettez", "remettre", "remets", "remettant",

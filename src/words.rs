@@ -681,6 +681,21 @@ word_lists! {
     /// mixes, since *add the garlic* after *mince the garlic* adds it.
     step_cooks: Loose,
 
+    /// The words that cook with a [`step_cooks`](Self::step_cooks) word
+    /// straight after them: *faites revenir les oignons* (#733).
+    step_make: Loose,
+
+    /// The [`step_cooks`](Self::step_cooks) words that soften, which cook
+    /// nothing where they soften one of the
+    /// [`step_softened_foods`](Self::step_softened_foods) (#733). A word here
+    /// is in both lists.
+    step_softens: Loose,
+
+    /// The foods a softening leaves still to cook or go in: *soften the
+    /// butter* makes no finished part, as *melt the butter* makes none, and
+    /// *attendrir la viande* only beats it (#733).
+    step_softened_foods: Loose,
+
     /// The words that put back what an earlier Step took out, anywhere in
     /// the sentence: *put the meat, speck and onions back* adds none of the
     /// three again (#704).
