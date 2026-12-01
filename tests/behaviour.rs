@@ -24290,6 +24290,15 @@ async fn a_scaled_tomato_soup_is_said_in_the_cups_and_counts_a_cook_has() {
             "about ⅓ red chile",
         ])
     );
+    assert_eq!(
+        at("1"),
+        json!([
+            "2 tbsp full fat canned coconut milk",
+            "2 tbsp + 2 tsp vegetable stock",
+            "about ¼ red chile",
+        ]),
+        "an amount between a tablespoon's marks is said with teaspoons (#710)"
+    );
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

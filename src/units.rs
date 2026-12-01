@@ -1496,10 +1496,15 @@ fn figure_in(
             as_written: None,
         };
     }
+    // Another Unit of the same system is exact arithmetic, `6 tsp` being
+    // `2 tbsp`; only another system, or rounding, makes a figure "about".
+    let crossed = measured.unit.map(|u| u.system) != source.map(|u| u.system);
     // A scaled spoon that reaches a bigger tool is carried up into it, the
     // rest said with the smaller ones (#705): `10 tbsp` is `½ cup + 2 tbsp`.
     // A scaled cup that no measuring cup holds is said the same way (#712):
-    // `⅝ cup` is `½ cup + 2 tbsp`.
+    // `⅝ cup` is `½ cup + 2 tbsp`. So is a tablespoon between its own marks
+    // (#710), unless it was converted: that is a guess already, and one tool
+    // says it.
     let mut smaller = Vec::new();
     let mut carried_inexact = false;
     if scale != 1.0
@@ -1507,6 +1512,10 @@ fn figure_in(
         && low.is_none()
         && let Some(carried) = carried_up(measured.quantity, measured.unit)
             .or_else(|| cup_with_spoons(measured.quantity, measured.unit))
+            .or_else(|| {
+                let unit = measured.unit.filter(|_| !crossed)?;
+                tablespoons_with_teaspoons(measured.quantity, unit)
+            })
     {
         measured = Measured {
             quantity: carried.count,
@@ -1520,11 +1529,9 @@ fn figure_in(
     // of the larger one after it as before.
     let low_measured = low.map(|low| measured.quantity * low / high);
 
-    // A cup said with spoons after it is worded anew, as a conversion is.
+    // A cup or a spoon said with smaller tools after it is worded anew, as a
+    // conversion is.
     let converted = measured.unit.map(|u| u.id) != source.map(|u| u.id) || !smaller.is_empty();
-    // Another Unit of the same system is exact arithmetic, `6 tsp` being
-    // `2 tbsp`; only another system, or rounding, makes a figure "about".
-    let crossed = measured.unit.map(|u| u.system) != source.map(|u| u.system);
     let rounded = |quantity: f64| (round_line(quantity, measured.unit) - quantity).abs() > 1e-9;
     let about = crossed
         || rounded(measured.quantity)
@@ -1595,11 +1602,23 @@ fn cup_with_spoons(quantity: f64, unit: Option<&'static Unit>) -> Option<Carried
     Some(carried)
 }
 
+/// **A tablespoon amount between the tablespoon's quarter marks, in whole
+/// tablespoons and the teaspoons left** (#710), where those say it more
+/// nearly than the marks do: `2⅔ tbsp` is `2 tbsp + 2 tsp`. A quarter cup and
+/// up is [`carried_up`]'s.
+fn tablespoons_with_teaspoons(quantity: f64, unit: &'static Unit) -> Option<Carried> {
+    if unit.id != "tablespoon" || quantity < 1.0 - 1e-9 {
+        return None;
+    }
+    let carried = in_tools(quantity * unit.base).filter(|carried| !carried.smaller.is_empty())?;
+    let off = |tablespoons: f64| (tablespoons - quantity).abs();
+    let by_tablespoon = off(round_line(quantity, Some(unit)));
+    (off(carried.base() / unit.base) < by_tablespoon - 1e-9).then_some(carried)
+}
+
 /// **A spoon amount carried up into bigger tools** (#705), as an American
 /// recipe writes `½ cup + 2 tbsp`: as many quarter cups as it holds, then
-/// whole tablespoons, then the teaspoons left. Only an amount that reaches
-/// a tablespoon, from teaspoons, or a quarter cup, from tablespoons, is
-/// carried.
+/// whole tablespoons, then the teaspoons left.
 struct Carried {
     /// The biggest tool, and how many of it.
     big: &'static Unit,
@@ -1610,30 +1629,46 @@ struct Carried {
     inexact: bool,
 }
 
-/// [`Carried`] for an amount, or nothing where it is no spoon or reaches no
-/// bigger tool.
+impl Carried {
+    /// What every tool's share comes to, in the Unit's own base.
+    fn base(&self) -> f64 {
+        let smaller = self.smaller.iter().map(|(count, unit)| count * unit.base);
+        self.count * self.big.base + smaller.sum::<f64>()
+    }
+}
+
+/// [`Carried`] for an amount that reaches a tablespoon, from teaspoons, or a
+/// quarter cup, from tablespoons, and nothing for any other.
 fn carried_up(quantity: f64, unit: Option<&'static Unit>) -> Option<Carried> {
     let unit = unit?;
-    let cup = unit_by_id("cup");
-    let tablespoon = unit_by_id("tablespoon");
-    let teaspoon = unit_by_id("teaspoon");
-    let quarter_cup = cup.base / 4.0;
     let millilitres = quantity * unit.base;
     let reaches = match unit.id {
-        "teaspoon" => tablespoon.base,
-        "tablespoon" => quarter_cup,
+        "teaspoon" => unit_by_id("tablespoon").base,
+        "tablespoon" => unit_by_id("cup").base / 4.0,
         _ => return None,
     };
     if millilitres < reaches - 1e-9 {
         return None;
     }
+    in_tools(millilitres)
+}
+
+/// An amount in millilitres as quarter cups, whole tablespoons and the
+/// teaspoons left, or nothing where it holds none of them.
+fn in_tools(millilitres: f64) -> Option<Carried> {
+    let cup = unit_by_id("cup");
+    let tablespoon = unit_by_id("tablespoon");
+    let teaspoon = unit_by_id("teaspoon");
+    let quarter_cup = cup.base / 4.0;
     // The teaspoons past the last whole tablespoon are rounded to a
     // teaspoon's marks first, and may round up to one more tablespoon.
     let teaspoons = millilitres / teaspoon.base;
     let whole_spoons = (teaspoons / 3.0 + 1e-9).floor();
-    // In plain eighths, so a remainder of nothing, or of next to nothing
-    // left by the arithmetic, is no teaspoon at all.
-    let rounded = whole_spoons * 3.0 + ((teaspoons - whole_spoons * 3.0) / 0.125).round() * 0.125;
+    // Rounded plainly on those marks, a tie always upwards, so a remainder of nothing, or of next
+    // to nothing left by the arithmetic, is no teaspoon at all.
+    let remainder = teaspoons - whole_spoons * 3.0;
+    let mark = line_step(remainder, Some(teaspoon));
+    let rounded = whole_spoons * 3.0 + (remainder / mark + 1e-9).round() * mark;
     let inexact = (rounded - teaspoons).abs() > 1e-9;
     let mut left = rounded * teaspoon.base;
     let mut take = |mark: f64| {
@@ -4370,6 +4405,74 @@ mod tests {
             us("3 cups stock", "3", "stock", 1.3),
             Some("about 3¾ cups + 2 tbsp stock".into()),
             "3.9 cups needs no teaspoon's eighths on a figure already rounded"
+        );
+    }
+
+    /// A scaled amount under a quarter cup that falls between a tablespoon's
+    /// quarter marks is whole tablespoons and the teaspoons left (#710).
+    #[test]
+    fn a_scaled_tablespoon_off_its_marks_is_said_with_teaspoons() {
+        let us = |text: &str, amount, unit, target, scale| {
+            scaled_line_in(
+                text,
+                "en",
+                Some(amount),
+                Some(unit),
+                Some(target),
+                scale,
+                Measures::Us,
+                "en",
+                None,
+            )
+        };
+        // A tomato soup for 4, at 1 serving.
+        assert_eq!(
+            us("⅔ cup vegetable stock", "⅔", "cup", "vegetable stock", 0.25),
+            Some("2 tbsp + 2 tsp vegetable stock".into())
+        );
+        assert_eq!(
+            measured_line(Some("⅔"), Some("cup"), 0.25, Measures::Us, "en", None),
+            Some("2 tbsp + 2 tsp".into()),
+            "a Step's amount is said as its line's is"
+        );
+        assert_eq!(
+            us("1 tbsp soy sauce", "1", "tbsp", "soy sauce", 1.5),
+            Some("1½ tbsp soy sauce".into())
+        );
+        assert_eq!(
+            us("1 1/2 tbsp honey", "1 1/2", "tbsp", "honey", 1.5),
+            Some("2¼ tbsp honey".into()),
+            "what a tablespoon's marks say stays in tablespoons"
+        );
+        assert_eq!(
+            us("1 tbsp soy sauce", "1", "tbsp", "soy sauce", 1.0 / 3.0),
+            Some("1 tsp soy sauce".into()),
+            "under a tablespoon it is teaspoons"
+        );
+        assert_eq!(
+            us("1 tbsp honey", "1", "tbsp", "honey", 1.3),
+            Some("about 1 tbsp + ⅞ tsp honey".into()),
+            "nearer than 1¼ tbsp"
+        );
+        assert_eq!(
+            us("2 1/2 tbsp honey", "2 1/2", "tbsp", "honey", 0.75),
+            Some("about 1 tbsp + 2¾ tsp honey".into()),
+            "2⅝ tsp is no mark of the teaspoon, so the figure is rounded"
+        );
+        assert_eq!(
+            us("2 1/4 tsp salt", "2 1/4", "tsp", "salt", 2.5),
+            Some("about 1 tbsp + 2¾ tsp salt".into()),
+            "and so it is from teaspoons"
+        );
+        assert_eq!(
+            us("4-8 tbsp stock", "4-8", "tbsp", "stock", 1.0 / 3.0),
+            Some("about 1¼-2¾ tbsp stock".into()),
+            "a range stays in one tool"
+        );
+        assert_eq!(
+            us("20 ml stock", "20", "ml", "stock", 2.0),
+            Some("about 2¾ tbsp stock".into()),
+            "a conversion is a guess already, so it stays in one tool"
         );
     }
 
