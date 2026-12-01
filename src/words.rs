@@ -493,7 +493,8 @@ word_lists! {
 
     /// The [`choices`](Self::choices) words that offer a choice between two
     /// foods only before an *o* sound: Spanish writes *u* for *o* there,
-    /// *albahaca u orégano* (#725).
+    /// *albahaca u orégano* (#725). A timer's joining words
+    /// follow the same rule, *7 u 8 minutos* (#744).
     choices_before_o: List,
 
     /// The words after a French `c.` that say it is a *cuillère* and not the
@@ -521,7 +522,10 @@ word_lists! {
 
     /// The words that join the two ends of a timer's range, beside a dash and
     /// a slash. `a` is here for the Spanish *de 5 a 7 minutos* and takes the
-    /// French *à* with it, since the fold drops the accent.
+    /// French *à* with it, since the fold drops the accent. The Spanish *u*
+    /// joins only before an *o* sound
+    /// ([`choices_before_o`](Self::choices_before_o)), here and in
+    /// [`timer_joins`](Self::timer_joins).
     timer_ranges: Loose,
 
     /// The one word a cook is allowed to slip between the number and its unit:
