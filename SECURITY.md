@@ -57,6 +57,15 @@ editing a recipe file can put any name in it.
 **A Share Link, once passed on, cannot be recalled.** Ending a link stops new
 arrivals. It reaches no copy already sent, and no page anybody already saved.
 
+**A Share Link can be guessed by somebody patient.** It is the recipe's name
+and six random characters, or ten where the title leaves no name, and nothing
+slows a guesser down. Somebody who knows
+the dish and tries 1,000 links a second takes about 5 days on average, and
+Kamosu on a 4-core machine answered 12,000 a second, which makes that about 10
+hours. A hit reads one recipe and nothing else. Ending the link stops it, though
+the dish's name stays readable in the address. A link made before links were
+named cannot be guessed.
+
 **A stranger holding a Share Link can make another stranger wait.** Work nobody
 signed in for runs one piece at a time, so a crowd arriving at once becomes a
 queue rather than a fallen-over server. It is still a queue. Your own cooking
@@ -122,16 +131,17 @@ anything a request claims about itself. No proxy header is read as authority,
 so Kamosu on its open port with no proxy at all is exactly as safe as Kamosu
 behind one, minus encryption in transit.
 
-Every secret is 256 bits, revocable one at a time, and on no clock. All but
-one are stored only as a hash and shown once when they are made. The exception
-is a Share Link, whose address the share screen shows for as long as it lives:
-it reads one recipe, which whoever holds the database already has. A new password needs at least 15
-characters. A wrong one makes the next try at that name wait, up to 30 seconds,
-and one try at a time is checked, so guesses sent together are no faster than
+Every secret is revocable one at a time and on no clock, and all but one are
+256 bits, stored only as a hash and shown once when they are made. The exception
+is a Share Link, which is named after its recipe and whose address the share
+screen shows for as long as it lives: it reads one recipe, which whoever holds
+the database already has. A new password needs at least 15 characters. A wrong
+one makes the next try at that name wait, up to 30 seconds, and one try at a time is checked, so guesses sent together are no faster than
 guesses sent in turn. The right password clears the count, and waiting holds
 nothing, so a crowd of wrong passwords cannot slow anything else down.
-Nothing else is throttled, since 256 bits cannot be guessed and pretending
-otherwise would imply the number was too small.
+Nothing else is throttled. 256 bits cannot be guessed, and pretending otherwise
+would imply the number was too small; a Share Link can, as the list above says,
+and behind a proxy there is no visitor to count.
 
 When Kamosu fetches a URL you gave it, it connects only to public addresses,
 checked against the address actually dialled and re-checked on every redirect.

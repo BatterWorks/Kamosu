@@ -4,11 +4,14 @@ _(Amended 2026-09-28, for the v0.1.0 release: the list moved from `README.md` to
 
 _(Amended 2026-10-26 by [ADR 0056](./0056-settings-is-grouped-by-whose-a-thing-is.md), #469: the settings screen no longer carries the list. No app shows its users such a list. It is in `SECURITY.md`, which the README links, and `tests/defences.rs` checks that one place.)_
 
+_(Amended by [#682](https://github.com/BatterWorks/Kamosu/issues/682), 2026-12-01: a Share Link that can be guessed joined the list.)_
+
 Kamosu ships a plainly written list of the things it does **not** protect you from, in the same voice [ADR 0015](./0015-a-name-is-not-identification-it-is-a-reminder.md) uses to say a **Hand** is never verified and [#11](https://github.com/BatterWorks/Kamosu/issues/11) uses to call the Operator boundary a courtesy. The list is part of the product, not an internal note.
 
 - **Whoever holds the disk holds everything.** The Operator boundary is a courtesy. Nothing is encrypted at rest, and there is no pepper ([ADR 0031](./0031-a-secret-is-spent-or-revoked-never-on-a-clock.md)).
 - **A Hand is not checked.** Anyone editing a Bundle can put any name in it.
 - **A Share Link, once passed on, cannot be recalled.** Ending it stops new arrivals and reaches no copy already sent ([ADR 0018](./0018-a-share-begins-at-the-beginning-and-there-is-no-unsay.md)).
+- **A Share Link can be guessed by somebody patient.** It is the recipe's name and six random characters, or ten where the title leaves no name ([#682](https://github.com/BatterWorks/Kamosu/issues/682)), and lookups are not throttled. What that takes is in [ADR 0031](./0031-a-secret-is-spent-or-revoked-never-on-a-clock.md); what a hit gives is one recipe, read. The answer is ending the link. Its name stays readable in the address after that.
 - **A stranger holding a Share Link can make another stranger wait.** The lane bounds it to latency ([ADR 0032](./0032-a-stranger-may-cause-work-never-work-that-scales-with-them.md)); it does not remove it.
 - **A stolen unlocked phone is a logged-in phone.** The answer is ending that session, not a timer that would have fired too late anyway.
 - **Someone who knows your name here can keep you from signing in while they keep guessing.** A try at a name still waiting out its wrong passwords is refused, not checked ([ADR 0031](./0031-a-secret-is-spent-or-revoked-never-on-a-clock.md), #138). A crowd of tries at made-up names can hold off everyone's login the same way while it lasts, since two passwords are checked at a time and a full line is refused. Devices already signed in are untouched, and a recovery link from an Operator gets round it.

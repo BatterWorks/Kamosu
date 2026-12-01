@@ -3406,7 +3406,7 @@ export type GetThreadOutput = {
 	}[];
 };
 
-/** Turn a Recipe's Share Link on, and answer the link. One permanent, unguessable address per Recipe, never expiring, freely passed on. Asking twice for a Recipe already shared answers the link it already has rather than minting a second one, with its `url` again. The instance's public address is asked for at the first Share Link and stored once; a link is kept as a token rather than a URL, so `url` is always built against the address stored now. */
+/** Turn a Recipe's Share Link on, and answer the link. One permanent address per Recipe, named after it as it is called now, never expiring, freely passed on. Asking twice for a Recipe already shared answers the link it already has rather than minting a second one, with its `url` again. The instance's public address is asked for at the first Share Link and stored once; a link is kept as a token rather than a URL, so `url` is always built against the address stored now. */
 export type ShareRecipeInput = {
 	branch_id: string;
 	public_address?: string;
@@ -24456,7 +24456,7 @@ export const CATALOGUE = [
 	},
 	{
 		"name": "share_recipe",
-		"summary": "Turn a Recipe's Share Link on, and answer the link. One permanent, unguessable address per Recipe, never expiring, freely passed on. Asking twice for a Recipe already shared answers the link it already has rather than minting a second one, with its `url` again. The instance's public address is asked for at the first Share Link and stored once; a link is kept as a token rather than a URL, so `url` is always built against the address stored now.",
+		"summary": "Turn a Recipe's Share Link on, and answer the link. One permanent address per Recipe, named after it as it is called now, never expiring, freely passed on. Asking twice for a Recipe already shared answers the link it already has rather than minting a second one, with its `url` again. The instance's public address is asked for at the first Share Link and stored once; a link is kept as a token rather than a URL, so `url` is always built against the address stored now.",
 		"permission": "person",
 		"kind": "immediate",
 		"input_schema": {
@@ -41183,7 +41183,7 @@ export interface KamosuClient {
 	getRecipe(input: GetRecipeInput): Promise<Answer<'get_recipe'>>;
 	/** Read the Thread: every Branch of one Lineage you may see. It holds every Version of every Branch of the Lineage this Person can see, oldest first per Branch, with every Attempt hanging off it. An Attempt's eaten_version_id is the Version its rating is about: the As Cooked once that was kept as a Version, otherwise the Version it started from. Its person_name is who cooked, and mine says whether that is you. branch_id is only the entry point: any Branch of the Lineage answers the same Thread, and title is what the recipe is called on that Branch. */
 	getThread(input: GetThreadInput): Promise<Answer<'get_thread'>>;
-	/** Turn a Recipe's Share Link on, and answer the link. One permanent, unguessable address per Recipe, never expiring, freely passed on. Asking twice for a Recipe already shared answers the link it already has rather than minting a second one, with its `url` again. The instance's public address is asked for at the first Share Link and stored once; a link is kept as a token rather than a URL, so `url` is always built against the address stored now. */
+	/** Turn a Recipe's Share Link on, and answer the link. One permanent address per Recipe, named after it as it is called now, never expiring, freely passed on. Asking twice for a Recipe already shared answers the link it already has rather than minting a second one, with its `url` again. The instance's public address is asked for at the first Share Link and stored once; a link is kept as a token rather than a URL, so `url` is always built against the address stored now. */
 	shareRecipe(input: ShareRecipeInput): Promise<Answer<'share_recipe'>>;
 	/** End a Recipe's Share Link. Permanent: the link stops working and turning sharing back on mints a new one, so a withdrawn link stays dead. It reaches no copy already sent, and Kamosu says so rather than letting that be discovered. Answers `shared: false` and no `url`. */
 	endShareLink(input: EndShareLinkInput): Promise<Answer<'end_share_link'>>;

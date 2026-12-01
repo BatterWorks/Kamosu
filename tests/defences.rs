@@ -258,7 +258,7 @@ async fn no_request_header_is_read_as_authority() {
     }
 }
 
-// --- Every Secret is the same shape (ADR 0031) -------------------------------
+// --- Every Secret but a Share Link is the same shape (ADR 0031, #682) ---------
 
 /// One Secret as some Operation handed it out, and how to end it.
 struct Secret {
@@ -491,16 +491,23 @@ fn a_shared_recipe(app: &support::TestApp, key: &str) -> (String, String) {
 }
 
 /// ADR 0031's rule, checked against every Secret the instance can hand out:
-/// 256 bits, and kept only as a hash — save the Share Link, the one Secret
-/// kept readable (#171, ADR 0031 as amended), and only in its own row.
+/// 256 bits, and kept only as a hash — save the Share Link, which is named
+/// after its recipe (#682) and kept readable (#171), and only in its own row
+/// (ADR 0031 as amended).
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn every_secret_is_256_bits_and_all_but_a_share_link_hashed_at_rest() {
+async fn every_secret_but_a_share_link_is_256_bits_and_hashed_at_rest() {
     let app = support::spawn_app();
     let (_person, key) = operator(&app);
     let secrets = every_secret(&app, &key);
 
     let stored = everything_stored(&app);
     for secret in &secrets {
+        // A Share Link reads one recipe that the disk already holds. So it is
+        // kept, for the share screen to show its address again (#171), and it
+        // is the recipe's name and a few random characters (#682).
+        if secret.what == "a Share Link" {
+            continue;
+        }
         // 256 bits, written as hex.
         assert_eq!(
             secret.raw.len(),
@@ -517,12 +524,7 @@ async fn every_secret_is_256_bits_and_all_but_a_share_link_hashed_at_rest() {
         );
 
         // Hashed at rest. Whoever holds the disk holds everything Kamosu
-        // stores, so what it stores must not be the Secret itself — except a
-        // Share Link's, which reads one recipe that the disk already holds, and
-        // is kept so the share screen can show its address again (#171).
-        if secret.what == "a Share Link" {
-            continue;
-        }
+        // stores, so what it stores must not be the Secret itself.
         assert!(
             !stored.contains(&secret.raw),
             "{} is stored in the clear somewhere in the database",
@@ -816,10 +818,11 @@ fn seconds_to_wait(refused: &Value) -> Option<u64> {
 }
 
 /// A password is short and chosen by a person, so a wrong one makes the next
-/// try for that name wait. Every other Secret is 256 bits, which cannot be
-/// guessed, so throttling one would defend a door with no handle while
-/// implying the size was not enough. Nothing but the password path may slow
-/// down.
+/// try for that name wait. Every Secret but a Share Link's is 256 bits, which
+/// cannot be guessed, so throttling one would defend a door with no handle
+/// while implying the size was not enough. A Share Link's is shorter and
+/// throttled no more for it: a guess that hits reads one recipe (#682, ADR 0031
+/// as amended). Nothing but the password path may slow down.
 ///
 /// The wait holds nothing (#138). A try that arrives before it is over is
 /// refused at once as busy, saying how long is left, rather than parked on a
@@ -886,7 +889,7 @@ async fn throttling_exists_only_where_the_secret_is_human_chosen() {
     // all, is the same.
     let started = std::time::Instant::now();
     for attempt in 0..30 {
-        let guess = format!("{attempt:064x}");
+        let guess = format!("tarte-aux-pommes-{attempt:06}");
         let (status, _, _) = app.get(&format!("/s/{guess}"));
         assert_eq!(status, 404, "an unknown token is simply not found");
     }
@@ -1184,6 +1187,7 @@ fn the_honest_list_is_shipped_whole() {
         ("the disk", "holds everything"),
         ("a Hand", "A Hand is not checked"),
         ("a Share Link", "cannot be recalled"),
+        ("a guessed link", "can be guessed by somebody patient"),
         ("a stranger waiting", "make another stranger wait"),
         ("a stolen phone", "is a logged-in phone"),
         ("a name held off", "keep you from signing in"),
