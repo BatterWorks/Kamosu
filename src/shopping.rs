@@ -1251,6 +1251,11 @@ mod tests {
                 "0.4 cl stock",
                 Some(("f_stock", Some("stock"), Some(0.4), Some("cl"), None)),
             ),
+            basis_line(
+                15,
+                "1 qt milk",
+                Some(("f_milk", Some("lait"), Some(1.0), Some("qt"), None)),
+            ),
         ];
         // **A recipe that composes others** (#86), as `shopping_basis` hands
         // it over once the unfolding is done: the pizza's own flour, the
@@ -1415,10 +1420,36 @@ mod tests {
         "cuillère à café",
         "cucharada",
         "tasse",
+        "qt",
         "sachet",
         "pincée",
         "",
     ];
+
+    /// A Unit the parity cases leave out is one the phone can miss unnoticed,
+    /// as it missed the quart (#730).
+    #[test]
+    fn every_unit_has_a_parity_case() {
+        let cases = parity_cases();
+        let covered = cases
+            .iter()
+            .flat_map(|case| case["chosen"].as_array().expect("what was chosen"))
+            .flat_map(|chosen| chosen["lines"].as_array().expect("its lines"))
+            // A line with no amount is never added up, so it covers nothing.
+            .filter(|line| !line["food"]["amount"].is_null())
+            .filter_map(|line| line["food"]["unit_id"].as_str())
+            .collect::<std::collections::HashSet<_>>();
+        let missing = units::UNITS
+            .iter()
+            .map(|unit| unit.id)
+            .filter(|id| !covered.contains(id))
+            .collect::<Vec<_>>();
+        assert!(
+            missing.is_empty(),
+            "{missing:?} has no parity case: add a spelling of it to UNITS_FOR_PARITY, or \
+             to the Dutch recipe's lines where only Dutch spells it, then rewrite the file as shopping_parity says."
+        );
+    }
 
     fn parity_file() -> std::path::PathBuf {
         std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/shopping-parity.json")
