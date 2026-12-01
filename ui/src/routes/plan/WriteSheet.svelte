@@ -18,7 +18,7 @@
 	import { useKamosu } from '#lib/kamosu.js';
 	import { OperationError } from '#lib/api/client.js';
 	import type { Where } from '#lib/plan-days.js';
-	import { addTo, whereName } from '#lib/plan-where.js';
+	import { addTo, putItOn } from '#lib/plan-where.js';
 
 	interface Props {
 		where: Where;
@@ -84,7 +84,7 @@
 			disabled={!words.trim() || working}
 			onclick={() => void put()}
 		>
-			{m.plan_put_it_on({ where: whereName(where) })}
+			{putItOn(where)}
 		</button>
 		<button type="button" class="second-button w-full" onclick={onClose}>
 			{m.plan_cancel()}

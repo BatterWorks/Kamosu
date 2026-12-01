@@ -25,6 +25,8 @@ import type {
 import { landedSend } from '#lib/offline/device.svelte.js';
 import { addDays, mondayOf, today } from '#lib/plan-days.js';
 import { aPlannedDay, timeZoneHere } from '#lib/dates.js';
+import { m } from '#lib/paraglide/messages.js';
+import { setLocale } from '#lib/paraglide/runtime.js';
 
 type Meal = GetMealPlanOutput['planned_meals'][number];
 
@@ -439,6 +441,70 @@ describe('the Plan, a week with no day and written words (#487)', () => {
 		expect(kamosu.calls.some((call) => call.operation === 'move_planned_meal')).toBe(false);
 		expect(await screen.findByRole('status')).toHaveTextContent(/^Planned again: Katsu Curry, /);
 	});
+
+	it.each([
+		[
+			'es',
+			/^Mover al \p{L}+, \d+ de \p{L}+$/u,
+			/^Mover a la semana que viene$/,
+			/^Planificar de nuevo para el \p{L}+, \d+ de \p{L}+$/u,
+			/^Planificar de nuevo para la semana que viene$/,
+			[/^Añadir al \p{L}+, \d+ de \p{L}+$/u, /^Añadir al \p{L}+, \d+ de \p{L}+$/u],
+			[/^Añadir a cualquier día de esta semana$/, /^Añadir a cualquier día de esta semana$/],
+		],
+		[
+			'fr',
+			/^Déplacer au \p{L}+ \d+(er)? \p{L}+$/u,
+			/^Déplacer vers la semaine prochaine$/,
+			/^Planifier à nouveau pour le \p{L}+ \d+(er)? \p{L}+$/u,
+			/^Planifier à nouveau pour la semaine prochaine$/,
+			[/^Ajouter au \p{L}+ \d+(er)? \p{L}+$/u, /^Ajouter pour le \p{L}+ \d+(er)? \p{L}+$/u],
+			[
+				/^Ajouter à n'importe quel jour de cette semaine$/,
+				/^Ajouter pour n'importe quel jour de cette semaine$/,
+			],
+		],
+	] as const)(
+		'puts the article before a day on its buttons in %s (#720)',
+		async (locale, moveDay, moveWeek, againDay, againWeek, writeDay, writeWeek) => {
+			setLocale(locale, { reload: false });
+			try {
+				renderScreen(Page, { get_meal_plan: weekOf([meal()]) });
+				await screen.findByRole('link', { name: /Katsu Curry/ });
+
+				for (const [act, day, week] of [
+					[m.plan_move(), moveDay, moveWeek],
+					[m.plan_again(), againDay, againWeek],
+				] as const) {
+					await fireEvent.click(screen.getByRole('button', { name: m.plan_change() }));
+					await fireEvent.click(
+						within(await screen.findByRole('dialog')).getByRole('button', { name: act }),
+					);
+					const sheet = await screen.findByRole('dialog', { name: /Katsu Curry/ });
+					await fireEvent.click(
+						within(sheet).getByRole('radio', {
+							name: new RegExp(`^${aPlannedDay(addDays(monday, 10))}`),
+						}),
+					);
+					expect(within(sheet).getByRole('button', { name: day })).toBeInTheDocument();
+					await fireEvent.click(
+						within(sheet).getByRole('radio', { name: new RegExp(`^${m.plan_any_next_week()}`) }),
+					);
+					expect(within(sheet).getByRole('button', { name: week })).toBeInTheDocument();
+					await fireEvent.click(within(sheet).getByRole('button', { name: m.plan_cancel() }));
+				}
+
+				for (const [title, button] of [writeDay, writeWeek]) {
+					await fireEvent.click(screen.getAllByRole('button', { name: title })[0]);
+					const sheet = await screen.findByRole('dialog', { name: title });
+					expect(within(sheet).getByRole('button', { name: button })).toBeInTheDocument();
+					await fireEvent.click(within(sheet).getByRole('button', { name: m.plan_cancel() }));
+				}
+			} finally {
+				setLocale('en', { reload: false });
+			}
+		},
+	);
 
 	it('plans written words again with the same words', async () => {
 		const { kamosu } = renderScreen(Page, {
