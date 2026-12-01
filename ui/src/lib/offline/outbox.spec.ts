@@ -1059,7 +1059,47 @@ describe('the diary with no network', () => {
 			branch_id: 'b_1',
 			title: 'Katsu Curry',
 			written_yield: { amount: '4', noun: 'servings' },
+			yield_nouns: { one: 'serving', many: 'servings' },
 		});
+	});
+
+	it('words the Yield of a cooking begun offline as the recipe does (#737)', async () => {
+		const at = world({
+			get_recipe: () => recipe,
+			get_current_attempt: () => ({ attempt: null }),
+			list_attempts: () => ({ attempts: [] }),
+		});
+		await at.call('list_attempts');
+		await at.call('get_recipe', { branch_id: 'b_1' });
+		at.offline();
+		await at.call('start_attempt', { branch_id: 'b_1' });
+		const diary = await at.call('list_attempts');
+		expect(diary.attempts[0].recipe.yield_nouns).toEqual({ one: 'serving', many: 'servings' });
+	});
+
+	it('words it as the Version cooked does in the Language last set (#737)', async () => {
+		const held = (version_id: string, one: string) => ({
+			version_id,
+			content: { title: 'Stoofvlees', yield: { amount: '4', noun: 'porties' } },
+			yield_nouns: { one, many: 'porties' },
+		});
+		const stew = {
+			...recipe,
+			head_version_id: 'v_2',
+			// Written in English, then said to be Dutch, then edited.
+			versions: [held('v_1', 'porty'), held('v_1', 'portie'), held('v_2', 'later')],
+		} as unknown as GetRecipeOutput;
+		const at = world({
+			get_recipe: () => stew,
+			get_current_attempt: () => ({ attempt: null }),
+			list_attempts: () => ({ attempts: [] }),
+		});
+		await at.call('list_attempts');
+		await at.call('get_recipe', { branch_id: 'b_1' });
+		at.offline();
+		await at.call('start_attempt', { branch_id: 'b_1', version_id: 'v_1' });
+		const diary = await at.call('list_attempts');
+		expect(diary.attempts[0].recipe.yield_nouns).toEqual({ one: 'portie', many: 'porties' });
 	});
 });
 

@@ -154,6 +154,24 @@ interface Held {
 	gone?: boolean;
 }
 
+/**
+ * What the Version cooked says it makes, for the diary (#109), and its noun
+ * for one and for many (#737), which a copy kept from before #705 has not.
+ * Setting a recipe's Language holds its Version a second time, and the later
+ * occurrence says, as it does in the Core's `cooked_language`.
+ */
+function makes(
+	recipe: GetRecipeOutput,
+	versionId: string,
+): Pick<Held['recipe'], 'written_yield' | 'yield_nouns'> {
+	const cooked =
+		recipe.versions.findLast((each) => each.version_id === versionId) ?? recipe.versions.at(-1);
+	return {
+		written_yield: cooked?.content.yield ?? null,
+		yield_nouns: cooked?.yield_nouns ?? null,
+	};
+}
+
 /** Still going: neither finished nor thrown away. */
 const live = (held: Held) => !held.gone && held.attempt.finished_at === null;
 
@@ -553,10 +571,6 @@ export class Outbox implements Keeping {
 			.inner('get_current_attempt', { lineage_id: recipe.lineage_id })
 			.catch(() => ({ attempt: null }))) as GetCurrentAttemptOutput;
 		const title = recipe.versions.at(-1)?.content.title ?? '';
-		/** What the Version cooked says it makes, for the diary (#109). */
-		const writtenYield = (versionId: string) =>
-			(recipe.versions.find((each) => each.version_id === versionId) ?? recipe.versions.at(-1))
-				?.content.yield ?? null;
 		// A cooking the read names that the phone already knows is one of
 		// those over, or it would have been resumed above: however the server
 		// described it before the network went, it is not one to resume.
@@ -567,7 +581,7 @@ export class Outbox implements Keeping {
 				recipe: {
 					branch_id: recipe.branch_id,
 					title,
-					written_yield: writtenYield(current.attempt.version_id),
+					...makes(recipe, current.attempt.version_id),
 				},
 			};
 			return { value: current.attempt };
@@ -595,7 +609,7 @@ export class Outbox implements Keeping {
 		};
 		kept.attempts[id] = {
 			attempt,
-			recipe: { branch_id: recipe.branch_id, title, written_yield: writtenYield(version_id) },
+			recipe: { branch_id: recipe.branch_id, title, ...makes(recipe, version_id) },
 		};
 		// Pinned to what the phone had, which a recipe edited meanwhile at home
 		// does not change: the Version cooked still exists, so this lands
@@ -979,12 +993,10 @@ export class Outbox implements Keeping {
 			const read = (await this.#world.inner('get_recipe', {
 				branch_id: recipe.branch_id,
 			})) as GetRecipeOutput;
-			const cooked =
-				read.versions.find((each) => each.version_id === versionId) ?? read.versions.at(-1);
 			return {
 				...recipe,
 				title: read.versions.at(-1)?.content.title ?? '',
-				written_yield: cooked?.content.yield ?? null,
+				...makes(read, versionId),
 			};
 		} catch (error) {
 			if (!(error instanceof OperationError)) throw error;
@@ -1103,6 +1115,7 @@ export class Outbox implements Keeping {
 				branch_id: before?.branch_id ?? (input.branch_id as string | undefined) ?? null,
 				title: before?.title ?? '',
 				written_yield: before?.written_yield ?? null,
+				yield_nouns: before?.yield_nouns ?? null,
 			},
 		};
 		this.#settle(kept);

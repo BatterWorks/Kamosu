@@ -32,7 +32,7 @@
 	import { DRAWN } from '#lib/drop-drawings.js';
 	import DropHere from '#lib/DropHere.svelte';
 	import AttemptPhoto from '#lib/offline/AttemptPhoto.svelte';
-	import { said } from '#lib/how-much.js';
+	import { said, saidOf } from '#lib/how-much.js';
 	import { cookingDay } from '#lib/cooking-day.js';
 	import { onlyOnThisPhone } from '#lib/offline/outbox.js';
 	import PhotoToRecipe from '#lib/PhotoToRecipe.svelte';
@@ -254,16 +254,18 @@
 	 * case wears nothing here, as a finished cooking wears no mark.
 	 *
 	 * `?? null` because a diary the phone kept before #109 has no
-	 * `written_yield` on it.
+	 * `written_yield` on it. One kept before #737 has no `yield_nouns`, and
+	 * says the noun as the recipe wrote it.
 	 */
 	function howMuchCooked(entry: ListAttemptsOutput['attempts'][number]): string | null {
-		const cooked = said(entry.cooking_yield);
 		const written = entry.recipe.written_yield ?? null;
+		const nouns = entry.recipe.yield_nouns;
+		const cooked = entry.cooking_yield && saidOf(entry.cooking_yield, written, nouns);
 		// A multiplier on a recipe that says what it makes still says both —
 		// `×½ · the recipe makes 3 servings` (#109: `×2` alone only where the
 		// recipe says nothing).
 		if (!cooked || !written) return cooked;
-		return m.cooked_how_much({ amount: cooked, made: said(written) ?? '' });
+		return m.cooked_how_much({ amount: cooked, made: said(written, nouns) ?? '' });
 	}
 </script>
 

@@ -5506,6 +5506,10 @@ export type ListAttemptsOutput = {
 				amount: string;
 				noun: string;
 			} | null;
+			yield_nouns: {
+				many: string;
+				one: string;
+			} | null;
 		};
 		resumable: boolean;
 		ticked_ingredients: number[];
@@ -35671,12 +35675,32 @@ export const CATALOGUE = [
 											"object",
 											"null"
 										]
+									},
+									"yield_nouns": {
+										"additionalProperties": false,
+										"properties": {
+											"many": {
+												"type": "string"
+											},
+											"one": {
+												"type": "string"
+											}
+										},
+										"required": [
+											"one",
+											"many"
+										],
+										"type": [
+											"object",
+											"null"
+										]
 									}
 								},
 								"required": [
 									"branch_id",
 									"title",
-									"written_yield"
+									"written_yield",
+									"yield_nouns"
 								],
 								"type": "object"
 							},

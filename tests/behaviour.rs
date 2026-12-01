@@ -24777,6 +24777,121 @@ async fn the_diary_says_what_the_recipe_makes_beside_what_was_cooked() {
     assert_eq!(entry["recipe"]["written_yield"], made);
 }
 
+/// **The diary carries the Yield's noun for one and for many** (#737), off the
+/// Version cooked and in its Language, so a cooking at 1 reads `1 serving`.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_diary_words_a_yields_noun_as_the_version_cooked_does() {
+    let app = support::spawn_app();
+    let (_, key) = someone(&app, "Stéphane");
+    let cooked = |made: Value| {
+        let (status, made) = app.post_op("create_recipe", Some(&key), &made.to_string());
+        assert_eq!(status, 200, "{made}");
+        let branch_id = made["result"]["branch_id"].as_str().unwrap().to_string();
+        let (status, started) = app.post_op(
+            "start_attempt",
+            Some(&key),
+            &json!({ "branch_id": branch_id }).to_string(),
+        );
+        assert_eq!(status, 200, "{started}");
+        branch_id
+    };
+    let nouns = |index: usize| {
+        let (status, diary) = app.post_op("list_attempts", Some(&key), "{}");
+        assert_eq!(status, 200, "{diary}");
+        diary["result"]["attempts"][index]["recipe"]["yield_nouns"].clone()
+    };
+
+    cooked(json!({ "title": "Toast" }));
+    assert_eq!(nouns(0), Value::Null, "a recipe that never said");
+
+    cooked(json!({
+        "title": "Soup",
+        "language": "en",
+        "yield": { "amount": "4", "noun": "servings" },
+    }));
+    assert_eq!(nouns(0), json!({ "one": "serving", "many": "servings" }));
+
+    // In a Language of its own: the grammar is the recipe's, not the reader's.
+    let stew = cooked(json!({
+        "title": "Stoofvlees",
+        "language": "nl",
+        "yield": { "amount": "4", "noun": "porties" },
+        "steps": [{ "kind": "step", "text": "Snijd het vlees in blokjes en bak het bruin in de boter." }],
+    }));
+    let dutch = json!({ "one": "portie", "many": "porties" });
+    assert_eq!(nouns(0), dutch);
+
+    // The recipe edited since, in another Language: what was cooked stays.
+    let (status, edited) = app.post_op(
+        "edit_recipe",
+        Some(&key),
+        &json!({ "branch_id": stew, "title": "Beef stew", "yield": { "amount": "4", "noun": "loaves" } })
+            .to_string(),
+    );
+    assert_eq!(status, 200, "{edited}");
+    let (status, set) = app.post_op(
+        "set_recipe_language",
+        Some(&key),
+        &json!({ "branch_id": stew, "language": "en" }).to_string(),
+    );
+    assert_eq!(status, 200, "{set}");
+    assert_eq!(nouns(0), dutch);
+
+    // And the recipe deleted: no Branch is left to say, so its text does.
+    let (status, gone) = app.post_op(
+        "delete_recipe",
+        Some(&key),
+        &json!({ "branch_id": stew }).to_string(),
+    );
+    assert_eq!(status, 200, "{gone}");
+    assert_eq!(nouns(0), dutch);
+}
+
+/// A Version is its content (ADR 0004), so two recipes written alike hold the
+/// same one, and each may say another Language of it. The diary reads it in the
+/// Language last set on the recipe cooked (#737), as `get_recipe` does.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn another_recipes_language_never_rewords_a_diary() {
+    let app = support::spawn_app();
+    let (_, key) = someone(&app, "Stéphane");
+    let post = |operation: &str, input: Value| {
+        let (status, answer) = app.post_op(operation, Some(&key), &input.to_string());
+        assert_eq!(status, 200, "{answer}");
+        answer["result"].clone()
+    };
+    let stew = |language: &str| {
+        let made = post(
+            "create_recipe",
+            json!({
+                "title": "Stoofvlees",
+                "language": language,
+                "yield": { "amount": "4", "noun": "porties" },
+            }),
+        );
+        (made["branch_id"].clone(), made["head_version_id"].clone())
+    };
+    // The other recipe first, as the older comes first where nothing else tells.
+    let (alike, alike_version) = stew("nl");
+    let (cooked, cooked_version) = stew("en");
+    assert_eq!(cooked_version, alike_version, "one Version, two recipes");
+    let set = |branch_id: &Value, language: &str| {
+        post(
+            "set_recipe_language",
+            json!({ "branch_id": branch_id, "language": language }),
+        );
+    };
+    post("start_attempt", json!({ "branch_id": cooked }));
+    let one =
+        || post("list_attempts", json!({}))["attempts"][0]["recipe"]["yield_nouns"]["one"].clone();
+    assert_eq!(one(), json!("porty"), "the Language it was written in");
+    set(&cooked, "nl");
+    assert_eq!(one(), json!("portie"), "the one set since");
+    // More often on the other recipe, so its occurrence is the latest of all.
+    set(&alike, "fr");
+    set(&alike, "en");
+    assert_eq!(one(), json!("portie"), "and never the other recipe's");
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn reading_measures_live_on_the_account_and_default_to_american() {
     let app = support::spawn_app();
@@ -40341,6 +40456,7 @@ async fn a_deleted_recipe_keeps_every_cooking_it_was_ever_made_for() {
             "branch_id": Value::Null,
             "title": "Soba with walnut miso",
             "written_yield": Value::Null,
+            "yield_nouns": Value::Null,
         }),
         "the diary must keep the name the recipe was known by and offer no way \
          into a recipe that is not there: {kept}"

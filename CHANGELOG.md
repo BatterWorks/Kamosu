@@ -51,6 +51,7 @@
 - In Spanish and French, planning a meal puts the article before its day, *Mover al sábado, 28 de noviembre*, *Déplacer au samedi 28 novembre*, and says *cualquier día de la semana que viene*, *n'importe quel jour de la semaine prochaine*. Before, the Meal Plan's buttons and the notes on a recipe left these words out. [#720]
 - With no network, the shopping list adds a quart to cups and millilitres as it does online: one quart is *about 4 cups*, or *about 950 ml* in metric. Before, it stood apart as *1 qt*. [#730]
 - A line that sizes a can, or any other container, names what is in it: *28oz can crushed tomatoes* is *crushed tomatoes*, so the shopping list buys it with the other crushed tomatoes, and a step saying *the 800 g can of chickpeas* finds the line *800 g (28 oz) can chickpeas*. Before, the food was *can crushed tomatoes*. [#735]
+- The Cooked tab says one serving in the singular, *1 serving · the recipe makes 4 servings*, in the recipe's own Language and with no network too, and agents read the noun for one and for many as `yield_nouns` in `list_attempts`. Before, it said *1 servings*. [#737]
 
 [#632]: https://github.com/BatterWorks/Kamosu/issues/632
 [#634]: https://github.com/BatterWorks/Kamosu/issues/634
@@ -90,6 +91,7 @@
 [#729]: https://github.com/BatterWorks/Kamosu/issues/729
 [#730]: https://github.com/BatterWorks/Kamosu/issues/730
 [#735]: https://github.com/BatterWorks/Kamosu/issues/735
+[#737]: https://github.com/BatterWorks/Kamosu/issues/737
 
 ## v0.6.0 - 2026-11-13
 

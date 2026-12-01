@@ -128,7 +128,7 @@ export const diaryEntry = (over: Record<string, unknown> = {}) => ({
 	last_action_at: '2026-08-20T19:30:00.000Z',
 	as_cooked: null,
 	photographs: [],
-	recipe: { branch_id: 'b_1', title: 'Miso Soup', written_yield: null },
+	recipe: { branch_id: 'b_1', title: 'Miso Soup', written_yield: null, yield_nouns: null },
 	unkept: null,
 	...over,
 });
