@@ -271,7 +271,12 @@ function roundHalfAway(value: number): number {
 
 /** `units::as_decimal`: `250`, `1.5`, never `1.50`. */
 export function asDecimal(quantity: number): string {
-	return quantity.toFixed(2).replace(/0+$/, '').replace(/\.$/, '');
+	return trimmed(quantity.toFixed(2));
+}
+
+/** `units::trimmed`: a figure written to fixed places, with its trailing zeroes off. */
+function trimmed(rendered: string): string {
+	return rendered.replace(/0+$/, '').replace(/\.$/, '');
 }
 
 /** `units::as_fraction`: `4½`, the way the cups in the drawer are marked. */
@@ -379,6 +384,18 @@ export function plainNumberIn(quantity: number, language: string): string {
 	return withDecimalMark(plainNumber(quantity), language);
 }
 
+/** `units::metric_number_in`: a metric total left as written, a decimal (#729). */
+function metricNumberIn(quantity: number, language: string): string {
+	const rounded = (places: number) => roundHalfAway(quantity * 10 ** places) / 10 ** places;
+	const ends = [3, 4, 5, 6].find((places) => Math.abs(rounded(places) - quantity) < 1e-9);
+	const places = ends ?? 3;
+	const number =
+		ends === undefined && quantity > 0 && quantity < 0.005
+			? smallestDecimal(quantity)
+			: trimmed(rounded(places).toFixed(places));
+	return withDecimalMark(number, language);
+}
+
 function noAmountWritten(language: string): string {
 	const words: Record<string, string> = {
 		fr: 'sans quantité',
@@ -411,7 +428,13 @@ function partsFor(contributions: Contribution[], measures: Measures, language: s
 	let grams = 0;
 	let millilitres = 0;
 	let count = 0;
-	const asWritten: { key: string; word: string; total: number; sources: string[] }[] = [];
+	const asWritten: {
+		key: string;
+		word: string;
+		metric: boolean;
+		total: number;
+		sources: string[];
+	}[] = [];
 	const massFrom: string[] = [];
 	const volumeFrom: string[] = [];
 	const countFrom: string[] = [];
@@ -423,29 +446,32 @@ function partsFor(contributions: Contribution[], measures: Measures, language: s
 			continue;
 		}
 		const known =
-			contribution.unit !== null && measures !== 'as_written' && contribution.unitId !== null
+			contribution.unit !== null && contribution.unitId !== null
 				? unitById(contribution.unitId)
 				: undefined;
-		if (!known && contribution.unit === null) {
+		const convertBy = measures === 'as_written' ? undefined : known;
+		if (!convertBy && contribution.unit === null) {
 			count += contribution.amount;
 			remember(countFrom, contribution.recipe);
-		} else if (!known) {
+		} else if (!convertBy) {
 			const key = contribution.unitKey ?? fold(contribution.unit!);
 			const held = asWritten.find((entry) => entry.key === key);
 			if (held) {
 				held.total += contribution.amount;
+				held.metric ||= known?.system === 'metric';
 				remember(held.sources, contribution.recipe);
 			} else {
 				asWritten.push({
 					key,
 					word: contribution.unit!,
+					metric: known?.system === 'metric',
 					total: contribution.amount,
 					sources: [contribution.recipe],
 				});
 			}
 		} else {
-			const base = contribution.amount * known.base;
-			const mass = inGrams(base, known, measures, contribution.cupWeight);
+			const base = contribution.amount * convertBy.base;
+			const mass = inGrams(base, convertBy, measures, contribution.cupWeight);
 			if (mass !== null) {
 				grams += mass;
 				remember(massFrom, contribution.recipe);
@@ -467,12 +493,14 @@ function partsFor(contributions: Contribution[], measures: Measures, language: s
 		});
 	if (countFrom.length > 0)
 		parts.push({ kind: 'count', text: plainNumberIn(count, language), sources: countFrom });
-	for (const entry of asWritten)
+	for (const entry of asWritten) {
+		const number = (entry.metric ? metricNumberIn : plainNumberIn)(entry.total, language);
 		parts.push({
 			kind: 'as_written',
-			text: `${plainNumberIn(entry.total, language)} ${entry.word}`,
+			text: `${number} ${entry.word}`,
 			sources: entry.sources,
 		});
+	}
 	if (unstatedFrom.length > 0)
 		parts.push({ kind: 'no_amount', text: noAmountWritten(language), sources: unstatedFrom });
 	return parts;

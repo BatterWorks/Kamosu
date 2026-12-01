@@ -2068,6 +2068,28 @@ pub fn plain_number_in(quantity: f64, language: &str) -> String {
     with_decimal_mark(plain_number(quantity), language)
 }
 
+/// A metric total a reader asked to have left as written: a decimal, since a
+/// scale has no eighths, and not rounded to any equipment's mark, since no
+/// "about" stands before it (#729). A figure that ends within six places is
+/// said whole, and one that does not, such as a third's, stops at three. Each
+/// is rounded before it is formatted, as on the phone, whose formatter takes
+/// a tie another way.
+pub fn metric_number_in(quantity: f64, language: &str) -> String {
+    let rounded = |places: usize| {
+        let scale = 10f64.powi(places as i32);
+        (quantity * scale).round() / scale
+    };
+    let ends = (3..=6).find(|&places| (rounded(places) - quantity).abs() < 1e-9);
+    let number = match ends {
+        None if quantity > 0.0 && quantity < 0.005 => smallest_decimal(quantity),
+        _ => {
+            let places = ends.unwrap_or(3);
+            trimmed(format!("{:.places$}", rounded(places)))
+        }
+    };
+    with_decimal_mark(number, language)
+}
+
 /// **What a row says where nobody wrote an amount** (ADR 0024) — 28% of real
 /// Ingredient Lines (#5). Not a blank and not a zero: a statement that the
 /// recipe never said, so the thing still gets bought.
@@ -2375,16 +2397,16 @@ pub fn amount_for(amount: f64, unit: Option<&str>) -> String {
             return fraction;
         }
     }
-    let rendered = format!("{amount:.3}");
-    rendered
-        .trim_end_matches('0')
-        .trim_end_matches('.')
-        .to_string()
+    trimmed(format!("{amount:.3}"))
 }
 
 /// A plain number with no trailing zeroes — `250`, `1.5`, never `1.50`.
 pub fn as_decimal(quantity: f64) -> String {
-    let rendered = format!("{quantity:.2}");
+    trimmed(format!("{quantity:.2}"))
+}
+
+/// A figure written to fixed places, with its trailing zeroes off.
+fn trimmed(rendered: String) -> String {
     rendered
         .trim_end_matches('0')
         .trim_end_matches('.')

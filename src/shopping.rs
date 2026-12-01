@@ -25,6 +25,8 @@
 //!   asked for her measures to be
 //!   left **as written** puts every Unit here, known or not: leaving a Unit
 //!   alone and converting it are the same act, and she asked for neither.
+//!   A metric Unit's total is then a decimal, `0.07 kg`, and every other
+//!   Unit's keeps its eighths and thirds (#729).
 //! - **no amount** — a line carrying no quantity at all, which is 28% of real
 //!   Ingredient Lines (#5). It says *some* and rides as one more thing that
 //!   will not add, rather than being dropped: dropping it means coming home
@@ -138,8 +140,8 @@ fn parts_read(
         // A reader who asked for her Units left alone gets them left alone: a
         // known Unit takes the same road as an unknown one, so nothing is
         // converted and identical words still add.
-        let known = known.filter(|_| measures != Measures::AsWritten);
-        match (known, word) {
+        let convert_by = known.filter(|_| measures != Measures::AsWritten);
+        match (convert_by, word) {
             // A number with no Unit at all is a count of things.
             (None, None) => {
                 count += amount;
@@ -147,7 +149,9 @@ fn parts_read(
             }
             // The number adds, the word is untouched (ADR 0016).
             (None, Some(word)) => {
-                add_as_written(&mut as_written, word, key, amount, &contribution.recipe)
+                let metric = known.is_some_and(|unit| unit.system == units::System::Metric);
+                let recipe = &contribution.recipe;
+                add_as_written(&mut as_written, word, key, metric, amount, recipe)
             }
             (Some(unit), _) => {
                 let base = amount * unit.base;
@@ -188,13 +192,14 @@ fn parts_read(
         });
     }
     for entry in as_written {
+        let number = if entry.metric {
+            units::metric_number_in(entry.total, language)
+        } else {
+            units::plain_number_in(entry.total, language)
+        };
         parts.push(Part {
             kind: "as_written",
-            text: format!(
-                "{} {}",
-                units::plain_number_in(entry.total, language),
-                entry.word
-            ),
+            text: format!("{number} {}", entry.word),
             sources: entry.sources,
         });
     }
@@ -214,6 +219,9 @@ struct AsWritten {
     folded: String,
     /// The first spelling seen, which is what the row says.
     word: String,
+    /// Whether any spelling added here is a metric Unit of the closed set,
+    /// whose total is a decimal rather than a kitchen mark (#729).
+    metric: bool,
     total: f64,
     sources: Vec<String>,
 }
@@ -271,17 +279,20 @@ fn add_as_written(
     entries: &mut Vec<AsWritten>,
     word: &str,
     folded: &str,
+    metric: bool,
     amount: f64,
     recipe: &str,
 ) {
     match entries.iter_mut().find(|entry| entry.folded == folded) {
         Some(entry) => {
             entry.total += amount;
+            entry.metric |= metric;
             remember(&mut entry.sources, recipe);
         }
         None => entries.push(AsWritten {
             folded: folded.to_string(),
             word: word.to_string(),
+            metric,
             total: amount,
             sources: vec![recipe.to_string()],
         }),
@@ -627,13 +638,56 @@ mod tests {
             (0.01, Some("kg"), Measures::AsWritten, "en", "0.01 kg"),
             (0.01, Some("kg"), Measures::AsWritten, "nl", "0,01 kg"),
             (0.005, Some("kg"), Measures::AsWritten, "en", "0.005 kg"),
-            (0.0251, Some("kg"), Measures::AsWritten, "en", "0.025 kg"),
+            (0.0251, Some("kg"), Measures::AsWritten, "en", "0.0251 kg"),
             (0.004, Some("sachet"), Measures::Us, "en", "0.004 sachet"),
             (0.05, None, Measures::Metric, "en", "0.05"),
             (0.125, Some("sachet"), Measures::Metric, "en", "⅛ sachet"),
         ] {
             assert_eq!(row_says(amount, unit, measures, language), says);
         }
+    }
+
+    #[test]
+    fn a_metric_amount_read_as_written_is_a_decimal() {
+        // (amount, unit, language, what the row says), #729.
+        for (amount, unit, language, says) in [
+            (0.07, "kg", "en", "0.07 kg"),
+            (0.3, "kg", "en", "0.3 kg"),
+            (0.07, "kg", "fr", "0,07 kg"),
+            (0.1 + 0.2, "kg", "en", "0.3 kg"),
+            (0.125, "kg", "en", "0.125 kg"),
+            (0.0625, "kg", "en", "0.0625 kg"),
+            (0.0055, "kg", "en", "0.0055 kg"),
+            (0.0044, "kg", "en", "0.0044 kg"),
+            (0.01 / 3.0, "kg", "en", "0.0033 kg"),
+            (-3.0, "kg", "en", "-3 kg"),
+            (250.0, "g", "en", "250 g"),
+            (166.0 / 3.0, "ml", "en", "55.333 ml"),
+            (1234.5, "g", "nl", "1234,5 g"),
+            (2.5, "dl", "es", "2,5 dl"),
+            (7.0 / 3.0, "cl", "en", "2.333 cl"),
+            (0.3, "L", "en", "0.3 L"),
+            // Customary Units and a cook's own words keep their marks.
+            (0.07, "lb", "en", "⅛ lb"),
+            (1.0 / 3.0, "cup", "en", "⅓ cup"),
+            (0.125, "sachet", "en", "⅛ sachet"),
+        ] {
+            assert_eq!(
+                row_says(amount, Some(unit), Measures::AsWritten, language),
+                says
+            );
+        }
+    }
+
+    #[test]
+    fn a_metric_total_is_a_decimal_whichever_recipe_comes_first() {
+        // `cls` is no spelling Kamosu knows, and adds to `cl` all the same.
+        let unknown = line("Soup", Some(0.3), Some("cls"));
+        let known = line("Stew", Some(0.4), Some("cl"));
+        let first = parts_for(&[unknown.clone(), known.clone()], Measures::AsWritten, "en");
+        assert_eq!(first[0].text, "0.7 cls");
+        let last = parts_for(&[known, unknown], Measures::AsWritten, "en");
+        assert_eq!(last[0].text, "0.7 cl");
     }
 
     #[test]
@@ -1005,7 +1059,20 @@ mod tests {
             ("as_written", Measures::AsWritten),
         ];
         let languages = ["en", "fr", "es", "nl"];
-        let amounts = [0.3, 1.0, 7.0, 99.0, 1234.5, 0.01, 1.0 / 3.0, 3.0, 0.0051];
+        let amounts = [
+            0.3,
+            1.0,
+            7.0,
+            99.0,
+            1234.5,
+            0.01,
+            1.0 / 3.0,
+            3.0,
+            0.0051,
+            0.07,
+            0.0625,
+            0.0044,
+        ];
 
         // One recipe per Unit, at every amount, with and without a Cup Weight
         // — each on its own Food, so each is its own row.
@@ -1094,6 +1161,11 @@ mod tests {
                 "1 unnamed thing",
                 Some(("f_unnamed", None, Some(1.0), None, None)),
             ),
+            basis_line(
+                8,
+                "0.3 cls stock",
+                Some(("f_stock", Some("stock"), Some(0.3), Some("cls"), None)),
+            ),
         ];
         let flour_b = vec![
             basis_line(
@@ -1174,6 +1246,11 @@ mod tests {
                 Some(("f_strasse", Some("Straße"), Some(1.0), Some("kg"), None)),
             ),
             basis_line(13, "zucchini", None),
+            basis_line(
+                14,
+                "0.4 cl stock",
+                Some(("f_stock", Some("stock"), Some(0.4), Some("cl"), None)),
+            ),
         ];
         // **A recipe that composes others** (#86), as `shopping_basis` hands
         // it over once the unfolding is done: the pizza's own flour, the
