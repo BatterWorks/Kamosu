@@ -802,7 +802,10 @@ describe('a screen measured', () => {
 	});
 
 	/**
-	 * Measure a page as `just ux-measure` does, in a real Chrome.
+	 * Measure a page as `just ux-measure` does, in a real Chrome. `cpuMs` is
+	 * the processor time the page's main thread spent on it, in milliseconds.
+	 * Unlike the clock on the wall, it leaves out the time spent waiting for a
+	 * processor that other work holds.
 	 * @param {string} html
 	 * @param {{ values?: string[], probe?: boolean, breakage?: boolean, size?: number[] }} [options]
 	 */
@@ -812,14 +815,22 @@ describe('a screen measured', () => {
 	) {
 		const page = await browser.newPage({ viewport: { width: size[0], height: size[1] } });
 		await page.setContent(html);
+		const devtools = await page.context().newCDPSession(page);
+		await devtools.send('Performance.enable', { timeDomain: 'threadTicks' });
+		const cpuSeconds = async () => {
+			const { metrics } = await devtools.send('Performance.getMetrics');
+			return metrics.find((m) => m.name === 'TaskDuration')?.value ?? NaN;
+		};
+		const before = await cpuSeconds();
 		const result = await page.evaluate(measureInPage, {
 			values,
 			accents: ['#1d2b4c'],
 			probe,
 			breakage,
 		});
+		const cpuMs = ((await cpuSeconds()) - before) * 1000;
 		await page.close();
-		return result;
+		return { ...result, cpuMs };
 	}
 
 	it('counts a word only when it holds a letter or a digit', async () => {
@@ -950,17 +961,20 @@ describe('a screen measured', () => {
 		expect(gaps.smallest).toEqual({ px: 4, between: ['Left', 'Right'] });
 	});
 
-	it('walks a long list’s tapped areas in a few seconds (#638)', async () => {
+	it('walks a long list’s tapped areas in little processor time (#638)', async () => {
 		// Chrome hit-tests the whole page for every point the walk asks, and a
 		// list of boxes that each clip what they hold made every point dear:
-		// the recipe list took 20 seconds, and 150 rows like these over 15.
-		// They now take under two, so the bound leaves room for a busy machine.
+		// the recipe list took 20 seconds, and 150 rows like these 9.6 of
+		// processor time on a quiet machine. They now take 0.6, or 1.1 on a
+		// machine given three times the work it can do, and the limit sits
+		// between. Read off the clock, a busy machine failed this (#722). Under
+		// 50 ms the walk was not in what Chrome counted.
 		const row = (/** @type {number} */ i) =>
 			`<li style="position: relative; overflow: hidden; height: 96px"><a href="/r/${i}" style="display: flex; height: 96px; position: relative; overflow: hidden"><span style="position: absolute; inset: 0; overflow: hidden"><span style="display: block; width: 80px; height: 80px; background: #ccc"></span></span><span style="margin-left: 96px">Recipe ${i}</span></a></li>`;
 		const list = `<body style="margin: 0"><ul style="margin: 0; padding: 0; list-style: none">${Array.from({ length: 150 }, (_, i) => row(i)).join('')}</ul></body>`;
-		const started = Date.now();
-		const { tap, gaps } = await measure(list, { probe: true, size: [402, 874] });
-		expect(Date.now() - started).toBeLessThan(6000);
+		const { tap, gaps, cpuMs } = await measure(list, { probe: true, size: [402, 874] });
+		expect(cpuMs).toBeGreaterThan(50);
+		expect(cpuMs).toBeLessThan(4000);
 		expect(tap.small).toEqual([]);
 		expect(tap.covered).toEqual([]);
 		expect(gaps.overlapping).toEqual([]);
