@@ -206,8 +206,8 @@ It is not:
   Kamosu never calculates nutrition from ingredients.
 - **A public recipe site.** There is no signup. Every account starts from an
   invite, and nothing is visible to strangers unless you share a link.
-- **Finished.** This is 0.6.0. It is used in one kitchen, and nobody else has
-  run it yet.
+- **Finished.** This is 0.6.0. About ten people cook from one instance, and
+  one other person runs a Kamosu of their own.
 
 ## Quick start
 
