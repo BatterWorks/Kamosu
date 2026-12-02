@@ -113,9 +113,25 @@
 	class="overflow-y-auto bg-ground px-gutter pt-6 pb-6"
 	onclose={onClose}
 >
-	<h2 id="{uid}-title" class="mb-3 font-display text-list-title font-semibold text-ink">
-		{m.recipe_more_title()}
-	</h2>
+	<!-- Its own way out, as the filter sheet has: without one a phone, which has
+	     no Escape, could leave More only by choosing something in it. -->
+	<div class="mb-3 flex items-center gap-2">
+		<h2 id="{uid}-title" class="min-w-0 flex-1 font-display text-list-title font-semibold text-ink">
+			{m.recipe_more_title()}
+		</h2>
+		<button type="button" class="quiet-button gap-2 text-ink" onclick={onClose}>
+			<svg
+				viewBox="0 0 24 24"
+				aria-hidden="true"
+				class="h-[18px] w-[18px]"
+				fill="none"
+				stroke="currentColor"
+				stroke-width="2"
+				stroke-linecap="round"><path d="M6 6l12 12M18 6 6 18" /></svg
+			>
+			{m.plus_close()}
+		</button>
+	</div>
 	<ul class="list-rows">
 		{@render row('edit', m.write_edit(), m.offline_waits_edit(), closing(onEdit))}
 		<li>

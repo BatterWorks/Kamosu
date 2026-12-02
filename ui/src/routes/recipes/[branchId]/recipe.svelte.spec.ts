@@ -3281,6 +3281,13 @@ describe("the recipe's acts (#649)", () => {
 		remove_from_shopping_list: { chosen: [], rows: [] },
 	});
 
+	it('closes More from its own Close, with nothing done', async () => {
+		renderRecipe(forked());
+		const close = await inMore('Close');
+		await fireEvent.click(close);
+		expect(screen.queryByRole('dialog', { name: 'More for this recipe' })).toBeNull();
+	});
+
 	it('puts Start cooking and the four everyday acts above the Ingredients, and none at the foot', async () => {
 		renderRecipe(forked());
 		const start = await screen.findByRole('link', { name: 'Start cooking' });
