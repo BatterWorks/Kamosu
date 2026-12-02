@@ -5,7 +5,8 @@
  * in a wide one; a photograph covers the screen in both; the page behind is
  * dimmed, except under the cooking screen's sheets on the phone; the caret
  * goes in when it opens and back when it closes, to the control that now
- * stands where the opener was if the opener is gone; Escape closes; Enter
+ * stands where the opener was if the opener is gone; Escape and a tap on the
+ * dimmed page close it; Enter
  * confirms only where the sheet says it has one thing to confirm, and never
  * from a control that uses Enter itself.
  *
@@ -99,6 +100,21 @@ describe('the caret', () => {
 				screen.getByRole('button', { name: 'Names Pizza Dough' }),
 			),
 		);
+	});
+});
+
+describe('a tap outside', () => {
+	it.each<Room>(['phone', 'wide'])('on the dimmed page closes it (%s)', async (room) => {
+		const { opener } = await opened({ room });
+		await fireEvent.click(dimming()!);
+		expect(screen.queryByRole('dialog')).toBeNull();
+		await waitFor(() => expect(document.activeElement).toBe(opener));
+	});
+
+	it('inside the sheet leaves it open', async () => {
+		const { sheet } = await opened();
+		await fireEvent.click(sheet);
+		expect(screen.getByRole('dialog', { name: 'A sheet' })).toBeInTheDocument();
 	});
 });
 
