@@ -49,6 +49,7 @@ import { realPhotographUpload } from '#lib/api/upload.js';
 import { landedSend, noteReach, refreshed } from './device.svelte';
 import { asText, rows, yieldScale, type List, type Row } from './shopping';
 import { mondayOf, type Day } from '#lib/plan-days.js';
+import { cookedVersion } from '#lib/cooked-version.js';
 
 type Attempt = StartAttemptOutput;
 type DiaryEntry = ListAttemptsOutput['attempts'][number];
@@ -157,15 +158,12 @@ interface Held {
 /**
  * What the Version cooked says it makes, for the diary (#109), and its noun
  * for one and for many (#737), which a copy kept from before #705 has not.
- * Setting a recipe's Language holds its Version a second time, and the later
- * occurrence says, as it does in the Core's `cooked_language`.
  */
 function makes(
 	recipe: GetRecipeOutput,
 	versionId: string,
 ): Pick<Held['recipe'], 'written_yield' | 'yield_nouns'> {
-	const cooked =
-		recipe.versions.findLast((each) => each.version_id === versionId) ?? recipe.versions.at(-1);
+	const cooked = cookedVersion(recipe, versionId);
 	return {
 		written_yield: cooked?.content.yield ?? null,
 		yield_nouns: cooked?.yield_nouns ?? null,

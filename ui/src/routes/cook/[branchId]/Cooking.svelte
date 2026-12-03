@@ -94,6 +94,7 @@
 	import StepPhoto from '#lib/StepPhoto.svelte';
 	import StepWords from '#lib/StepWords.svelte';
 	import { stepText } from '#lib/step-conversions.js';
+	import { cookedVersion } from '#lib/cooked-version.js';
 	import { fresh } from './fresh';
 	import { mistake, putMistakeAway } from '#lib/mistake.svelte.js';
 	import {
@@ -626,12 +627,10 @@
 	/**
 	 * The Version this Attempt is pinned to, which is not necessarily the head:
 	 * an Attempt started from the Thread cooks an older Version, and a recipe
-	 * edited mid-cook must not change under the cook's hands (ADR 0005).
+	 * edited mid-cook must not change under the cook's hands (ADR 0005). Its
+	 * latest occurrence, in the Language the recipe has now (#754).
 	 */
-	const version = $derived(
-		recipe?.versions.find((each) => each.version_id === attempt?.version_id) ??
-			recipe?.versions.at(-1),
-	);
+	const version = $derived(recipe && cookedVersion(recipe, attempt?.version_id));
 	const content = $derived(version?.content);
 
 	/**
