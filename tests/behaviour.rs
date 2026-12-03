@@ -24068,6 +24068,48 @@ async fn a_line_counting_its_tins_first_scales_that_count() {
     );
 }
 
+/// A count written against its sign, `2x400g tins`, scales as `2 x 400g
+/// tins` does: the tins are counted and their size kept (#802).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_count_written_against_its_sign_keeps_the_tins_size() {
+    let app = support::spawn_app();
+    let (_person, key, _) = person_with_kitchen(&app, "Stéphane");
+    let (_, created) = app.post_op(
+        "create_recipe",
+        Some(&key),
+        &json!({
+            "title": "Tomato Soup",
+            "yield": { "amount": "2", "noun": "servings" },
+            "ingredients": [
+                { "kind": "ingredient", "text": "2x400g tins" },
+                { "kind": "ingredient", "text": "1x 400g tin" },
+            ],
+        })
+        .to_string(),
+    );
+    let branch_id = created["result"]["branch_id"].as_str().unwrap();
+    let measured = |amount: &str| {
+        let (_, read) = app.post_op(
+            "get_recipe",
+            Some(&key),
+            &json!({
+                "branch_id": branch_id,
+                "wanted_yield": { "amount": amount, "noun": "servings" },
+            })
+            .to_string(),
+        );
+        read["result"]["versions"][0]["measured"]["ingredients"].clone()
+    };
+
+    reads_in(&app, &key, "en", "metric");
+    assert_eq!(measured("4"), json!(["4 × 400g tins", "2 × 400g tin"]));
+    reads_in(&app, &key, "en", "us");
+    assert_eq!(
+        measured("4"),
+        json!(["4 × about 14 oz tins", "2 × about 14 oz tin"])
+    );
+}
+
 /// The Sample Library's pizza dough, cooked at twice and half its Yield by a
 /// cook who reads in US measures (#698). Its lines write grams against the
 /// `g` and restate them in spoons and cups, and its Steps do the same.

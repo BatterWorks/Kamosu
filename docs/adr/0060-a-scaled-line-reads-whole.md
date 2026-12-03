@@ -8,6 +8,8 @@ _(Amended by [#708](https://github.com/BatterWorks/Kamosu/issues/708), 29 Novemb
 
 _(Amended by [#795](https://github.com/BatterWorks/Kamosu/issues/795), 3 December 2026: a line that counts its containers before their size with `x` or `×`, `1 x 400g tin chopped tomatoes`, scales that count and says it once, `2 × 400g tin chopped tomatoes`, whether its Reading is the count of tins or the tin's size.)_
 
+_(Amended by [#802](https://github.com/BatterWorks/Kamosu/issues/802), 3 December 2026: a count written against its sign, `2x400g tins` or `1x 400g tin`, is found and scaled as the spaced form is, `4 × 400g tins`.)_
+
 The maintainer cooked a tomato soup written for four at six servings. Since [#109](https://github.com/BatterWorks/Kamosu/issues/109) the cooking screen leads with the scaled amount, and the scaled amount was the short line ADR 0016 wrote to sit beside the written one: *about 1½*, with the onion only in the small grey line beneath. The cherry tomatoes, *500-700 g*, were not scaled at all, the olive oil said *kept as written* although it had no amount, and every figure said *about*, 1 × 1.5 included. The maintainer's verdict: "It's unusable as is."
 
 ## What was decided

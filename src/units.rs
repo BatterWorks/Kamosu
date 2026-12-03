@@ -1156,8 +1156,16 @@ fn amount_at(text: &str, amount: &str, unit: Option<&str>) -> Option<usize> {
         // `400g`: the Unit written against the amount ends it as a space would.
         let glued = unit
             .is_some_and(|unit| unit.starts_with(char::is_alphabetic) && rest.starts_with(unit));
-        !before.is_some_and(|c| c.is_alphanumeric() || c == '.' || c == ',')
+        // `2x400g`: a sign that multiplies a size ends the count, and opens
+        // the size, as a space would (#802).
+        // A size is a number: `2x eggs` counts nothing.
+        let counts_a_size = past_the_times_sign(rest)
+            .is_some_and(|sized| rest[sized..].starts_with(|c: char| c.is_ascii_digit()));
+        let sized_by_a_count = count_before_a_size(&text[..at]).is_some();
+        let inside_a_word = before.is_some_and(|c| c.is_alphanumeric() || c == '.' || c == ',');
+        (!inside_a_word || sized_by_a_count)
             && (glued
+                || counts_a_size
                 || !after.is_some_and(|c| {
                     c.is_alphanumeric() || FRACTIONS.iter().any(|(glyph, _)| *glyph == c)
                 }))
@@ -2793,6 +2801,92 @@ mod tests {
         assert_eq!(metric("2 x 400g tins", 2.0), "4 × 400g tins");
         assert_eq!(metric("1 × 400 g tin", 2.0), "2 × 400 g tin");
         assert_eq!(metric("2 x 400g tins", 0.5), "1 × 400g tins");
+        // A count written against its sign scales as its spaced form does
+        // (#802).
+        assert_eq!(metric("2x400g tins", 2.0), "4 × 400g tins");
+        assert_eq!(metric("1x 400g tin", 2.0), "2 × 400g tin");
+        assert_eq!(us("2x400g tins", 2.0), "4 × about 14 oz tins");
+        assert_eq!(metric("2X400g tins", 2.0), "4 × 400g tins");
+        // The same line read as the size.
+        assert_eq!(
+            scaled_line_in(
+                "2x400g tins",
+                "en",
+                Some("400"),
+                Some("g"),
+                Some("tins"),
+                2.0,
+                Measures::Metric,
+                "en",
+                None,
+            )
+            .as_deref(),
+            Some("4 × 400g tins")
+        );
+        // The size against its sign is found too.
+        assert_eq!(
+            scaled_line_in(
+                "2 x400g tins",
+                "en",
+                Some("400"),
+                Some("g"),
+                Some("tins"),
+                2.0,
+                Measures::Metric,
+                "en",
+                None,
+            )
+            .as_deref(),
+            Some("4 × 400g tins")
+        );
+        // With no size after the sign, the count is not found against it.
+        assert_eq!(
+            scaled_line_in(
+                "2x eggs",
+                "en",
+                Some("2"),
+                None,
+                Some("eggs"),
+                2.0,
+                Measures::Metric,
+                "en",
+                None,
+            )
+            .as_deref(),
+            Some("4 eggs")
+        );
+        // A count is a number of its own: `T45x2` counts no size.
+        assert_eq!(
+            scaled_line_in(
+                "T45x2 flour",
+                "en",
+                Some("2"),
+                None,
+                Some("flour"),
+                2.0,
+                Measures::Metric,
+                "en",
+                None,
+            )
+            .as_deref(),
+            Some("4 flour")
+        );
+        // A letter after the `x` is no sign: `2xl` is not a count.
+        assert_eq!(
+            scaled_line_in(
+                "2xl eggs",
+                "en",
+                Some("2"),
+                None,
+                Some("eggs"),
+                2.0,
+                Measures::Metric,
+                "en",
+                None,
+            )
+            .as_deref(),
+            Some("4 eggs")
+        );
         // The same line read as the size, as the Sample Library's agent reads
         // it.
         let as_the_size = |measures| {
