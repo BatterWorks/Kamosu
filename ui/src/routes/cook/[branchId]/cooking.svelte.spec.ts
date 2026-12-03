@@ -1912,6 +1912,44 @@ describe('photographing the cooking (#77)', () => {
 		});
 	});
 
+	it('reads the Version cooked in the Language it was set to last (#754)', async () => {
+		// Setting a recipe's Language holds its Version a second time, and
+		// `get_recipe` answers the occurrences oldest first: the later one
+		// words its nouns and amounts in the Language the recipe has now.
+		const recipe = answers().get_recipe as GetRecipeOutput;
+		const written = {
+			...recipe.versions[0],
+			content: { ...recipe.versions[0].content, yield: { amount: '4', noun: 'porties' } },
+			scaled_to: { amount: '1', noun: 'porties' },
+		};
+		kamosu = await cook({
+			get_recipe: {
+				...recipe,
+				language: 'nl',
+				versions: [
+					{ ...written, language: 'en', yield_nouns: { one: 'porty', many: 'porties' } },
+					{
+						...written,
+						sequence: 2,
+						language: 'nl',
+						yield_nouns: { one: 'portie', many: 'porties' },
+						measured: {
+							ingredients: [null, null, 'ongeveer 240 g', null, null],
+							steps: [null, null, null, null],
+						},
+					},
+				],
+			},
+			start_attempt: attempt({ cooking_yield: { amount: '1', noun: 'porties' } }),
+		});
+		expect(
+			await screen.findByRole('button', { name: 'Cooking 1 portie. Change how much' }),
+		).toBeInTheDocument();
+		// The panko's line on the first Step, measured as the Dutch occurrence says.
+		expect(screen.getByText('ongeveer 240 g')).toBeInTheDocument();
+		expect(screen.queryByText('about 240 g')).toBeNull();
+	});
+
 	it('keeps − and + under the thumb when they reach one of the four (round 5 of #681)', async () => {
 		// Opened at 7, which is none of the four, so − and + show; one more is
 		// 8, which is Double, and they folded away into Another amount there,

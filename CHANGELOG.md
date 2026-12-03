@@ -60,6 +60,7 @@
 - A Spanish step whose time is a range written with *u*, such as *7 u 8 minutos*, offers a timer for the lower end, 7 minutes, as one written with *o* does. Before, it offered 8. [#744]
 - The back arrow on a page opened straight from a link always leads up and out, to its list and then Home. Before, on a Food or a page of Import history opened that way, its arrow and its list's led to each other without end. [#655]
 - With no network, the shopping list adds up in your Language and measures on a phone that keeps the library or has opened the list online, and follows a change to them made online. Before, until *Settings › Language* had been opened on that phone, it added up in US measures and in English, so 100 g of flour read *about 3½ oz*. [#746]
+- The cooking screen reads a recipe whose Language you corrected in that Language, as the recipe's page does: a Dutch recipe first taken for English gives its converted amounts and the lines each Step uses as Dutch. Before, it cooked the recipe in the Language it had before. [#754]
 - In French and Spanish, the words about a recipe's method say *préparation* and *preparación*, as the heading over its steps does: checking a pasted recipe, adding one from copied text or a PDF, and writing one. Before, they said *méthode* and *método*. [#765]
 
 [#632]: https://github.com/BatterWorks/Kamosu/issues/632
@@ -108,6 +109,7 @@
 [#746]: https://github.com/BatterWorks/Kamosu/issues/746
 [#750]: https://github.com/BatterWorks/Kamosu/issues/750
 [#752]: https://github.com/BatterWorks/Kamosu/issues/752
+[#754]: https://github.com/BatterWorks/Kamosu/issues/754
 [#762]: https://github.com/BatterWorks/Kamosu/issues/762
 [#763]: https://github.com/BatterWorks/Kamosu/issues/763
 [#765]: https://github.com/BatterWorks/Kamosu/issues/765
