@@ -328,6 +328,8 @@ fn read_clauses(lists: &Words, line: &str) -> (Option<Reading>, bool) {
     }
     stand_the_unit_apart(lists, &mut tokens, 0);
     let pack_restated = drop_the_pack_size(lists, &mut tokens);
+    let container_restated = drop_the_container_size(lists, &mut tokens);
+    let pack_restated = pack_restated || container_restated;
     // A measure written after the Food is read where a measure is always
     // read, at the start: `Pâtes orzo 200 g` as `200 g Pâtes orzo` (#207).
     // Its amount may stand against its Unit, `Pâtes orzo 200g`, and the two
@@ -937,22 +939,66 @@ fn drop_the_pack_size<'a>(lists: &Words, words: &mut Vec<&'a str>) -> bool {
     if !parted.get(amount).is_some_and(|word| is_times(word)) {
         return false;
     }
-    let mut size = parted[amount + 1..].to_vec();
-    stand_the_unit_apart(lists, &mut size, 0);
-    let Some(number) = amount_words(lists, &size) else {
+    let Some((_, measured, restating)) = past_a_size(lists, &parted[amount + 1..]) else {
         return false;
     };
+    *words = parted[..amount].iter().chain(&measured).copied().collect();
+    restating
+}
+
+/// The words past a size that opens them, an amount and a Unit of the closed
+/// set, `400 g` or `400g`, and past the size restated after a slash, with
+/// the Unit and whether the size was restated. Nothing where no size opens
+/// them.
+fn past_a_size<'a>(lists: &Words, words: &[&'a str]) -> Option<(String, Vec<&'a str>, bool)> {
+    let mut size = words.to_vec();
+    stand_the_unit_apart(lists, &mut size, 0);
+    let number = amount_words(lists, &size)?;
     let unit = closed_unit_at(lists, &size[number..]);
     if unit == 0 {
-        return false;
+        return None;
     }
+    let unit_said = size[number..number + unit].join(" ");
     let mut measured = &size[number + unit..];
     let mut restating = false;
     while let Some(taken) = restated(lists, measured) {
         measured = &measured[taken..];
         restating = true;
     }
-    *words = parted[..amount].iter().chain(measured).copied().collect();
+    Some((unit_said, measured.to_vec(), restating))
+}
+
+/// **A container's size after the count of containers taken out**, so `1
+/// 28oz can crushed tomatoes` reads as `1 can crushed tomatoes` does (#752).
+/// Left in, it named a Food `28oz can crushed tomatoes`.
+///
+/// The size is an amount and a Unit of the closed set straight after the
+/// count, either standing against the other, `28oz`, and a container must
+/// follow it, a size or a word of praise allowed between: `1 400 g large tin`.
+/// Without the container the measure is left where it was, since nothing
+/// says what `1 400 g tomatoes` counts. The size restated after a slash goes
+/// with it, as [`drop_the_pack_size`]'s does, and the answer says whether one
+/// was.
+fn drop_the_container_size(lists: &Words, words: &mut Vec<&str>) -> bool {
+    let Some(count) = amount_words(lists, words) else {
+        return false;
+    };
+    let Some((unit, measured, restating)) = past_a_size(lists, &words[count..]) else {
+        return false;
+    };
+    // No can is sold by the spoon or the cup, so `1 2 cup bag flour` is left
+    // as it was, as the scaler leaves it.
+    let sold_by = lists.unit(&unit).is_some_and(units::sizes_containers);
+    // The container must be a Unit the count can measure, or the size would
+    // go and leave `tub ricotta` as the Food of `1 400 g tub ricotta`.
+    let container = without_praise(lists, &measured);
+    let counted = container
+        .first()
+        .is_some_and(|word| lists.open_units.has(word));
+    if !sold_by || !counted || !starts_with_a_container(lists, container) {
+        return false;
+    }
+    *words = words[..count].iter().chain(&measured).copied().collect();
     restating
 }
 
@@ -1810,6 +1856,73 @@ mod tests {
         for line in ["28 oz can", "28 oz can tomatoes or passata"] {
             assert_eq!(read_line(line, "en").expect(line).target, None, "{line}");
         }
+    }
+
+    /// A count, then a container's size, then the container: the size is no
+    /// part of the Reading, as a pack size after its sign is not (#752).
+    #[test]
+    fn a_count_before_a_containers_size_counts_the_containers() {
+        for (line, language, amount, unit, food) in [
+            (
+                "1 28oz can crushed tomatoes",
+                "en",
+                "1",
+                "can",
+                "crushed tomatoes",
+            ),
+            ("2 14 oz cans tomatoes", "en", "2", "cans", "tomatoes"),
+            (
+                "2 400 g tins tomatoes, drained",
+                "en",
+                "2",
+                "tins",
+                "tomatoes",
+            ),
+            (
+                "1 14 oz (400 g) can chickpeas",
+                "en",
+                "1",
+                "can",
+                "chickpeas",
+            ),
+            ("1 400g / 14oz can tomatoes", "en", "1", "can", "tomatoes"),
+            ("1 400 g large tin tomatoes", "en", "1", "tin", "tomatoes"),
+            ("2 400 g boîtes de tomates", "fr", "2", "boîtes", "tomates"),
+            // Already read, and read as before.
+            ("1 1/2 lb beef", "en", "1 1/2", "lb", "beef"),
+            ("1 lb 8 oz jar passata", "en", "1", "lb", "passata"),
+            ("2 x 400 g tins tomatoes", "en", "2", "tins", "tomatoes"),
+        ] {
+            let read = read_line(line, language).expect(line);
+            assert_eq!(
+                (
+                    read.amount.as_deref(),
+                    read.unit.as_deref(),
+                    read.target.as_deref()
+                ),
+                (Some(amount), Some(unit), Some(food)),
+                "{line}"
+            );
+        }
+        // A size with no container behind it, a food's own name, or a size no
+        // container is sold by, is left where it was.
+        assert_eq!(
+            read("1 2 cup bag flour"),
+            parts(Some("1"), None, Some("2 cup bag flour"))
+        );
+        // Nor is the size of a container that is no Unit Kamosu counts.
+        assert_eq!(
+            read("1 400 g tub ricotta"),
+            parts(Some("1"), None, Some("400 g tub ricotta"))
+        );
+        assert_eq!(
+            read("1 400 g tomatoes"),
+            parts(Some("1"), None, Some("400 g tomatoes"))
+        );
+        assert_eq!(
+            read("2 400 g pot roasts"),
+            parts(Some("2"), None, Some("400 g pot roasts"))
+        );
     }
 
     #[test]
@@ -3683,10 +3796,11 @@ mod tests {
         ] {
             assert_eq!(read(name), parts(None, None, Some(name)), "{name}");
         }
-        // A size that is not where an amount is read is left alone.
+        // A size that is not where an amount is read is not cut into one.
+        // Before a container it is the container's size, and goes (#752).
         assert_eq!(
             read("1 400g tin tomatoes"),
-            parts(Some("1"), None, Some("400g tin tomatoes"))
+            parts(Some("1"), Some("tin"), Some("tomatoes"))
         );
         assert_eq!(
             read("1 tin tomatoes 400g"),
