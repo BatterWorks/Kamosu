@@ -701,6 +701,17 @@ word_lists! {
     /// *attendrir la viande* only beats it (#733).
     step_softened_foods: Loose,
 
+    /// The [`step_cooks`](Self::step_cooks) words that also name salting a
+    /// food to draw its water out, which cooks nothing where only
+    /// [`step_salt`](Self::step_salt) stands beside the food: *sweat the
+    /// aubergines with the salt*, where *sweat the onions in the oil* cooks
+    /// them (#750). A word here is in both lists.
+    step_sweats: Loose,
+
+    /// The words for salt, beside which a
+    /// [`step_sweats`](Self::step_sweats) word cooks nothing (#750).
+    step_salt: Loose,
+
     /// The words that put back what an earlier Step took out, anywhere in
     /// the sentence: *put the meat, speck and onions back* adds none of the
     /// three again (#704).
