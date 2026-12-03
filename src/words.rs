@@ -671,6 +671,19 @@ word_lists! {
     /// [`step_next_actions`](Self::step_next_actions).
     step_and: Loose,
 
+    /// The words that join one more food, or one more verb, to what came
+    /// before, or say it is all of the food, and are no verb themselves:
+    /// *fry the onions and also the garlic* and *fry the onions, with the
+    /// garlic* fry the garlic (#780).
+    step_also: Loose,
+
+    /// The words that take a food out of what a later cooking word in the
+    /// same sentence cooks: *chop the parsley and set aside, then simmer*
+    /// leaves the parsley to go in later (#780). Never a word with another
+    /// sense there, as French *côté* in *côté peau* or Spanish *aparte* in
+    /// *una sartén aparte*.
+    step_set_aside: Loose,
+
     /// The words that leave a food out, as *until* does: *all the baked
     /// ingredients, besides the thyme* adds no thyme (#697).
     step_except: Loose,

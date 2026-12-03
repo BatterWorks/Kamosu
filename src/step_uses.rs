@@ -1119,6 +1119,16 @@ impl Recipe<'_> {
         }
     }
 
+    /// Whether a word is a gerund, which goes on with what the clause before
+    /// it does: English *adding*, Spanish *añadiendo*. A French one follows
+    /// *en*, which opens its clause in its place.
+    fn a_gerund(&self, word: &str) -> bool {
+        match self.language {
+            Some("es") => word.ends_with("ando") || word.ends_with("iendo"),
+            _ => self.english() && word.ends_with("ing"),
+        }
+    }
+
     /// Whether the Branch is English, or of no Language Kamosu knows, which
     /// English rules may read.
     fn english(&self) -> bool {
@@ -1704,11 +1714,14 @@ impl Recipe<'_> {
     /// Whether the mention is what the cooking word at `at` is done to. A
     /// food after the cooking word is, unless another verb stands between
     /// them with a food of its own: *boil the noodles and **grate** the
-    /// cheese*, where *fry the onions, garlic and ginger in the oil* cooks
-    /// all four. A food before it is, unless the cooking word has a food of
-    /// its own: *add the garlic and cook for a minute* and *add the garlic
-    /// and cook the mixture* cook the garlic, *grate the cheese and boil the
-    /// noodles* does not (#750).
+    /// cheese*, *boil the noodles, **grate** the cheese*, where *fry the
+    /// onions, garlic and ginger in the oil* cooks all four and *fry the
+    /// onions and also the garlic* both. A food before it is, unless the
+    /// cooking word has a food of its own or the food is set aside between
+    /// them: *add the garlic and cook for a minute*, *add the garlic and stir,
+    /// then cook* and *add the garlic and cook the mixture* cook the garlic,
+    /// *grate the cheese and boil the noodles* and *chop the parsley and set
+    /// aside, then simmer* do not (#750, #780).
     fn done_to(
         &self,
         step: &[Word],
@@ -1719,40 +1732,66 @@ impl Recipe<'_> {
         let lists = self.lists;
         let in_a_mention = |there: usize| kept.iter().any(|(other, _)| other.covers(there));
         let a_food_at = |there: usize| kept.iter().any(|(other, _)| other.start == there);
-        // A food of its own: a food straight after it, or after an article.
-        // *The mixture*, *le tout* and *dit* are no food of the recipe's.
+        // Whether the word `ahead` of the one at `there` is in its clause.
+        let in_its_clause = |there: usize, ahead: usize| {
+            step.get(there + ahead)
+                .is_some_and(|word| word.clause == step[there].clause)
+        };
+        // A food of its own after an article. *The mixture*, *le tout* and
+        // *dit* are no food of the recipe's.
+        let an_article_and_a_food = |there: usize| {
+            in_its_clause(there, 1)
+                && lists.step_articles.has(&step[there + 1].text)
+                && in_its_clause(there, 2)
+                && a_food_at(there + 2)
+        };
+        // Or a food straight after it.
         let has_a_food = |there: usize| {
-            let clause = step[there].clause;
-            let in_clause = |at: usize| step.get(at).is_some_and(|word| word.clause == clause);
-            in_clause(there + 1)
-                && (a_food_at(there + 1)
-                    || (lists.step_articles.has(&step[there + 1].text)
-                        && in_clause(there + 2)
-                        && a_food_at(there + 2)))
+            (in_its_clause(there, 1) && a_food_at(there + 1)) || an_article_and_a_food(there)
         };
         if mention.start < at {
-            return !has_a_food(at);
+            // Set aside with no other food between: *push the onions aside*
+            // after *add the garlic* sets the onions aside.
+            let set_aside = (mention.start + mention.len..at)
+                .take_while(|&there| !in_a_mention(there))
+                .any(|there| lists.step_set_aside.has(&step[there].text));
+            return !has_a_food(at) && !set_aside;
         }
-        // Another verb: what the cook does after *and* or *then*, an English
-        // adverb allowed between, *and finely chop the parsley*, with a food
-        // of its own, or before an infinitive, *et faites mariner*. A food
-        // after *and* is one more food.
+        // Where the next thing the cook does starts: after *and* or *then*,
+        // or opening a clause, *boil the noodles, grate the cheese*. An
+        // English adverb or an *also* may stand between, *and finely chop
+        // the parsley*.
         let after_and = |there: usize| {
             there > 0
                 && step[there - 1].clause == step[there].clause
                 && (lists.step_and.has(&step[there - 1].text)
                     || lists.step_then.has(&step[there - 1].text))
         };
-        let adverb = |there: usize| self.english() && step[there].text.ends_with("ly");
+        let opens_a_clause =
+            |there: usize| there > 0 && step[there - 1].clause != step[there].clause;
+        let adverb = |there: usize| {
+            (self.english() && step[there].text.ends_with("ly"))
+                || lists.step_also.has(&step[there].text)
+        };
+        let starts = |there: usize, starting: &dyn Fn(usize) -> bool| {
+            starting(there) || (there > 0 && adverb(there - 1) && starting(there - 1))
+        };
+        // After *and* or *then*, a verb with a food of its own, or before an
+        // infinitive, *et faites mariner*; a food after *and* is one more
+        // food. Opening a clause, a verb before an article and its food:
+        // *fry the onions, crushed garlic and ginger* names three foods, and
+        // *cook the onions, adding the garlic* cooks both.
         !(at + 1..mention.start).any(|there| {
-            let word = &step[there];
-            (after_and(there) || (there > 0 && adverb(there - 1) && after_and(there - 1)))
-                && !adverb(there)
-                && !lists.step_and.has(&word.text)
-                && !lists.step_then.has(&word.text)
-                && !lists.step_articles.has(&word.text)
+            let word = &step[there].text;
+            !adverb(there)
+                && !lists.step_and.has(word)
+                && !lists.step_then.has(word)
+                && !lists.step_articles.has(word)
                 && !in_a_mention(there)
-                && (has_a_food(there) || lists.step_make.has(&word.text))
+                && ((starts(there, &after_and) && (has_a_food(there) || lists.step_make.has(word)))
+                    || (starts(there, &opens_a_clause)
+                        && !self.a_gerund(word)
+                        && an_article_and_a_food(there)))
         })
     }
 
@@ -4535,6 +4574,154 @@ mod tests {
             ),
             [step(&[0, 1]), step(&[1])],
             "*faites mariner* is another verb"
+        );
+    }
+
+    #[test]
+    fn another_verb_after_a_comma_or_before_a_later_cooking_word_ends_what_is_cooked() {
+        assert_eq!(
+            uses_in(
+                Some("en"),
+                &["Boil the noodles, grate the cheese.", "Add the cheese."],
+                &["noodles", "cheese"]
+            ),
+            [step(&[0, 1]), step(&[1])],
+            "a verb opening a clause after a comma has a food of its own"
+        );
+        assert_eq!(
+            uses_in(
+                Some("en"),
+                &[
+                    "Chop the parsley and set aside, then simmer for 5 minutes.",
+                    "Add the parsley."
+                ],
+                &["parsley"]
+            ),
+            [step(&[0]), step(&[0])],
+            "*set aside* stands between the parsley and *simmer*"
+        );
+        assert_eq!(
+            uses_in(
+                Some("en"),
+                &["Fry the onions and also the garlic.", "Add the garlic."],
+                &["onions", "garlic"]
+            ),
+            [step(&[0, 1]), step(&[])],
+            "*also* is no verb"
+        );
+        assert_eq!(
+            uses_in(
+                Some("en"),
+                &["Fry the onions and also add the garlic.", "Add the garlic."],
+                &["onions", "garlic"]
+            ),
+            [step(&[0, 1]), step(&[1])],
+            "*also* may stand before another verb"
+        );
+        for (first, said) in [
+            (
+                "Add the garlic and stir, then cook for 1 minute.",
+                "stirring",
+            ),
+            (
+                "Add the garlic, cover and simmer for 20 minutes.",
+                "covering",
+            ),
+            ("Add the garlic, season and cook.", "seasoning"),
+            ("Add the garlic (2 cloves) and cook.", "an amount"),
+            ("Add the garlic, finely chopped, and cook.", "a cut"),
+        ] {
+            assert_eq!(
+                uses_in(Some("en"), &[first, "Add the garlic."], &["garlic"]),
+                [step(&[0]), step(&[])],
+                "{said} leaves the garlic in what cooks"
+            );
+        }
+        assert_eq!(
+            uses_in(
+                Some("en"),
+                &[
+                    "Cook the onions for 5 minutes, adding the garlic for the last minute.",
+                    "Add the garlic."
+                ],
+                &["onions", "garlic"]
+            ),
+            [step(&[0, 1]), step(&[])],
+            "*adding* goes on cooking"
+        );
+        for (first, said) in [
+            ("Sauté the onions for 5 minutes, with the garlic.", "*with*"),
+            ("Fry the onions, plus the garlic.", "*plus*"),
+        ] {
+            assert_eq!(
+                uses_in(
+                    Some("en"),
+                    &[first, "Add the garlic."],
+                    &["onions", "garlic", "ginger"]
+                )[1],
+                step(&[]),
+                "{said} is no verb"
+            );
+        }
+        assert_eq!(
+            uses_in(
+                Some("es"),
+                &[
+                    "Sofríe la cebolla 5 minutos, añadiendo el ajo al final.",
+                    "Añade el ajo."
+                ],
+                &["cebolla", "ajo"]
+            ),
+            [step(&[0, 1]), step(&[])],
+            "*añadiendo* sigue sofriendo"
+        );
+        assert_eq!(
+            uses_in(
+                Some("en"),
+                &[
+                    "Add the garlic, push the onions aside and cook for 1 minute.",
+                    "Add the garlic."
+                ],
+                &["garlic", "onions"]
+            )[1],
+            step(&[]),
+            "only the onions are set aside"
+        );
+        assert_eq!(
+            uses_in(
+                Some("fr"),
+                &[
+                    "Placez les magrets côté peau dans une poêle froide et faites cuire 8 minutes.",
+                    "Ajoutez les magrets."
+                ],
+                &["magrets"]
+            ),
+            [step(&[0]), step(&[])],
+            "*côté peau* ne met rien de côté"
+        );
+        assert_eq!(
+            uses_in(
+                Some("es"),
+                &[
+                    "Pon el ajo en una sartén aparte y sofríe 1 minuto.",
+                    "Añade el ajo."
+                ],
+                &["ajo"]
+            ),
+            [step(&[0]), step(&[])],
+            "*una sartén aparte* no aparta el ajo"
+        );
+        assert_eq!(
+            uses_in(
+                Some("fr"),
+                &[
+                    "Faites cuire les pâtes, râpez le fromage.",
+                    "Ajoutez le fromage."
+                ],
+                &["pâtes", "fromage"]
+            ),
+            [step(&[0, 1]), step(&[1])],
+            "le fromage est seulement râpé"
         );
     }
 
