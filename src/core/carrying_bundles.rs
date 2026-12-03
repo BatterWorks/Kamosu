@@ -1267,7 +1267,7 @@ fn place_carried_branch(
             branch_id, verdict, ..
         } => (branch_id, verdict),
         Receiving::New => {
-            let branch_id = format!("b_{}", hex::encode(random_bytes(8)));
+            let branch_id = new_id("b");
             conn.execute(
                 "INSERT OR IGNORE INTO lineages (id) VALUES (?1)",
                 params![lineage_id],
@@ -1594,8 +1594,8 @@ fn keep_words_as_new_recipe(
         )));
     };
     let (version_id, content_text) = stored_version(&content);
-    let lineage_id = format!("l_{}", hex::encode(random_bytes(8)));
-    let branch_id = format!("b_{}", hex::encode(random_bytes(8)));
+    let lineage_id = new_id("l");
+    let branch_id = new_id("b");
     let stated = language.filter(|language| supported_branch_language(language).is_ok());
     let language = language_for_new_branch(conn, &caller.person_id, stated, &content)?;
     insert_new_lineage_and_branch(

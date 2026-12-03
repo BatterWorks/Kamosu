@@ -73,7 +73,7 @@ impl Core {
             let head = branch_head(conn, branch_id)?.head_version_id;
             let name = name_in_a_link(&branch_title(conn, &head)?);
             let secret = unminted_secret(conn, &name, random_part)?;
-            let id = format!("sl_{}", hex::encode(random_bytes(8)));
+            let id = new_id("sl");
             // The Secret is kept beside its hash, so the share screen can show
             // the address for as long as the link lives (#171, ADR 0031 as
             // amended). A visitor is still looked up by the hash alone, which

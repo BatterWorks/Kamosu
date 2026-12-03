@@ -62,7 +62,7 @@ impl Core {
         let language = supported_branch_language(required_text(language, "language")?)?.to_string();
         let content = parse_recipe_content(input)?;
         let (version_id, content_text) = stored_version(&content);
-        let branch_id = format!("b_{}", hex::encode(random_bytes(8)));
+        let branch_id = new_id("b");
 
         let foods_created = self.db().with_conn(|conn| {
             let source_cookbook_id = ensure_sees_branch(conn, source_branch_id, &caller.person_id)?;

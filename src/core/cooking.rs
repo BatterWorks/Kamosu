@@ -98,7 +98,7 @@ impl Core {
 
             let id = attempt_id
                 .map(str::to_string)
-                .unwrap_or_else(|| format!("at_{}", hex::encode(random_bytes(8))));
+                .unwrap_or_else(|| new_id("at"));
             conn.execute(
                 "INSERT INTO attempts (id, lineage_id, person_id, version_id, created_at, last_action_at) \
                  VALUES (?1, ?2, ?3, ?4, ?5, ?5)",
@@ -1507,7 +1507,7 @@ pub(super) fn record_finished_attempt(
     conn: &Connection,
     attempt: FinishedAttempt<'_>,
 ) -> Result<String, OpError> {
-    let id = format!("at_{}", hex::encode(random_bytes(8)));
+    let id = new_id("at");
     conn.execute(
         "INSERT INTO attempts (id, lineage_id, person_id, version_id, note, photographs, \
                                finished_at, created_at, last_action_at) \

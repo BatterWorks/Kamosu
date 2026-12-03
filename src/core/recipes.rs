@@ -27,8 +27,8 @@ impl Core {
             content["source"]["link"] = json!(crate::video_link::without_tracking(link));
         }
         let (version_id, content_text) = stored_version(&content);
-        let lineage_id = format!("l_{}", hex::encode(random_bytes(8)));
-        let branch_id = format!("b_{}", hex::encode(random_bytes(8)));
+        let lineage_id = new_id("l");
+        let branch_id = new_id("b");
 
         let foods_created = self.db().with_conn(|conn| {
             let cookbook_id = lands_in(conn, caller, into)?;
@@ -3348,7 +3348,7 @@ pub(super) fn start_copy(
     language: &str,
     head_version_id: &str,
 ) -> Result<String, OpError> {
-    let new_branch_id = format!("b_{}", hex::encode(random_bytes(8)));
+    let new_branch_id = new_id("b");
     let hand_id = cookbook_hand(conn, cookbook_id)?;
     let name = name_on_arrival(
         conn,

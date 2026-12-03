@@ -59,7 +59,7 @@ port, and it sends your data nowhere.
       <p align="center"><sub><b>Home</b> on a phone</sub></p>
     </td>
     <td width="50%" valign="top" align="center">
-      <img src="docs/readme/history.png" width="260" alt="A recipe's History on a phone: Mum's original, your two versions with what changed written under each, a French translation, and how each cooking went">
+      <img src="docs/readme/history.png" width="260" alt="A recipe's History on a phone: your first save, your English version and Lucía's change to it, and Mum's French one, with what changed written under each">
       <p align="center"><sub><b>History</b></sub></p>
     </td>
   </tr>
@@ -69,7 +69,7 @@ port, and it sends your data nowhere.
       <p align="center"><sub><b>Cooking mode</b></sub></p>
     </td>
     <td width="50%" valign="top" align="center">
-      <img src="docs/readme/cooked-changed.png" width="260" alt="A cooking in the diary on a phone: more garlic, basil added and a reworded step, each above the line it replaced, and a button to keep them as a new version">
+      <img src="docs/readme/cooked-changed.png" width="260" alt="A cooking in the diary on a phone: a step reworded to rest the dough overnight, above the line it replaced, and a button to keep it as a new version">
       <p align="center"><sub><b>Cooked</b></sub></p>
     </td>
   </tr>

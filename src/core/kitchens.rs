@@ -8,7 +8,7 @@ impl Core {
     /// someone is invited in, only) member (ADR 0007).
     pub fn create_kitchen(&self, person_id: &str, name: &str) -> Result<Value, OpError> {
         let name = required_text(name, "name")?.to_string();
-        let kitchen_id = format!("k_{}", hex::encode(random_bytes(8)));
+        let kitchen_id = new_id("k");
         self.db().with_conn(|conn| {
             insert_kitchen_with_member(conn, &kitchen_id, &name, person_id)?;
             kitchen_summary(conn, &kitchen_id, person_id)
@@ -87,7 +87,7 @@ impl Core {
     ) -> Result<(String, String), OpError> {
         let secret = generate_secret();
         let hash = hash_secret(&secret);
-        let id = format!("ki_{}", hex::encode(random_bytes(8)));
+        let id = new_id("ki");
         self.db().with_conn(|conn| {
             ensure_member(conn, kitchen_id, person_id)?;
             conn.execute(

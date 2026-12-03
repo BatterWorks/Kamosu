@@ -246,6 +246,7 @@ just proto-new <issue>-<slug> <path>…   # .dev/prototypes/<issue>-<slug>/: the
 just proto-serve <name> <port>    # serve .dev/prototypes/<name>/ to the LAN, caching off
 just ux-measure <folder> [--everyday | <screen>…]   # the UX audit's counts and pictures of every screen, or of the named ones, on throwaway instances
 just ux-walk <folder> [task…]     # each audit task's path as pictures, its Depth, and the evaluators' hand-over command
+just docs-pictures [picture…]     # every picture the docs show, or the named ones, retaken from the Sample Library into docs/
 ```
 
 - **`just ux-measure` never measures the dev instance** (#629). Opening the
@@ -287,6 +288,21 @@ just ux-walk <folder> [task…]     # each audit task's path as pictures, its De
   evaluator's empty folder takes whole: `node walk.mjs` there hands the
   pictures over one at a time and keeps each guess in `guesses.jsonl`. All of
   it stays in `.dev/`.
+- **`just docs-pictures` takes every picture the docs show** (#792), the
+  README's six among them, each declared once in `ui/tools/docs-pictures.mjs`:
+  its file under `docs/`, the cook who looks, its size, its Language, and its
+  path, each step named by the words a person sees as `just ux-walk`'s are. It
+  builds the Sample Library into a throwaway folder and takes each picture on
+  a throwaway instance of it, never the dev instance. It fixes all three
+  clocks at the list's `CLOCK`: the Sample Library's build and the instance
+  run under libfaketime (the `libfaketime` package), the browser on
+  Playwright's clock, so the same code writes the same files on any day. It
+  ends naming the files that differ from what is committed, and its run time.
+  A picture that needs something the Sample Library lacks gets it in the
+  story, never staged by hand. Like `just ux-walk`, it builds `ui/build`, which
+  leaves a running vite answering 500: run `just dev-start` after it, as it
+  says when it ends. A failed picture leaves where it stopped, and its
+  instance's log, in `.dev/docs-pictures/`.
 - **The sizes are written once**, in `ui/tools/sizes.mjs`. A script that needs a
   screen size imports it from there.
 - **"Is the phone unchanged?" is two sets of pictures.** Run `just screens` into

@@ -52,6 +52,16 @@ import {
 } from './ux-measure.mjs';
 import { measureInPage, valuesOf } from './ux-measures.mjs';
 import { TASKS } from './ux-tasks.mjs';
+import { CLOCK, PICTURES } from './docs-pictures.mjs';
+import {
+	changedFiles,
+	chosen,
+	clockEnv,
+	faketimeLibrary,
+	nameOf,
+	pictureFaults,
+	takePicture,
+} from './take-pictures.mjs';
 import { Stopped, depthTable, faultsOf, walkTask, writeHandover } from './ux-walk.mjs';
 
 /** @type {string} */
@@ -1691,5 +1701,247 @@ describe('a task walked', () => {
 				finish: 'Planned for',
 			}),
 		).rejects.toThrow(/short, its finish line: the screen does not show "Planned for"/);
+	});
+});
+
+describe('the pictures docs-pictures takes (#792)', () => {
+	/** @param {Partial<import('./take-pictures.mjs').Picture>} change */
+	const one = (change = {}) => ({
+		file: 'docs/readme/home.png',
+		as: 'Camille',
+		size: 'phone',
+		language: 'en',
+		start: '/',
+		steps: [],
+		shows: 'Home',
+		...change,
+	});
+
+	it('declares the README’s six with no fault, every phone at 390 × 844', () => {
+		expect(pictureFaults(PICTURES)).toEqual([]);
+		expect(PICTURES.map(nameOf)).toEqual([
+			'readme/wide-recipe',
+			'readme/wide-cooking',
+			'readme/home-shelves',
+			'readme/history',
+			'readme/cooking',
+			'readme/cooked-changed',
+		]);
+		for (const picture of PICTURES.filter((p) => !nameOf(p).startsWith('readme/wide'))) {
+			expect(SIZES[/** @type {keyof typeof SIZES} */ (picture.size)]).toEqual([390, 844]);
+		}
+	});
+
+	it('names each picture by its file under docs/, without the ending', () => {
+		expect(nameOf(one({ file: 'docs/site/plan/week.png' }))).toBe('site/plan/week');
+	});
+
+	it('refuses a file outside docs/, an unknown size, Language or cook, and a name declared twice', () => {
+		const faults = pictureFaults([
+			one({ file: 'README.png' }),
+			one({ file: 'docs/../x.png' }),
+			one({ file: 'docs/a.png', size: 'watch' }),
+			one({ file: 'docs/b.png', language: 'de' }),
+			one({ file: 'docs/c.png', as: 'Stéphane' }),
+			one({ file: 'docs/d.png', start: 'home' }),
+			one({ file: 'docs/e.png', shows: '' }),
+			one({ file: 'docs/f.png', steps: [{ tap: '#save' }, { scroll: '' }] }),
+			one({ file: 'docs/f.png' }),
+		]);
+		expect(faults).toEqual([
+			'README.png: its file is not a .png under docs/',
+			'docs/../x.png: its file is not a .png under docs/',
+			'a: there is no size "watch" in ui/tools/sizes.mjs',
+			'b: the interface speaks no Language "de"',
+			'c: the Sample Library has no cook "Stéphane"',
+			'd: its start is neither a path nor a recipe',
+			'e: it names no words its screen shows',
+			'f, step 1: "#save" is a selector, not words',
+			'f, step 2: it names nothing to scroll to',
+			'f: declared twice',
+		]);
+	});
+
+	it('takes every picture unless some are named, and refuses a name it does not know', () => {
+		const list = [one(), one({ file: 'docs/readme/plan.png' })];
+		expect(chosen(list, [])).toEqual(list);
+		expect(chosen(list, ['readme/plan'])).toEqual([list[1]]);
+		expect(() => chosen(list, ['readme/plna'])).toThrow(
+			/there is no picture readme\/plna; the pictures are readme\/home, readme\/plan/,
+		);
+	});
+});
+
+describe('the clock docs-pictures fixes (#792)', () => {
+	it('starts an instance’s clock at the list’s moment and lets it tick, in UTC', () => {
+		expect(CLOCK).toMatch(/^\d{4}-\d\d-\d\dT12:00:00Z$/);
+		const env = clockEnv('2026-06-17T12:00:00Z', '/lib/libfaketimeMT.so.1');
+		expect(env).toEqual({
+			LD_PRELOAD: '/lib/libfaketimeMT.so.1',
+			FAKETIME: '@2026-06-17 12:00:00',
+			FAKETIME_DONT_FAKE_MONOTONIC: '1',
+			TZ: 'UTC',
+		});
+	});
+
+	it('names the package to install when libfaketime is not there', () => {
+		expect(() => faketimeLibrary([path.join(tmp, 'nowhere.so')])).toThrow(
+			/libfaketime is not installed/,
+		);
+		const there = fill('lib', { 'libfaketimeMT.so.1': '' });
+		expect(
+			faketimeLibrary([path.join(tmp, 'nowhere.so'), path.join(there, 'libfaketimeMT.so.1')]),
+		).toBe(path.join(there, 'libfaketimeMT.so.1'));
+	});
+
+	// A machine without libfaketime cannot take the pictures either, and says
+	// so as a skipped test rather than a pass.
+	const installed = (() => {
+		try {
+			return faketimeLibrary();
+		} catch {
+			return '';
+		}
+	})();
+	it.skipIf(!installed)('moves the clock of a program it starts, and of SQLite', () => {
+		const library = installed;
+		const env = { ...process.env, ...clockEnv('2026-06-17T12:00:00Z', library) };
+		expect(execFileSync('date', ['-u', '+%F'], { env, encoding: 'utf8' }).trim()).toBe(
+			'2026-06-17',
+		);
+		const sqlite = execFileSync('sqlite3', [':memory:', "SELECT date('now')"], {
+			env,
+			encoding: 'utf8',
+		});
+		expect(sqlite.trim()).toBe('2026-06-17');
+	});
+});
+
+describe('the pictures that differ from what is committed (#792)', () => {
+	it('names a picture changed and one never committed, and passes over one unchanged', () => {
+		const repo = fill('repo', { 'docs/a.png': 'one', 'docs/b.png': 'two' });
+		const git = (/** @type {string[]} */ ...args) =>
+			execFileSync('git', ['-C', repo, ...args], {
+				env: {
+					...process.env,
+					GIT_AUTHOR_NAME: 't',
+					GIT_AUTHOR_EMAIL: 't@example.com',
+					GIT_COMMITTER_NAME: 't',
+					GIT_COMMITTER_EMAIL: 't@example.com',
+				},
+			});
+		git('init', '-q');
+		git('add', '.');
+		git('commit', '-q', '-m', 'pictures');
+		fs.writeFileSync(path.join(repo, 'docs/b.png'), 'TWO');
+		fs.writeFileSync(path.join(repo, 'docs/c.png'), 'three');
+		expect(changedFiles(['docs/a.png', 'docs/b.png', 'docs/c.png'], repo)).toEqual([
+			'docs/b.png: differs from the committed one',
+			'docs/c.png: new, never committed',
+		]);
+	});
+});
+
+// A real Chrome against a page served here, as `a task walked` does.
+describe('a picture taken (#792)', () => {
+	/** @type {import('playwright').Browser} */
+	let browser;
+	/** @type {import('node:http').Server} */
+	let site;
+	let origin = '';
+
+	// Today's date as the page's clock reads it, a button that shows a panel,
+	// and words far below the first screen.
+	const PAGE = `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width">
+		<body style="margin:0;font:16px sans-serif">
+		<p id="today"></p>
+		<button id="open">History</button>
+		<p id="said"></p>
+		<div style="height:2000px"></div>
+		<h2 id="far">Cooked on Sunday</h2>
+		<div style="height:2000px"></div>
+		<script>
+			const loaded = Date.now();
+			document.getElementById('today').textContent = new Date().toISOString().slice(0, 10);
+			document.getElementById('open').onclick = () => {
+				document.getElementById('said').textContent =
+					'Every save is a Version' + (Date.now() > loaded ? ', the clock ticking' : '');
+			};
+		</script>`;
+
+	beforeAll(async () => {
+		site = http.createServer((_request, response) => {
+			response.setHeader('content-type', 'text/html');
+			response.end(PAGE);
+		});
+		await new Promise((done) => site.listen(0, '127.0.0.1', () => done(undefined)));
+		const { port } = /** @type {import('node:net').AddressInfo} */ (site.address());
+		origin = `http://127.0.0.1:${port}`;
+		browser = await openBrowser({ env: fs.existsSync(path.join(ROOT, '.env')) ? devEnv() : {} });
+	});
+	afterAll(async () => {
+		await browser?.close();
+		site?.close();
+	});
+
+	/** @param {Partial<import('./take-pictures.mjs').Picture>} change */
+	async function taken(change) {
+		const picture = {
+			file: 'docs/readme/test.png',
+			as: 'Camille',
+			size: 'phone',
+			language: 'en',
+			start: '/',
+			steps: [],
+			shows: 'History',
+			...change,
+		};
+		const page = await (
+			await browser.newContext({ viewport: { width: 390, height: 844 } })
+		).newPage();
+		const file = path.join(tmp, 'out', 'test.png');
+		try {
+			await takePicture(page, origin, picture, file, {
+				clock: '2026-06-17T12:00:00Z',
+				stoppedIn: path.join(tmp, 'stopped'),
+				limit: 2000,
+			});
+			const far = await page.evaluate(
+				() => document.getElementById('far')?.getBoundingClientRect().top,
+			);
+			return { page: await page.evaluate(() => document.body.innerText), file, far };
+		} finally {
+			await page.context().close();
+		}
+	}
+
+	it('writes the window as a picture of its size, the page’s clock started at the moment and ticking', async () => {
+		// The cooking screen ignores a tap too soon after the last by the
+		// clock, so one held still takes no tap at all.
+		const { page, file } = await taken({ steps: [{ tap: 'History' }], shows: 'Every save' });
+		expect(page).toContain('2026-06-17');
+		expect(page).toContain('the clock ticking');
+		const png = fs.readFileSync(file);
+		expect([png.readUInt32BE(16), png.readUInt32BE(20)]).toEqual([390, 844]);
+	});
+
+	it('puts the words a scroll step names at the top of the screen', async () => {
+		const { far } = await taken({ steps: [{ scroll: 'Cooked on Sunday' }], shows: 'Cooked' });
+		expect(far).toBeCloseTo(0, 0);
+		expect((await taken({ steps: [], shows: 'History' })).far).toBeGreaterThan(844);
+	});
+
+	it('stops on a control that is not there, naming the picture and the step, with a picture', async () => {
+		await expect(taken({ steps: [{ tap: 'History' }, { tap: 'Translate' }] })).rejects.toThrow(
+			/readme\/test, step 2: there is no control "Translate"/,
+		);
+		expect(fs.existsSync(path.join(tmp, 'stopped', 'stopped.png'))).toBe(true);
+		expect(fs.existsSync(path.join(tmp, 'out', 'test.png'))).toBe(false);
+	});
+
+	it('stops when the screen never shows the words it names', async () => {
+		await expect(taken({ shows: 'Shopping list' })).rejects.toThrow(
+			/readme\/test, its screen: it does not show "Shopping list"/,
+		);
 	});
 });

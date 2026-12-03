@@ -203,9 +203,7 @@ impl Core {
             let Some(moment) = shopping_moment(conn, person_id, written_at)? else {
                 return shopping_list(conn, person_id);
             };
-            let id = item_id
-                .map(str::to_string)
-                .unwrap_or_else(|| format!("i_{}", hex::encode(random_bytes(8))));
+            let id = item_id.map(str::to_string).unwrap_or_else(|| new_id("i"));
             let owner: Option<String> = conn
                 .query_row(
                     "SELECT person_id FROM shopping_loose_items WHERE id = ?1",

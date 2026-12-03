@@ -1,8 +1,9 @@
 /**
  * Throwaway instances of Kamosu for the dev tools that must never touch the
- * dev instance: `just ux-measure` (#629) and `just ux-walk` (#639). Each is
- * the debug binary on 127.0.0.1, on a spare port, its data in a folder under
- * the system's temp folder, and gone when the run ends, pass or fail.
+ * dev instance: `just ux-measure` (#629), `just ux-walk` (#639) and `just
+ * docs-pictures` (#792). Each is the debug binary on 127.0.0.1, on a spare
+ * port, its data in a folder under the system's temp folder, and gone when
+ * the run ends, pass or fail.
  */
 
 import { spawn } from 'node:child_process';
@@ -90,12 +91,14 @@ export function instanceEnv(data, port) {
  * @param {string} binary
  * @param {string} data
  * @param {string} logFile
+ * @param {{ env?: Record<string, string> }} [options] more of its environment, such as the
+ *   fixed clock `just docs-pictures` starts it on (#792)
  */
-export async function startInstance(binary, data, logFile) {
+export async function startInstance(binary, data, logFile, { env = {} } = {}) {
 	const port = await sparePort();
 	const log = fs.openSync(logFile, 'w');
 	const child = spawn(binary, ['serve'], {
-		env: instanceEnv(data, port),
+		env: { ...instanceEnv(data, port), ...env },
 		stdio: ['ignore', log, log],
 		detached: true,
 	});
