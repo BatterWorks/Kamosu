@@ -537,7 +537,7 @@ word_lists! {
 
     /// The words that open a clause about a wait already over, when what
     /// follows says so (#698): *after*, *once*, *when*. See
-    /// `units::waited_already`.
+    /// `units::durations::waited_already`.
     past_wait_opens: Loose,
 
     /// The words that say a wait is done, anywhere after one of
