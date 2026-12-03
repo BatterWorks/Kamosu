@@ -911,7 +911,7 @@
     border: 1px solid var(--color-accent);
     border-radius: var(--radius-sm);
     overflow: hidden;
-    & > button {
+    & > :is(button, a, span) {
       min-height: 48px;
       padding: 0 var(--spacing-1);
       border-left: 1px solid var(--color-accent);
@@ -924,16 +924,21 @@
       text-overflow: ellipsis;
       --under-pointer: var(--color-ground-2);
     }
-    & > button:focus-visible {
+    & > :is(a, span) {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+    & > :is(button, a):focus-visible {
       outline-offset: -4px;
     }
     & > button[aria-pressed="true"]:focus-visible {
       outline-color: var(--color-on-accent);
     }
-    & > button:first-child {
+    & > :is(button, a, span):first-child {
       border-left: 0;
     }
-    & > button[aria-pressed="true"] {
+    & > :is(button[aria-pressed="true"], span[aria-current="page"]) {
       background: var(--color-accent);
       color: var(--color-on-accent);
       font-weight: 600;

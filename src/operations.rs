@@ -1830,7 +1830,7 @@ pub fn preview_shared_recipe(
         progress.report(0, None, "asking for the recipe file".to_string());
     }
     let bytes = shared_recipe_file(core, &link)?.ok_or_else(not_shared)?;
-    let shared_by = match core.read_shared_recipe(&link.token) {
+    let shared_by = match core.read_shared_recipe(&link.token, None) {
         Ok(shared) => shared["shared_by"].as_str().map(str::to_string),
         Err(_) => crate::web_import::fetch_shared_by(&link.page_url),
     };
@@ -1845,7 +1845,7 @@ fn shared_recipe_file(
     core: &Core,
     link: &crate::web_import::ShareLink,
 ) -> Result<Option<Vec<u8>>, OpError> {
-    match core.read_shared_recipe(&link.token) {
+    match core.read_shared_recipe(&link.token, None) {
         Ok(_) => {
             return core
                 .shared_bundle_here(&link.token)
@@ -2347,8 +2347,13 @@ pub fn read_shared_recipe(
     let token = input
         .get("token")
         .and_then(Value::as_str)
-        .ok_or_else(|| OpError::bad_request("read_shared_recipe takes { token }"))?;
-    core.read_shared_recipe(token)
+        .ok_or_else(|| OpError::bad_request("read_shared_recipe takes { token, measures? }"))?;
+    // The Catalogue's schema already holds `measures` to `metric` or `us`.
+    let measures = input
+        .get("measures")
+        .and_then(Value::as_str)
+        .and_then(crate::units::Measures::picked);
+    core.read_shared_recipe(token, measures)
 }
 
 pub fn branch_point(core: &Core, invocation: &Invocation, input: Value) -> Result<Value, OpError> {

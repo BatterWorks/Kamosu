@@ -1773,11 +1773,15 @@ pub(super) enum Unfolds<'a> {
     /// sentence is in the recipe's own Language, which is the rule the whole of
     /// that page follows.
     ///
-    /// It carries no subordinate line, because that page carries none at all:
-    /// Kamosu converts to a kitchen and a stranger has none.
+    /// It carries a subordinate line only where the stranger picked measures
+    /// on the page (#683), and then of the inner recipe **as written**: the
+    /// page draws a Passenger's lines unscaled, with how much of it is wanted
+    /// said once above them, so a converted line at the share would contradict
+    /// the line it sits under.
     AsPassenger {
         cookbook_id: &'a str,
         language: &'a str,
+        reader: Option<&'a Reader>,
     },
     /// **A Passenger printed on a stranger's Sheet** (ADR 0023). Resolved as a
     /// Share Link resolves one, against the sharing Cookbook — but a Sheet
@@ -1845,7 +1849,13 @@ impl Unfolds<'_> {
                     scale,
                 )
             }
-            Unfolds::AsPassenger { .. } | Unfolds::ForShopping { .. } => Ok(Value::Null),
+            Unfolds::AsPassenger {
+                reader: Some(reader),
+                ..
+            } => measured_for_version(conn, content, version_id, written_in_language, reader, 1.0),
+            Unfolds::AsPassenger { reader: None, .. } | Unfolds::ForShopping { .. } => {
+                Ok(Value::Null)
+            }
         }
     }
 }
