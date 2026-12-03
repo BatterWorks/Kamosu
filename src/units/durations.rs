@@ -4,7 +4,7 @@
 
 use crate::words::{self, Loose, Words};
 
-use super::{FRACTIONS, fold, parse_plain};
+use super::{FRACTIONS, fold_loosely, parse_plain};
 
 /// The denominators a written fraction of an hour uses — *1/2 hour*,
 /// *3/4 hour*, *1 1/8 hours* — the common cooking ones and no others. A slash
@@ -32,22 +32,6 @@ enum Piece {
     /// Anything else, such as an apostrophe. Present rather than skipped, so
     /// that a range's two ends must genuinely be adjacent.
     Other,
-}
-
-/// [`fold`], with combining marks dropped as well — the same second, looser
-/// rule `core::folded_for_search` runs on, and for the same reason: *à* and *a*
-/// are one range word, and *heures* must read the same however the accent was
-/// typed.
-///
-/// It is not a call to that function because the dependency runs the other way:
-/// `core` uses `units`, never the reverse. What the two share is the rule, and
-/// the rule is written down in both places rather than in neither.
-pub(crate) fn fold_loosely(word: &str) -> String {
-    use unicode_normalization::char::is_combining_mark;
-    fold(word)
-        .chars()
-        .filter(|c| !is_combining_mark(*c))
-        .collect()
 }
 
 /// **The timer a Step offers**, in seconds, or nothing.

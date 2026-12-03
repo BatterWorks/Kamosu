@@ -248,6 +248,22 @@ pub fn fold(word: &str) -> String {
     folded
 }
 
+/// [`fold`], with combining marks dropped as well — the same second, looser
+/// rule `core::folded_for_search` runs on, and for the same reason: *à* and *a*
+/// are one range word, and *heures* must read the same however the accent was
+/// typed.
+///
+/// It is not a call to that function because the dependency runs the other way:
+/// `core` uses `units`, never the reverse. What the two share is the rule, and
+/// the rule is written down in both places rather than in neither.
+pub(crate) fn fold_loosely(word: &str) -> String {
+    use unicode_normalization::char::is_combining_mark;
+    fold(word)
+        .chars()
+        .filter(|c| !is_combining_mark(*c))
+        .collect()
+}
+
 impl Unit {
     /// Whether this is a spoon — teaspoon, tablespoon and the regional
     /// tablespoons. Every kitchen has spoons, so a spoon says nothing about
@@ -2435,7 +2451,6 @@ fn trimmed(rendered: String) -> String {
 mod durations;
 mod temperatures;
 
-pub(crate) use durations::fold_loosely;
 pub use durations::{opens_with_an_o, step_duration};
 pub use temperatures::{StepTemperature, step_temperature_in, written_in_words};
 
