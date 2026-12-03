@@ -841,28 +841,34 @@
 		{:else}
 			{@const list = listOf(anyDay)}
 			<div class="mt-2">
-				<section class="my-2 flex gap-3 rounded-sm bg-ground-2 py-2 pr-2">
-					<div class="flex w-[52px] shrink-0 flex-col items-center">
-						<h2
-							class="pt-2 text-center text-label leading-[1.2] font-semibold text-accent uppercase {away <
-							0
-								? 'opacity-60'
-								: ''}"
-						>
-							{m.plan_any_day()}
-							<span class="sr-only">{anyDayName(monday)}</span>
-						</h2>
-						{@render plus(anyDay, false)}
+				<section class="my-2 rounded-sm bg-ground-2 py-2 pr-2">
+					<!-- A line of its own across the box, not the days' 52px column:
+					     "CUALQUIER" and "N'IMPORTE" are wider than that column and ran
+					     out of it (#756). The + stays in the column below, and the
+					     heading starts where it does, 6px in. -->
+					<h2
+						class="pt-1 pl-[6px] text-label leading-[1.2] font-semibold text-accent uppercase {away <
+						0
+							? 'opacity-60'
+							: ''}"
+					>
+						{m.plan_any_day()}
+						<span class="sr-only">{anyDayName(monday)}</span>
+					</h2>
+					<div class="flex gap-3">
+						<div class="flex w-[52px] shrink-0 flex-col items-center">
+							{@render plus(anyDay, false)}
+						</div>
+						{#if list.length > 0}
+							<ul class="min-w-0 flex-1 divide-y divide-rule">
+								{#each list as meal (meal.planned_meal_id)}
+									{@render row(meal)}
+								{/each}
+							</ul>
+						{:else}
+							<p class="flex-1 py-3 text-read text-ink-2">{m.plan_any_empty()}</p>
+						{/if}
 					</div>
-					{#if list.length > 0}
-						<ul class="min-w-0 flex-1 divide-y divide-rule">
-							{#each list as meal (meal.planned_meal_id)}
-								{@render row(meal)}
-							{/each}
-						</ul>
-					{:else}
-						<p class="flex-1 py-3 text-read text-ink-2">{m.plan_any_empty()}</p>
-					{/if}
 				</section>
 				{#each days as day (day)}
 					{@const list = listOf({ day })}

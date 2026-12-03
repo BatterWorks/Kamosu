@@ -2197,6 +2197,9 @@
   .pl-6 {
     padding-left: var(--spacing-6);
   }
+  .pl-\[6px\] {
+    padding-left: 6px;
+  }
   .pl-\[44px\] {
     padding-left: 44px;
   }
