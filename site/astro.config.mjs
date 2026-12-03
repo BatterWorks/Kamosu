@@ -74,7 +74,12 @@ export default defineConfig({
 				: [],
 			plugins: [
 				starlightGithubAlerts(),
-				starlightLinksValidator({ errorOnLocalLinks: true }),
+				starlightLinksValidator({
+					errorOnLocalLinks: true,
+					// The changelog is a page of the site's own code, not of
+					// src/content/docs, so the validator cannot see it (#797).
+					exclude: ['/en/changelog/'],
+				}),
 				starlightLlmsTxt({
 					projectName: 'Kamosu',
 					details: pageList(site),
