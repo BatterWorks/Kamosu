@@ -13,6 +13,11 @@ open_units = [
     "sheets", "block", "blocks", "cube", "cubes", "bundle", "bundles",
     # A pour of oil or wine, as #181 made `filet` one in French (#186).
     "glug", "glugs",
+    # Every container below is counted the way a can is: `1 tub ricotta` is
+    # one tub of *ricotta* (#781).
+    "pack", "packs", "pkg", "pkgs", "pouch", "pouches", "carton", "cartons",
+    "tub", "tubs", "tube", "tubes", "pot", "pots", "punnet", "punnets",
+    "container", "containers",
     # A length of ginger or lemongrass, the same in all three Languages
     # (#207): `Gingembre : 1 à 3 cm`. It measures the Food and converts to
     # nothing, as a *gousse* does.
@@ -30,7 +35,9 @@ container_foods = [
     "pot roast", "pot roasts", "pot barley", "pot sticker", "pot stickers",
     "pot pie", "pot pies", "pot noodle", "pot noodles", "pot liquor",
     "bottle gourd", "bottle gourds", "bottle masala", "tube pasta",
-    "tube steak", "tube steaks", "pot cheese",
+    "tube steak", "tube steaks", "pot cheese", "pot marjoram",
+    # The Tunisian pastry, which a Spanish brik of cream is not (#781).
+    "brik pastry", "brik sheets", "brik leaves",
 ]
 sizes = [
     "large", "small", "medium", "big", "whole", "extra", "jumbo",

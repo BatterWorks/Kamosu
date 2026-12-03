@@ -8,6 +8,11 @@ open_units = [
     "pizca", "pizcas", "trozo", "trozos", "bote", "botes", "ramita",
     "ramitas", "chorrito", "chorritos", "pastilla", "pastillas", "cubito",
     "cubitos", "botella", "botellas", "tableta", "tabletas",
+    # Every container below is counted the way a lata is: `1 tarro de miel`
+    # is one tarro of *miel* (#781).
+    "tarro", "tarros", "frasco", "frascos", "paquete", "paquetes", "bolsa",
+    "bolsas", "caja", "cajas", "brik", "briks", "tetrabrik", "cartón",
+    "cartones", "tarrina", "tarrinas",
 ]
 # What a food is sold in, so a measure before one is its size (#708).
 containers = [

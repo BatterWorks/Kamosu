@@ -17,6 +17,10 @@ open_units = [
     # a drizzle, and `2 filets de saumon` is two fillets of salmon.
     "bloc", "blocs", "bouteille", "bouteilles", "barquette", "barquettes",
     "brique", "briques", "tablette", "tablettes",
+    # Every container below is counted the way a boîte is: `1 bocal de
+    # cornichons` is one bocal of *cornichons* (#781).
+    "bocal", "bocaux", "briquette", "briquettes", "flacon", "flacons",
+    "sachet", "sachets", "tube", "tubes",
 ]
 # What a food is sold in, so a measure before one is its size (#708).
 containers = [
