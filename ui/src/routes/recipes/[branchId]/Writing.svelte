@@ -2084,9 +2084,14 @@
 	/** The line beneath the strip that says what goes in this time, if one does. */
 	hint?: string,
 )}
-	<div class="min-w-0 flex-1 border-l border-rule p-2 first:border-l-0">
+	<!--
+		A label that takes two lines, *Temps de préparation* at 360 px (#767),
+		pushes only its own boxes down: the boxes stand at the foot, so the two
+		times' boxes stay in one line whatever their labels do.
+	-->
+	<div class="flex min-w-0 flex-1 flex-col border-l border-rule p-2 first:border-l-0">
 		<span id="{uid}-{key}" class="block text-label text-ink-2 uppercase">{label}</span>
-		<div class="mt-1 flex items-center gap-1">
+		<div class="mt-auto flex items-center gap-1 pt-1">
 			<input
 				bind:value={value.hours}
 				inputmode="numeric"
