@@ -528,6 +528,11 @@ impl Mention {
         self.start < other.start + other.len && other.start < self.start + self.len
     }
 
+    /// Whether the word at `at` is one of this mention's.
+    fn covers(&self, at: usize) -> bool {
+        (self.start..self.start + self.len).contains(&at)
+    }
+
     /// Whether `other` is the better reading of the words both cover: longer,
     /// or as long and the other line's whole name where this is only part of
     /// its own. An option written out in full is a whole name there, so it
@@ -1674,8 +1679,9 @@ impl Recipe<'_> {
     /// [`Words::step_cooks`] stands where a verb does, or straight after a
     /// [`Words::step_make`] word that does, as *faites revenir* (#733). *Bring
     /// the water to the boil*, *off the heat* and *add the brown sugar* cook
-    /// nothing (#704), and nor does *soften the butter*. `kept` is every
-    /// mention in the Step.
+    /// nothing (#704), and nor does *soften the butter*. It cooks only what
+    /// it is done to: *boil the noodles and grate the cheese* cooks no cheese
+    /// (#750). `kept` is every mention in the Step.
     fn cooks(&self, step: &[Word], mention: &Mention, kept: &[(Mention, bool)]) -> bool {
         let lists = self.lists;
         let sentence = step[mention.start].sentence;
@@ -1684,13 +1690,103 @@ impl Recipe<'_> {
                 && !word.not_going_in
                 && lists.step_cooks.has(&word.text)
                 && !self.only_softens(step, at, kept)
+                && !self.only_salts(step, at, kept)
                 && (self.stands_as_a_verb(step, at)
                     || at.checked_sub(1).is_some_and(|make_at| {
                         step[make_at].clause == word.clause
                             && lists.step_make.has(&step[make_at].text)
                             && self.stands_as_a_verb(step, make_at)
                     }))
+                && self.done_to(step, at, mention, kept)
         })
+    }
+
+    /// Whether the mention is what the cooking word at `at` is done to. A
+    /// food after the cooking word is, unless another verb stands between
+    /// them with a food of its own: *boil the noodles and **grate** the
+    /// cheese*, where *fry the onions, garlic and ginger in the oil* cooks
+    /// all four. A food before it is, unless the cooking word has a food of
+    /// its own: *add the garlic and cook for a minute* and *add the garlic
+    /// and cook the mixture* cook the garlic, *grate the cheese and boil the
+    /// noodles* does not (#750).
+    fn done_to(
+        &self,
+        step: &[Word],
+        at: usize,
+        mention: &Mention,
+        kept: &[(Mention, bool)],
+    ) -> bool {
+        let lists = self.lists;
+        let in_a_mention = |there: usize| kept.iter().any(|(other, _)| other.covers(there));
+        let a_food_at = |there: usize| kept.iter().any(|(other, _)| other.start == there);
+        // A food of its own: a food straight after it, or after an article.
+        // *The mixture*, *le tout* and *dit* are no food of the recipe's.
+        let has_a_food = |there: usize| {
+            let clause = step[there].clause;
+            let in_clause = |at: usize| step.get(at).is_some_and(|word| word.clause == clause);
+            in_clause(there + 1)
+                && (a_food_at(there + 1)
+                    || (lists.step_articles.has(&step[there + 1].text)
+                        && in_clause(there + 2)
+                        && a_food_at(there + 2)))
+        };
+        if mention.start < at {
+            return !has_a_food(at);
+        }
+        // Another verb: what the cook does after *and* or *then*, an English
+        // adverb allowed between, *and finely chop the parsley*, with a food
+        // of its own, or before an infinitive, *et faites mariner*. A food
+        // after *and* is one more food.
+        let after_and = |there: usize| {
+            there > 0
+                && step[there - 1].clause == step[there].clause
+                && (lists.step_and.has(&step[there - 1].text)
+                    || lists.step_then.has(&step[there - 1].text))
+        };
+        let adverb = |there: usize| self.english() && step[there].text.ends_with("ly");
+        !(at + 1..mention.start).any(|there| {
+            let word = &step[there];
+            (after_and(there) || (there > 0 && adverb(there - 1) && after_and(there - 1)))
+                && !adverb(there)
+                && !lists.step_and.has(&word.text)
+                && !lists.step_then.has(&word.text)
+                && !lists.step_articles.has(&word.text)
+                && !in_a_mention(there)
+                && (has_a_food(there) || lists.step_make.has(&word.text))
+        })
+    }
+
+    /// Whether the cooking word at `at` is one of [`Words::step_sweats`]
+    /// with only the whole of a [`Words::step_salt`] line beside the food it
+    /// is done to in its clause: *sweat the aubergines with the salt* draws
+    /// their water out and cooks nothing, where *sweat the onions with a
+    /// pinch of salt* seasons them as they cook (#750).
+    fn only_salts(&self, step: &[Word], at: usize, kept: &[(Mention, bool)]) -> bool {
+        let lists = self.lists;
+        if !lists.step_sweats.has(&step[at].text) {
+            return false;
+        }
+        let mut after: Vec<&Mention> = kept
+            .iter()
+            .map(|(mention, _)| mention)
+            .filter(|mention| mention.start > at && step[mention.start].clause == step[at].clause)
+            .collect();
+        after.sort_by_key(|mention| mention.start);
+        after.dedup_by_key(|mention| mention.start);
+        let Some(food) = after.first() else {
+            return false;
+        };
+        let beside: Vec<&&Mention> = after
+            .iter()
+            .filter(|mention| mention.start >= food.start + food.len)
+            .collect();
+        !beside.is_empty()
+            && beside.iter().all(|mention| {
+                !self.named_in_part(step, mention)
+                    && step[mention.start..mention.start + mention.len]
+                        .iter()
+                        .any(|word| lists.step_salt.has(&word.text))
+            })
     }
 
     /// Whether the cooking word at `at` is a softening one that cooks
@@ -4329,6 +4425,167 @@ mod tests {
                 &["oignons", "riz"]
             ),
             [step(&[0]), step(&[1])]
+        );
+    }
+
+    #[test]
+    fn a_cooking_word_cooks_only_what_it_is_done_to() {
+        assert_eq!(
+            uses_in(
+                Some("en"),
+                &["Boil the noodles and grate the cheese.", "Add the cheese."],
+                &["noodles", "cheese"]
+            ),
+            [step(&[0, 1]), step(&[1])],
+            "the cheese is only grated"
+        );
+        assert_eq!(
+            uses_in(
+                Some("fr"),
+                &[
+                    "Faites cuire les pâtes et râpez le fromage.",
+                    "Ajoutez le fromage."
+                ],
+                &["pâtes", "fromage"]
+            ),
+            [step(&[0, 1]), step(&[1])],
+            "le fromage est seulement râpé"
+        );
+        assert_eq!(
+            uses_in(
+                Some("en"),
+                &[
+                    "Grate the cheese and boil the noodles.",
+                    "Add the cheese and the noodles."
+                ],
+                &["noodles", "cheese"]
+            ),
+            [step(&[0, 1]), step(&[1])],
+            "*boil* has a food of its own"
+        );
+        let lines = &["onions", "garlic", "ginger", "oil", "rice"];
+        assert_eq!(
+            uses_in(
+                Some("en"),
+                &[
+                    "Fry the onions, garlic and ginger in the oil.",
+                    "Add the onions, the garlic, the ginger, the oil and the rice."
+                ],
+                lines
+            ),
+            [step(&[0, 1, 2, 3]), step(&[4])],
+            "one cooking word before a list of foods cooks them all"
+        );
+        assert_eq!(
+            uses_in(
+                Some("en"),
+                &[
+                    "Add the garlic and cook for a minute.",
+                    "Add the garlic and the rice."
+                ],
+                lines
+            ),
+            [step(&[1]), step(&[4])],
+            "*cook* with no food of its own cooks the garlic"
+        );
+        assert_eq!(
+            uses_in(
+                Some("en"),
+                &[
+                    "Add the garlic and cook the mixture for a minute.",
+                    "Add the garlic and the rice."
+                ],
+                lines
+            ),
+            [step(&[1]), step(&[4])],
+            "*the mixture* is no food of the recipe's"
+        );
+        assert_eq!(
+            uses_in(
+                Some("fr"),
+                &[
+                    "Ajoutez l'ail et faites revenir le tout.",
+                    "Ajoutez l'ail et le riz."
+                ],
+                &["ail", "riz"]
+            ),
+            [step(&[0]), step(&[1])],
+            "*le tout* is no food of the recipe's"
+        );
+        assert_eq!(
+            uses_in(
+                Some("en"),
+                &[
+                    "Boil the potatoes and finely chop the parsley.",
+                    "Add the parsley."
+                ],
+                &["potatoes", "parsley"]
+            ),
+            [step(&[0, 1]), step(&[1])],
+            "an adverb may stand before the other verb"
+        );
+        assert_eq!(
+            uses_in(
+                Some("fr"),
+                &[
+                    "Faites cuire le riz et faites mariner le poulet.",
+                    "Ajoutez le poulet."
+                ],
+                &["riz", "poulet"]
+            ),
+            [step(&[0, 1]), step(&[1])],
+            "*faites mariner* is another verb"
+        );
+    }
+
+    #[test]
+    fn sweating_with_salt_alone_cooks_nothing() {
+        assert_eq!(
+            uses_in(
+                Some("en"),
+                &["Sweat the aubergines with the salt.", "Fry the aubergines."],
+                &["aubergines", "salt"]
+            ),
+            [step(&[0, 1]), step(&[0])],
+            "salting draws water out"
+        );
+        assert_eq!(
+            uses_in(
+                Some("en"),
+                &[
+                    "Sweat the onions with the salt in the oil.",
+                    "Add the onions and the rice."
+                ],
+                &["onions", "salt", "oil", "rice"]
+            ),
+            [step(&[0, 1, 2]), step(&[3])],
+            "oil beside the salt sweats in a pan"
+        );
+        for seasoning in [
+            "Sweat the onions with a pinch of salt.",
+            "Sweat the onions with a little salt.",
+        ] {
+            assert_eq!(
+                uses_in(
+                    Some("en"),
+                    &[seasoning, "Add the onions and the rice."],
+                    &["onions", "salt", "rice"]
+                ),
+                [step(&[0, 1]), step(&[2])],
+                "{seasoning}"
+            );
+        }
+        assert_eq!(
+            uses_in(
+                Some("fr"),
+                &[
+                    "Faites suer les oignons avec le sel.",
+                    "Ajoutez les oignons et le riz."
+                ],
+                &["oignons", "sel", "riz"]
+            ),
+            [step(&[0, 1]), step(&[2])],
+            "*faire suer* cooks without colour"
         );
     }
 

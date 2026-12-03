@@ -232,6 +232,12 @@ step_softened_foods = [
     "gelatin", "gelatine", "yeast", "raisins", "sultanas", "currants", "dates",
     "prunes", "figs", "apricots", "tortilla", "tortillas",
 ]
+step_sweats = [
+    "sweat",
+]
+step_salt = [
+    "salt",
+]
 step_back = [
     "back", "return",
 ]
