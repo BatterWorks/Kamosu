@@ -29,6 +29,15 @@
 	says so and how to get one. A live link on an instance with no address,
 	which only a Demo can hold, has none either, and the screen says the
 	address is not set (#468).
+
+	THE RECIPE AS A PDF (#771, option A): the Sheet that Print sets (ADR
+	0023), at the recipe's own amount, sent through the phone's share menu
+	from a section of its own under the link, above ending it and the recipe
+	file. Setting it is a Job of seconds and iOS opens the share menu only
+	inside a tap, so it is two taps: one makes the PDF, the same button then
+	sends it. A browser whose share menu takes no PDF opens it in a tab in one
+	tap, as Print does.
+	Print stays in the recipe's More, at the amount on the recipe page.
 -->
 <script lang="ts">
 	import { aDate } from '#lib/dates.js';
@@ -43,7 +52,15 @@
 	import LinkToSend from '#lib/LinkToSend.svelte';
 	import NeedsServer from '#lib/offline/NeedsServer.svelte';
 	import { Online, thisDevice, type Device } from '#lib/offline/device.svelte.js';
-	import { BUNDLE, shareFile, sharesFiles, useFiles } from '#lib/api/files.js';
+	import {
+		BUNDLE,
+		SHEET,
+		canShareFiles,
+		shareFile,
+		sharesFiles,
+		useFiles,
+	} from '#lib/api/files.js';
+	import { sheet } from '../sheet.svelte';
 	import type { ExportBundleOutput, GetShareLinkOutput } from '#lib/api/catalogue.js';
 
 	interface Props {
@@ -103,6 +120,13 @@
 	let prepared: File | undefined;
 	/** Which recipe the screen is on, so a file fetched for the last one is not kept. */
 	let visit = 0;
+	/**
+	 * Whether this browser's share menu takes a PDF (#771). Asked once, since
+	 * the button says which it does before it is tapped: send, or open.
+	 */
+	const sendsPdf = canShareFiles(SHEET);
+	/** The recipe as a PDF, made and waited on as Print's Sheet is (#771). */
+	const pdf = sheet(kamosu, files, () => sendsPdf);
 
 	$effect(() => {
 		let current = true;
@@ -151,6 +175,7 @@
 		visit += 1;
 		saving = 'idle';
 		prepared = undefined;
+		pdf.leave();
 		void (async () => {
 			try {
 				const described = await kamosu.exportBundle({ branch_id: asked });
@@ -277,6 +302,56 @@
 	}
 </script>
 
+{#snippet pdfIcon()}
+	<svg
+		viewBox="0 0 24 24"
+		aria-hidden="true"
+		class="mr-2 size-[20px] shrink-0"
+		fill="none"
+		stroke="currentColor"
+		stroke-width="1.75"
+		stroke-linecap="round"
+		stroke-linejoin="round"
+	>
+		<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z" />
+		<path d="M14 3v5h5M9 13h6M9 17h4" />
+	</svg>
+{/snippet}
+
+{#snippet pdfSection()}
+	<!-- The recipe as a PDF (#771, option A): under the link, above ending it. -->
+	<Section heading={m.share_pdf_heading()} class="mt-12">
+		{#if pdf.printing === 'ready'}
+			<!-- Already on the phone, so sending it waits for nothing (#149). -->
+			<button type="button" onclick={pdf.share} class="second-button w-full">
+				{@render pdfIcon()}{m.share_pdf_send()}
+			</button>
+		{:else}
+			<NeedsServer
+				label={pdf.setting
+					? m.share_pdf_making()
+					: sendsPdf
+						? m.share_pdf_make()
+						: m.share_pdf_open()}
+				waiting={m.offline_waits_send_pdf()}
+				onclick={() => void pdf.print(branchId, undefined)}
+				busy={pdf.setting}
+				shapeClass="second-button w-full"
+				lookClass=""
+				idleClass=""
+				before={pdfIcon}
+			/>
+		{/if}
+		{#if pdf.printing === 'stillSetting'}
+			<p class="mt-2 text-read text-ink-2" role="status">
+				{pdf.sharing ? m.share_pdf_still_sending() : m.share_pdf_still_opening()}
+			</p>
+		{:else if pdf.printing === 'failed'}
+			<p class="mt-2 text-read text-support" role="alert">{m.share_pdf_failed()}</p>
+		{/if}
+	</Section>
+{/snippet}
+
 {#snippet whatGoes()}
 	<p class="text-body font-semibold text-ink">{m.share_reader_sees()}</p>
 	<ul class="mt-2 list-disc pl-6 text-body text-ink">
@@ -334,6 +409,8 @@
 
 		<div class="mt-8">{@render whatGoes()}</div>
 
+		{@render pdfSection()}
+
 		<Section heading={m.share_stop_heading()} class="mt-12">
 			<p class="text-body text-ink">{m.share_stop_said()}</p>
 			<button
@@ -378,6 +455,8 @@
 
 			<button type="submit" class="mt-6 main-button w-full">{m.share_link_make()}</button>
 		</form>
+
+		{@render pdfSection()}
 	{/if}
 
 	<!--

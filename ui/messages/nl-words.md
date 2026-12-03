@@ -26,7 +26,7 @@ written.
 | Reading | Lezing | Chosen over `Interpretatie`, which is long and sounds like an opinion. |
 | Unit | Eenheid | The only word in use. |
 | Tag | Label | Chosen over `Tag`, since `Label` is what Dutch interfaces say. |
-| Sheet | Recept op papier | Chosen over `Blad`, which also means a leaf and a baking tray in a kitchen. `Afdruk` is short for the place a phrase has no room. |
+| Sheet | Recept op papier | Chosen over `Blad`, which also means a leaf and a baking tray in a kitchen. `Afdruk` is short for the place a phrase has no room. The Share screen calls the same file `PDF` (#771), as the English does, since there it is sent rather than printed. |
 | Share Link | Deellink | Written as one word, as Dutch writes a compound. |
 | Bundle | Receptbestand | Chosen over `Bundel`, which is a book of poems. It is the file a recipe travels in. |
 | Vault | Kluis | The word a Dutch password manager uses for the same idea. |

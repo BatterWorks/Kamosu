@@ -9,6 +9,7 @@ import { render, screen, fireEvent } from '@testing-library/svelte';
 import { tick, type ComponentProps } from 'svelte';
 import { realFiles } from '#lib/api/files.js';
 import { standIn, type Answers } from '#lib/api/stand-in.js';
+import { outlivingTheWait, withTheClockFaked } from '../../../../testing/jobs';
 import ShareTestHarness from './ShareTestHarness.svelte';
 
 /**
@@ -88,8 +89,10 @@ function renderShare(
 	on: Pick<ComponentProps<typeof ShareTestHarness>, 'device' | 'files'> = {},
 ) {
 	const kamosu = standIn({ get_recipe: RECIPE, export_bundle: FILE, ...answers });
-	render(ShareTestHarness, { props: { client: kamosu.client, branchId: 'b_1', ...on } });
-	return { kamosu };
+	const { rerender } = render(ShareTestHarness, {
+		props: { client: kamosu.client, branchId: 'b_1', ...on },
+	});
+	return { kamosu, rerender };
 }
 
 const NOT_SHARED = {
@@ -397,7 +400,9 @@ describe('the share screen', () => {
 			});
 
 			expect(await screen.findByText(/waits for the server\./)).toBeInTheDocument();
-			expect(await screen.findByRole('button', { name: /waits for the server/i })).toBeDisabled();
+			expect(
+				await screen.findByRole('button', { name: 'The recipe file waits for the server' }),
+			).toBeDisabled();
 			// And it does not report the link as broken: the file is not the link.
 			expect(screen.queryByText(/The link could not be changed/)).toBeNull();
 		} finally {
@@ -595,6 +600,226 @@ describe('the recipe file in the app installed on an iPhone (#156)', () => {
 			expect(share).not.toHaveBeenCalled();
 		} finally {
 			navigation.restore();
+		}
+	});
+});
+
+describe('the recipe as a PDF (#771)', () => {
+	const sheetJob = {
+		id: 'j_sheet',
+		operation: 'make_sheet',
+		status: 'completed' as const,
+		progress: {},
+		error: null,
+		errorCode: null,
+		created_at: '2026-09-19T20:00:00.000Z',
+		updated_at: '2026-09-19T20:00:01.000Z',
+		result: {
+			file_name: 'Chicken Katsu Curry.pdf',
+			fetch_at: '/api/sheets/j_sheet',
+			paper: 'a4',
+			pages: 1,
+			kept_as: 's_0-1.pdf',
+		},
+	};
+	const SHEET_ANSWERS = { make_sheet: { job_id: 'j_sheet' }, get_job: sheetJob };
+
+	/**
+	 * A browser that shares a PDF through the phone's share menu, wherever
+	 * it is: a Safari tab, Chrome on Android, the installed app.
+	 */
+	function theShareMenu(answer: () => Promise<void> = async () => {}) {
+		const share = vi.fn<(data: ShareData) => Promise<void>>(() => answer());
+		const canShare = vi.fn(
+			(data?: ShareData) => data?.files?.length === 1 && data.files[0]?.type === 'application/pdf',
+		);
+		Object.defineProperty(navigator, 'share', { value: share, configurable: true });
+		Object.defineProperty(navigator, 'canShare', { value: canShare, configurable: true });
+		return share;
+	}
+
+	/** `/api/sheets/…` as the server answers it, headers and all. */
+	function theSheetRoute() {
+		const fetch = vi.fn(
+			async () =>
+				new Response('%PDF-1.7', {
+					headers: {
+						'content-type': 'application/pdf',
+						'content-disposition':
+							'inline; filename="Chicken Katsu Curry.pdf"; filename*=UTF-8\'\'Chicken%20Katsu%20Curry.pdf',
+					},
+				}),
+		);
+		return { fetch, files: realFiles(fetch as unknown as typeof globalThis.fetch) };
+	}
+
+	afterEach(() => {
+		Reflect.deleteProperty(navigator, 'share');
+		Reflect.deleteProperty(navigator, 'canShare');
+		vi.unstubAllGlobals();
+	});
+
+	/** Make the PDF tapped in a browser that shares one, and the PDF fetched. */
+	async function readyToSend(share = theShareMenu(), answers: Answers = SHEET_ANSWERS) {
+		const open = vi.fn();
+		vi.stubGlobal('open', open);
+		const route = theSheetRoute();
+		const rendered = renderShare(
+			{ get_share_link: NOT_SHARED, ...answers },
+			{ device: { installed: false, apple: false }, files: route.files },
+		);
+		expect(await screen.findByRole('heading', { name: 'Send it as a PDF' })).toBeInTheDocument();
+		await fireEvent.click(await screen.findByRole('button', { name: 'Make the PDF' }));
+		const button = await screen.findByRole('button', { name: 'Send the PDF' });
+		return { open, share, route, button, ...rendered };
+	}
+
+	it('makes the PDF of this recipe at the first tap, and sends it through the share menu at the second', async () => {
+		const { open, share, route, button, kamosu } = await readyToSend();
+
+		expect(kamosu.calls.find((call) => call.operation === 'make_sheet')?.input).toEqual({
+			branch_id: 'b_1',
+		});
+		expect(open).not.toHaveBeenCalled();
+		expect(route.fetch).toHaveBeenCalledWith('/api/sheets/j_sheet');
+		expect(share).not.toHaveBeenCalled();
+
+		// Not awaited: iOS opens the share menu only for a tap it can still see.
+		const tapped = fireEvent.click(button);
+		expect(share).toHaveBeenCalledTimes(1);
+		await tapped;
+		const files = share.mock.calls[0]?.[0].files ?? [];
+		expect(files).toHaveLength(1);
+		expect(files[0]?.name).toBe('Chicken Katsu Curry.pdf');
+		expect(files[0]?.type).toBe('application/pdf');
+		expect(await screen.findByRole('button', { name: 'Make the PDF' })).toBeEnabled();
+	});
+
+	it('keeps the PDF ready when the share menu is closed', async () => {
+		const { button, share } = await readyToSend(
+			theShareMenu(() => Promise.reject(new DOMException('closed', 'AbortError'))),
+		);
+
+		await fireEvent.click(button);
+
+		// Settled past the refusal the share menu answered with.
+		await vi.waitFor(() => expect(share).toHaveBeenCalledTimes(1));
+		await tick();
+		expect(screen.getByRole('button', { name: 'Send the PDF' })).toBeEnabled();
+		expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+	});
+
+	// A disabled button takes no tap in a browser. jsdom still hands Svelte's
+	// delegated listener a click dispatched at it, so a second tap is not tried here.
+	it('says it is making the PDF meanwhile, with the button disabled', async () => {
+		theShareMenu();
+		renderShare(
+			{
+				get_share_link: NOT_SHARED,
+				make_sheet: { job_id: 'j_sheet' },
+				get_job: { ...sheetJob, status: 'running' as const, result: null },
+			},
+			{ files: theSheetRoute().files },
+		);
+
+		await fireEvent.click(await screen.findByRole('button', { name: 'Make the PDF' }));
+
+		const making = await screen.findByRole('button', { name: 'Making the PDF…' });
+		expect(making).toBeDisabled();
+		expect(making).toHaveAttribute('aria-busy', 'true');
+	});
+
+	it('says a PDF taking a while is still coming', () =>
+		withTheClockFaked(async () => {
+			theShareMenu();
+			renderShare(
+				{
+					get_share_link: NOT_SHARED,
+					make_sheet: { job_id: 'j_sheet' },
+					get_job: outlivingTheWait(
+						{ ...sheetJob, status: 'running' as const, result: null },
+						sheetJob,
+					),
+				},
+				{ files: theSheetRoute().files },
+			);
+
+			await fireEvent.click(await screen.findByRole('button', { name: 'Make the PDF' }));
+
+			expect(
+				await screen.findByText(
+					'The PDF is taking a while. Stay on this page and you can send it when it is ready.',
+				),
+			).toHaveAttribute('role', 'status');
+			expect(await screen.findByRole('button', { name: 'Send the PDF' })).toBeEnabled();
+		}));
+
+	it('says the PDF could not be made, and offers to make it again', async () => {
+		theShareMenu();
+		renderShare(
+			{
+				get_share_link: NOT_SHARED,
+				make_sheet: { job_id: 'j_sheet' },
+				get_job: { ...sheetJob, status: 'failed' as const, result: null, error: 'gone' },
+			},
+			{ files: theSheetRoute().files },
+		);
+
+		await fireEvent.click(await screen.findByRole('button', { name: 'Make the PDF' }));
+
+		expect(await screen.findByRole('alert')).toHaveTextContent('The PDF could not be made');
+		expect(screen.getByRole('button', { name: 'Make the PDF' })).toBeEnabled();
+	});
+
+	it('opens the PDF in a tab in one tap where the browser has no share menu for it', async () => {
+		const tab = { location: { href: '' }, close: vi.fn() };
+		const open = vi.fn(() => tab);
+		vi.stubGlobal('open', open);
+		const route = theSheetRoute();
+		renderShare({ get_share_link: NOT_SHARED, ...SHEET_ANSWERS }, { files: route.files });
+
+		await fireEvent.click(await screen.findByRole('button', { name: 'Open the PDF' }));
+
+		expect(open).toHaveBeenCalledWith('', '_blank');
+		await vi.waitFor(() => expect(tab.location.href).toBe('/api/sheets/j_sheet'));
+		expect(route.fetch).not.toHaveBeenCalled();
+	});
+
+	it('sits under the link and above ending it, when the link exists', async () => {
+		theShareMenu();
+		renderShare({ get_share_link: SHARED, ...SHEET_ANSWERS });
+
+		const pdf = await screen.findByRole('heading', { name: 'Send it as a PDF' });
+		const headings = screen.getAllByRole('heading', { level: 2 }).map((h) => h.textContent);
+		expect(headings.indexOf(pdf.textContent)).toBeLessThan(headings.indexOf('Stop sharing'));
+		expect(screen.getByRole('button', { name: 'Copy the link' })).toBeInTheDocument();
+		expect(
+			screen
+				.getByRole('button', { name: 'Copy the link' })
+				.compareDocumentPosition(screen.getByRole('button', { name: 'Make the PDF' })) &
+				Node.DOCUMENT_POSITION_FOLLOWING,
+		).toBeTruthy();
+	});
+
+	it('drops a PDF made for the last recipe when the screen moves to another', async () => {
+		const { rerender } = await readyToSend();
+
+		await rerender({ branchId: 'b_2' });
+
+		expect(await screen.findByRole('button', { name: 'Make the PDF' })).toBeEnabled();
+		expect(screen.queryByRole('button', { name: 'Send the PDF' })).not.toBeInTheDocument();
+	});
+
+	it('says sending the PDF waits for the server, offline', async () => {
+		Object.defineProperty(navigator, 'onLine', { value: false, configurable: true });
+		try {
+			renderShare({ get_share_link: NOT_SHARED });
+
+			expect(
+				await screen.findByRole('button', { name: 'Sending the PDF waits for the server' }),
+			).toBeDisabled();
+		} finally {
+			Reflect.deleteProperty(navigator, 'onLine');
 		}
 	});
 });

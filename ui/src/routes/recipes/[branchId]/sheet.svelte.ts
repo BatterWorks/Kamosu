@@ -17,7 +17,9 @@
  *
  * In the app installed on an iPhone or iPad no tab opens (#149): the Sheet is
  * fetched here once the Job ends, and this same button then shares it
- * (`share`; option A, chosen 25 September 2026).
+ * (`share`; option A, chosen 25 September 2026). The Share screen makes one
+ * too, for its "Send it as a PDF" section, and shares the Sheet wherever the
+ * browser's share menu takes a PDF (#771): its caller says where, as `shares`.
  *
  * **It lives beside the recipe screen rather than inside the button it
  * draws**, because the button is not always on the page: writing on the
@@ -28,8 +30,7 @@
  */
 import type { KamosuClient, MakeSheetOutput } from '#lib/api/catalogue.js';
 import { StillRunning, waitForJob } from '#lib/api/job.js';
-import { SHEET, shareFile, sharesFiles, type FileFetcher } from '#lib/api/files.js';
-import type { Device } from '#lib/offline/device.svelte.js';
+import { SHEET, shareFile, type FileFetcher } from '#lib/api/files.js';
 import type { Wanted } from '#lib/how-much.js';
 
 export type Printing = 'idle' | 'setting' | 'stillSetting' | 'ready' | 'failed';
@@ -59,7 +60,12 @@ export interface Sheet {
 export function sheet(
 	kamosu: KamosuClient,
 	files: FileFetcher,
-	device: () => Pick<Device, 'installed' | 'apple'>,
+	/**
+	 * Whether the Sheet goes to the share menu rather than a tab, asked at each
+	 * tap: in the installed app on Apple for Print (#149), wherever the browser
+	 * shares a PDF for the Share screen (#771).
+	 */
+	shares: () => boolean,
 ): Sheet {
 	let printing = $state<Printing>('idle');
 	let sharing = $state(false);
@@ -92,7 +98,7 @@ export function sheet(
 		async print(branchId, wanted) {
 			const forVisit = visit;
 			const leftBehind = () => closed || visit !== forVisit;
-			const toShare = sharesFiles(device(), SHEET);
+			const toShare = shares();
 			sharing = toShare;
 			printing = 'setting';
 			const tab = toShare ? null : window.open('', '_blank');

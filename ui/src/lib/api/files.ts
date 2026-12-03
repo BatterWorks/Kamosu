@@ -114,7 +114,16 @@ export function fileName(disposition: string | null): string | undefined {
  * browser, so a no here keeps the screen on the plain navigation.
  */
 export function sharesFiles(device: Pick<Device, 'installed' | 'apple'>, kind: FileKind): boolean {
-	if (!device.installed || !device.apple || typeof navigator.share !== 'function') return false;
+	return device.installed && device.apple && canShareFiles(kind);
+}
+
+/**
+ * Whether this browser's share menu takes a file of this kind at all, on any
+ * device: a Safari tab, Chrome on Android, the installed app (#771). Where it
+ * answers no (Firefox, Chrome on Linux) a screen opens the file instead.
+ */
+export function canShareFiles(kind: FileKind): boolean {
+	if (typeof navigator.share !== 'function') return false;
 	const probe = new File([kind.probe], kind.fallbackName, { type: kind.type });
 	return navigator.canShare?.({ files: [probe] }) === true;
 }
