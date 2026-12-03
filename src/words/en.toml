@@ -213,6 +213,12 @@ step_next_actions = [
 step_and = [
     "and",
 ]
+step_also = [
+    "also", "with", "plus", "all",
+]
+step_set_aside = [
+    "aside", "reserve",
+]
 step_except = [
     "besides", "except", "excluding",
 ]

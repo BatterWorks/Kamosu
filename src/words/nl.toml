@@ -221,6 +221,8 @@ step_next_actions = [
     "bestrooi", "schep", "leg", "serveer", "garneer", "druppel", "verdeel",
 ]
 step_and = ["en"]
+step_also = ["ook", "met", "alle"]
+step_set_aside = ["apart"]
 step_except = ["behalve"]
 step_more = ["meer"]
 step_cooks = [

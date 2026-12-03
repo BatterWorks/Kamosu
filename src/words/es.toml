@@ -175,6 +175,12 @@ step_next_actions = [
 step_and = [
     "y",
 ]
+step_also = [
+    "también", "con", "todo", "toda", "todos", "todas",
+]
+step_set_aside = [
+    "reserva", "reservar",
+]
 step_except = [
     "excepto", "salvo",
 ]

@@ -210,6 +210,12 @@ step_next_actions = [
 step_and = [
     "et",
 ]
+step_also = [
+    "aussi", "avec", "tout", "toute", "tous", "toutes",
+]
+step_set_aside = [
+    "réservez", "réserver",
+]
 step_except = [
     "sauf", "excepté",
 ]
