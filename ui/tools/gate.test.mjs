@@ -9,7 +9,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { after, test } from 'node:test';
 
-import { DOCS_READING_TESTS, gate, isDocumentation, modeFor } from './gate.mjs';
+import { DOCS_READING_TESTS, gate, isDocumentation, isSite, modeFor } from './gate.mjs';
 
 const scratch = await mkdtemp(path.join(tmpdir(), 'kamosu-gate-test-'));
 after(() => rm(scratch, { recursive: true, force: true }));
@@ -113,10 +113,71 @@ test('documentation is docs/ and every root Markdown file no test reads', () => 
 test('no change at all, or one change outside the documentation, is full', () => {
 	assert.equal(modeFor([]), 'full');
 	assert.equal(modeFor(['docs/a.md', 'src/main.rs']), 'full');
-	assert.equal(modeFor(['docs/a.md', 'CHANGELOG.md']), 'docs-only');
+	assert.equal(modeFor(['docs/a.md', 'README.md']), 'docs-only');
 	assert.equal(modeFor(['CODING_STANDARDS.md']), 'docs-only');
 	assert.equal(modeFor(['SECURITY.md']), 'full');
 	assert.equal(modeFor(['docs/a.md', 'agent-image/instructions.md']), 'full');
+});
+
+test('the docs site is its folder and the changelog its page reads (#793)', () => {
+	for (const file of [
+		'site/src/content/docs/en/run/install.md',
+		'site/package.json',
+		'CHANGELOG.md',
+	]) {
+		assert.ok(isSite(file), file);
+	}
+	for (const file of ['docs/a.md', 'README.md', 'ui/src/app.css', 'sitemap.md', 'website/a.md']) {
+		assert.ok(!isSite(file), file);
+	}
+	assert.equal(modeFor(['site/src/content/docs/en/cook/cook-a-recipe.md']), 'site');
+	assert.equal(modeFor(['docs/a.md', 'CHANGELOG.md']), 'site');
+	assert.equal(modeFor(['site/astro.config.mjs', 'docs/adr/0062-x.md']), 'site');
+	assert.equal(modeFor(['site/astro.config.mjs', 'ui/src/app.css']), 'full');
+	assert.equal(modeFor(['site/astro.config.mjs', 'src/main.rs']), 'full');
+});
+
+test('a branch changing a page builds the site and runs its tests, and nothing else', async () => {
+	const root = await repository();
+	await put(root, 'site/src/content/docs/en/run/install.md', '# Install\n');
+	commit(root);
+
+	const check = runGate(root, 'check');
+	assert.match(check.first, /^just check: site mode/);
+	assert.deepEqual(check.steps, [['just', '_site-check']]);
+
+	const testRun = runGate(root, 'test');
+	assert.match(testRun.first, /^just test: site mode/);
+	assert.deepEqual(testRun.steps, [
+		['node', '--test', ...DOCS_READING_TESTS],
+		['just', '_site-test'],
+	]);
+});
+
+test('a site pass answers a docs-only run, and never a full one', async () => {
+	// A site pass, then dev takes the same site file, so that the branch's
+	// unchanged contents now differ from the merge base in documentation only.
+	const root = await repository();
+	await put(root, 'site/a.md', '# A\n');
+	await put(root, 'docs/b.md', '# B\n');
+	commit(root);
+	assert.match(runGate(root, 'check').first, /site mode/);
+	git(root, 'switch', '--quiet', 'dev');
+	await put(root, 'site/a.md', '# A\n');
+	commit(root, 'dev takes the site file');
+	git(root, 'switch', '--quiet', 'work');
+	git(root, 'merge', '--quiet', '-s', 'ours', '-m', 'keep it', 'dev');
+	const docsOnly = runGate(root, 'check');
+	assert.match(docsOnly.first, /remembered pass\. .* in site mode/);
+	assert.deepEqual(docsOnly.steps, []);
+
+	// Dev drops a file the branch still has: the same contents are now full.
+	git(root, 'switch', '--quiet', 'dev');
+	git(root, 'rm', '--quiet', 'src/main.rs');
+	commit(root, 'dev drops a file the branch still has');
+	git(root, 'switch', '--quiet', 'work');
+	git(root, 'merge', '--quiet', '-s', 'ours', '-m', 'keep it', 'dev');
+	assert.match(runGate(root, 'check').first, /^just check: full mode/);
 });
 
 test('a branch changing only an ADR runs docs-only, and names the mode first', async () => {

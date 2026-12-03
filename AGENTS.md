@@ -57,16 +57,17 @@ Chasing a major release mid-build is a rewrite, not an upgrade; upgrade
 deliberately, as its own piece of work.
 
 **Holding a version is not the same as ignoring an advisory.** `just audit`
-checks both trees — cargo-deny against RustSec, `npm audit` against GitHub's
-database — and it is the one reason to move a version outside a deliberate
-upgrade. A published vulnerability or a yanked release is a fact about the
+checks every tree: cargo-deny against RustSec, and `npm audit` against
+GitHub's database for the interface and for the docs site. It is the one
+reason to move a version outside a deliberate upgrade. A published vulnerability or a yanked release is a fact about the
 world, not a new feature you are chasing. This is why no Dependabot or Renovate
 runs here: automated version-bump pull requests would fight the paragraph above
 every week, and `just audit` gives the security half without the churn. Read
 what it reports rather than obeying it — `npm audit`'s suggested remedy is
 routinely a downgrade that breaks more than it fixes. Advisories judged not to
-apply are recorded, with the reasoning, in `deny.toml` for the Rust tree and
-`ui/npm-audit-exceptions.json` for the interface's.
+apply are recorded, with the reasoning, in `deny.toml` for the Rust tree,
+`ui/npm-audit-exceptions.json` for the interface's and
+`site/npm-audit-exceptions.json` for the docs site's.
 
 **`just audit` runs without anyone remembering to**, in
 `.github/workflows/audit.yml`: on every pull request into `dev`, and weekly
@@ -186,7 +187,7 @@ Everything runs through `just` at the repo root — never a hand-rolled
 just check      # fmt + clippy + prettier + eslint + svelte-check + the freshness gates (below) + the copy guard
 just test       # the behaviour suite (real Operations, real SQLite) + the screen tests
 just format     # apply Prettier to ui/ — the Svelte half of `cargo fmt`
-just audit      # both dependency trees against their advisory databases (needs network)
+just audit      # every dependency tree against its advisory database (needs network)
 just css        # regenerate assets/app.css and the icon PNGs from ui/ (their source)
 just client     # regenerate the typed client from the Catalogue (see The interface)
 just ui-build   # build the Svelte app into ui/build, which the binary embeds
@@ -200,6 +201,9 @@ just runner-start   # both beside the dev instance, settings from ~/.config/kamo
 just runner-logs    # follow the Runner and its agent
 just runner-stop    # stop both; a Job the Runner held waits again once the hold lapses
 KAMOSU_RUNNER_AS=<user> just runner-start   # the same three in that user's rootless Podman, capped (#381)
+just site-build     # the docs site into site/dist, static files only; a dead link fails it (#793)
+just site-preview   # build the docs site for this machine's LAN address and serve it there on 5267
+just site-preview-stop   # stop the docs preview
 ```
 
 **`just check` and `just test` run only what the branch needs, and their first
@@ -210,7 +214,17 @@ line says which mode** (#616). `ui/tools/gate.mjs` decides:
   with `dev`, committed or not, and on every run `just release-prepare` makes.
   Production's nightly has no test step, so this run is the last full check
   before production.
-- **Docs-only mode** runs when every changed path is documentation: anything
+- **Site mode** runs when every changed path is documentation or the docs
+  site's (#793): anything under `site/`, and `CHANGELOG.md`, which the site's
+  changelog page reads, as `isSite` in the gate decides. `check` builds the
+  site, which fails on a dead link, a token the site wears that
+  `ui/src/app.css` lost, or half the counter's settings, then reads what it
+  built (`site/check-build.mjs`). `test` runs the site's own tests and the
+  tests that read documentation. Nothing else is built. Full mode runs the
+  site's two as well, as the last steps of `_check-full` and `_test-full`, so
+  a change to the tokens, the fonts or the mark builds the site too.
+- **Docs-only mode** runs when every changed path is documentation the site
+  does not read: anything
   under `docs/`, and every Markdown file at the repository root but the ones a
   test reads, as `isDocumentation` in the gate decides (#658). A new root
   Markdown file is documentation from the start. `SECURITY.md` is the one
@@ -228,8 +242,9 @@ line says which mode** (#616). `ui/tools/gate.mjs` decides:
   files as they stood and the mode. Run again on the same contents with a clean
   worktree, it reports that pass and exits at once. Any edit, or any
   uncommitted or untracked file, runs it again. A pass before a commit counts
-  after it, because the record is of the contents, not the commit. A full pass
-  answers a docs-only run; a docs-only pass never answers a full one.
+  after it, because the record is of the contents, not the commit. A wider
+  pass answers a narrower run: full answers site and docs-only, site answers
+  docs-only. A narrower pass never answers a wider one.
 
 `KAMOSU_CHECK_MODE=full just check` forces full mode and ignores the record.
 
@@ -389,6 +404,42 @@ deliberately narrow, because svelte-check and a strict `tsconfig` already catch
 most of what it would: what is left is the part a type checker cannot see.
 `ui/eslint.config.js` explains the two Svelte rules Kamosu turns off and what
 each was guarding — read the reasoning before turning either back on.
+
+## The docs site
+
+The docs site (#791, #793, [ADR 0062](docs/adr/0062-the-docs-site-is-one-markdown-folder-built-by-starlight.md))
+is Astro Starlight in `site/`, a project of its own beside `ui/`, built to
+static files. It shows the latest release only.
+
+- **Its pages are plain Markdown** in `site/src/content/docs/<language>/`,
+  English in `en/`: frontmatter and CommonMark, GitHub's `> [!NOTE]` notes and
+  tables, no MDX and no tabs. A link to another page is written from the root,
+  `/en/run/install/`; a page's pictures sit beside it, in
+  `<language>/pictures/<page>/`.
+- **Read `site/src/content/docs/_rules.md` before writing or changing a page.**
+  It holds the rules for a page (voice, shape, pictures, words), drawn from
+  the maintainer's choices on #793. A page uses the words the interface uses,
+  as `GLOSSARY.md` and `ui/messages/en.json` hold them, and names roles, never
+  a person.
+- **A page's pictures are declared in `ui/tools/docs-pictures.mjs`** and taken
+  by `just docs-pictures`, from the Sample Library, never staged by hand.
+- **Every page is checked by an agent before it is done**, by the method for
+  its reader: `site/src/content/docs/_checking-a-cook-page.md` (a cold reader
+  on a throwaway Sample Library) or
+  `site/src/content/docs/_checking-an-operator-page.md` (an agent on a clean
+  machine, with Docker and with rootless Podman).
+- **The look is Kamosu's, read at every build**: `site/kamosu-look.mjs` takes
+  the colours and typefaces from `ui/src/app.css`, the fonts from
+  `assets/fonts/`, the mark from `assets/img/`. Never write a colour in the
+  site's stylesheet; a test fails on one.
+- **Every page has a plain-text copy** at its address with `.md` for the
+  closing slash, and `llms.txt` lists them.
+- **The visit counter is two settings of the build**,
+  `KAMOSU_DOCS_UMAMI_SCRIPT` and `KAMOSU_DOCS_UMAMI_WEBSITE_ID`, both or
+  neither. `KAMOSU_DOCS_SITE` is the address it is built for. No host but the
+  public docs address is named in the repository.
+- **Starlight is held at the version it was added at.** Moving it is its own
+  piece of work, as any dependency upgrade is.
 
 ## Design tokens
 
@@ -751,6 +802,9 @@ ui/                 the Svelte app; ui/src/app.css is the design tokens' source
 ui/tools/           the dev tools `just` runs against the dev instance: sign in,
                     photograph screens, capture and serve a prototype (#216).
                     The two release commands live here too (ADR 0047)
+site/               the docs site: Astro Starlight, its pages plain Markdown
+                    under src/content/docs/<language>/, built to static
+                    files in site/dist (#793, ADR 0062)
 sample-library/     the story a Demo's Sample Library is built from, and
                     the photographs it names, embedded in the binary.
                     Its README says how the story is written (#404)

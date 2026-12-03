@@ -3,12 +3,17 @@
 //
 // - **full**: everything, exactly as before. Any change outside the
 //   documentation, and every run `just release-prepare` makes.
+// - **site**: every changed path is documentation or the docs site's (#793):
+//   anything under `site/`, and `CHANGELOG.md`, which its changelog page
+//   reads. `check` builds the site, which fails on a dead link, and reads what
+//   it built; `test` runs the site's tests and the tests that read
+//   documentation. Nothing else is built.
 // - **docs-only**: every path the branch changed since its merge base on `dev`
-//   is documentation, so nothing is built. `check` has nothing to look at,
-//   since none of its checks reads documentation; `test` runs the tests that
-//   do.
+//   is documentation the site does not read, so nothing is built. `check` has
+//   nothing to look at, since none of its checks reads documentation; `test`
+//   runs the tests that do.
 // - **remembered pass**: this recipe already passed on these exact contents,
-//   in this mode or in full, and the worktree is clean. Nothing runs.
+//   in this mode or in a wider one, and the worktree is clean. Nothing runs.
 //
 // A pass is recorded under the Cargo target folder, never in Git, keyed by the
 // recipe, the hash of the working tree's contents and the mode. The hash is of
@@ -46,6 +51,13 @@ const DOCUMENTATION_FOLDER = 'docs/';
 // justfile or the Dockerfiles. A test that starts reading one adds it here.
 const ROOT_DOCUMENTS_A_TEST_READS = new Set(['SECURITY.md']);
 
+// The docs site (#793): its own folder, and the documentation its build reads.
+// A change to any of these builds the site. What else it reads (the tokens in
+// ui/src/app.css, Kamosu's fonts, icons and mark) is code, which runs in full
+// mode, and full mode builds the site too.
+const SITE_FOLDER = 'site/';
+const DOCUMENTS_THE_SITE_READS = new Set(['CHANGELOG.md']);
+
 // The tests that read documentation, which `just test` runs in docs-only mode.
 // The Docker Hub page test reads docs/docker-hub/ and docs/runner.md. Searched
 // on 2026-11-16: nothing else under src/, tests/, build.rs or ui/ reads docs/
@@ -70,11 +82,27 @@ export function isDocumentation(file) {
 	return atRoot && file.endsWith('.md') && !ROOT_DOCUMENTS_A_TEST_READS.has(file);
 }
 
-// Docs-only when something changed and every change is documentation. A
-// branch with no change at all runs in full: there is nothing to narrow it to.
-export function modeFor(changedPaths) {
-	return changedPaths.length > 0 && changedPaths.every(isDocumentation) ? 'docs-only' : 'full';
+export function isSite(file) {
+	return file.startsWith(SITE_FOLDER) || DOCUMENTS_THE_SITE_READS.has(file);
 }
+
+// Docs-only when something changed and every change is documentation the
+// site does not read; site when every change is documentation or the site's,
+// and one of them is the site's. A branch with no change at all runs in full:
+// there is nothing to narrow it to.
+export function modeFor(changedPaths) {
+	if (changedPaths.length === 0) return 'full';
+	if (!changedPaths.every((file) => isDocumentation(file) || isSite(file))) return 'full';
+	return changedPaths.some(isSite) ? 'site' : 'docs-only';
+}
+
+// Each mode's pass answers its own runs and the narrower ones': full answers
+// all three, site answers site and docs-only, docs-only only itself.
+const ANSWERED_BY = {
+	full: ['full'],
+	site: ['site', 'full'],
+	'docs-only': ['docs-only', 'site', 'full'],
+};
 
 function git(root, args, env = {}) {
 	const result = spawnSync('git', args, {
@@ -153,11 +181,10 @@ export function recordFolder(root, env = process.env) {
 
 const recordName = (recipe, tree, mode) => `${recipe}-${tree}-${mode}`;
 
-// The earlier pass that answers this run, or null. A full pass answers a
-// docs-only run too; a docs-only pass never answers a full one.
+// The earlier pass that answers this run, or null. A wider pass answers a
+// narrower run; a narrower pass never answers a wider one.
 export function rememberedPass(folder, recipe, tree, mode) {
-	const answering = mode === 'full' ? ['full'] : [mode, 'full'];
-	for (const candidate of answering) {
+	for (const candidate of ANSWERED_BY[mode]) {
 		const file = path.join(folder, recordName(recipe, tree, candidate));
 		try {
 			return { mode: candidate, at: statSync(file).mtime };
@@ -187,13 +214,20 @@ export function recordPass(folder, recipe, tree, mode, now = Date.now()) {
 }
 
 // What each recipe runs in each mode, as commands from the repository root.
-// No check in `_check-full` reads documentation (formatters, lints and
-// freshness gates all look at code), so a docs-only `check` runs nothing.
-function stepsFor(recipe, mode) {
+// `_check-full` and `_test-full` include the site's own two. No other check in
+// `_check-full` reads documentation (formatters, lints and freshness gates all
+// look at code), so a docs-only `check` runs nothing.
+export function stepsFor(recipe, mode) {
 	if (mode === 'full') {
 		return [['just', [`_${recipe}-full`]]];
 	}
-	return recipe === 'check' ? [] : [['node', ['--test', ...DOCS_READING_TESTS]]];
+	const documentation = [['node', ['--test', ...DOCS_READING_TESTS]]];
+	if (mode === 'site') {
+		return recipe === 'check'
+			? [['just', ['_site-check']]]
+			: [...documentation, ['just', ['_site-test']]];
+	}
+	return recipe === 'check' ? [] : documentation;
 }
 
 function runStep(root, [command, args]) {
@@ -240,7 +274,9 @@ export function gate({
 		? 'every check, as a release asks'
 		: mode === 'docs-only'
 			? 'only documentation changed since dev, so nothing is built'
-			: 'something beside documentation changed since dev';
+			: mode === 'site'
+				? 'only documentation and the docs site changed since dev, so only the site is built'
+				: 'something beside documentation changed since dev';
 	log(`just ${recipe}: ${mode} mode (${why}).`);
 
 	for (const step of stepsFor(recipe, mode)) {

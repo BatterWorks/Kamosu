@@ -1717,7 +1717,7 @@ describe('the pictures docs-pictures takes (#792)', () => {
 		...change,
 	});
 
-	it('declares the README’s six with no fault, every phone at 390 × 844', () => {
+	it('declares the README’s six and the cook page’s with no fault, every phone at 390 × 844', () => {
 		expect(pictureFaults(PICTURES)).toEqual([]);
 		expect(PICTURES.map(nameOf)).toEqual([
 			'readme/wide-recipe',
@@ -1726,20 +1726,36 @@ describe('the pictures docs-pictures takes (#792)', () => {
 			'readme/history',
 			'readme/cooking',
 			'readme/cooked-changed',
+			'en/pictures/cook-a-recipe/recipes',
+			'en/pictures/cook-a-recipe/recipe',
+			'en/pictures/cook-a-recipe/amounts',
+			'en/pictures/cook-a-recipe/settings',
+			'en/pictures/cook-a-recipe/measures',
+			'en/pictures/cook-a-recipe/how-much',
+			'en/pictures/cook-a-recipe/first-step',
+			'en/pictures/cook-a-recipe/more',
+			'en/pictures/cook-a-recipe/cooked',
 		]);
 		for (const picture of PICTURES.filter((p) => !nameOf(p).startsWith('readme/wide'))) {
 			expect(SIZES[/** @type {keyof typeof SIZES} */ (picture.size)]).toEqual([390, 844]);
 		}
 	});
 
-	it('names each picture by its file under docs/, without the ending', () => {
+	it('names each picture by its file under docs/ or the site’s pages, without the ending', () => {
 		expect(nameOf(one({ file: 'docs/site/plan/week.png' }))).toBe('site/plan/week');
+		expect(nameOf(one({ file: 'site/src/content/docs/en/pictures/plan/week.png' }))).toBe(
+			'en/pictures/plan/week',
+		);
+		expect(
+			pictureFaults([one({ file: 'site/src/content/docs/en/pictures/plan/week.png' })]),
+		).toEqual([]);
 	});
 
-	it('refuses a file outside docs/, an unknown size, Language or cook, and a name declared twice', () => {
+	it('refuses a file outside docs/ and the site’s pages, an unknown size, Language or cook, and a name declared twice', () => {
 		const faults = pictureFaults([
 			one({ file: 'README.png' }),
 			one({ file: 'docs/../x.png' }),
+			one({ file: 'site/src/pictures/x.png' }),
 			one({ file: 'docs/a.png', size: 'watch' }),
 			one({ file: 'docs/b.png', language: 'de' }),
 			one({ file: 'docs/c.png', as: 'Stéphane' }),
@@ -1749,8 +1765,9 @@ describe('the pictures docs-pictures takes (#792)', () => {
 			one({ file: 'docs/f.png' }),
 		]);
 		expect(faults).toEqual([
-			'README.png: its file is not a .png under docs/',
-			'docs/../x.png: its file is not a .png under docs/',
+			"README.png: its file is not a .png under docs/ or the site's pages",
+			"docs/../x.png: its file is not a .png under docs/ or the site's pages",
+			"site/src/pictures/x.png: its file is not a .png under docs/ or the site's pages",
 			'a: there is no size "watch" in ui/tools/sizes.mjs',
 			'b: the interface speaks no Language "de"',
 			'c: the Sample Library has no cook "Stéphane"',
