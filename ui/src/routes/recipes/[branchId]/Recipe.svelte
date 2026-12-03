@@ -195,7 +195,7 @@
 	import { useRoom } from '#lib/room.svelte.js';
 	import StepPhoto from '#lib/StepPhoto.svelte';
 	import { thisDevice, type Device } from '#lib/offline/device.svelte.js';
-	import { useFiles } from '#lib/api/files.js';
+	import { SHEET, sharesFiles, useFiles } from '#lib/api/files.js';
 	import { same, toSearch, type Wanted } from '#lib/how-much.js';
 	import { takePaste, type PastedDraft } from '#lib/pasted.svelte.js';
 	import {
@@ -333,7 +333,7 @@
 	let howMuchFailed = $state(false);
 
 	/** Printing a Sheet (#75), which outlives the reading page (see `sheet.svelte.ts`). */
-	const paper = sheet(kamosu, files, () => device);
+	const paper = sheet(kamosu, files, () => sharesFiles(device, SHEET));
 
 	/**
 	 * Whether the page is being written on rather than read (#83). It is the
