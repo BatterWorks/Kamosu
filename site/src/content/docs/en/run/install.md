@@ -240,6 +240,5 @@ curl -s -X POST http://localhost:5266/auth/first-person \
 ## What next
 
 Kamosu is running. Before anyone uses it from a phone, put it behind HTTPS:
-the sign-in only stays on over HTTPS, and offline cooking needs it too. The
-README's [Why HTTPS is required](https://github.com/BatterWorks/Kamosu#why-https-is-required)
-says what the proxy must do.
+the sign-in only stays on over HTTPS, and offline cooking needs it too.
+[HTTPS and a reverse proxy](/en/run/https/) does it.

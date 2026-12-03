@@ -494,8 +494,8 @@ volumes:
 With Podman and no Compose, the same settings are `podman run` flags, as
 `just runner-start` in Kamosu's repository writes them: `--read-only`,
 `--tmpfs`, `--cap-drop all`, `--security-opt no-new-privileges`,
-`--no-healthcheck` for the Runner, `--user 0:0`, `--cap-add
-NET_ADMIN,SETUID,SETGID` and `--entrypoint /opt/kamosu-agent/fence` for the
+`--no-healthcheck` for the Runner, `--user 0:0`, `--cap-add` for each of
+`NET_ADMIN`, `SETUID` and `SETGID` and `--entrypoint /opt/kamosu-agent/fence` for the
 fence, `--network container:kamosu-agent-fence` for the agent, and `-v` with
 two named volumes for the agent and the Runner, each made by `podman volume
 create` with the options above. Start the fence first. The fence and the
@@ -503,7 +503,7 @@ agent, beside a Kamosu reached at `192.0.2.10:5266`:
 
 ```sh
 podman run -d --name kamosu-agent-fence --restart always --user 0:0 \
-  --read-only --cap-drop all --cap-add NET_ADMIN,SETUID,SETGID \
+  --read-only --cap-drop all --cap-add NET_ADMIN --cap-add SETUID --cap-add SETGID \
   --security-opt no-new-privileges -e KAMOSU_AGENT_FENCE_ALLOW=192.0.2.10:5266 \
   --entrypoint /opt/kamosu-agent/fence docker.io/battermanz/kamosu-agent:<version>
 podman run -d --name kamosu-agent --restart always \
