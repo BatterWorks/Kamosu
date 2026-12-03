@@ -913,7 +913,7 @@ fn stand_the_unit_apart(lists: &Words, words: &mut Vec<&str>, from: usize) {
 }
 
 /// The signs a pack size is multiplied by: `2 x 400 g`, `2 × 400 g`.
-const TIMES: &[char] = &['x', 'X', '×'];
+pub(crate) const TIMES: &[char] = &['x', 'X', '×'];
 
 /// **A pack size after the amount taken out**, so `2 x 400 g tins of
 /// tomatoes` reads as `2 tins of tomatoes` does (#353). Left in, it named a

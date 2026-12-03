@@ -6,6 +6,8 @@ _(Amended by [ADR 0061](./0061-the-cooking-screen-shows-tonights-amounts.md), #6
 
 _(Amended by [#708](https://github.com/BatterWorks/Kamosu/issues/708), 29 November 2026: a measure straight before a container's word, `28oz can`, is the container's size, so the containers are counted and the size is kept, in the reader's measures where that gives a size a shop would print: `2 × 28oz can crushed tomatoes`, `2 × about 795 g can crushed tomatoes`. A Step naming a can of a size the lines name keeps that size too.)_
 
+_(Amended by [#795](https://github.com/BatterWorks/Kamosu/issues/795), 3 December 2026: a line that counts its containers before their size with `x` or `×`, `1 x 400g tin chopped tomatoes`, scales that count and says it once, `2 × 400g tin chopped tomatoes`, whether its Reading is the count of tins or the tin's size.)_
+
 The maintainer cooked a tomato soup written for four at six servings. Since [#109](https://github.com/BatterWorks/Kamosu/issues/109) the cooking screen leads with the scaled amount, and the scaled amount was the short line ADR 0016 wrote to sit beside the written one: *about 1½*, with the onion only in the small grey line beneath. The cherry tomatoes, *500-700 g*, were not scaled at all, the olive oil said *kept as written* although it had no amount, and every figure said *about*, 1 × 1.5 included. The maintainer's verdict: "It's unusable as is."
 
 ## What was decided
