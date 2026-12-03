@@ -67,7 +67,8 @@ const ALL_SIZES = /** @type {Record<string, number[]>} */ ({ ...SIZES, ...AUDIT_
 
 /**
  * @typedef {object} Picture
- * @property {string} file where it is written, from the repo root, under `docs/`
+ * @property {string} file where it is written, from the repo root: under `docs/`, or beside the
+ *   docs site's pages under `site/src/content/docs/` (#793)
  * @property {string} as the Sample Library's cook who looks
  * @property {string} size a size in `sizes.mjs`
  * @property {string} language a Language the interface speaks
@@ -77,11 +78,18 @@ const ALL_SIZES = /** @type {Record<string, number[]>} */ ({ ...SIZES, ...AUDIT_
  */
 
 /**
- * A picture's name: its file under `docs/`, without `.png`.
+ * Where a picture's file may be written: under `docs/`, or beside the docs
+ * site's pages, in the folder of the Language it shows (#793).
+ */
+const PICTURE_FOLDERS = ['site/src/content/docs/', 'docs/'];
+
+/**
+ * A picture's name: its file under `docs/` or the site's pages, without `.png`.
  * @param {Pick<Picture, 'file'>} picture
  */
 export function nameOf(picture) {
-	return picture.file.replace(/^docs\//, '').replace(/\.png$/, '');
+	const folder = PICTURE_FOLDERS.find((place) => picture.file.startsWith(place)) ?? '';
+	return picture.file.slice(folder.length).replace(/\.png$/, '');
 }
 
 /** The cooks of the Sample Library's story, who may look. */
@@ -117,8 +125,12 @@ export function pictureFaults(pictures) {
 	for (const raw of pictures) {
 		const picture = /** @type {Partial<Picture>} */ (raw ?? {});
 		const file = picture.file ?? '';
-		if (!/^docs\/[a-z0-9][a-z0-9/-]*\.png$/.test(file) || file.includes('//')) {
-			faults.push(`${file || 'a picture'}: its file is not a .png under docs/`);
+		const placed = PICTURE_FOLDERS.some(
+			(place) =>
+				file.startsWith(place) && /^[a-z0-9][a-z0-9/-]*\.png$/.test(file.slice(place.length)),
+		);
+		if (!placed || file.includes('//')) {
+			faults.push(`${file || 'a picture'}: its file is not a .png under docs/ or the site's pages`);
 			continue;
 		}
 		const name = nameOf({ file });

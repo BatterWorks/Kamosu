@@ -425,13 +425,13 @@ sample-library:
 test:
     @node ui/tools/gate.mjs test
 
-# The whole of `just test`: the behaviour suite, and the interface's
-# screen-seam tests. The interface is built first because the behaviour suite
+# The whole of `just test`: the behaviour suite, the interface's screen-seam
+# tests, and the docs site's own (#793). The interface is built first because the behaviour suite
 # serves it: the tests drive what is actually shipped, never a stand-in for
 # it. The test-jobs feature adds `probe_job`, a demonstration Job, so slow work
 # is provable end-to-end before real Jobs (Import, Sheets) arrive in later
 # tickets.
-_test-full: ui-build && ui-test
+_test-full: ui-build && ui-test _site-test
     cargo test --features test-jobs
 
 # The interface's own tests: Svelte screens against a Catalogue-derived stand-in
@@ -456,7 +456,8 @@ ui-test:
 check:
     @node ui/tools/gate.mjs check
 
-# The whole of `just check`: formatting and lints, without changing anything. Also verifies the
+# The whole of `just check`: formatting and lints, without changing anything,
+# and the docs site's build with its link check (#793). Also verifies the
 # committed design-token stylesheet and icons are fresh against their sources:
 # the build fails if what is committed has drifted from ui/. And it keeps the
 # interface's copy short: no em dash in any message file, no English phrase over
@@ -476,7 +477,7 @@ check:
 # pass stays all the same: it alone lints Kamosu as a release builds it, with
 # the feature off, and the `#[cfg(not(feature = "test-jobs"))]` code in the
 # tests.
-_check-full: _check-tokens-fresh _check-client-fresh _check-cover-fresh _check-messages ui-format-check ui-lint ui-check
+_check-full: _check-tokens-fresh _check-client-fresh _check-cover-fresh _check-messages ui-format-check ui-lint ui-check _site-check
     cargo fmt --check && cargo clippy --all-targets -- -D warnings
     cargo clippy --features test-jobs --all-targets -- -D warnings
     cargo clippy --features test-jobs {{ CORPUS_TARGETS }} -- -D warnings
@@ -537,8 +538,9 @@ format:
     just _npm-deps
     cd ui && npm run --silent format
 
-# Check both dependency trees for published vulnerabilities: cargo-deny against
-# the RustSec database, npm audit against GitHub's.
+# Check every dependency tree for published vulnerabilities: cargo-deny against
+# the RustSec database, npm audit against GitHub's for the interface and for the
+# docs site (#793).
 #
 # Deliberately NOT part of `just check`. Both halves fetch an advisory database
 # over the network, and `just check` has to stay fast and work offline. Run it
@@ -576,11 +578,98 @@ audit:
     ( cd ui && node tools/npm-audit.mjs ) || failed=1
 
     echo ""
+    echo "── The docs site (npm audit) ──────────────────────────────────────────"
+    just _site-deps
+    # The same judgement, with the site's own list of what it lives with.
+    ( cd site && node ../ui/tools/npm-audit.mjs ) || failed=1
+
+    echo ""
     if (( failed )); then
         echo "error: at least one dependency tree has something to answer for." >&2
         exit 1
     fi
-    echo "both dependency trees are clean at the levels this gate enforces."
+    echo "every dependency tree is clean at the levels this gate enforces."
+
+# ── The docs site ─────────────────────────────────────────────────────────────
+
+# The docs site (#793, ADR 0062) is Astro Starlight in site/, its pages plain
+# Markdown under site/src/content/docs/<language>/. It builds to static files
+# in site/dist and runs nothing on a server. The preview answers the LAN on
+# this port, which no other recipe uses.
+site_port := "5267"
+site_pid_file := dev_dir + "/site-preview.pid"
+site_log_file := dev_dir + "/site-preview.log"
+site_preview_dir := dev_dir + "/site-preview"
+
+# Internal: make sure the site's dependencies are there, as _npm-deps does for
+# the interface's.
+_site-deps:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    if [[ ! -d site/node_modules || site/package-lock.json -nt site/node_modules/.package-lock.json ]]; then
+        echo "installing the docs site's dependencies (npm ci)"
+        ( cd site && npm ci --no-audit --no-fund >/dev/null )
+    fi
+
+# Build the docs site into site/dist: static files only. A dead link between
+# pages fails it. The counter's two settings, KAMOSU_DOCS_UMAMI_SCRIPT and
+# KAMOSU_DOCS_UMAMI_WEBSITE_ID, are read from the environment; unset, the site
+# counts nothing. KAMOSU_DOCS_SITE is the address it is built for, the public
+# docs address unless set.
+site-build:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    just _site-deps
+    cd site && npm run --silent build
+
+# Build the site for this machine's LAN address and serve it there, for a
+# phone on the same network to read. Always safe to re-run. Stop it with
+# `just site-preview-stop`.
+#
+# Serve the docs site to the LAN on port 5267, built for that address.
+site-preview:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    just _free-port {{site_port}} {{site_pid_file}} "the docs preview"
+    lan_ip="$(ip -4 addr show scope global 2>/dev/null | grep -oP '(?<=inet\s)\d+(\.\d+){3}' | head -1)"
+    [[ -n "${lan_ip}" ]] || lan_ip="$(hostname -I | awk '{print $1}')"
+    # A preview counts nothing, whatever this shell holds.
+    env -u KAMOSU_DOCS_UMAMI_SCRIPT -u KAMOSU_DOCS_UMAMI_WEBSITE_ID \
+        KAMOSU_DOCS_SITE="http://${lan_ip}:{{site_port}}" just site-build
+    # Served from a copy of its own, so a later `just check`, which builds
+    # site/dist for the public address, leaves what the phone reads alone.
+    rm -rf "{{site_preview_dir}}"
+    mkdir -p "{{site_preview_dir}}"
+    cp -r site/dist/. "{{site_preview_dir}}"
+    setsid node site/serve.mjs "{{site_preview_dir}}" {{site_port}} >>"{{site_log_file}}" 2>&1 &
+    echo $! > "{{site_pid_file}}"
+    just _await-port {{site_port}} "{{site_log_file}}" "the docs preview"
+    echo "docs:    http://${lan_ip}:{{site_port}}/"
+
+# Stop the docs preview.
+site-preview-stop:
+    @just _stop-group "{{site_pid_file}}" "the docs preview"
+
+# Internal: what `just check` runs for the site. The build is the check: it
+# fails on a dead link, on a token the site wears that ui/src/app.css lost, and
+# on half the counter's settings. Then the built files are read for what a
+# build must hold: every page's plain-text copy, llms.txt, no dark theme, and
+# no counter when its settings are unset.
+_site-check:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    just _site-deps
+    cd site
+    env -u KAMOSU_DOCS_UMAMI_SCRIPT -u KAMOSU_DOCS_UMAMI_WEBSITE_ID -u KAMOSU_DOCS_SITE npm run --silent build
+    node check-build.mjs dist
+
+# Internal: what `just test` runs for the site: its own tests, under Node's
+# test runner.
+_site-test:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    just _site-deps
+    cd site && npm run --silent test
 
 # ── The interface ─────────────────────────────────────────────────────────────
 

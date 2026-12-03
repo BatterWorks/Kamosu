@@ -24,6 +24,111 @@ export const CLOCK = '2026-06-17T12:00:00Z';
 /** The zone the browser reads the clock in, so a date is drawn alike anywhere. */
 export const TIMEZONE = 'UTC';
 
+// The docs site's cook page, Cook a recipe (#793): one cook on a phone,
+// from the recipe to the last step. A cook page shows every screen it
+// names, once, and no second picture of a screen already shown (the
+// maintainer's choice on #793). The pictures sit beside the page, in the
+// folder of the Language they show.
+const COOK = 'site/src/content/docs/en/pictures/cook-a-recipe';
+
+/** @type {import('./take-pictures.mjs').Picture[]} */
+const COOK_A_RECIPE = [
+	{
+		// Recipes, the list a cook opens a recipe from.
+		file: `${COOK}/recipes.png`,
+		as: 'Camille',
+		size: 'phone',
+		language: 'en',
+		start: '/recipes',
+		steps: [],
+		shows: 'Add a recipe',
+	},
+	{
+		file: `${COOK}/recipe.png`,
+		as: 'Camille',
+		size: 'phone',
+		language: 'en',
+		start: { recipe: 'Sunny Side Shakshuka' },
+		steps: [],
+		shows: 'Start cooking',
+	},
+	{
+		// The quantity choices, open on the recipe.
+		file: `${COOK}/amounts.png`,
+		as: 'Camille',
+		size: 'phone',
+		language: 'en',
+		start: { recipe: 'Sunny Side Shakshuka' },
+		steps: [{ tap: 'Change amounts' }],
+		shows: 'Double',
+	},
+	{
+		file: `${COOK}/settings.png`,
+		as: 'Camille',
+		size: 'phone',
+		language: 'en',
+		start: '/settings',
+		steps: [],
+		shows: 'Language · Langue · Idioma · Taal',
+	},
+	{
+		file: `${COOK}/measures.png`,
+		as: 'Camille',
+		size: 'phone',
+		language: 'en',
+		start: '/settings/language',
+		steps: [{ scroll: 'Under each ingredient line' }],
+		shows: 'Grams',
+	},
+	{
+		// The question before the first step.
+		file: `${COOK}/how-much.png`,
+		as: 'Camille',
+		size: 'phone',
+		language: 'en',
+		start: { recipe: 'Sunny Side Shakshuka' },
+		steps: [{ tap: 'Start cooking' }],
+		shows: 'How much are you making?',
+	},
+	{
+		file: `${COOK}/first-step.png`,
+		as: 'Camille',
+		size: 'phone',
+		language: 'en',
+		start: { recipe: 'Sunny Side Shakshuka' },
+		steps: [{ tap: 'Start cooking' }, { tap: 'Start cooking' }],
+		shows: 'Step 1 of 6',
+	},
+	{
+		// More on the cooking screen, which holds keeping the screen awake.
+		file: `${COOK}/more.png`,
+		as: 'Camille',
+		size: 'phone',
+		language: 'en',
+		start: { recipe: 'Sunny Side Shakshuka' },
+		steps: [{ tap: 'Start cooking' }, { tap: 'Start cooking' }, { tap: 'More' }],
+		shows: 'Throw this cooking away',
+	},
+	{
+		file: `${COOK}/cooked.png`,
+		as: 'Camille',
+		size: 'phone',
+		language: 'en',
+		start: { recipe: 'Sunny Side Shakshuka' },
+		steps: [
+			{ tap: 'Start cooking' },
+			{ tap: 'Start cooking' },
+			{ tap: 'Next step' },
+			{ tap: 'Next step' },
+			{ tap: 'Next step' },
+			{ tap: 'Next step' },
+			{ tap: 'Next step' },
+			{ tap: 'Finish cooking' },
+		],
+		shows: 'Cooked',
+	},
+];
+
 /** @type {import('./take-pictures.mjs').Picture[]} */
 export const PICTURES = [
 	{
@@ -89,4 +194,5 @@ export const PICTURES = [
 		],
 		shows: 'Keep it as a new Version',
 	},
+	...COOK_A_RECIPE,
 ];

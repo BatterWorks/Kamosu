@@ -1,0 +1,6 @@
+# Built output and what Astro keeps between builds.
+/dist/
+/.astro/
+node_modules
+# Written from ui/src/app.css at every build (kamosu-look.mjs).
+/src/styles/kamosu-tokens.css
