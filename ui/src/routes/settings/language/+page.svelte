@@ -138,6 +138,11 @@
 		preferences = next;
 		try {
 			await kamosu.setReadingPreferences(next);
+			// Read again only so the phone keeps the change: with no network it
+			// adds the Shopping List up in what it last kept (#746).
+			kamosu.getReadingPreferences({}).catch((error: unknown) => {
+				if (!(error instanceof OperationError)) throw error;
+			});
 			return true;
 		} catch (error) {
 			if (!(error instanceof OperationError)) throw error;

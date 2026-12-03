@@ -4,15 +4,16 @@
  * what it last read — which is what the service worker is.
  */
 
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type {
 	GetRecipeOutput,
 	OperationName,
 	ShoppingBasisOutput,
 	StartAttemptOutput,
 } from '#lib/api/catalogue.js';
-import { OperationError } from '#lib/api/client.js';
+import { OperationError, createClient } from '#lib/api/client.js';
 import { Outbox, type Kept, type Pictures } from './outbox';
+import { Library } from './library.svelte';
 
 const attempt = (over: Partial<StartAttemptOutput> = {}): StartAttemptOutput => ({
 	id: 'at_server000000001',
@@ -1131,5 +1132,67 @@ describe('signing out with writes waiting (#380)', () => {
 			'start_attempt',
 			'advance_attempt',
 		]);
+	});
+});
+
+describe('the Shopping List with no network, on a phone that kept the library (#746)', () => {
+	beforeEach(() => {
+		localStorage.clear();
+		// A page a service worker controls, as on a phone.
+		vi.stubGlobal('isSecureContext', true);
+		Object.defineProperty(navigator, 'serviceWorker', {
+			value: { controller: {}, addEventListener() {}, removeEventListener() {} },
+			configurable: true,
+		});
+	});
+	afterEach(() => {
+		vi.unstubAllGlobals();
+		Reflect.deleteProperty(navigator, 'serviceWorker');
+	});
+
+	it('reads in the account’s Language and Measures, never opened in Settings, and follows a change', async () => {
+		let preferences = { reading_language: 'fr', reading_measures: 'metric' };
+		const at = world({
+			search_recipes: () => ({
+				recipes: [{ branch_id: 'b_tart', main_photo: null }],
+			}),
+			get_person: () => ({ person_id: 'p_1', name: 'Carl', is_operator: false }),
+			get_recipe: () => ({ ...recipe, branch_id: 'b_tart' }),
+			shopping_basis: () => basis('b_tart', 'Tarte', 100),
+			get_thread: () => ({ versions: [], branches: [] }),
+			get_reading_preferences: () => preferences,
+			get_shopping_list: () => ({
+				chosen: [
+					{
+						branch_id: 'b_tart',
+						title: 'Tarte',
+						gone: false,
+						shopping_yield: null,
+						written_yield: { amount: '4', noun: 'servings' },
+						yield_nouns: { one: 'serving', many: 'servings' },
+					},
+				],
+				rows: [],
+			}),
+			add_loose_item: () => ({ chosen: [], rows: [] }),
+		});
+		const library = new Library(createClient(at.outbox.transport));
+		await library.start(true);
+		await at.call('get_shopping_list');
+		at.offline();
+
+		const list = await at.call('add_loose_item', { text: 'bin bags' });
+		const flour = list.rows.find((row: { name: string }) => row.name === 'flour');
+		expect(flour.parts[0].text).toBe('environ 100 g');
+
+		at.online();
+		await at.outbox.flush();
+		preferences = { reading_language: 'en', reading_measures: 'us' };
+		await library.start(true);
+		at.offline();
+
+		const after = await at.call('add_loose_item', { text: 'soap' });
+		const again = after.rows.find((row: { name: string }) => row.name === 'flour');
+		expect(again.parts[0].text).toMatch(/^about .*oz/);
 	});
 });

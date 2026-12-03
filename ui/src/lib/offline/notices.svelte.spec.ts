@@ -134,6 +134,8 @@ const library = (): Answers => ({
 		yield_nouns: null,
 		lines: [],
 	},
+	// What the phone adds its Shopping List up in with no network (#746).
+	get_reading_preferences: { reading_language: 'en', reading_measures: 'metric' },
 });
 
 const device = (over: Partial<Device> = {}): Device => ({
