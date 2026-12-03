@@ -23985,6 +23985,89 @@ async fn twice_a_recipe_is_two_cans_of_the_size_the_line_names() {
     );
 }
 
+/// The Sample Library's shakshuka counts its tin before the tin's size, `1 x
+/// 400g tin`, and twice the recipe is two of that tin, counted once (#795).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_line_counting_its_tins_first_scales_that_count() {
+    let app = support::spawn_app();
+    let (_person, key, _) = person_with_kitchen(&app, "Stéphane");
+    let (_, created) = app.post_op(
+        "create_recipe",
+        Some(&key),
+        &json!({
+            "title": "Sunny Side Shakshuka",
+            "yield": { "amount": "2", "noun": "servings" },
+            "ingredients": [
+                { "kind": "ingredient", "text": "1 x 400g tin chopped tomatoes" },
+                { "kind": "ingredient", "text": "2 x 400g tins" },
+                { "kind": "ingredient", "text": "1 × 400 g tin" },
+                { "kind": "ingredient", "text": "1 x 400g tin chopped tomatoes" },
+            ],
+        })
+        .to_string(),
+    );
+    let branch_id = created["result"]["branch_id"].as_str().unwrap();
+    // The Sample Library's agent reads the first line as the tin's size; the
+    // last is the same line as the line reader reads it, one tin.
+    let (status, set) = app.post_op(
+        "set_reading",
+        Some(&key),
+        &json!({
+            "branch_id": branch_id,
+            "line_index": 0,
+            "amount": "400",
+            "unit": "g",
+            "target": "chopped tomatoes",
+        })
+        .to_string(),
+    );
+    assert_eq!(status, 200, "{set}");
+    let measured = |amount: &str| {
+        let (_, read) = app.post_op(
+            "get_recipe",
+            Some(&key),
+            &json!({
+                "branch_id": branch_id,
+                "wanted_yield": { "amount": amount, "noun": "servings" },
+            })
+            .to_string(),
+        );
+        read["result"]["versions"][0]["measured"]["ingredients"].clone()
+    };
+
+    reads_in(&app, &key, "en", "metric");
+    assert_eq!(
+        measured("4"),
+        json!([
+            "2 × 400g tin chopped tomatoes",
+            "4 × 400g tins",
+            "2 × 400 g tin",
+            "2 × 400g tin chopped tomatoes"
+        ])
+    );
+    reads_in(&app, &key, "en", "us");
+    assert_eq!(
+        measured("4"),
+        json!([
+            "2 × about 14 oz tin chopped tomatoes",
+            "4 × about 14 oz tins",
+            "2 × about 14 oz tin",
+            "2 × about 14 oz tin chopped tomatoes"
+        ])
+    );
+    assert_eq!(
+        measured("2"),
+        json!(["about 14 oz", null, null, null]),
+        "the Yield as written is as it was"
+    );
+    reads_in(&app, &key, "en", "metric");
+    assert_eq!(
+        measured("2"),
+        json!([null, null, null, null]),
+        "the Yield as written is as it was"
+    );
+}
+
 /// The Sample Library's pizza dough, cooked at twice and half its Yield by a
 /// cook who reads in US measures (#698). Its lines write grams against the
 /// `g` and restate them in spoons and cups, and its Steps do the same.

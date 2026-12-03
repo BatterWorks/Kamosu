@@ -795,33 +795,44 @@ pub fn scaled_line_in(
         return Some(figure.about_if_due(said, language));
     };
     let before = &text[..at];
-    // A can's size is never scaled, so the cans are counted (#708).
-    if let Some(size) = container_size(text, written_in_language, amount, unit) {
-        let count = figure_in(
-            written_in_language,
-            "1",
-            None,
-            scale,
-            Measures::AsWritten,
-            None,
-        )?;
-        let count = count.about_if_due(count.number(language), language);
-        // Said in the reader's measures, unless the line says the size again
-        // or in two parts, `1 lb 8 oz jar`, or it would come out as cups,
-        // which no can is sold by, or as a range, rounded at both ends. A
-        // volume stays one, whatever the Food's Cup Weight: the can says it.
-        let converted =
-            figure_in(written_in_language, amount, unit, 1.0, measures, None).filter(|figure| {
-                figure.converted
-                    && figure.low.is_none()
-                    && figure.unit.is_some_and(sizes_containers)
-                    && !size.said_again
-            });
-        let size_said = match converted {
-            Some(figure) => format!("{}{}", figure.said(language), &text[size.end..]),
-            None => text[at..].to_string(),
-        };
-        return Some(format!("{before}{count} × {size_said}"));
+    // A can's size is never scaled, so the cans are counted (#708). Where
+    // the Reading is the size, `400 g` of `1 x 400g tin`, the count the line
+    // writes before it is the one scaled (#795).
+    let (counted_after, count) = count_before_a_size(before).unwrap_or((before, "1"));
+    if let Some(sized) = containers_counted(
+        &text[at..],
+        written_in_language,
+        count,
+        amount,
+        unit,
+        scale,
+        measures,
+        language,
+    ) {
+        return Some(format!("{counted_after}{sized}"));
+    }
+    // Where the Reading is the count, the `1` of `1 x 400g tin`, the size
+    // after the sign is the can's, and the count is scaled once (#795).
+    if let Some(sized_at) = past_the_times_sign(&text[at + amount.len()..]) {
+        let sized = &text[at + amount.len() + sized_at..];
+        let size = crate::reading::amounts_in_step(sized, written_in_language)
+            .into_iter()
+            .next()
+            .filter(|size| size.start == 0);
+        if let Some(size) = size
+            && let Some(counted) = containers_counted(
+                sized,
+                written_in_language,
+                amount,
+                &size.amount,
+                Some(&size.unit),
+                scale,
+                measures,
+                language,
+            )
+        {
+            return Some(format!("{before}{counted}"));
+        }
     }
     let mut rest = text[at + amount.len()..].to_string();
 
@@ -926,6 +937,75 @@ pub fn scaled_line_in(
     };
     let figure_said = figure.about_if_due(figure_said, language);
     Some(format!("{before}{figure_said}{rest}"))
+}
+
+/// **Containers counted at a scale**, `2 × 28oz can crushed tomatoes`, where
+/// `sized` opens with a container's size, `amount` and `unit`, and `count` is
+/// how many the line wrote. The size is never scaled, so the count is (#708,
+/// #795). Nothing where `sized` names no container's size.
+#[allow(clippy::too_many_arguments)]
+fn containers_counted(
+    sized: &str,
+    written_in_language: &str,
+    count: &str,
+    amount: &str,
+    unit: Option<&str>,
+    scale: f64,
+    measures: Measures,
+    language: &str,
+) -> Option<String> {
+    let size = container_size(sized, written_in_language, amount, unit)?;
+    let count = figure_in(
+        written_in_language,
+        count,
+        None,
+        scale,
+        Measures::AsWritten,
+        None,
+    )?;
+    let count = count.about_if_due(count.number(language), language);
+    // Said in the reader's measures, unless the line says the size again
+    // or in two parts, `1 lb 8 oz jar`, or it would come out as cups,
+    // which no can is sold by, or as a range, rounded at both ends. A
+    // volume stays one, whatever the Food's Cup Weight: the can says it.
+    let converted =
+        figure_in(written_in_language, amount, unit, 1.0, measures, None).filter(|figure| {
+            figure.converted
+                && figure.low.is_none()
+                && figure.unit.is_some_and(sizes_containers)
+                && !size.said_again
+        });
+    let size_said = match converted {
+        Some(figure) => format!("{}{}", figure.said(language), &sized[size.end..]),
+        None => sized.to_string(),
+    };
+    Some(format!("{count} × {size_said}"))
+}
+
+/// **A count and a sign that multiplies the size after them**, the `1 x ` of
+/// `1 x 400g tin`, where `before` ends with one: what stands before the
+/// count, and the count.
+fn count_before_a_size(before: &str) -> Option<(&str, &str)> {
+    let before_sign = before.trim_end().strip_suffix(crate::reading::TIMES)?;
+    let counted = before_sign.trim_end();
+    // A space of more than one byte, `\u{a0}`, is stepped over whole.
+    let start = counted
+        .char_indices()
+        .rfind(|(_, c)| c.is_whitespace())
+        .map_or(0, |(space, c)| space + c.len_utf8());
+    let count = &counted[start..];
+    (!count.is_empty() && count.starts_with(|c: char| c.is_ascii_digit()))
+        .then_some((&before[..start], count))
+}
+
+/// Where the size starts after a sign that multiplies it, the `400g` of ` x
+/// 400g tin` or ` ×400 g tin`, and nothing where `rest` opens with no sign.
+fn past_the_times_sign(rest: &str) -> Option<usize> {
+    let after = rest
+        .trim_start()
+        .strip_prefix(crate::reading::TIMES)
+        .filter(|after| after.starts_with(|c: char| c.is_whitespace() || c.is_ascii_digit()))?;
+    Some(rest.len() - after.trim_start().len())
 }
 
 /// **The size of the container an Ingredient Line names**, the `28oz` of
@@ -2705,6 +2785,69 @@ mod tests {
         let tin = "400 g tin chopped tomatoes";
         assert_eq!(metric(tin, 2.0), "2 × 400 g tin chopped tomatoes");
         assert_eq!(us(tin, 2.0), "2 × about 14 oz tin chopped tomatoes");
+        // A line that counts its containers first scales that count, and
+        // says it once (#795).
+        let counted = "1 x 400g tin chopped tomatoes";
+        assert_eq!(metric(counted, 2.0), "2 × 400g tin chopped tomatoes");
+        assert_eq!(us(counted, 2.0), "2 × about 14 oz tin chopped tomatoes");
+        assert_eq!(metric("2 x 400g tins", 2.0), "4 × 400g tins");
+        assert_eq!(metric("1 × 400 g tin", 2.0), "2 × 400 g tin");
+        assert_eq!(metric("2 x 400g tins", 0.5), "1 × 400g tins");
+        // The same line read as the size, as the Sample Library's agent reads
+        // it.
+        let as_the_size = |measures| {
+            scaled_line_in(
+                counted,
+                "en",
+                Some("400"),
+                Some("g"),
+                Some("chopped tomatoes"),
+                2.0,
+                measures,
+                "en",
+                None,
+            )
+        };
+        assert_eq!(
+            as_the_size(Measures::Metric).as_deref(),
+            Some("2 × 400g tin chopped tomatoes")
+        );
+        assert_eq!(
+            as_the_size(Measures::Us).as_deref(),
+            Some("2 × about 14 oz tin chopped tomatoes")
+        );
+        // A space of more than one byte before the count is no trouble.
+        assert_eq!(
+            scaled_line_in(
+                "Tomatoes:\u{a0}2 x 400g tins",
+                "en",
+                Some("400"),
+                Some("g"),
+                Some("tins"),
+                2.0,
+                Measures::Metric,
+                "en",
+                None,
+            )
+            .as_deref(),
+            Some("Tomatoes:\u{a0}4 × 400g tins")
+        );
+        // With no container after the size, the count stays where it was.
+        assert_eq!(
+            scaled_line_in(
+                "1 x 400g flour",
+                "en",
+                Some("400"),
+                Some("g"),
+                Some("flour"),
+                2.0,
+                Measures::Metric,
+                "en",
+                None,
+            )
+            .as_deref(),
+            Some("1 x 800 g flour")
+        );
 
         // A size the line says in both systems is left as it is.
         for both in [
