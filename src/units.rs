@@ -821,6 +821,12 @@ pub fn scaled_line_in(
                 unit.to_string()
             };
             rest.replace_range(..gap + unit.len(), "");
+        } else if figure.source.is_none()
+            && let Some(later) = past_a_containers_size(&rest, unit, written_in_language)
+        {
+            // `1 28oz can` doubled is `2 28oz cans`: the size stays and the
+            // container is counted (#752).
+            rest.replace_range(later..later + unit.len(), &recount(unit));
         } else if figure.converted {
             unit_said = figure.unit_word(language);
             if let Some(later) = word_at(&rest, unit, true) {
@@ -920,6 +926,22 @@ fn container_size(
         said_again: restated_after(rest, written_in_language, source, false).is_some()
             || !crate::reading::amounts_in_step(rest, written_in_language).is_empty(),
     })
+}
+
+/// **Where a container counted before its size is named**, the `can` of ` 28oz
+/// can crushed tomatoes` when `rest` follows the count and the Reading's Unit
+/// is `can` (#752), and nothing where `rest` opens otherwise.
+fn past_a_containers_size(rest: &str, unit: &str, language: &str) -> Option<usize> {
+    if !words::of(language).containers.has(unit) {
+        return None;
+    }
+    let size = crate::reading::amounts_in_step(rest, language)
+        .into_iter()
+        .next()
+        .filter(|size| rest[..size.start].trim().is_empty())?;
+    let after = &rest[size.end..];
+    let later = size.end + word_at(after, unit, true)?;
+    opens_with_a_container(after, language).then_some(later)
 }
 
 /// Whether a shop sells containers by this Unit. It sells none by the spoon
@@ -2718,6 +2740,12 @@ mod tests {
             Some("about 470 ml")
         );
 
+        // Counted before its size: the count scales and the size stays (#752).
+        assert_eq!(
+            us("1 28oz can crushed tomatoes", 2.0),
+            "2 28oz cans crushed tomatoes"
+        );
+        assert_eq!(metric("2 14 oz cans tomatoes", 0.5), "1 14 oz can tomatoes");
         // Counted already, and scaled as it always was.
         assert_eq!(us("1 can (14 oz) tomatoes", 2.0), "2 cans (14 oz) tomatoes");
         assert_eq!(
