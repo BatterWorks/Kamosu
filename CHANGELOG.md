@@ -4,7 +4,7 @@
 
 ### After upgrading
 
-- An Operator presses *Read every line again* on the Operator page once, so a line already saved with a long ingredient name, with a Spanish *u* between two foods or two numbers, or with the size of a can or any other container, such as *28oz can crushed tomatoes* or *1 28oz can crushed tomatoes*, takes today's reading. A Reading somebody set by hand is left alone. [#700] [#725] [#735] [#752]
+- An Operator presses *Read every line again* on the Operator page once, so a line already saved with a long ingredient name, with a Spanish *u* between two foods or two numbers, or with the size of a can or any other container, such as *28oz can crushed tomatoes* or *1 28oz can crushed tomatoes*, takes today's reading. A Reading somebody set by hand is left alone. [#700] [#725] [#735] [#752] [#781]
 
 ### Added
 
@@ -55,7 +55,7 @@
 - The Meal Plan, its panels and the Shopping List say one serving in the singular, *For 1 serving*, in the recipe's own Language, and agents read the noun for one and for many as `yield_nouns` in `get_meal_plan`, `get_shopping_list`, `send_to_shopping_list`, `shopping_basis` and every other answer holding a planned meal or the Shopping List. Before, these screens said *1 servings*. [#709]
 - In Spanish and French, planning a meal puts the article before its day, *Mover al sábado, 28 de noviembre*, *Déplacer au samedi 28 novembre*, and says *cualquier día de la semana que viene*, *n'importe quel jour de la semaine prochaine*. Before, the Meal Plan's buttons and headings, and the notes there and on a recipe, left these words out. [#720] [#740]
 - With no network, the shopping list adds a quart to cups and millilitres as it does online: one quart is *about 4 cups*, or *about 950 ml* in metric. Before, it stood apart as *1 qt*. [#730]
-- A line that sizes a can, or any other container, names what is in it: *28oz can crushed tomatoes* is *crushed tomatoes*, so the shopping list buys it with the other crushed tomatoes, and a step saying *the 800 g can of chickpeas* finds the line *800 g (28 oz) can chickpeas*. A line counting the cans before their size, *1 28oz can crushed tomatoes*, is one can of *crushed tomatoes* too, and doubled is *2 28oz cans*. Before, the food was *can crushed tomatoes*, or *28oz can crushed tomatoes*. [#735] [#752]
+- A line that sizes a can, or any other container, names what is in it: *28oz can crushed tomatoes* is *crushed tomatoes*, so the shopping list buys it with the other crushed tomatoes, and a step saying *the 800 g can of chickpeas* finds the line *800 g (28 oz) can chickpeas*. A line counting the cans before their size, *1 28oz can crushed tomatoes*, is one can of *crushed tomatoes* too, and doubled is *2 28oz cans*. A count of tubs, cartons, pouches or any other container reads the same way, so *1 tub ricotta* is one tub of *ricotta*, while a food named after one keeps its whole name: *1 pot roast*, and in Dutch *1 pak choi*. Before, the food was *can crushed tomatoes*, *28oz can crushed tomatoes*, *tub ricotta* or *roast*. [#735] [#752] [#781]
 - The Cooked tab says one serving in the singular, *1 serving · the recipe makes 4 servings*, in the recipe's own Language and with no network too, and agents read the noun for one and for many as `yield_nouns` in `list_attempts`. Before, it said *1 servings*. [#737]
 - A Spanish step whose time is a range written with *u*, such as *7 u 8 minutos*, offers a timer for the lower end, 7 minutes, as one written with *o* does. Before, it offered 8. [#744]
 - The back arrow on a page opened straight from a link always leads up and out, to its list and then Home. Before, on a Food or a page of Import history opened that way, its arrow and its list's led to each other without end. [#655]
@@ -119,6 +119,7 @@
 [#767]: https://github.com/BatterWorks/Kamosu/issues/767
 [#770]: https://github.com/BatterWorks/Kamosu/issues/770
 [#780]: https://github.com/BatterWorks/Kamosu/issues/780
+[#781]: https://github.com/BatterWorks/Kamosu/issues/781
 
 ## v0.6.0 - 2026-11-13
 

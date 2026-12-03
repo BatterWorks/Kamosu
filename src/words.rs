@@ -243,9 +243,11 @@ word_lists! {
     /// What a shop sells a food in: a can, a jar, a packet. A measure straight
     /// before one is the container's size, `28oz can crushed tomatoes`, and a
     /// scaled line counts the containers (#708). The Food is what comes after
-    /// the container's word, *crushed tomatoes* (#735). Not every
-    /// [`open_units`](Self::open_units) word is one: nobody buys a clove of a
-    /// size.
+    /// the container's word, *crushed tomatoes* (#735). Every container is
+    /// one of the same file's [`open_units`](Self::open_units) too, so a
+    /// count of them reads it as the Unit, `1 tub ricotta` (#781): a word
+    /// added here goes there as well, and a test fails until it does. Not
+    /// every open Unit is a container: nobody buys a clove of a size.
     containers: List,
 
     /// Foods whose name opens with a word of
@@ -977,6 +979,33 @@ mod tests {
         assert!(of("en").unit("g").is_some());
         assert!(of("nl").unit("g").is_some());
         assert!(!CUP_WEIGHTS.is_empty());
+    }
+
+    /// Containers that are no Unit a count measures, each with why. None yet:
+    /// a word goes here only on purpose (#781).
+    const CONTAINERS_COUNTED_BY_NOTHING: &[&str] = &[];
+
+    /// A count of containers is read with the container as its Unit, `1 tub
+    /// ricotta`, so every container a file lists is one of its open Units too
+    /// (#781). The check is per file: a word another Language happens to list
+    /// does not cover a Dutch recipe, which is read with its own file alone.
+    #[test]
+    fn every_container_is_an_open_unit_of_its_own_file() {
+        for (file, text) in [EN, FR, ES, NL] {
+            let words: Words = toml::from_str(text).expect(file);
+            let mut missing: Vec<&String> = words
+                .containers
+                .0
+                .iter()
+                .filter(|word| !words.open_units.has(word))
+                .filter(|word| !CONTAINERS_COUNTED_BY_NOTHING.contains(&word.as_str()))
+                .collect();
+            missing.sort();
+            assert!(
+                missing.is_empty(),
+                "{file} lists containers that are no open Unit: {missing:?}"
+            );
+        }
     }
 
     #[test]

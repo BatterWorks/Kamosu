@@ -14,8 +14,11 @@ open_units = [
     "pot", "potje", "potjes", "potten",
     "fles", "flesje", "flesjes", "flessen",
     "doos", "doosje", "doosjes", "dozen",
-    "kuipje", "kuipjes", "beker", "bekertje", "bekers", "glas", "glaasje",
-    "glazen",
+    "kuipje", "kuipjes", "beker", "bekertje", "bekers", "bekertjes", "glas",
+    "glaasje", "glazen",
+    # Counted as a blik is: `1 bakje aardbeien` is one bakje of *aardbeien*
+    # (#781).
+    "bakje", "bakjes", "tube", "tubes",
     "bos", "bosje", "bosjes", "bossen", "bundel", "bundels",
     "tak", "takje", "takjes", "takken", "tros", "trosje", "trosjes",
     "stengel", "stengels", "krop", "kroppen",

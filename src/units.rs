@@ -760,13 +760,17 @@ pub fn scaled_line_in(
     let english = written_in_language == "en";
     let now_plural = plural(figure.rounded_high(), written_in_language);
     let was_plural = plural(figure.written_high, written_in_language);
-    let recount = |word: &str| -> String {
-        if !english || now_plural == was_plural {
-            word.to_string()
+    // A dot after the word stays after it: `1 pkg.` doubled is `2 pkgs.`
+    // (#781).
+    let recount = |written: &str| -> String {
+        let word = written.trim_end_matches('.');
+        let dot = &written[word.len()..];
+        if !english || now_plural == was_plural || word.is_empty() {
+            written.to_string()
         } else if now_plural {
-            english_plural(word)
+            format!("{}{dot}", english_plural(word))
         } else {
-            english_singular(word)
+            format!("{}{dot}", english_singular(word))
         }
     };
 
@@ -2754,6 +2758,11 @@ mod tests {
             .as_deref(),
             Some("about 470 ml")
         );
+
+        // A container counted with a dot after its word keeps the dot (#781).
+        assert_eq!(us("1 pkg. cream cheese", 2.0), "2 pkgs. cream cheese");
+        assert_eq!(us("2 pkgs. cream cheese", 0.5), "1 pkg. cream cheese");
+        assert_eq!(us("1 tub ricotta", 2.0), "2 tubs ricotta");
 
         // Counted before its size: the count scales and the size stays (#752).
         assert_eq!(

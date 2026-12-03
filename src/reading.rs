@@ -990,7 +990,9 @@ fn drop_the_container_size(lists: &Words, words: &mut Vec<&str>) -> bool {
     // as it was, as the scaler leaves it.
     let sold_by = lists.unit(&unit).is_some_and(units::sizes_containers);
     // The container must be a Unit the count can measure, or the size would
-    // go and leave `tub ricotta` as the Food of `1 400 g tub ricotta`.
+    // go and leave `tub ricotta` as the Food of `1 400 g tub ricotta`. Every
+    // container a word file lists is one since #781, which a test in
+    // `words.rs` holds.
     let container = without_praise(lists, &measured);
     let counted = container
         .first()
@@ -1205,7 +1207,11 @@ fn unit_at(lists: &Words, words: &[&str], longest: usize, after_an_amount: bool)
             let known = lists.unit(&written).is_some()
                 && (after_an_amount || !units::lone_letter(&written))
                 && !french_spoon;
-            known || (take == 1 && lists.open_units.has(words[0]))
+            // `1 pot roast` is one pot roast, not a pot of roast (#781).
+            let open = take == 1
+                && lists.open_units.has(words[0])
+                && !opens_with_one_of(&lists.container_foods, words);
+            known || open
         })
         .unwrap_or(0)
 }
@@ -1910,11 +1916,6 @@ mod tests {
             read("1 2 cup bag flour"),
             parts(Some("1"), None, Some("2 cup bag flour"))
         );
-        // Nor is the size of a container that is no Unit Kamosu counts.
-        assert_eq!(
-            read("1 400 g tub ricotta"),
-            parts(Some("1"), None, Some("400 g tub ricotta"))
-        );
         assert_eq!(
             read("1 400 g tomatoes"),
             parts(Some("1"), None, Some("400 g tomatoes"))
@@ -1923,6 +1924,72 @@ mod tests {
             read("2 400 g pot roasts"),
             parts(Some("2"), None, Some("400 g pot roasts"))
         );
+    }
+
+    /// Every container a Language lists is a Unit a count measures, so `1 tub
+    /// ricotta` buys *ricotta* as `1 can tomatoes` buys *tomatoes* (#781).
+    #[test]
+    fn a_count_of_any_container_reads_the_container_as_its_unit() {
+        for (line, language, amount, unit, food) in [
+            ("1 tub ricotta", "en", "1", "tub", "ricotta"),
+            (
+                "2 cartons coconut milk",
+                "en",
+                "2",
+                "cartons",
+                "coconut milk",
+            ),
+            ("1 400 g tub ricotta", "en", "1", "tub", "ricotta"),
+            (
+                "1 400 ml carton coconut milk",
+                "en",
+                "1",
+                "carton",
+                "coconut milk",
+            ),
+            ("1 pouch tuna", "en", "1", "pouch", "tuna"),
+            ("1 punnet strawberries", "en", "1", "punnet", "strawberries"),
+            ("1 tube tomato paste", "en", "1", "tube", "tomato paste"),
+            ("1 bocal de cornichons", "fr", "1", "bocal", "cornichons"),
+            ("1 flacon de vanille", "fr", "1", "flacon", "vanille"),
+            ("1 400 g tarro de miel", "es", "1", "tarro", "miel"),
+            ("1 brik de nata", "es", "1", "brik", "nata"),
+            ("1 bakje aardbeien", "nl", "1", "bakje", "aardbeien"),
+        ] {
+            let read = read_line(line, language).expect(line);
+            assert_eq!(
+                (
+                    read.amount.as_deref(),
+                    read.unit.as_deref(),
+                    read.target.as_deref()
+                ),
+                (Some(amount), Some(unit), Some(food)),
+                "{line}"
+            );
+        }
+        // A food whose name opens with a container's word keeps its name.
+        for (line, amount, unit, food) in [
+            ("2 lb pot roast", "2", Some("lb"), "pot roast"),
+            ("3 lb pot roasts", "3", Some("lb"), "pot roasts"),
+            ("1 pot roast", "1", None, "pot roast"),
+            ("2 pot pies", "2", None, "pot pies"),
+            ("1 bottle gourd", "1", None, "bottle gourd"),
+            ("1 bunch pot marjoram", "1", Some("bunch"), "pot marjoram"),
+            ("8 brik pastry sheets", "8", None, "brik pastry sheets"),
+        ] {
+            assert_eq!(read(line), parts(Some(amount), unit, Some(food)), "{line}");
+        }
+        for (line, language, food) in [
+            ("1 pak choi", "nl", "pak choi"),
+            ("1 pot au feu", "fr", "pot au feu"),
+        ] {
+            let read = read_line(line, language).expect(line);
+            assert_eq!(
+                (read.unit, read.target.as_deref()),
+                (None, Some(food)),
+                "{line}"
+            );
+        }
     }
 
     #[test]
