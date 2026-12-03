@@ -117,7 +117,7 @@ impl Core {
     }
 
     fn shared_bundle_marking(&self, token: &str, mark: bool) -> Result<bundles::Written, OpError> {
-        let shared = self.read_shared_recipe(token)?;
+        let shared = self.read_shared_recipe(token, None)?;
         if shared["ended"].as_bool().unwrap_or(false) {
             return Err(OpError::not_found(
                 "this Share Link was ended, so it no longer hands over a recipe file",
@@ -785,6 +785,7 @@ fn bundle_contents(
             &Unfolds::AsPassenger {
                 cookbook_id,
                 language: record["language"].as_str().unwrap_or(&language),
+                reader: None,
             },
             &head,
             1.0,

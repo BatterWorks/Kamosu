@@ -211,6 +211,18 @@ impl Measures {
             _ => Measures::Us,
         }
     }
+
+    /// A stranger's pick on a Share Link page, `metric` or `us` (#683), and
+    /// nothing for anything else: there, an unknown value is no choice at all,
+    /// never the stated default, since the page as written is what a link
+    /// with no choice shows.
+    pub fn picked(value: &str) -> Option<Self> {
+        match value {
+            "metric" => Some(Measures::Metric),
+            "us" => Some(Measures::Us),
+            _ => None,
+        }
+    }
 }
 
 /// Fold a written word for comparison against the tables below: the same

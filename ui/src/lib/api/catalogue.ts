@@ -3609,8 +3609,9 @@ export type ImportBundleOutput = {
 	}[];
 };
 
-/** Read a Recipe through its Share Link token. The answer is the Recipe as it stands, its Translations, and its Thread complete back to the first Version with every name and *what changed* line. Never an Attempt, a rating or an Attempt photograph. Public, because holding the token is the whole of the permission — this is what the Share Link page consumes, and the page is not an Operation, so Parity is untouched. */
+/** Read a Recipe through its Share Link token. The answer is the Recipe as it stands, its Translations, and its Thread complete back to the first Version with every name and *what changed* line. Never an Attempt, a rating or an Attempt photograph. Public, because holding the token is the whole of the permission — this is what the Share Link page consumes, and the page is not an Operation, so Parity is untouched. With `measures`, each version and Component carries `measured`, as get_recipe answers it. */
 export type ReadSharedRecipeInput = {
+	measures?: "metric" | "us";
 	token: string;
 };
 /** What read_shared_recipe answers. */
@@ -3651,7 +3652,13 @@ export type ReadSharedRecipeOutput = {
 			} | null;
 			held: boolean;
 			lineage_id: string;
-			measured: null;
+			measured: {
+				ingredients: (string | null)[];
+				steps: ({
+					measured: string;
+					written: string;
+				}[] | null)[];
+			} | null;
 			path: number[];
 			readings: ({
 				amount: string | null;
@@ -3694,6 +3701,13 @@ export type ReadSharedRecipeOutput = {
 		};
 		language: string;
 		lineage_id: string;
+		measured?: {
+			ingredients: (string | null)[];
+			steps: ({
+				measured: string;
+				written: string;
+			}[] | null)[];
+		};
 		name: string | null;
 		readings: ({
 			amount: string | null;
@@ -3746,7 +3760,13 @@ export type ReadSharedRecipeOutput = {
 			} | null;
 			held: boolean;
 			lineage_id: string;
-			measured: null;
+			measured: {
+				ingredients: (string | null)[];
+				steps: ({
+					measured: string;
+					written: string;
+				}[] | null)[];
+			} | null;
 			path: number[];
 			readings: ({
 				amount: string | null;
@@ -3789,6 +3809,13 @@ export type ReadSharedRecipeOutput = {
 		};
 		language: string;
 		lineage_id: string;
+		measured?: {
+			ingredients: (string | null)[];
+			steps: ({
+				measured: string;
+				written: string;
+			}[] | null)[];
+		};
 		name: string | null;
 		readings: ({
 			amount: string | null;
@@ -25409,12 +25436,20 @@ export const CATALOGUE = [
 	},
 	{
 		"name": "read_shared_recipe",
-		"summary": "Read a Recipe through its Share Link token. The answer is the Recipe as it stands, its Translations, and its Thread complete back to the first Version with every name and *what changed* line. Never an Attempt, a rating or an Attempt photograph. Public, because holding the token is the whole of the permission — this is what the Share Link page consumes, and the page is not an Operation, so Parity is untouched.",
+		"summary": "Read a Recipe through its Share Link token. The answer is the Recipe as it stands, its Translations, and its Thread complete back to the first Version with every name and *what changed* line. Never an Attempt, a rating or an Attempt photograph. Public, because holding the token is the whole of the permission — this is what the Share Link page consumes, and the page is not an Operation, so Parity is untouched. With `measures`, each version and Component carries `measured`, as get_recipe answers it.",
 		"permission": "public",
 		"kind": "immediate",
 		"input_schema": {
 			"additionalProperties": false,
 			"properties": {
+				"measures": {
+					"description": "The measures a reader picked on the page (#683): metric is grams and millilitres, us is cups and ounces. Left out, nothing is converted.",
+					"enum": [
+						"metric",
+						"us"
+					],
+					"type": "string"
+				},
 				"token": {
 					"type": "string"
 				}
@@ -25627,7 +25662,51 @@ export const CATALOGUE = [
 										"type": "string"
 									},
 									"measured": {
-										"type": "null"
+										"additionalProperties": false,
+										"properties": {
+											"ingredients": {
+												"items": {
+													"type": [
+														"string",
+														"null"
+													]
+												},
+												"type": "array"
+											},
+											"steps": {
+												"items": {
+													"items": {
+														"additionalProperties": false,
+														"properties": {
+															"measured": {
+																"type": "string"
+															},
+															"written": {
+																"type": "string"
+															}
+														},
+														"required": [
+															"written",
+															"measured"
+														],
+														"type": "object"
+													},
+													"type": [
+														"array",
+														"null"
+													]
+												},
+												"type": "array"
+											}
+										},
+										"required": [
+											"ingredients",
+											"steps"
+										],
+										"type": [
+											"object",
+											"null"
+										]
 									},
 									"path": {
 										"items": {
@@ -25887,6 +25966,50 @@ export const CATALOGUE = [
 						"lineage_id": {
 							"description": "What a Cover is drawn from, for a recipe with no photograph — the Lineage id and nothing else (#46).",
 							"type": "string"
+						},
+						"measured": {
+							"additionalProperties": false,
+							"properties": {
+								"ingredients": {
+									"items": {
+										"type": [
+											"string",
+											"null"
+										]
+									},
+									"type": "array"
+								},
+								"steps": {
+									"items": {
+										"items": {
+											"additionalProperties": false,
+											"properties": {
+												"measured": {
+													"type": "string"
+												},
+												"written": {
+													"type": "string"
+												}
+											},
+											"required": [
+												"written",
+												"measured"
+											],
+											"type": "object"
+										},
+										"type": [
+											"array",
+											"null"
+										]
+									},
+									"type": "array"
+								}
+							},
+							"required": [
+								"ingredients",
+								"steps"
+							],
+							"type": "object"
 						},
 						"name": {
 							"description": "The Branch's name where it has one: a variation, or a Branch named when two Cookbooks joined. Null on an unnamed Branch.",
@@ -26196,7 +26319,51 @@ export const CATALOGUE = [
 											"type": "string"
 										},
 										"measured": {
-											"type": "null"
+											"additionalProperties": false,
+											"properties": {
+												"ingredients": {
+													"items": {
+														"type": [
+															"string",
+															"null"
+														]
+													},
+													"type": "array"
+												},
+												"steps": {
+													"items": {
+														"items": {
+															"additionalProperties": false,
+															"properties": {
+																"measured": {
+																	"type": "string"
+																},
+																"written": {
+																	"type": "string"
+																}
+															},
+															"required": [
+																"written",
+																"measured"
+															],
+															"type": "object"
+														},
+														"type": [
+															"array",
+															"null"
+														]
+													},
+													"type": "array"
+												}
+											},
+											"required": [
+												"ingredients",
+												"steps"
+											],
+											"type": [
+												"object",
+												"null"
+											]
 										},
 										"path": {
 											"items": {
@@ -26456,6 +26623,50 @@ export const CATALOGUE = [
 							"lineage_id": {
 								"description": "What a Cover is drawn from, for a recipe with no photograph — the Lineage id and nothing else (#46).",
 								"type": "string"
+							},
+							"measured": {
+								"additionalProperties": false,
+								"properties": {
+									"ingredients": {
+										"items": {
+											"type": [
+												"string",
+												"null"
+											]
+										},
+										"type": "array"
+									},
+									"steps": {
+										"items": {
+											"items": {
+												"additionalProperties": false,
+												"properties": {
+													"measured": {
+														"type": "string"
+													},
+													"written": {
+														"type": "string"
+													}
+												},
+												"required": [
+													"written",
+													"measured"
+												],
+												"type": "object"
+											},
+											"type": [
+												"array",
+												"null"
+											]
+										},
+										"type": "array"
+									}
+								},
+								"required": [
+									"ingredients",
+									"steps"
+								],
+								"type": "object"
 							},
 							"name": {
 								"description": "The Branch's name where it has one: a variation, or a Branch named when two Cookbooks joined. Null on an unnamed Branch.",
@@ -41201,7 +41412,7 @@ export interface KamosuClient {
 	makeSharedSheet(input: MakeSharedSheetInput): Promise<Answer<'make_shared_sheet'>>;
 	/** Receive a Bundle into your own Cookbook, as a Job. Every recipe it carries is placed under the sender's Hands and travels on under the sender's ids, its Versions, Readings and Photographs exactly as they were sent, while your Cookbook holds it under an id of this instance's own; one your Cookbook already holds is extended by whatever the Bundle carries past it, so the same friend's next Bundle continues their recipe. Another Cookbook here holding it is no part of the question: each Cookbook receives its own copy. Receiving makes nothing of your own — changing what arrived does. A recipe whose history is damaged arrives as a new recipe of your own with no history, and the Import Report says so. Send the file to POST /api/uploads and pass the `upload_id` it answers, or pass it base64-encoded as `data`. */
 	importBundle(input: ImportBundleInput): Promise<Answer<'import_bundle'>>;
-	/** Read a Recipe through its Share Link token. The answer is the Recipe as it stands, its Translations, and its Thread complete back to the first Version with every name and *what changed* line. Never an Attempt, a rating or an Attempt photograph. Public, because holding the token is the whole of the permission — this is what the Share Link page consumes, and the page is not an Operation, so Parity is untouched. */
+	/** Read a Recipe through its Share Link token. The answer is the Recipe as it stands, its Translations, and its Thread complete back to the first Version with every name and *what changed* line. Never an Attempt, a rating or an Attempt photograph. Public, because holding the token is the whole of the permission — this is what the Share Link page consumes, and the page is not an Operation, so Parity is untouched. With `measures`, each version and Component carries `measured`, as get_recipe answers it. */
 	readSharedRecipe(input: ReadSharedRecipeInput): Promise<Answer<'read_shared_recipe'>>;
 	/** Find the last Version two Branches share. It is found by walking both chains back until they meet: never declared, always computed. A chain that does not converge on a shared first Version answers a damaged-Bundle error rather than a guess. A Translation has no Branch Point with its source, nor with another Translation of it: its chain starts fresh, so the two share no Version and the call is refused. Read the link from `translation` on the Branch in `get_thread` or `get_recipe`, or from `translates_version_id` on each of the Translation's Versions. */
 	branchPoint(input: BranchPointInput): Promise<Answer<'branch_point'>>;

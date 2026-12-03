@@ -8,6 +8,7 @@
 
 ### Added
 
+- A shared recipe's page offers *Grams* or *Cups* under its ingredients, wherever picking one would change something, and then shows each amount and oven temperature converted beside the words as written, its sub-recipes' too, in the recipe's language. Agents ask the same of `read_shared_recipe` with `measures`. Before, a reader of a link saw every amount only as written. [#683]
 - A recipe's link and every invite can be sent through your phone's share menu, to Messages or Mail in one tap, as well as copied. [#648]
 - A Kitchen lists the invites to it nobody has opened yet, each with *Cancel…*, as your Cookbook does, and agents read them in `list_kitchens` as `invites`. [#648]
 
@@ -83,6 +84,7 @@
 [#680]: https://github.com/BatterWorks/Kamosu/issues/680
 [#681]: https://github.com/BatterWorks/Kamosu/issues/681
 [#682]: https://github.com/BatterWorks/Kamosu/issues/682
+[#683]: https://github.com/BatterWorks/Kamosu/issues/683
 [#687]: https://github.com/BatterWorks/Kamosu/issues/687
 [#688]: https://github.com/BatterWorks/Kamosu/issues/688
 [#689]: https://github.com/BatterWorks/Kamosu/issues/689

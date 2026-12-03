@@ -128,7 +128,7 @@ impl Core {
         hash: &str,
         size: photographs::DisplaySize,
     ) -> Result<Vec<u8>, OpError> {
-        let shared = self.read_shared_recipe(token)?;
+        let shared = self.read_shared_recipe(token, None)?;
         if shared["ended"].as_bool().unwrap_or(false) {
             return Err(OpError::not_found("no such Share Link"));
         }
@@ -160,7 +160,7 @@ impl Core {
     /// It draws from the already-resized Display Copy rather than a camera
     /// original, so even the first miss is bounded work.
     pub fn shared_card(&self, token: &str) -> Result<Vec<u8>, OpError> {
-        let shared = self.read_shared_recipe(token)?;
+        let shared = self.read_shared_recipe(token, None)?;
         if shared["ended"].as_bool().unwrap_or(false) {
             return Err(OpError::not_found("no such Share Link"));
         }
@@ -305,7 +305,16 @@ impl Core {
     /// changed* lines included, because a share cannot be made to start
     /// part-way along (ADR 0018). There is no parameter here that could
     /// shorten it.
-    pub fn read_shared_recipe(&self, token: &str) -> Result<Value, OpError> {
+    ///
+    /// `measures` is the reader's pick on the page, Grams or Cups (#683): with
+    /// one, the recipe, each Translation and each Passenger carry `measured`,
+    /// the one subordinate line the app shows, worded in that Branch's own
+    /// Language. Without one the answer is the shape it always was.
+    pub fn read_shared_recipe(
+        &self,
+        token: &str,
+        measures: Option<units::Measures>,
+    ) -> Result<Value, OpError> {
         self.db().with_conn(|conn| {
             let found: Option<(String, String, String, Option<String>)> = conn
                 .query_row(
@@ -339,7 +348,7 @@ impl Core {
                 }));
             }
 
-            let shared = shared_branch(conn, &branch_id)?;
+            let shared = shared_branch(conn, &branch_id, measures)?;
             Ok(json!({
                 "ended": false,
                 "share_id": share_id,
@@ -592,7 +601,11 @@ fn version_shows_photograph(version: &Value, hash: &str) -> bool {
 
 /// Everything the public page draws: the shared Branch, its Translations and
 /// its Thread. No Attempt is read anywhere in here, by construction.
-fn shared_branch(conn: &Connection, branch_id: &str) -> Result<Value, OpError> {
+fn shared_branch(
+    conn: &Connection,
+    branch_id: &str,
+    measures: Option<units::Measures>,
+) -> Result<Value, OpError> {
     let (lineage_id, language, head_version_id): (String, String, String) = conn
         .query_row(
             "SELECT lineage_id, language, head_version_id FROM branches WHERE id = ?1",
@@ -603,7 +616,7 @@ fn shared_branch(conn: &Connection, branch_id: &str) -> Result<Value, OpError> {
         .map_err(|e| OpError::internal(format!("cannot read Branch: {e}")))?
         .ok_or_else(no_such_branch)?;
 
-    let recipe = shared_version(conn, branch_id, &head_version_id, &language)?;
+    let recipe = shared_version(conn, branch_id, &head_version_id, &language, measures)?;
 
     // Its Translations (ADR 0006, ADR 0018): the other Branches of this
     // Lineage in this Cookbook written in another Language. They are carried
@@ -643,6 +656,7 @@ fn shared_branch(conn: &Connection, branch_id: &str) -> Result<Value, OpError> {
             &sibling_id,
             &sibling_head,
             &sibling_language,
+            measures,
         )?);
     }
 
@@ -691,18 +705,19 @@ fn shared_branch(conn: &Connection, branch_id: &str) -> Result<Value, OpError> {
 
 /// One Branch's current state, as a stranger sees it.
 ///
-/// **There is no `measured` here**, and its absence is the point. Kamosu
-/// converts to the kitchen (ADR 0016) and a stranger holding a link has no
-/// kitchen, so every conversion would be into a system nobody asked for. The
-/// Reading itself still travels — it is Kamosu's structured reading of the
-/// line, useful to an agent reading this share at the MCP door — but the words
-/// a stranger is shown are the written ones, which is what ADR 0002 says they
-/// are: the truth.
+/// **`measured` only where the reader picked measures** (#683). Kamosu
+/// converts to the kitchen (ADR 0016) and a stranger holding a link has told
+/// it nothing, so there is nothing to convert to until they pick Grams or Cups
+/// on the page. Then the words beside each line are in this Branch's own
+/// Language, the one thing known about who is reading it. The Reading always
+/// travels, as structure for an agent reading this share at the MCP door; the
+/// written words stay what ADR 0002 says they are: the truth.
 fn shared_version(
     conn: &Connection,
     branch_id: &str,
     version_id: &str,
     language: &str,
+    measures: Option<units::Measures>,
 ) -> Result<Value, OpError> {
     // A Cover is derived from the Lineage id and nothing else (#46), so a page
     // drawing one for a recipe with no photograph needs it here.
@@ -738,6 +753,10 @@ fn shared_version(
     // own dough is incomplete. Resolved against the Cookbook holding what is
     // being shared, and changing nothing about who may see the dough.
     let cookbook_id = branch_cookbook(conn, branch_id)?;
+    let reader = measures.map(|measures| Reader {
+        language: language.to_string(),
+        measures,
+    });
     let mut walk = Unfolding {
         open: vec![lineage_id.clone()],
         ..Unfolding::default()
@@ -747,6 +766,7 @@ fn shared_version(
         &Unfolds::AsPassenger {
             cookbook_id: &cookbook_id,
             language,
+            reader: reader.as_ref(),
         },
         version_id,
         // A stranger holding a link is cooking nothing, so there is no Yield
@@ -756,7 +776,7 @@ fn shared_version(
     )?;
     let components = walk.found;
 
-    Ok(json!({
+    let mut shared = json!({
         "branch_id": branch_id,
         "lineage_id": lineage_id,
         "name": name,
@@ -765,7 +785,27 @@ fn shared_version(
         "content": content,
         "readings": readings,
         "components": components,
-    }))
+    });
+    if let Some(reader) = &reader {
+        // A stranger is reading, not cooking: the Yield as written.
+        // Read in the Language this Version stood in on this Branch, and the
+        // Branch's where it recorded none, as the recipe page reads it.
+        let stood_in: Option<String> = conn
+            .query_row(
+                "SELECT language FROM branch_versions \
+                  WHERE branch_id = ?1 AND version_id = ?2 \
+                  ORDER BY sequence DESC LIMIT 1",
+                params![branch_id, version_id],
+                |row| row.get(0),
+            )
+            .optional()
+            .map_err(|e| OpError::internal(format!("cannot read a Version's Language: {e}")))?
+            .flatten();
+        let written_in = stood_in.as_deref().unwrap_or(language);
+        shared["measured"] =
+            measured_for_version(conn, &content, version_id, written_in, reader, 1.0)?;
+    }
+    Ok(shared)
 }
 
 #[cfg(test)]

@@ -59,7 +59,7 @@ impl Core {
         locale: Option<&str>,
         job: Option<&JobProgress>,
     ) -> Result<Value, OpError> {
-        let shared = self.read_shared_recipe(token)?;
+        let shared = self.read_shared_recipe(token, None)?;
         if shared["ended"].as_bool().unwrap_or(false) {
             return Err(OpError::not_found(
                 "this Share Link was ended, so it no longer prints a Sheet",
@@ -233,7 +233,7 @@ impl Core {
     /// Refuse a Share Link that was ended: it stops new people arriving, and
     /// fetching a Sheet through it is arriving (ADR 0018).
     fn ensure_link_live(&self, token: &str) -> Result<(), OpError> {
-        let shared = self.read_shared_recipe(token)?;
+        let shared = self.read_shared_recipe(token, None)?;
         if shared["ended"].as_bool().unwrap_or(false) {
             return Err(OpError::not_found(
                 "this Share Link was ended, so it no longer prints a Sheet",

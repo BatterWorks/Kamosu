@@ -4026,7 +4026,9 @@ pub static OPERATIONS: LazyLock<Vec<Operation>> = LazyLock::new(|| {
                       or an Attempt photograph. Public, because holding the \
                       token is the whole of the permission — this is what the \
                       Share Link page consumes, and the page is not an \
-                      Operation, so Parity is untouched.",
+                      Operation, so Parity is untouched. With `measures`, \
+                      each version and Component carries `measured`, as \
+                      get_recipe answers it.",
             permission: Permission::Public,
             kind: Kind::Immediate,
             write: false,
@@ -4037,7 +4039,17 @@ pub static OPERATIONS: LazyLock<Vec<Operation>> = LazyLock::new(|| {
             job_lane: JobLane::ByCaller,
             input_schema: json!({
                 "type": "object",
-                "properties": { "token": { "type": "string" } },
+                "properties": {
+                    "token": { "type": "string" },
+                    "measures": {
+                        "type": "string",
+                        "enum": ["metric", "us"],
+                        "description": "The measures a reader picked on the page \
+                                         (#683): metric is grams and millilitres, \
+                                         us is cups and ounces. Left out, nothing \
+                                         is converted.",
+                    },
+                },
                 "required": ["token"],
                 "additionalProperties": false,
             }),
@@ -8088,12 +8100,13 @@ fn share_link_schema() -> Value {
 }
 
 /// One Branch as a stranger holding a Share Link sees it: the words, the
-/// Readings, and the one subordinate line each produces.
+/// Readings, and, where the reader picked measures (#683), the one
+/// subordinate line each produces.
 ///
-/// There is no `measured` slot: Kamosu converts to the kitchen (ADR 0016) and
-/// a stranger holding a link has no kitchen, so there is no reader to convert
-/// for. The Reading still travels, as structure for an agent reading the same
-/// share at the MCP door.
+/// `measured` is present only then: Kamosu converts to the kitchen (ADR 0016)
+/// and a stranger holding a link has told it nothing until they pick Grams or
+/// Cups. The Reading always travels, as structure for an agent reading the
+/// same share at the MCP door.
 fn shared_version_schema() -> Value {
     shared_version_schema_of(json!("object"))
 }
@@ -8126,18 +8139,19 @@ fn shared_version_schema_of(type_: Value) -> Value {
             "language": { "type": "string" },
             "content": recipe_content_schema(),
             "readings": reading_list_schema(),
+            "measured": measured_schema(),
             // **The Passengers** (ADR 0008): every Component this recipe
             // composes, carried through the link because a recipe that cannot
             // tell you how to make its own dough is incomplete. The dough's own
             // Visibility is untouched by travelling — it gets no page and no
             // link of its own, and is read only through this one.
             //
-            // The same shape `get_recipe` answers, minus `measured`: a Share
-            // Link's rows carry no subordinate line at all, because Kamosu
-            // converts to a kitchen and a stranger holding a link has none.
+            // The same shape `get_recipe` answers. A Passenger's `measured` is
+            // null until the reader picks measures, and then converts the inner
+            // recipe as written, which is how the page draws it (#683).
             "components": {
                 "type": "array",
-                "items": passenger_schema(),
+                "items": component_schema(),
             },
         },
         "required": [
@@ -8146,19 +8160,6 @@ fn shared_version_schema_of(type_: Value) -> Value {
         ],
         "additionalProperties": false,
     })
-}
-
-/// One Passenger: a Component as a Share Link carries it — [`component_schema`]
-/// with its subordinate lines declared as the empty slot they are.
-///
-/// Declared `null` rather than removed, the way a Food's `nutrition` is
-/// (`get_food`): the shape a Passenger has is the shape a Component has, with
-/// one slot this page never fills. Removing the key would make two shapes where
-/// there is one, and a reader would have to know which of them they held.
-fn passenger_schema() -> Value {
-    let mut schema = component_schema();
-    schema["properties"]["measured"] = json!({ "type": "null" });
-    schema
 }
 
 /// The recipes a Bundle names, subjects or Passengers: one per Lineage.

@@ -27881,6 +27881,305 @@ async fn a_shared_recipes_translations_are_readable_under_the_same_token() {
     assert!(fallback.contains("Shortbread"));
 }
 
+/// A reader of a Share Link picks Grams or Cups (#683): the page and both
+/// Doors answer each amount converted into those measures, beside the words
+/// as written, and without a choice everything is as it was.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_shared_recipe_converts_into_the_measures_its_reader_picks() {
+    let app = support::spawn_app();
+    let (_person, key, _) = person_with_kitchen(&app, "Stéphane");
+    let (branch_id, _) = recipe_with(
+        &app,
+        &key,
+        "Riz au lait de coco",
+        None,
+        json!([
+            { "kind": "ingredient", "text": "½ tasse de lait de coco" },
+            { "kind": "ingredient", "text": "1 pincée de sel" },
+        ]),
+        json!([
+            { "kind": "step", "text": "Préchauffer le four à 350°F." },
+            { "kind": "step", "text": "Verser ½ tasse de lait de coco et mélanger." },
+        ]),
+    );
+    let (status, set) = app.post_op(
+        "set_recipe_language",
+        Some(&key),
+        &json!({ "branch_id": branch_id, "language": "fr" }).to_string(),
+    );
+    assert_eq!(status, 200, "{set}");
+    translate(
+        &app,
+        &key,
+        &branch_id,
+        "en",
+        json!({
+            "title": "Coconut rice pudding",
+            "ingredients": [{ "kind": "ingredient", "text": "½ cup coconut milk" }],
+            "steps": [{ "kind": "step", "text": "Heat the oven to 350°F." }],
+        }),
+    );
+    // A Translation already written in metric, which Grams leaves unchanged.
+    translate(
+        &app,
+        &key,
+        &branch_id,
+        "es",
+        json!({
+            "title": "Arroz con leche de coco",
+            "ingredients": [{ "kind": "ingredient", "text": "120 ml de leche de coco" }],
+            "steps": [{ "kind": "step", "text": "Mezclar todo." }],
+        }),
+    );
+    let (token, _url) = share(&app, &key, &branch_id);
+
+    // Without a choice, the answer keeps the shape it had: no `measured`.
+    let (status, plain) = app.post_op(
+        "read_shared_recipe",
+        None,
+        &json!({ "token": token }).to_string(),
+    );
+    assert_eq!(status, 200, "{plain}");
+    assert!(
+        plain["result"]["recipe"].get("measured").is_none(),
+        "{plain}"
+    );
+
+    // With one, both Doors answer the same conversions, in the recipe's own
+    // Language, on the recipe and on its Translation.
+    let (status, web) = app.post_op(
+        "read_shared_recipe",
+        None,
+        &json!({ "token": token, "measures": "metric" }).to_string(),
+    );
+    assert_eq!(status, 200, "{web}");
+    let call = json!({
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "tools/call",
+        "params": {
+            "name": "read_shared_recipe",
+            "arguments": { "token": token, "measures": "metric" },
+        },
+    });
+    let (status, mcp) = app.post_mcp(&call.to_string(), None);
+    assert_eq!(status, 200, "{mcp}");
+    assert_eq!(
+        web["result"], mcp["result"]["structuredContent"],
+        "the same answer at both Doors"
+    );
+    let measured = &web["result"]["recipe"]["measured"];
+    let milk = measured["ingredients"][0]
+        .as_str()
+        .expect("the cup converts");
+    assert!(
+        milk.starts_with("environ") && milk.ends_with("ml"),
+        "{milk}"
+    );
+    assert_eq!(measured["ingredients"][1], Value::Null, "{measured}");
+    assert_eq!(
+        measured["steps"][0][0]["written"],
+        json!("350°F"),
+        "{measured}"
+    );
+    let oven = measured["steps"][0][0]["measured"].as_str().unwrap();
+    assert!(
+        oven.starts_with("environ") && oven.ends_with("°C"),
+        "{oven}"
+    );
+    // An amount a Step writes converts as an Ingredient Line does.
+    let poured = &measured["steps"][1][0];
+    assert_eq!(poured["written"], json!("½ tasse"), "{measured}");
+    let poured = poured["measured"].as_str().unwrap();
+    let english = &web["result"]["translations"][0]["measured"];
+    assert!(
+        english["ingredients"][0]
+            .as_str()
+            .is_some_and(|line| line.starts_with("about")),
+        "a Translation's words are its own Language's: {english}"
+    );
+
+    // The page as written offers Grams and not Cups: the recipe is in cups.
+    let (status, _type, page) = app.get(&format!("/s/{token}"));
+    assert_eq!(status, 200);
+    assert!(!page.contains(milk), "nothing converted before a choice");
+    assert!(
+        page.contains(&format!(r#"href="/s/{token}?measures=metric""#)),
+        "{page}"
+    );
+    assert!(!page.contains("?measures=us"), "{page}");
+    assert!(page.contains("Grammes") && page.contains("Tel quel"));
+
+    // Picked, each line carries its line beneath it and each Step its oven.
+    let (status, _type, metric) = app.get(&format!("/s/{token}?measures=metric"));
+    assert_eq!(status, 200);
+    assert!(metric.contains(milk), "{metric}");
+    assert!(
+        metric.contains("½ tasse de lait de coco"),
+        "never rewritten"
+    );
+    assert!(metric.contains("350°F&nbsp;<span"), "{metric}");
+    assert!(metric.contains(&format!("({oven})")), "{metric}");
+    assert!(metric.contains("½ tasse&nbsp;<span"), "{metric}");
+    assert!(metric.contains(&format!("({poured})")), "{metric}");
+    assert!(
+        metric.contains(&format!(r#"href="/s/{token}">Tel quel</a>"#)),
+        "As written drops the choice: {metric}"
+    );
+    // It carries over to the Translation and back.
+    assert!(
+        metric.contains(&format!(r#"href="/s/{token}/in/en?measures=metric""#)),
+        "{metric}"
+    );
+    let (status, _type, translated) = app.get(&format!("/s/{token}/in/en?measures=metric"));
+    assert_eq!(status, 200);
+    assert!(translated.contains("½ cup coconut milk"), "{translated}");
+    assert!(translated.contains("about 120 ml"), "{translated}");
+    assert!(
+        translated.contains(&format!(r#"href="/s/{token}?measures=metric""#)),
+        "{translated}"
+    );
+    assert!(
+        translated.contains(&format!(r#"href="/s/{token}/in/en">As written</a>"#)),
+        "{translated}"
+    );
+
+    // What leaves the page carries no choice: the Sheet prints as written,
+    // and the card and its address are the link's own.
+    assert!(metric.contains(&format!(r#"href="/s/{token}/sheet""#)));
+    assert!(!metric.contains("/sheet?measures"));
+    let og_url = metric
+        .split(r#"property="og:url" content=""#)
+        .nth(1)
+        .and_then(|rest| rest.split('"').next())
+        .expect("an og:url");
+    assert!(!og_url.contains("measures"), "{og_url}");
+    assert!(!metric.contains("/card?measures"));
+
+    // An unknown value is the page as written. The Operation refuses it.
+    let (_status, _type, unknown) = app.get(&format!("/s/{token}?measures=imperial"));
+    assert_eq!(unknown, page);
+    let (status, refused) = app.post_op(
+        "read_shared_recipe",
+        None,
+        &json!({ "token": token, "measures": "imperial" }).to_string(),
+    );
+    assert_eq!(status, 400, "{refused}");
+
+    // A Translation the pick changes nothing on still carries it onward.
+    let (status, _type, spanish) = app.get(&format!("/s/{token}/in/es?measures=metric"));
+    assert_eq!(status, 200);
+    assert!(
+        !spanish.contains("Gramos"),
+        "nothing to pick here: {spanish}"
+    );
+    assert!(
+        spanish.contains(&format!(r#"href="/s/{token}?measures=metric""#)),
+        "the way back keeps the pick: {spanish}"
+    );
+
+    // An ended link and a token nobody minted ignore a pick.
+    let (status, ended) = app.post_op(
+        "end_share_link",
+        Some(&key),
+        &json!({ "branch_id": branch_id }).to_string(),
+    );
+    assert_eq!(status, 200, "{ended}");
+    let (_status, _type, ended) = app.get(&format!("/s/{token}?measures=metric"));
+    let (_status, _type, ended_plain) = app.get(&format!("/s/{token}"));
+    assert_eq!(ended, ended_plain);
+    assert!(ended.contains("This link was ended"), "{ended}");
+    let (status, _type, missing) = app.get("/s/nobody-made-this?measures=metric");
+    assert_eq!(status, 404, "{missing}");
+}
+
+/// A recipe in grams offers Cups and not Grams; its Component converts in the
+/// list and in the annexe at the amounts the page shows it in; a recipe with
+/// nothing to convert offers neither (#683).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_shared_recipe_offers_only_the_measures_that_change_it() {
+    let app = support::spawn_app();
+    let (_person, key, _) = person_with_kitchen(&app, "Stéphane");
+    let (_dough, dough_lineage) = recipe_with(
+        &app,
+        &key,
+        "Pizza Dough",
+        Some(("1", "kg")),
+        json!([{ "kind": "ingredient", "text": "500 g bread flour" }]),
+        json!([{ "kind": "step", "text": "Bake at 250 °C for eight minutes." }]),
+    );
+    let (pizza, _) = recipe_with(
+        &app,
+        &key,
+        "Pizza",
+        Some(("2", "pizzas")),
+        json!([
+            { "kind": "ingredient", "text": "Dough for 2 pizzas" },
+            { "kind": "ingredient", "text": "200 g tomato passata" },
+        ]),
+        json!([{ "kind": "step", "text": "Stretch, top and bake." }]),
+    );
+    make_component(
+        &app,
+        &key,
+        &pizza,
+        0,
+        Some("500"),
+        Some("g"),
+        &dough_lineage,
+    );
+    let (token, _url) = share(&app, &key, &pizza);
+
+    let (status, _type, page) = app.get(&format!("/s/{token}"));
+    assert_eq!(status, 200);
+    assert!(page.contains("?measures=us"), "{page}");
+    assert!(!page.contains("?measures=metric"), "{page}");
+
+    let (status, answered) = app.post_op(
+        "read_shared_recipe",
+        None,
+        &json!({ "token": token, "measures": "us" }).to_string(),
+    );
+    assert_eq!(status, 200, "{answered}");
+    let carried = &answered["result"]["recipe"]["components"][0];
+    let flour = carried["measured"]["ingredients"][0]
+        .as_str()
+        .expect("the Component's line converts");
+    // The page shows the dough's lines as written, half of it or not, so the
+    // conversion is of what is written: 500 g is about a pound.
+    assert_eq!(flour, "about 1 lb", "{carried}");
+    let oven = carried["measured"]["steps"][0][0]["measured"]
+        .as_str()
+        .unwrap();
+
+    let (status, _type, cups) = app.get(&format!("/s/{token}?measures=us"));
+    assert_eq!(status, 200);
+    assert!(
+        cups.contains(flour),
+        "the Component's line, in the list: {cups}"
+    );
+    assert!(
+        cups.contains(&format!("({oven})")),
+        "its Step, in the annexe"
+    );
+    assert!(cups.contains("about 7 oz"), "the recipe's own line: {cups}");
+
+    let (salad, _) = recipe_with(
+        &app,
+        &key,
+        "Salad",
+        None,
+        json!([{ "kind": "ingredient", "text": "Tomatoes, a few" }]),
+        json!([{ "kind": "step", "text": "Slice and season." }]),
+    );
+    let (salad_token, _url) = share(&app, &key, &salad);
+    for query in ["", "?measures=metric", "?measures=us"] {
+        let (status, _type, page) = app.get(&format!("/s/{salad_token}{query}"));
+        assert_eq!(status, 200);
+        assert!(!page.contains("measures="), "{query}: {page}");
+    }
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn the_card_is_drawn_once_and_kept() {
     let app = support::spawn_app();

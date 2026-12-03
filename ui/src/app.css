@@ -1496,7 +1496,10 @@
   border-radius: var(--radius-sm);
   overflow: hidden;
 
-  & > button {
+  /* A part is a button where the choice is saved, and a link where it is the
+     address, as on a Share Link page, which runs no script (#683); there the
+     part in force is plain words. */
+  & > :is(button, a, span) {
     min-height: 48px;
     padding: 0 var(--spacing-1);
     border-left: 1px solid var(--color-accent);
@@ -1509,18 +1512,23 @@
     text-overflow: ellipsis;
     --under-pointer: var(--color-ground-2);
   }
+  & > :is(a, span) {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
   /* The row clips what stands outside it, so the caret's ring is drawn
      inside the part it is on. */
-  & > button:focus-visible {
+  & > :is(button, a):focus-visible {
     outline-offset: -4px;
   }
   & > button[aria-pressed="true"]:focus-visible {
     outline-color: var(--color-on-accent);
   }
-  & > button:first-child {
+  & > :is(button, a, span):first-child {
     border-left: 0;
   }
-  & > button[aria-pressed="true"] {
+  & > :is(button[aria-pressed="true"], span[aria-current="page"]) {
     background: var(--color-accent);
     color: var(--color-on-accent);
     font-weight: 600;
