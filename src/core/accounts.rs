@@ -95,7 +95,7 @@ impl Core {
         let key_name = required_text(key_name, "name")?.to_string();
         let secret = generate_secret();
         let hash = hash_secret(&secret);
-        let id = format!("ak_{}", hex::encode(random_bytes(8)));
+        let id = new_id("ak");
         self.db().with_conn(|conn| {
             let is_operator: Option<bool> = conn
                 .query_row("SELECT is_operator FROM people WHERE id = ?1", params![person_id], |r| r.get(0))
@@ -258,9 +258,9 @@ impl Core {
         }
         let password_hash =
             self.noting_a_crowd(self.passwords.work.hash(new_password(password)?))?;
-        let person_id = format!("p_{}", hex::encode(random_bytes(8)));
+        let person_id = new_id("p");
         let session = Session {
-            id: format!("s_{}", hex::encode(random_bytes(8))),
+            id: new_id("s"),
             secret: generate_secret(),
         };
 
@@ -548,7 +548,7 @@ impl Core {
         how: &str,
     ) -> Result<Session, OpError> {
         let secret = generate_secret();
-        let id = format!("s_{}", hex::encode(random_bytes(8)));
+        let id = new_id("s");
         self.db().with_conn(|conn| {
             conn.execute(
                 "INSERT INTO sessions (id, secret_hash, person_id, name) VALUES (?1, ?2, ?3, ?4)",
@@ -794,9 +794,9 @@ impl Core {
         }
         let password_hash =
             self.noting_a_crowd(self.passwords.work.hash(new_password(password)?))?;
-        let person_id = format!("p_{}", hex::encode(random_bytes(8)));
+        let person_id = new_id("p");
         let session = Session {
-            id: format!("s_{}", hex::encode(random_bytes(8))),
+            id: new_id("s"),
             secret: generate_secret(),
         };
         let (operator, cookbook_id) = self.db().with_conn(|conn| {
@@ -959,7 +959,7 @@ impl Core {
         let password_hash =
             self.noting_a_crowd(self.passwords.work.hash(new_password(password)?))?;
         let session = Session {
-            id: format!("s_{}", hex::encode(random_bytes(8))),
+            id: new_id("s"),
             secret: generate_secret(),
         };
         let (person_id, ended) = self.db().with_conn(|conn| {
@@ -1186,7 +1186,7 @@ impl Core {
     /// Invite. Every Person has exactly one Cookbook (ADR 0041), so this never
     /// leaves a Person without one.
     pub fn create_person(&self, name: &str) -> Result<String, OpError> {
-        let id = format!("p_{}", hex::encode(random_bytes(8)));
+        let id = new_id("p");
         self.db().with_conn(|conn| {
             conn.execute(
                 "INSERT INTO people (id, name) VALUES (?1, ?2)",
@@ -1419,7 +1419,7 @@ struct RecoveryEnded {
 /// A new id for an Invite or a recovery link, which an Operator names it by
 /// to revoke it (#535).
 fn account_link_id() -> String {
-    format!("al_{}", hex::encode(random_bytes(8)))
+    new_id("al")
 }
 
 /// Revoke every recovery link of this Person still unspent (#535).

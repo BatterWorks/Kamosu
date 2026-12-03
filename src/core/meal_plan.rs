@@ -156,7 +156,7 @@ impl Core {
             let (week, day) = place.resolve(conn)?;
             let id = planned_meal_id
                 .map(str::to_string)
-                .unwrap_or_else(|| format!("pm_{}", hex::encode(random_bytes(8))));
+                .unwrap_or_else(|| new_id("pm"));
             let owner: Option<String> = conn
                 .query_row(
                     "SELECT person_id FROM planned_meals WHERE id = ?1",
@@ -908,7 +908,7 @@ pub(super) fn plan_imported(
     moment: &str,
 ) -> Result<(String, String), OpError> {
     let (week, day) = place.resolve(conn)?;
-    let id = format!("pm_{}", hex::encode(random_bytes(8)));
+    let id = new_id("pm");
     let planned = match what {
         ImportedMeal::Recipe { branch_id, times } => {
             let head = branch_head(conn, branch_id)?;

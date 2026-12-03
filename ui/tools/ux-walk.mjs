@@ -117,7 +117,6 @@ export function faultsOf(tasks) {
 	/** @type {string[]} */
 	const faults = [];
 	const seen = new Set();
-	const selector = /^[#.[]|[>~]|::?[a-z-]+\(|\[[a-z-]+=|^[a-z]+\.[a-z]/i;
 	for (const [index, raw] of tasks.entries()) {
 		const task = /** @type {Partial<Task>} */ (raw ?? {});
 		const name = task.id ?? `task ${index + 1}`;
@@ -137,19 +136,31 @@ export function faultsOf(tasks) {
 			continue;
 		}
 		for (const [at, step] of task.steps.entries()) {
-			const where = `${name}, step ${at + 1}`;
-			const tap = typeof step.tap === 'string';
-			const type = typeof step.type === 'string';
-			if (tap === type) {
-				faults.push(`${where}: a step taps one control or types into one field`);
-				continue;
-			}
-			const named = tap ? step.tap : step.into;
-			if (!named?.trim()) faults.push(`${where}: it names nothing to ${tap ? 'tap' : 'type into'}`);
-			else if (selector.test(named)) faults.push(`${where}: "${named}" is a selector, not words`);
+			faults.push(...stepFaults(step, `${name}, step ${at + 1}`));
 		}
 	}
 	return faults;
+}
+
+/** Anything shaped like a CSS selector, which a step never names. */
+const SELECTOR = /^[#.[]|[>~]|::?[a-z-]+\(|\[[a-z-]+=|^[a-z]+\.[a-z]/i;
+
+/**
+ * What is wrong with one step, one line each, or nothing: it taps one
+ * control or types into one field, named as a person sees it.
+ * `just docs-pictures` holds its steps to the same (#792).
+ * @param {Step} step
+ * @param {string} where the task and step, which each line starts with
+ * @returns {string[]}
+ */
+export function stepFaults(step, where) {
+	const tap = typeof step.tap === 'string';
+	const type = typeof step.type === 'string';
+	if (tap === type) return [`${where}: a step taps one control or types into one field`];
+	const named = tap ? step.tap : step.into;
+	if (!named?.trim()) return [`${where}: it names nothing to ${tap ? 'tap' : 'type into'}`];
+	if (SELECTOR.test(named)) return [`${where}: "${named}" is a selector, not words`];
+	return [];
 }
 
 // ── the Depth table ──────────────────────────────────────────────────────────
@@ -229,12 +240,37 @@ export function writeHandover(folder, walks) {
 export class Stopped extends ToolError {}
 
 /**
+ * Stop a walk where it stands: a picture of the screen as `stopped.png` in
+ * `folder`, what it held for a screen reader beside it as `stopped.aria.txt`,
+ * and a `Stopped` that says why, where, and where the picture is. `just
+ * docs-pictures` stops the same way (#792).
+ * @param {import('playwright').Page} page
+ * @param {string} folder
+ * @param {string} why what stopped, and where in the walk
+ * @returns {Promise<never>}
+ */
+export async function stopHere(page, folder, why) {
+	fs.mkdirSync(folder, { recursive: true });
+	const file = path.join(folder, 'stopped.png');
+	await picture(page, file).catch(() => {});
+	const held = await page
+		.locator('body')
+		.ariaSnapshot()
+		.catch(() => '');
+	fs.writeFileSync(path.join(folder, 'stopped.aria.txt'), `${held}\n`);
+	const url = new URL(page.url());
+	throw new Stopped(
+		`${why}\n  stopped on ${url.pathname + url.search}, pictured in ${path.relative(ROOT, file)}`,
+	);
+}
+
+/**
  * The control a step names, among the roles a person taps, or the field it
  * types into, by its label.
  * @param {import('playwright').Page} page
  * @param {Step} step
  */
-function controlOf(page, step) {
+export function controlOf(page, step) {
 	if (step.type !== undefined) {
 		const label = /** @type {string} */ (step.into);
 		return page
@@ -258,7 +294,7 @@ function controlOf(page, step) {
  * @param {import('playwright').Locator} locator
  * @param {number} limit
  */
-async function firstVisible(locator, limit) {
+export async function firstVisible(locator, limit) {
 	const deadline = Date.now() + limit;
 	for (;;) {
 		const count = await locator.count();
@@ -277,7 +313,7 @@ async function firstVisible(locator, limit) {
  * the screen, is not in view.
  * @param {import('playwright').Locator} control
  */
-async function inView(control) {
+export async function inView(control) {
 	return control.evaluate((element) => {
 		const box = element.getBoundingClientRect();
 		const inside =
@@ -289,6 +325,31 @@ async function inView(control) {
 }
 
 /**
+ * The requests a page has open, and when the last one began or ended, for
+ * `settle` to wait on.
+ * @param {import('playwright').Page} page
+ */
+export function watchRequests(page) {
+	const requests = { open: new Set(), last: Date.now() };
+	page.on('request', (request) => {
+		// A page loading anew, as the Language screen does, leaves the old
+		// one's requests unanswered and unreported, as `openSettled` knows (#635).
+		if (request.isNavigationRequest() && request.frame() === page.mainFrame()) {
+			requests.open.clear();
+		}
+		requests.open.add(request);
+		requests.last = Date.now();
+	});
+	for (const event of /** @type {const} */ (['requestfinished', 'requestfailed'])) {
+		page.on(event, (request) => {
+			requests.open.delete(request);
+			requests.last = Date.now();
+		});
+	}
+	return requests;
+}
+
+/**
  * Wait until the screen has stopped changing where it stands, after a tap:
  * no request open and none finished for `QUIET_MS`, nothing in the document
  * changed for as long, every font in and every picture drawn. `openSettled`
@@ -297,7 +358,7 @@ async function inView(control) {
  * @param {{ open: Set<unknown>, last: number }} requests
  * @returns {Promise<string | undefined>} what was still changing, or nothing once settled
  */
-async function settle(page, requests) {
+export async function settle(page, requests) {
 	const deadline = Date.now() + LIMIT_MS;
 	for (;;) {
 		const look = await page
@@ -338,7 +399,7 @@ async function settle(page, requests) {
  * @param {import('playwright').Page} page
  * @param {string} file
  */
-async function picture(page, file) {
+export async function picture(page, file) {
 	await hideBrowserCards(page, 'en');
 	await page.screenshot({ path: file, animations: 'disabled', caret: 'hide' });
 }
@@ -358,22 +419,7 @@ async function picture(page, file) {
 export async function walkTask(page, origin, task, out, { limit = LIMIT_MS } = {}) {
 	fs.rmSync(out, { recursive: true, force: true });
 	fs.mkdirSync(out, { recursive: true });
-	const requests = { open: new Set(), last: Date.now() };
-	page.on('request', (request) => {
-		// A page loading anew, as the Language screen does, leaves the old
-		// one's requests unanswered and unreported, as `openSettled` knows (#635).
-		if (request.isNavigationRequest() && request.frame() === page.mainFrame()) {
-			requests.open.clear();
-		}
-		requests.open.add(request);
-		requests.last = Date.now();
-	});
-	for (const event of /** @type {const} */ (['requestfinished', 'requestfailed'])) {
-		page.on(event, (request) => {
-			requests.open.delete(request);
-			requests.last = Date.now();
-		});
-	}
+	const requests = watchRequests(page);
 	/** @type {Taken[]} */
 	const taken = [];
 	const screen = () => {
@@ -386,18 +432,7 @@ export async function walkTask(page, origin, task, out, { limit = LIMIT_MS } = {
 		taken.push({ picture: name, screen: screen(), ...step });
 	};
 	/** @param {string} where @param {string} why */
-	const stop = async (where, why) => {
-		const file = path.join(out, 'stopped.png');
-		await picture(page, file).catch(() => {});
-		const held = await page
-			.locator('body')
-			.ariaSnapshot()
-			.catch(() => '');
-		fs.writeFileSync(path.join(out, 'stopped.aria.txt'), `${held}\n`);
-		throw new Stopped(
-			`${task.id}, ${where}: ${why}\n  stopped on ${screen()}, pictured in ${path.relative(ROOT, file)}`,
-		);
-	};
+	const stop = (where, why) => stopHere(page, out, `${task.id}, ${where}: ${why}`);
 
 	const unsettled = await openSettled(page, origin + task.start);
 	if (unsettled) await stop('its start', `the screen did not settle: ${unsettled}`);
@@ -447,7 +482,7 @@ export async function walkTask(page, origin, task, out, { limit = LIMIT_MS } = {
  * @param {string} from
  * @param {string} to
  */
-function copySampleLibrary(from, to) {
+export function copySampleLibrary(from, to) {
 	fs.mkdirSync(to, { recursive: true });
 	for (const entry of fs.readdirSync(from, { withFileTypes: true })) {
 		if (['as-a-demo', 'SAMPLE-LIBRARY'].includes(entry.name)) continue;
@@ -463,10 +498,11 @@ function copySampleLibrary(from, to) {
  * @param {string} data
  * @param {string} api
  * @param {string} name
+ * @param {Record<string, string>} [clock] what moves the instance's clock, which the link is minted by too
  */
-async function signInAs(binary, data, api, name) {
+export async function signInAs(binary, data, api, name, clock = {}) {
 	const link = execFileSync(binary, ['recover', name], {
-		env: instanceEnv(data, 0),
+		env: { ...instanceEnv(data, 0), ...clock },
 		encoding: 'utf8',
 	}).trim();
 	return signInAt(`${api}/auth/recover`, {
@@ -483,7 +519,7 @@ async function signInAs(binary, data, api, name) {
  * @param {string} secret
  * @param {Task['start']} start
  */
-async function startOf(api, secret, start) {
+export async function startOf(api, secret, start) {
 	if (typeof start === 'string') return start;
 	const { recipes } = await op(api, secret, 'search_recipes', { query: start.recipe });
 	const named = recipes.filter((/** @type {{ title: string }} */ r) => r.title === start.recipe);

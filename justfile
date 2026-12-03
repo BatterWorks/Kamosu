@@ -355,6 +355,24 @@ ux-walk folder *tasks:
     just sample-library
     node ui/tools/ux-walk.mjs --binary "{{binary}}" "{{folder}}" {{tasks}}
 
+# Take every picture the docs show, or the named ones (readme/history...),
+# from the Sample Library, into the files the README and the docs read (#792).
+# The pictures are declared in ui/tools/docs-pictures.mjs. It never touches the
+# dev instance: it builds the Sample Library into a throwaway folder and takes
+# each picture on a throwaway instance on 127.0.0.1, every clock fixed at the
+# list's moment with libfaketime, so the same code gives the same files on any
+# day. It ends naming the files that differ from what is committed, and its
+# run time. Like `just ux-walk`, it builds ui/build, which leaves a running
+# vite answering 500 until the next `just dev-start`.
+docs-pictures *pictures:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    just _npm-deps
+    cargo build
+    trap 'echo "ui/build was rebuilt: a running vite answers 500 until the next \`just dev-start\`"' EXIT
+    just ui-build
+    node ui/tools/take-pictures.mjs --binary "{{binary}}" {{pictures}}
+
 # ── Cutting a release ─────────────────────────────────────────────────────────
 
 # A release is cut by these two commands and nothing else (ADR 0047). The

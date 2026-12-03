@@ -1305,8 +1305,8 @@ impl Core {
 
             let outcome = match existing {
                 None => {
-                    let lineage_id = format!("l_{}", hex::encode(random_bytes(8)));
-                    let branch_id = format!("b_{}", hex::encode(random_bytes(8)));
+                    let lineage_id = new_id("l");
+                    let branch_id = new_id("b");
                     // An imported recipe has no Language to disagree with, so
                     // detection simply sets one (ADR 0025) — the same rule a
                     // recipe typed in by hand follows, through the same code.

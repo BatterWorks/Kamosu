@@ -2574,7 +2574,7 @@ fn busiest_food(
 /// Mint a brand-new Food carrying exactly the given names — the "created
 /// automatically from whatever word a Reading found" half of #47.
 fn create_food(conn: &Connection, names: &[(&str, &str)]) -> Result<String, OpError> {
-    let food_id = format!("f_{}", hex::encode(random_bytes(8)));
+    let food_id = new_id("f");
     conn.execute("INSERT INTO foods (id) VALUES (?1)", params![food_id])
         .map_err(|e| OpError::internal(format!("cannot create Food: {e}")))?;
     for (language, word) in names {

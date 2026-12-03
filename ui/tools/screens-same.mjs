@@ -35,13 +35,23 @@ export function compare(before, after) {
 	for (const name of names) {
 		if (!is.includes(name)) differences.push(`${name}: only in ${before}`);
 		else if (!was.includes(name)) differences.push(`${name}: only in ${after}`);
-		else if (
-			!fs.readFileSync(path.join(before, name)).equals(fs.readFileSync(path.join(after, name)))
-		) {
+		else if (!samePicture(path.join(before, name), path.join(after, name))) {
 			differences.push(`${name}: differs`);
 		}
 	}
 	return { compared: names.length, differences };
+}
+
+/**
+ * Whether two pictures are the same, byte for byte. `just docs-pictures`
+ * asks it of each picture it wrote and the one committed (#792).
+ * @param {string | Buffer} one a file, or its bytes
+ * @param {string | Buffer} other
+ */
+export function samePicture(one, other) {
+	const bytes = (/** @type {string | Buffer} */ it) =>
+		Buffer.isBuffer(it) ? it : fs.readFileSync(it);
+	return bytes(one).equals(bytes(other));
 }
 
 if (process.argv[1] === import.meta.filename) {

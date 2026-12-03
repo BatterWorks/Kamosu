@@ -334,7 +334,7 @@ export async function openBrowser({ webkit = false, env } = {}) {
  * @param {string} secret
  * @param {number[]} size
  * @param {string} [locale]
- * @param {{ touch?: boolean }} [options] a touch screen, as `toolContext` takes it
+ * @param {{ touch?: boolean, timezone?: string }} [options] a touch screen and a time zone, as `toolContext` takes them
  */
 export async function signedInContext(browser, origin, secret, size, locale = 'en', options = {}) {
 	const context = await toolContext(browser, size, locale, options);
@@ -366,15 +366,24 @@ export async function signedInContext(browser, origin, secret, size, locale = 'e
  * With `touch`, the window is a touch screen with no mouse, as a phone or an
  * iPad is, so a screen draws what it draws there: the `(hover: hover)` gate
  * hides what only a pointer sees (#223).
+ *
+ * With `timezone`, the window's clock reads in that zone rather than this
+ * machine's, so `just docs-pictures` draws the same dates anywhere (#792).
  * @param {import('playwright').Browser} browser
  * @param {number[]} size
  * @param {string} [locale]
- * @param {{ touch?: boolean }} [options]
+ * @param {{ touch?: boolean, timezone?: string }} [options]
  */
-export async function toolContext(browser, [width, height], locale = 'en', { touch = false } = {}) {
+export async function toolContext(
+	browser,
+	[width, height],
+	locale = 'en',
+	{ touch = false, timezone } = {},
+) {
 	const context = await browser.newContext({
 		viewport: { width, height },
 		...(touch ? { hasTouch: true, isMobile: true } : {}),
+		...(timezone ? { timezoneId: timezone } : {}),
 		serviceWorkers: 'block',
 		reducedMotion: 'reduce',
 	});

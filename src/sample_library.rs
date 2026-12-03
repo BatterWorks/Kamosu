@@ -209,6 +209,11 @@ fn copy_folder(from: &Path, to: &Path) -> Result<(), OpError> {
 /// Build the Sample Library into `dir`, emptied first: every step of the
 /// story played as its cook, then moved back to its own moment.
 pub fn build(dir: &Path) -> Result<Built, OpError> {
+    let told = Files::get("story.json")
+        .ok_or_else(|| OpError::internal("the Sample Library has no story.json"))?;
+    // Every row the story makes gets the same id in every build of it, so
+    // what a screen draws from an id, a recipe's Cover, is drawn alike (#792).
+    let _ids = crate::core::SampleLibraryIds::start(&told.data);
     let story = story()?;
     empty_for_building(dir)?;
     let db = Arc::new(Db::open(dir)?);

@@ -94,7 +94,7 @@ impl Core {
     /// screen choice 2). The raw Secret is returned once and kept only hashed.
     pub fn invite_to_cookbook(&self, person_id: &str) -> Result<(String, String), OpError> {
         let secret = generate_secret();
-        let id = format!("ci_{}", hex::encode(random_bytes(8)));
+        let id = new_id("ci");
         self.db().with_conn(|conn| {
             let cookbook_id = cookbook_of_person(conn, person_id)?;
             conn.execute(
@@ -194,7 +194,7 @@ impl Core {
             )
             .map_err(|e| OpError::internal(format!("cannot spend Cookbook Invite: {e}")))?;
             if from != into {
-                let join_id = format!("cj_{}", hex::encode(random_bytes(8)));
+                let join_id = new_id("cj");
                 conn.execute(
                     "INSERT INTO cookbook_joins (id, invite_id, from_cookbook, into_cookbook, accepted_by) \
                      VALUES (?1, ?2, ?3, ?4, ?5)",
@@ -1276,7 +1276,7 @@ pub(super) fn insert_person_cookbook(
     conn: &Connection,
     person_id: &str,
 ) -> Result<String, OpError> {
-    let cookbook_id = format!("c_{}", hex::encode(random_bytes(8)));
+    let cookbook_id = new_id("c");
     insert_cookbook(conn, &cookbook_id, &cookbook_id, person_id)?;
     Ok(cookbook_id)
 }
@@ -1531,7 +1531,7 @@ pub(super) fn copy_branch_at(
             .map_err(|e| OpError::internal(format!("cannot read Version: {e}")))?,
         None => head,
     };
-    let new_branch_id = format!("b_{}", hex::encode(random_bytes(8)));
+    let new_branch_id = new_id("b");
     // A variation keeps the name it was given wherever it goes; an unnamed
     // Branch is named after the Cookbook it came from only where the
     // receiver already holds one of its own of the same recipe (#136).
@@ -1939,7 +1939,7 @@ fn join_cookbooks(conn: &Connection, from: &str, into: &str, joiner: &str) -> Re
                 None => {
                     conn.execute(
                         "UPDATE branches SET travelling_id = ?1 WHERE id = ?2",
-                        params![format!("b_{}", hex::encode(random_bytes(8))), branch_id],
+                        params![new_id("b"), branch_id],
                     )
                     .map_err(|e| OpError::internal(format!("cannot re-mint Travelling id: {e}")))?;
                 }
@@ -2316,7 +2316,7 @@ pub(super) fn find_or_create_import(
     {
         return Ok(id);
     }
-    let id = format!("imp_{}", hex::encode(random_bytes(8)));
+    let id = new_id("imp");
     conn.execute(
         "INSERT INTO imports (id, cookbook_id, source_kind) VALUES (?1, ?2, ?3)",
         params![id, cookbook_id, source_kind],
@@ -2355,7 +2355,7 @@ pub(super) fn separate(
     // A Cookbook's Hand is minted with it and never changes (#131, answer
     // 6): the Cookbook that stays keeps its own, and the leaver's new one is
     // made with a new Hand, like any Cookbook, under its own id.
-    let own = format!("c_{}", hex::encode(random_bytes(8)));
+    let own = new_id("c");
     let staying_hand = cookbook_hand(conn, cookbook_id)?;
     conn.execute(
         "DELETE FROM cookbook_authors WHERE cookbook_id = ?1 AND person_id = ?2",

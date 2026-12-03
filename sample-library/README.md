@@ -93,6 +93,11 @@ one another. Two things follow from that:
   step's own day. The build does refuse a library that keeps any time from the
   day it was built.
 
+Every build gives every row the same id, a recipe's Lineage among them, so
+what a screen draws from an id, such as a recipe's Cover, is the same each time
+the library is built. `just docs-pictures` takes the docs' pictures from this
+library, and counts on it.
+
 A deadline a step sets ahead of itself, such as a Runner's hold on a Job, runs
 in the build's own time, so the steps after it still find it ahead. When the
 story ends, any deadline still ahead moves back with the last step.
