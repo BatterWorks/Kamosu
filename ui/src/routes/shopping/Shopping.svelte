@@ -88,6 +88,16 @@
 	 */
 	const reread = rereads('get_shopping_list');
 
+	// How this Person reads, asked only so the phone keeps it: with no
+	// network, the phone adds this list up itself in those measures and that
+	// Language, and with nothing kept it would fall back to American measures
+	// in English (#746). Its answer is not this screen's to show.
+	$effect(() => {
+		kamosu.getReadingPreferences({}).catch((error: unknown) => {
+			if (!(error instanceof OperationError)) throw error;
+		});
+	});
+
 	$effect(() => {
 		void reread.count;
 		let current = true;

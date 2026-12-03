@@ -393,6 +393,12 @@ describe('the settings screen', () => {
 		expect(await screen.findByText(/✓ Saved/)).toBeInTheDocument();
 		expect(screen.getByText('1 cup flour')).toBeInTheDocument();
 		expect(screen.getByText('125 g')).toBeInTheDocument();
+		// Read again once saved, so the phone keeps the change for the
+		// Shopping List it adds up with no network (#746).
+		const asked = kamosu.calls.map((call) => call.operation);
+		expect(asked.lastIndexOf('get_reading_preferences')).toBeGreaterThan(
+			asked.indexOf('set_reading_preferences'),
+		);
 	});
 
 	it('takes the tick away when the next measure is refused, putting the last one back (#653)', async () => {

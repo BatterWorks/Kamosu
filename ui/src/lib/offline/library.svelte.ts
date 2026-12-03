@@ -216,6 +216,17 @@ export class Library {
 		void persist();
 
 		let failed = false;
+		// How this Person reads, which the phone adds its Shopping List up in
+		// with no network (#746). Read at every fill, top-ups included, so a
+		// change made online is what the next offline list follows; a screen
+		// that never opened Settings would otherwise leave nothing kept, and
+		// the list would fall back to American measures in English.
+		try {
+			await this.#kamosu.getReadingPreferences();
+		} catch (error) {
+			if (!(error instanceof OperationError)) throw error;
+			failed = unreachable(error);
+		}
 		const reader = async () => {
 			for (let entry = queue.shift(); entry && !failed; entry = queue.shift()) {
 				try {
