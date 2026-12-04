@@ -178,6 +178,9 @@
 			async () => {
 				if (deleted) await kamosu.deleteAccount({ name: who });
 				else await kamosu.disableAccount({ name: who });
+				// Its recovery link ended with it, so it is no longer offered
+				// for copying (#824).
+				if (recovery?.who === who) recovery = undefined;
 			},
 			async () => {
 				// A disabled or deleted Person's recovery link is no longer live.
@@ -382,7 +385,9 @@
 						<div class="px-3 pb-3">
 							<!-- Two by two, so four acts of different weight are read as
 							     four. A disabled Person is offered Enable where the
-							     others are offered Disable (#805). -->
+							     others are offered a recovery link and Disable
+							     (#805): the Core refuses a disabled Person a
+							     recovery link, so their row holds three (#824). -->
 							<div class="grid grid-cols-2 gap-2">
 								<button
 									type="button"
@@ -391,14 +396,6 @@
 									class="second-button"
 								>
 									{account.is_operator ? m.operator_stand_down() : m.operator_make_operator()}
-								</button>
-								<button
-									type="button"
-									disabled={acting.working}
-									onclick={() => mintRecovery(account.name)}
-									class="second-button"
-								>
-									{m.operator_recovery()}
 								</button>
 								{#if account.disabled}
 									<button
@@ -410,6 +407,14 @@
 										{m.operator_enable()}
 									</button>
 								{:else}
+									<button
+										type="button"
+										disabled={acting.working}
+										onclick={() => mintRecovery(account.name)}
+										class="second-button"
+									>
+										{m.operator_recovery()}
+									</button>
 									<button
 										type="button"
 										disabled={acting.working}
