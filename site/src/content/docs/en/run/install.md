@@ -166,7 +166,7 @@ docker logs kamosu
 **You should see**, after a few lines about the database, a line such as:
 
 ```text
-Kamosu 0.6.0 serving on http://0.0.0.0:5266 (data in /data)
+Kamosu 0.7.0 serving on http://0.0.0.0:5266 (data in /data)
 ```
 
 Then ask it whether it is ready to set up:

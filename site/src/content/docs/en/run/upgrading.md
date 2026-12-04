@@ -24,7 +24,7 @@ curl -s -X POST http://localhost:5266/api/op/instance_status \
   -H 'Content-Type: application/json' -d '{}'
 ```
 
-**You should see** `"version":"0.6.0"`, or whichever release you run.
+**You should see** `"version":"0.7.0"`, or whichever release you run.
 **Settings › About Kamosu** says the same.
 
 ## 2. Read what the new release asks of you
@@ -41,7 +41,7 @@ container never touches it.
 ### With Docker Compose
 
 If the `image:` line of `docker-compose.yml` names a release, such as
-`battermanz/kamosu:0.5.0`, change it to the new one, or to `latest`, first:
+`battermanz/kamosu:0.6.0`, change it to the new one, or to `latest`, first:
 `pull` fetches what that line names.
 
 ```sh
@@ -79,7 +79,7 @@ new container's id.
 
 > [!NOTE]
 > `latest` is always the newest release. To choose when you upgrade, name a
-> release instead, such as `battermanz/kamosu:0.6.0`, in the commands above
+> release instead, such as `battermanz/kamosu:0.7.0`, in the commands above
 > or on the `image:` line of `docker-compose.yml`, and change it when you
 > upgrade.
 
@@ -148,7 +148,7 @@ is putting the Snapshot back and running the release before.
    `kamosu.db` keeps the file's owner, user 65532. The Snapshots stay in the
    folder, which does no harm.
 
-4. Start the release before by its number, such as `battermanz/kamosu:0.5.0`,
+4. Start the release before by its number, such as `battermanz/kamosu:0.6.0`,
    with the command for your engine under *3. Pull the new image and start it
    again*, the image named by its number in place of `latest`. With Docker
    Compose, write that on the `image:` line of `docker-compose.yml` first, and

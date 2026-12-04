@@ -39,6 +39,7 @@
 - Checking a pasted recipe or a PDF, the lines are plain text to read, and *Choose the line* turns them into rows tall enough to tap, with a filled dot on the line the method starts at; tapping one moves the split there and *Cancel* leaves it. *A line earlier* and *A line later* stand beside it. A screen reader says each line's own words with what choosing it, or moving by one, does. Before, every line was a short row that moved the split when tapped, nothing showed that it could be, and a screen reader said the same words for each. [#763]
 - A new recipe link says which recipe it opens: it ends in the recipe's name and six random characters, as in `/s/tomato-soup-k7m2xq`. It keeps that name when the recipe is renamed, and every link already sent keeps its address and still opens. Before, a link was 64 letters and figures that said nothing. A link can now be guessed by somebody patient enough, and gives one recipe to read; `SECURITY.md` says how long that takes. [#682]
 - The Runner, the published agent and its fence, when they send you to read about a setting or a refusal, name the page on the docs site at https://docs-kamosu.battercloud.cc where the Runner's guide now lives. Before, they named `docs/runner.md` in Kamosu's repository, which has moved there, as have the guides to the Security Record's log lines and to building the iPhone Shortcut. [#798]
+- Kamosu's image is built on Rust 1.100, Node 26 and the newest distroless base, and the agent's image is built again with the security fixes Alpine published since the previous release, among them ffmpeg's and OpenSSL's. [#828]
 
 ### Fixed
 
@@ -145,6 +146,7 @@
 [#812]: https://github.com/BatterWorks/Kamosu/issues/812
 [#820]: https://github.com/BatterWorks/Kamosu/issues/820
 [#824]: https://github.com/BatterWorks/Kamosu/issues/824
+[#828]: https://github.com/BatterWorks/Kamosu/pull/828
 
 ## v0.6.0 - 2026-11-13
 

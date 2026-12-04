@@ -191,7 +191,7 @@ The machines that build the images and the credentials that push them are not de
 
 `images` must:
 
-- Fetch every base image a Dockerfile names from its registry on each build, never reusing a copy the build machine already holds, so a moving tag such as `node:24-slim` gives its newest image.
+- Fetch every base image a Dockerfile names from its registry on each build, never reusing a copy the build machine already holds, so a moving tag such as `node:26-slim` gives its newest image.
 - Build from the tagged commit, never from a working tree, and pass every build `--build-arg VERSION=<version>` and `--build-arg GIT_SHA=<the tagged commit>`. The Dockerfile writes them to the `org.opencontainers.image.version` and `org.opencontainers.image.revision` labels, which are empty without them.
 - Push two tags to `battermanz/kamosu` on Docker Hub, each for amd64 and arm64: `<version>` and `latest`, from one Docker build. Docker and Podman both run that image. Releases up to 0.5.0 also pushed a Podman-built pair, `podman-<version>` and `podman-latest`, which #483 dropped: Podman runs the Docker-built image as it is, so the second build cost a release time and gave readers two pairs to choose between for nothing. Those tags stay on Docker Hub where they are, and `images` never reads or moves them.
 - Skip a tag that already points at the image it would push, and refuse if a different image sits under the version. A published version is never overwritten.
