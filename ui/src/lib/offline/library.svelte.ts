@@ -214,17 +214,30 @@ export class Library {
 		void persist();
 
 		let failed = false;
+		// Reads kept for screens that read no recipe, each asked on its own, so
+		// one refused leaves the other asked. Only a network gone stops the fill.
+		const keep = async (read: () => Promise<unknown>) => {
+			if (failed) return;
+			try {
+				await read();
+			} catch (error) {
+				if (!(error instanceof OperationError)) throw error;
+				failed = unreachable(error);
+			}
+		};
 		// How this Person reads, which the phone adds its Shopping List up in
 		// with no network (#746). Read at every fill, top-ups included, so a
 		// change made online is what the next offline list follows; a screen
 		// that never opened Settings would otherwise leave nothing kept, and
 		// the list would fall back to American measures in English.
-		try {
-			await this.#kamosu.getReadingPreferences();
-		} catch (error) {
-			if (!(error instanceof OperationError)) throw error;
-			failed = unreachable(error);
-		}
+		await keep(() => this.#kamosu.getReadingPreferences());
+		// Home's shelves, asked as Home asks them (#812). Home's own first read
+		// on a first visit goes out before the service worker takes the page,
+		// so it is never kept, and offline Home would have nothing to show.
+		// Only when the phone holds none: Home keeps its own copy fresh each
+		// time it opens online, and asking again would refresh it behind and
+		// reshuffle *never cooked* under a cook looking at Home.
+		if (!(await keptAt('home_shelves', {}))) await keep(() => this.#kamosu.homeShelves({}));
 		const reader = async () => {
 			for (let entry = queue.shift(); entry && !failed; entry = queue.shift()) {
 				try {
