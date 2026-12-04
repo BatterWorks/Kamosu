@@ -141,7 +141,7 @@ Each person under **Everyone** in **Settings › People** opens to these:
 | --- | --- | --- |
 | Make them an Operator | **Make an Operator** | They run this Kamosu with you |
 | Stop them being one | **Stand down** | They are a cook again |
-| Send a new password link | **Recovery link** | A link, good once, where they choose a new password. Copy it and send it |
+| Send a new password link | **Recovery link**, on an account that is not disabled | A link, good once, where they choose a new password. Copy it and send it. Enable a disabled account first |
 | Stop them signing in | **Disable** | Their devices and keys stop at once, and the account stays, marked *disabled* |
 | Let them sign in again | **Enable**, on a disabled account | Their password and passkeys work again, and an Operator is one again. The devices, keys, calendar link and recovery link the disable stopped stay stopped |
 | Close the account | **Delete** | The same, for good. Their name stays on every version they wrote |

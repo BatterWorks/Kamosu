@@ -448,6 +448,26 @@ describe("This instance's pages", () => {
 		expect(within(camille).getByText(/recovery link for Camille/i)).toBeInTheDocument();
 	});
 
+	it('takes a recovery link off the screen once its Person is disabled (#824)', async () => {
+		renderScreen(People, {
+			...quiet,
+			mint_recovery_link: { link: '/recover/3b71d0ae5c92', url: null },
+			disable_account: { disabled: true },
+		});
+
+		const camille = await openPerson('Camille');
+		await fireEvent.click(within(camille).getByRole('button', { name: 'Recovery link' }));
+		await within(camille).findByText(/recovery link for Camille/i);
+
+		// Disabling ends the link, so offering it for copying offers a link
+		// that is always refused.
+		await fireEvent.click(within(camille).getByRole('button', { name: 'Disable' }));
+		const sheet = await screen.findByRole('dialog');
+		await fireEvent.click(within(sheet).getByRole('button', { name: 'Disable' }));
+		await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+		expect(screen.queryByText(/recovery link for Camille/i)).not.toBeInTheDocument();
+	});
+
 	it('shows a recovery link at the public address once one is set (#663)', async () => {
 		renderScreen(People, {
 			...quiet,
@@ -607,6 +627,11 @@ describe("This instance's pages", () => {
 
 		const camille = await openPerson('Camille');
 		expect(within(camille).queryByRole('button', { name: 'Disable' })).not.toBeInTheDocument();
+		// A recovery link for a disabled account is always refused, so the
+		// row does not offer one (#824).
+		expect(
+			within(camille).queryByRole('button', { name: 'Recovery link' }),
+		).not.toBeInTheDocument();
 		// Enabling loses nothing, so it acts at once with no panel first.
 		await fireEvent.click(within(camille).getByRole('button', { name: 'Enable' }));
 		expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
