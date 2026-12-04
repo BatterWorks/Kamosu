@@ -58,8 +58,11 @@ import {
 	chosen,
 	clockEnv,
 	faketimeLibrary,
+	holdMintedStill,
+	mintedIn,
 	nameOf,
 	pictureFaults,
+	shownInstead,
 	takePicture,
 } from './take-pictures.mjs';
 import { Stopped, depthTable, faultsOf, walkTask, writeHandover } from './ux-walk.mjs';
@@ -2174,5 +2177,137 @@ describe('a picture taken (#792)', () => {
 		await expect(taken({ shows: 'Shopping list' })).rejects.toThrow(
 			/readme\/test, its screen: it does not show "Shopping list"/,
 		);
+	});
+});
+
+describe('what the instance mints, held still on a picture (#818)', () => {
+	const hex = (/** @type {string} */ value) => ({ value, kind: /** @type {const} */ ('hex') });
+	const link = (/** @type {string} */ value) => ({ value, kind: /** @type {const} */ ('link') });
+
+	it('shows a value of the same length and letters in its place, the same for the same place', () => {
+		const secret = crypto.randomBytes(32).toString('hex');
+		const other = crypto.randomBytes(32).toString('hex');
+		expect(shownInstead(hex(secret), 0)).toMatch(/^[0-9a-f]{64}$/);
+		expect(shownInstead(hex(secret), 0)).toBe(shownInstead(hex(other), 0));
+		expect(shownInstead(hex(secret), 0)).not.toBe(shownInstead(hex(secret), 1));
+		expect(shownInstead(link('xbhxtq'), 0)).toMatch(/^[abcdefghjkmnpqrstuvwxyz23456789]{6}$/);
+		// A Share Link's part that happens to read as hex is still a Share Link's.
+		expect(shownInstead(link('bad2c4'), 0)).toBe(shownInstead(link('65wp5z'), 0));
+	});
+
+	it('finds a secret, a Share Link’s random part and a new recipe’s Lineage id', () => {
+		const secret = 'ab'.repeat(32);
+		expect(
+			mintedIn('invite_to_kitchen', { ok: true, result: { invite_id: 'i_1', secret } }),
+		).toEqual([hex(secret)]);
+		expect(mintedIn('mint_invite', { result: { id: 'i_1', link: `/invite/${secret}` } })).toEqual([
+			hex(secret),
+		]);
+		expect(
+			mintedIn('get_share_link', {
+				ok: true,
+				result: { shared: true, url: 'https://demo.kamosu.example/s/tarte-tatin-xbhxtq' },
+			}),
+		).toEqual([link('xbhxtq')]);
+		expect(mintedIn('share_recipe', { result: { url: 'https://x.example/s/k7m2xqab9c' } })).toEqual(
+			[link('k7m2xqab9c')],
+		);
+		// A recipe's Source on some site's /s/ page is not a Share Link.
+		expect(mintedIn('get_recipe', { result: { url: 'https://site.example/s/bread' } })).toEqual([]);
+		expect(
+			mintedIn('create_recipe', { result: { lineage_id: 'l_0123456789abcdef', branch_id: 'b_1' } }),
+		).toEqual([hex('0123456789abcdef')]);
+		// A recipe read is the Sample Library's, whose ids hold still already.
+		expect(mintedIn('get_recipe', { result: { lineage_id: 'l_0123456789abcdef' } })).toEqual([]);
+	});
+
+	/** @type {import('playwright').Browser} */
+	let browser;
+	/** @type {import('node:http').Server} */
+	let site;
+	let origin = '';
+	/** @type {string[]} */
+	let heard = [];
+	/** @type {string[]} */
+	let sent = [];
+
+	// A page that asks for an Invite and shows its link, and sends the secret
+	// back when asked to end it, as Kamosu's Kitchens screen does.
+	const PAGE = `<!doctype html><meta charset="utf-8"><body>
+		<p id="link"></p><button id="end">End it</button>
+		<script>
+			let secret;
+			fetch('/api/op/invite_to_kitchen', { method: 'POST', body: '{}' })
+				.then((response) => response.json())
+				.then((answer) => {
+					secret = answer.result.secret;
+					document.getElementById('link').textContent = answer.result.url;
+				});
+			document.getElementById('end').onclick = () =>
+				fetch('/api/op/cancel_kitchen_invite', {
+					method: 'POST',
+					body: JSON.stringify({ secret }),
+				});
+		</script>`;
+
+	beforeAll(async () => {
+		site = http.createServer((request, response) => {
+			if (!request.url?.startsWith('/api/op/')) {
+				response.setHeader('content-type', 'text/html');
+				return response.end(PAGE);
+			}
+			let body = '';
+			request.on('data', (chunk) => (body += chunk));
+			request.on('end', () => {
+				heard.push(body);
+				const secret = crypto.randomBytes(32).toString('hex');
+				sent.push(secret);
+				response.setHeader('content-type', 'application/json');
+				response.end(
+					JSON.stringify({
+						ok: true,
+						result: { secret, url: `https://demo.kamosu.example/kitchen-invite/${secret}` },
+					}),
+				);
+			});
+		});
+		await new Promise((done) => site.listen(0, '127.0.0.1', () => done(undefined)));
+		const { port } = /** @type {import('node:net').AddressInfo} */ (site.address());
+		origin = `http://127.0.0.1:${port}`;
+		browser = await openBrowser({ env: fs.existsSync(path.join(ROOT, '.env')) ? devEnv() : {} });
+	});
+	afterAll(async () => {
+		await browser?.close();
+		site?.close();
+	});
+
+	async function shown() {
+		heard = [];
+		sent = [];
+		const context = await browser.newContext();
+		try {
+			await holdMintedStill(context);
+			const page = await context.newPage();
+			await page.goto(origin);
+			await page.waitForFunction(() => document.getElementById('link')?.textContent);
+			const link = await page.locator('#link').textContent();
+			await page.click('#end');
+			await expect.poll(() => heard.length).toBe(2);
+			return { link, heard, sent };
+		} finally {
+			await context.close();
+		}
+	}
+
+	it('shows the same stand-in on every run, and the instance hears the real secret', async () => {
+		const first = await shown();
+		const second = await shown();
+		expect(first.link).toBe(
+			`https://demo.kamosu.example/kitchen-invite/${shownInstead(hex('0'.repeat(64)), 0)}`,
+		);
+		expect(second.link).toBe(first.link);
+		expect(first.sent[0]).not.toBe(second.sent[0]);
+		expect(first.link).not.toContain(first.sent[0]);
+		expect(JSON.parse(first.heard[1]).secret).toBe(first.sent[0]);
 	});
 });

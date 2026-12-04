@@ -20,7 +20,9 @@
  * the instance, which asks SQLite for today when it reads the Meal Plan and
  * the recent cookings; and the browser. The first two run under libfaketime,
  * their clock starting at that moment and ticking from there, and the
- * browser's clock starts there too, in UTC.
+ * browser's clock starts there too, in UTC. What the instance mints while a
+ * picture is staged, a secret or a new recipe's Lineage id, the browser shows
+ * as a fixed stand-in (`holdMintedStill`, #818).
  */
 
 import fs from 'node:fs';
@@ -487,6 +489,155 @@ async function drawAgain(page) {
 	});
 }
 
+/** The letters a minted value is drawn from, by its kind (#818). */
+const LETTERS = {
+	hex: '0123456789abcdef',
+	// A Share Link's random part, as `src/core/share_links.rs` draws it.
+	link: 'abcdefghjkmnpqrstuvwxyz23456789',
+};
+
+/**
+ * The fixed value a picture shows for the `n`th value the instance minted
+ * while it was staged (#818): as long as the value, drawn from the letters of
+ * its kind, and the same for the same `n` on every run. Published in the
+ * docs, it is a working secret of no instance: one minted at random is never
+ * it.
+ *
+ * Written whole, with nothing from outside it but `LETTERS`, since the
+ * pictures' browser runs it from its text.
+ * @param {{ value: string, kind: 'hex' | 'link' }} minted
+ * @param {number} n
+ */
+export function shownInstead({ value, kind }, n) {
+	const letters = LETTERS[kind];
+	let state = 2_654_435_761 * (n + 1);
+	let drawn = '';
+	while (drawn.length < value.length) {
+		state = (Math.imul(state, 1_103_515_245) + 12_345) >>> 0;
+		drawn += letters[(state >>> 8) % letters.length];
+	}
+	return drawn === value ? shownInstead({ value, kind }, n + 1_000) : drawn;
+}
+
+/**
+ * The values an Operation's answer holds that the instance minted (#818): a
+ * Secret, as a `secret` field holds it or as the last part of a `link` or
+ * `url` that carries one, as an Invite's and a recovery link's do; a Share
+ * Link's random part, after the recipe's name in the `url` a Share Link
+ * answer holds; and the Lineage id of a recipe `create_recipe` wrote, which
+ * its Cover is drawn from.
+ *
+ * Written whole, as `shownInstead` is.
+ * @param {string} op
+ * @param {unknown} answer
+ * @returns {{ value: string, kind: 'hex' | 'link' }[]}
+ */
+export function mintedIn(op, answer) {
+	/** @type {{ value: string, kind: 'hex' | 'link' }[]} */
+	const minted = [];
+	const sharing = ['share_recipe', 'get_share_link', 'end_share_link'].includes(op);
+	/** @param {unknown} value @param {string} [key] */
+	const walk = (value, key) => {
+		if (typeof value === 'string') {
+			const found =
+				(key === 'secret' && /^([0-9a-f]+)$/.exec(value)) ||
+				((key === 'link' || key === 'url') && /\/([0-9a-f]{64})(?:\.ics)?$/.exec(value)) ||
+				(op === 'create_recipe' && key === 'lineage_id' && /^l_([0-9a-f]+)$/.exec(value));
+			if (found) minted.push({ value: found[1], kind: 'hex' });
+			const shared =
+				sharing && key === 'url' ? /\/s\/(?:[a-z0-9-]*-)?([a-z0-9]+)$/.exec(value) : null;
+			if (shared) minted.push({ value: shared[1], kind: 'link' });
+		} else if (Array.isArray(value)) {
+			for (const each of value) walk(each);
+		} else if (value && typeof value === 'object') {
+			for (const [name, each] of Object.entries(value)) walk(each, name);
+		}
+	};
+	walk(answer);
+	return minted;
+}
+
+/**
+ * Inside the pictures' browser: every answer an Operation gives passes
+ * through here, its minted values swapped for what is shown instead, and
+ * every request the page sends has them swapped back, so the instance hears
+ * the real ones (#818). What has been swapped is kept for the tab, across a
+ * page opened again.
+ *
+ * It wraps the page's `fetch` rather than routing as `leaveNoTrace` does: a
+ * route that rewrote every answer would answer in place of those routes, and
+ * the app calls every Operation through `fetch`. A stand-in is as long as its
+ * value, so an answer keeps its length.
+ */
+function swapMintedInPage() {
+	const KEPT = 'kamosu-docs-pictures-stand-ins';
+	/** @type {{ real: string, shown: string }[]} */
+	let swaps = [];
+	try {
+		swaps = JSON.parse(sessionStorage.getItem(KEPT) ?? '[]');
+	} catch {
+		// A page with no storage of its own, such as about:blank: it starts empty.
+	}
+	/** @param {string} text */
+	const toShown = (text) =>
+		swaps.reduce((done, { real, shown }) => done.split(real).join(shown), text);
+	/** @param {string} text */
+	const toReal = (text) =>
+		swaps.reduce((done, { real, shown }) => done.split(shown).join(real), text);
+	const realFetch = globalThis.fetch.bind(globalThis);
+	globalThis.fetch = async (input, init) => {
+		if (typeof input === 'string') input = toReal(input);
+		if (init && typeof init.body === 'string') init = { ...init, body: toReal(init.body) };
+		const response = await realFetch(input, init);
+		const path = new URL(response.url || String(input), location.href).pathname;
+		if (!path.startsWith('/api/op/')) return response;
+		const text = await response.text();
+		/** @type {unknown} */
+		let answer;
+		try {
+			answer = JSON.parse(text);
+		} catch {
+			// Not an answer of JSON: nothing in it to swap.
+		}
+		for (const minted of mintedIn(path.slice('/api/op/'.length), answer)) {
+			if (!swaps.some(({ real }) => real === minted.value)) {
+				swaps.push({ real: minted.value, shown: shownInstead(minted, swaps.length) });
+			}
+		}
+		try {
+			sessionStorage.setItem(KEPT, JSON.stringify(swaps));
+		} catch {
+			// Kept for this page alone, then.
+		}
+		return new Response(toShown(text), {
+			status: response.status,
+			statusText: response.statusText,
+			headers: response.headers,
+		});
+	};
+}
+
+/**
+ * Hold what the instance mints while a picture is staged still on the
+ * screen (#818). A Share Link, an Invite and a Calendar Link each show a
+ * fresh secret, and a recipe written for the picture a fresh Lineage id,
+ * which picks its Cover, so no two runs drew them alike. The pictures'
+ * browser shows a fixed value in each one's place, the same every run, and
+ * hands the instance the real one back: the instance itself is left as it
+ * is, and the docs never show one of its secrets.
+ * @param {import('playwright').BrowserContext} context
+ */
+export async function holdMintedStill(context) {
+	await context.addInitScript({
+		content: `(() => {
+const LETTERS = ${JSON.stringify(LETTERS)};
+${shownInstead}
+${mintedIn}
+(${swapMintedInPage})();
+})();`,
+	});
+}
+
 /**
  * The path of an Invite a cook makes, as that cook would send it (#799).
  * @param {string} binary
@@ -617,6 +768,7 @@ async function main() {
 							options,
 						);
 				try {
+					await holdMintedStill(context);
 					const page = await context.newPage();
 					/** @type {string[]} */
 					const errors = [];
