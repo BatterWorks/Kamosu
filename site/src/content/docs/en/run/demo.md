@@ -83,7 +83,7 @@ docker logs kamosu-demo
 **You should see**, after the lines about the database:
 
 ```text
-Kamosu 0.6.0 serving on http://0.0.0.0:5266 (data in /data)
+Kamosu 0.7.0 serving on http://0.0.0.0:5266 (data in /data)
 This is a Demo (KAMOSU_DEMO_ERASES_LIBRARY_DAILY): anyone arrives signed in, and only cooking and shopping save
 Its public address is https://demo.example.com
 ```

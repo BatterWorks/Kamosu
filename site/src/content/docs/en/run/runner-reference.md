@@ -229,7 +229,7 @@ same version as your Kamosu.
 **On a machine of its own**, or beside Kamosu on the same one, copy it out
 into a folder of its own. The image has no shell, so make a container from it
 without starting it, and copy from that. `<version>` is your Kamosu's
-release, as `instance_status` answers it, such as `0.6.0`:
+release, as `instance_status` answers it, such as `0.7.0`:
 
 ```sh
 mkdir -p ~/kamosu-runner && cd ~/kamosu-runner
