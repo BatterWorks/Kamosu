@@ -482,6 +482,23 @@ pub static OPERATIONS: LazyLock<Vec<Operation>> = LazyLock::new(|| {
             handler: crate::operations::disable_account,
         },
         Operation {
+            name: "enable_account",
+            summary: "Enable a disabled account again. Its password and \
+                      passkeys sign in once more; the Sessions, Access Keys \
+                      and Calendar Link the disable ended stay ended.",
+            permission: Permission::Operator,
+            kind: Kind::Immediate,
+            write: true,
+            session_only: true,
+            job_key: JobKey::Never,
+            add_only_key: false,
+            in_demo: InDemo::Refused,
+            job_lane: JobLane::ByCaller,
+            input_schema: json!({ "type": "object", "properties": { "name": { "type": "string" } }, "required": ["name"], "additionalProperties": false }),
+            output_schema: json!({ "type": "object", "properties": { "enabled": { "type": "boolean" } }, "required": ["enabled"], "additionalProperties": false }),
+            handler: crate::operations::enable_account,
+        },
+        Operation {
             name: "delete_account",
             summary: "Delete an account while preserving its Hand in history. \
                       The Person's name is freed for somebody new to sign in \

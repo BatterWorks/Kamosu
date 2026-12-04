@@ -580,6 +580,48 @@ describe("This instance's pages", () => {
 		expect(await within(section).findByText('Invite')).toBeInTheDocument();
 	});
 
+	it('says how a disable is undone, and offers Enable on a disabled row (#805)', async () => {
+		const disabled: Answers = {
+			...quiet,
+			list_accounts: {
+				accounts: [
+					{
+						name: 'Stéphane',
+						is_operator: true,
+						disabled: false,
+						is_you: true,
+						created_at: '2026-01-04T10:00:00Z',
+					},
+					{
+						name: 'Camille',
+						is_operator: false,
+						disabled: true,
+						is_you: false,
+						created_at: '2026-09-21T10:00:00Z',
+					},
+				],
+			},
+			enable_account: { enabled: true },
+		};
+		const { kamosu } = renderScreen(People, disabled);
+
+		const camille = await openPerson('Camille');
+		expect(within(camille).queryByRole('button', { name: 'Disable' })).not.toBeInTheDocument();
+		// Enabling loses nothing, so it acts at once with no panel first.
+		await fireEvent.click(within(camille).getByRole('button', { name: 'Enable' }));
+		expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+		expect(kamosu.calls.find((call) => call.operation === 'enable_account')?.input).toEqual({
+			name: 'Camille',
+		});
+
+		// The disable panel promises the undo the row now offers.
+		const you = await openPerson('Stéphane');
+		expect(within(you).queryByRole('button', { name: 'Enable' })).not.toBeInTheDocument();
+		await fireEvent.click(within(you).getByRole('button', { name: 'Disable' }));
+		const sheet = await screen.findByRole('dialog');
+		expect(within(sheet).getByText(/enable the account again/i)).toBeInTheDocument();
+	});
+
 	it('raises a Person to Operator and stands one down, by name', async () => {
 		const { kamosu } = renderScreen(People, {
 			...quiet,

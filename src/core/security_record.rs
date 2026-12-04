@@ -56,6 +56,7 @@ pub const SECURITY_EVENTS: &[&str] = &[
     "operator_raised",
     "operator_stood_down",
     "account_disabled",
+    "account_enabled",
     "account_deleted",
     "operator_key_minted",
     "sign_in_crowd",

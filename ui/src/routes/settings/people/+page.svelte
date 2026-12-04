@@ -156,6 +156,12 @@
 			await kamosu.setOperator({ name: who, is_operator });
 		}, loadAccounts);
 
+	// Enabling loses nothing, so it asks nothing first (#805).
+	const enableAccount = (who: string) =>
+		acting.act(async () => {
+			await kamosu.enableAccount({ name: who });
+		}, loadAccounts);
+
 	// ── Ending an account ─────────────────────────────────────────────────────
 
 	let asking = $state<
@@ -375,8 +381,8 @@
 					{#if open}
 						<div class="px-3 pb-3">
 							<!-- Two by two, so four acts of different weight are read as
-							     four. Delete takes the width when there is no Disable
-							     beside it, a disabled Person having been disabled. -->
+							     four. A disabled Person is offered Enable where the
+							     others are offered Disable (#805). -->
 							<div class="grid grid-cols-2 gap-2">
 								<button
 									type="button"
@@ -394,7 +400,16 @@
 								>
 									{m.operator_recovery()}
 								</button>
-								{#if !account.disabled}
+								{#if account.disabled}
+									<button
+										type="button"
+										disabled={acting.working}
+										onclick={() => enableAccount(account.name)}
+										class="second-button"
+									>
+										{m.operator_enable()}
+									</button>
+								{:else}
 									<button
 										type="button"
 										disabled={acting.working}
@@ -408,7 +423,7 @@
 									type="button"
 									disabled={acting.working}
 									onclick={() => (asking = { kind: 'delete', who: account.name })}
-									class="second-button loses {account.disabled ? 'col-span-2' : ''}"
+									class="second-button loses"
 								>
 									{m.operator_delete()}
 								</button>

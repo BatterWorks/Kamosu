@@ -95,6 +95,15 @@ export type DisableAccountOutput = {
 	disabled: boolean;
 };
 
+/** Enable a disabled account again. Its password and passkeys sign in once more; the Sessions, Access Keys and Calendar Link the disable ended stay ended. */
+export type EnableAccountInput = {
+	name: string;
+};
+/** What enable_account answers. */
+export type EnableAccountOutput = {
+	enabled: boolean;
+};
+
 /** Delete an account while preserving its Hand in history. The Person's name is freed for somebody new to sign in with; what they wrote keeps their Hand and the name they had. Disabling an account keeps the name. */
 export type DeleteAccountInput = {
 	name: string;
@@ -285,7 +294,7 @@ export type ListInstanceSecurityRecordOutput = {
 			runner_key?: string;
 			taken_away?: boolean;
 		};
-		event: "signed_in" | "sign_in_failed" | "passkey_added" | "passkey_removed" | "password_changed" | "access_key_minted" | "access_key_ended" | "session_ended" | "calendar_link_made" | "calendar_link_ended" | "house_notes_changed" | "public_address_changed" | "operator_raised" | "operator_stood_down" | "account_disabled" | "account_deleted" | "operator_key_minted" | "sign_in_crowd" | "runner_key_minted" | "runner_key_revoked" | "backup_fetched" | "invite_revoked" | "recovery_link_revoked";
+		event: "signed_in" | "sign_in_failed" | "passkey_added" | "passkey_removed" | "password_changed" | "access_key_minted" | "access_key_ended" | "session_ended" | "calendar_link_made" | "calendar_link_ended" | "house_notes_changed" | "public_address_changed" | "operator_raised" | "operator_stood_down" | "account_disabled" | "account_enabled" | "account_deleted" | "operator_key_minted" | "sign_in_crowd" | "runner_key_minted" | "runner_key_revoked" | "backup_fetched" | "invite_revoked" | "recovery_link_revoked";
 		first_at: string;
 		id: number;
 	}[];
@@ -476,7 +485,7 @@ export type ListSecurityRecordOutput = {
 			runner_key?: string;
 			taken_away?: boolean;
 		};
-		event: "signed_in" | "sign_in_failed" | "passkey_added" | "passkey_removed" | "password_changed" | "access_key_minted" | "access_key_ended" | "session_ended" | "calendar_link_made" | "calendar_link_ended" | "house_notes_changed" | "public_address_changed" | "operator_raised" | "operator_stood_down" | "account_disabled" | "account_deleted" | "operator_key_minted" | "sign_in_crowd" | "runner_key_minted" | "runner_key_revoked" | "backup_fetched" | "invite_revoked" | "recovery_link_revoked";
+		event: "signed_in" | "sign_in_failed" | "passkey_added" | "passkey_removed" | "password_changed" | "access_key_minted" | "access_key_ended" | "session_ended" | "calendar_link_made" | "calendar_link_ended" | "house_notes_changed" | "public_address_changed" | "operator_raised" | "operator_stood_down" | "account_disabled" | "account_enabled" | "account_deleted" | "operator_key_minted" | "sign_in_crowd" | "runner_key_minted" | "runner_key_revoked" | "backup_fetched" | "invite_revoked" | "recovery_link_revoked";
 		first_at: string;
 		id: number;
 	}[];
@@ -6634,6 +6643,12 @@ export interface Operations {
 		kind: 'immediate';
 		permission: 'operator';
 	};
+	enable_account: {
+		input: EnableAccountInput;
+		output: EnableAccountOutput;
+		kind: 'immediate';
+		permission: 'operator';
+	};
 	delete_account: {
 		input: DeleteAccountInput;
 		output: DeleteAccountOutput;
@@ -7956,6 +7971,36 @@ export const CATALOGUE = [
 		}
 	},
 	{
+		"name": "enable_account",
+		"summary": "Enable a disabled account again. Its password and passkeys sign in once more; the Sessions, Access Keys and Calendar Link the disable ended stay ended.",
+		"permission": "operator",
+		"kind": "immediate",
+		"input_schema": {
+			"additionalProperties": false,
+			"properties": {
+				"name": {
+					"type": "string"
+				}
+			},
+			"required": [
+				"name"
+			],
+			"type": "object"
+		},
+		"output_schema": {
+			"additionalProperties": false,
+			"properties": {
+				"enabled": {
+					"type": "boolean"
+				}
+			},
+			"required": [
+				"enabled"
+			],
+			"type": "object"
+		}
+	},
+	{
 		"name": "delete_account",
 		"summary": "Delete an account while preserving its Hand in history. The Person's name is freed for somebody new to sign in with; what they wrote keeps their Hand and the name they had. Disabling an account keeps the name.",
 		"permission": "operator",
@@ -8752,6 +8797,7 @@ export const CATALOGUE = [
 									"operator_raised",
 									"operator_stood_down",
 									"account_disabled",
+									"account_enabled",
 									"account_deleted",
 									"operator_key_minted",
 									"sign_in_crowd",
@@ -9554,6 +9600,7 @@ export const CATALOGUE = [
 									"operator_raised",
 									"operator_stood_down",
 									"account_disabled",
+									"account_enabled",
 									"account_deleted",
 									"operator_key_minted",
 									"sign_in_crowd",
@@ -41017,6 +41064,7 @@ export const METHOD_NAMES = {
 	list_accounts: 'listAccounts',
 	mint_invite: 'mintInvite',
 	disable_account: 'disableAccount',
+	enable_account: 'enableAccount',
 	delete_account: 'deleteAccount',
 	mint_recovery_link: 'mintRecoveryLink',
 	list_account_links: 'listAccountLinks',
@@ -41198,6 +41246,8 @@ export interface KamosuClient {
 	mintInvite(input: MintInviteInput): Promise<Answer<'mint_invite'>>;
 	/** Disable an account so it can no longer obtain a Credential. */
 	disableAccount(input: DisableAccountInput): Promise<Answer<'disable_account'>>;
+	/** Enable a disabled account again. Its password and passkeys sign in once more; the Sessions, Access Keys and Calendar Link the disable ended stay ended. */
+	enableAccount(input: EnableAccountInput): Promise<Answer<'enable_account'>>;
 	/** Delete an account while preserving its Hand in history. The Person's name is freed for somebody new to sign in with; what they wrote keeps their Hand and the name they had. Disabling an account keeps the name. */
 	deleteAccount(input: DeleteAccountInput): Promise<Answer<'delete_account'>>;
 	/** Mint a recovery link for a Person who forgot their password. The link is spent on its one use, and ends any earlier one of theirs still unspent. Setting a password with it signs out everything the old one reached: Sessions, Access Keys, Runner Keys minted with it, and passkeys. */

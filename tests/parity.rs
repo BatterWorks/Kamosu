@@ -65,7 +65,9 @@ fn arguments_for(name: &str) -> Value {
         "put_back_version" => json!({ "branch_id": "b_parity", "version_id": "v_parity" }),
         "keep_version_as_copy" => json!({ "branch_id": "b_parity", "version_id": "v_parity" }),
         "rename_branch" => json!({ "branch_id": "b_parity", "name": "Parity" }),
-        "disable_account" | "delete_account" | "mint_recovery_link" => json!({ "name": "Parity" }),
+        "disable_account" | "enable_account" | "delete_account" | "mint_recovery_link" => {
+            json!({ "name": "Parity" })
+        }
         "revoke_account_link" => json!({ "id": "al_parity" }),
         "set_operator" => json!({ "name": "Parity", "is_operator": true }),
         "create_recipe" => json!({ "title": "Parity Recipe" }),
@@ -180,6 +182,7 @@ async fn the_web_door_materialises_every_operation_in_the_catalogue() {
             | "list_cookbooks"
             | "set_operator"
             | "disable_account"
+            | "enable_account"
             | "delete_account"
             | "mint_recovery_link"
             | "list_account_links"
@@ -430,6 +433,7 @@ async fn the_mcp_door_materialises_every_operation_in_the_catalogue() {
                 | "list_cookbooks"
                 | "set_operator"
                 | "disable_account"
+                | "enable_account"
                 | "delete_account"
                 | "mint_recovery_link"
                 | "list_account_links"

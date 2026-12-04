@@ -1143,6 +1143,10 @@ impl Core {
                 // Its Calendar Link ends with its keys, so enabling the
                 // account again brings none of them back (#491).
                 conn.execute("UPDATE calendar_links SET ended_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE person_id = ?1 AND ended_at IS NULL", params![person_id]).map_err(|e| OpError::internal(e.to_string()))?;
+                // So does any recovery link still unspent: hidden while the
+                // account is disabled, it would open it again once enabled,
+                // to whoever held it (#805).
+                end_recovery_links_of(conn, &person_id)?;
                 // A deleted account's passkeys are forgotten; a disabled one
                 // keeps them, and they sign in again once it is enabled (#370).
                 if deleted {
@@ -1178,6 +1182,32 @@ impl Core {
         // A disabled account may be enabled again, and its keys' Jobs would
         // then wait for a Runner again. A deleted one's ended above.
         crate::jobs::cancel_those_of_ended_add_only_keys(self, &person_id);
+        Ok(())
+    }
+
+    /// Enable a disabled account again (#805). Its password and the passkeys
+    /// the disable kept sign in once more; the Sessions, Access Keys and
+    /// Calendar Link it ended stay ended. An account already enabled is left
+    /// as it is, and nothing is noted.
+    pub fn enable_account(&self, by: &Caller, name: &str) -> Result<(), OpError> {
+        let name = required_text(name, "name")?;
+        let enabled = self.db().with_conn(|conn| {
+            let person_id = undeleted_person_named(conn, name)?;
+            let changed = conn
+                .execute(
+                    "UPDATE people SET disabled = 0 WHERE id = ?1 AND disabled = 1",
+                    params![person_id],
+                )
+                .map_err(|e| OpError::internal(format!("cannot enable account: {e}")))?;
+            Ok((changed > 0).then_some(person_id))
+        })?;
+        if let Some(person_id) = enabled {
+            self.note(
+                Event::instance("account_enabled", Some(by))
+                    .naming(self.named_credential(by))
+                    .about(&person_id),
+            );
+        }
         Ok(())
     }
 

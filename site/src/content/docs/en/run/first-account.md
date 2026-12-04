@@ -143,6 +143,7 @@ Each person under **Everyone** in **Settings › People** opens to these:
 | Stop them being one | **Stand down** | They are a cook again |
 | Send a new password link | **Recovery link** | A link, good once, where they choose a new password. Copy it and send it |
 | Stop them signing in | **Disable** | Their devices and keys stop at once, and the account stays, marked *disabled* |
+| Let them sign in again | **Enable**, on a disabled account | Their password and passkeys work again, and an Operator is one again. The devices, keys, calendar link and recovery link the disable stopped stay stopped |
 | Close the account | **Delete** | The same, for good. Their name stays on every version they wrote |
 
 A recovery link, once used, signs that person out of every device, ends
@@ -163,8 +164,8 @@ starting `/recover/`. Open your Kamosu's address followed by that path, such
 as `https://recipes.example.com/recover/…`, and choose a new password.
 
 **If you see** `NotFound: no active Person`, the name is spelt differently
-from the account's, or the account is disabled. Only the newest recovery link
-works.
+from the account's, or the account is disabled: another Operator enables it
+first. Only the newest recovery link works.
 
 ## What next
 
