@@ -1,0 +1,66 @@
+---
+title: Using it offline
+description: Keep your recipes on your phone, cook with no connection, and know what waits until you are back online.
+sidebar:
+  order: 12
+---
+
+A kitchen often has the worst signal in the house. Kamosu keeps a copy of
+your recipes on your phone, so you can cook with no connection at all. This
+page goes from getting that copy to cooking offline.
+
+## Get your recipes onto your phone
+
+The first time you open Kamosu on a phone, **Home** says
+*Your library isn't on this phone yet*, with how many recipes and how much
+space they take, pictures included. Tap **Fetch it now**, or
+**When I'm on wifi** to wait. On wifi, Kamosu fetches them by itself.
+
+While it works, the box counts the recipes fetched: *Fetching your library ·
+16 of 47*. It takes a minute or so. When it is done, the box goes away, and
+Home may then ask you to keep Kamosu on your phone: see
+[Your first day](/en/cook/your-first-day/).
+
+> [!NOTE]
+> On an iPhone, Safari deletes the copy after 7 days without a visit. Put
+> Kamosu on your Home screen and it stays: see
+> [Your first day](/en/cook/your-first-day/).
+
+## See what is on your phone
+
+Open **Settings**, then **This device**, under **You**. Under
+**Offline copy**, Kamosu says how many recipes are on the phone and on which
+day they were last brought up to date. That count includes translations and
+other people's copies, so it can be higher than the number on **Recipes**.
+
+![This device on a phone: Offline copy with how many recipes are on this phone and when it was updated, Bring it up to date, then Home screen](../pictures/using-it-offline/device.png)
+
+Kamosu keeps the copy up to date by itself whenever you open it with a
+connection. **Bring it up to date** does it now, such as just before you go
+somewhere with no signal.
+
+## Cook with no connection
+
+When the connection goes, Kamosu says *You're offline* at the top, and goes
+on working from the copy. **Got it** puts the box away. Open a recipe from
+**Home** and cook it as usual: the amounts,
+ticking off ingredients, timers and the steps all work.
+
+What you do while offline is kept on the phone and sent once you are back:
+your cookings, your notes and photos in the diary, your Plan and your
+Shopping List.
+
+## What waits for a connection
+
+Some things need Kamosu itself, so they wait until you are back online:
+changing a recipe, adding one, sharing, and anything sent to the AI agent.
+Their buttons say so, such as *Editing waits for the server*.
+
+> [!CAUTION]
+> Signing out removes the copy, and anything still waiting to be sent. Kamosu
+> warns you first if something has not reached it yet.
+
+## Next
+
+That is the cook's guide. [What Kamosu is, and is not](/en/ideas/what-kamosu-is/)
+says what Kamosu is for, and what it leaves out on purpose.

@@ -44,15 +44,7 @@ export default defineConfig({
 			sidebar: [
 				{ label: 'Run it', items: [{ autogenerate: { directory: 'run' } }] },
 				{ label: 'Cook with it', items: [{ autogenerate: { directory: 'cook' } }] },
-				// Until the ideas pages are written, the front page's pitch stands
-				// in this group, so the sidebar shows its three groups.
-				{
-					label: 'Ideas behind it',
-					items: [
-						{ label: 'What Kamosu is', link: '/en/' },
-						{ autogenerate: { directory: 'ideas' } },
-					],
-				},
+				{ label: 'Ideas behind it', items: [{ autogenerate: { directory: 'ideas' } }] },
 				{ label: 'Changelog', link: '/en/changelog/' },
 			],
 			// One light theme for code, so no part of a page follows a dark one.

@@ -2,7 +2,7 @@
 title: Cook a recipe
 description: Open a recipe on your phone and cook it, one step at a time, with the amounts you need.
 sidebar:
-  order: 1
+  order: 3
 ---
 
 Kamosu walks you through a recipe one step at a time, with what that step
@@ -107,6 +107,6 @@ diary, under **Cooked** at the foot of the screen.
 
 ## Next
 
-Did you change something, or would you cook it again? **Record how it went**
-is the page after this one: rating a cooking, writing what you did
+Did you change something, or would you cook it again?
+[Record how it went](/en/cook/record-how-it-went/) is the page after this one: rating a cooking, writing what you did
 differently, and keeping a change for next time.

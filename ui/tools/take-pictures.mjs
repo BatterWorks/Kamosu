@@ -30,10 +30,12 @@ import {
 	ROOT,
 	ToolError,
 	fromRoot,
+	op,
 	openBrowser,
 	openSettled,
 	run,
 	signedInContext,
+	toolContext,
 } from './dev.mjs';
 import { CLOCK, PICTURES, TIMEZONE } from './docs-pictures.mjs';
 import { samePicture } from './screens-same.mjs';
@@ -61,8 +63,10 @@ const LIMIT_MS = 30_000;
 const ALL_SIZES = /** @type {Record<string, number[]>} */ ({ ...SIZES, ...AUDIT_PHONES });
 
 /**
- * @typedef {import('./ux-walk.mjs').Step | { scroll: string }} PictureStep a tap,
- *   a typed entry, or a scroll that puts the words it names at the top of the screen
+ * @typedef {(import('./ux-walk.mjs').Step & { choose?: string }) | { scroll: string }} PictureStep
+ *   a tap, a typed entry, or a scroll that puts the words it names at the top of the screen.
+ *   A tap that opens the file chooser names the file it chooses, under `sample-library/`
+ *   (#799)
  */
 
 /**
@@ -72,10 +76,53 @@ const ALL_SIZES = /** @type {Record<string, number[]>} */ ({ ...SIZES, ...AUDIT_
  * @property {string} as the Sample Library's cook who looks
  * @property {string} size a size in `sizes.mjs`
  * @property {string} language a Language the interface speaks
- * @property {string | { recipe: string }} start a path, or a recipe of the library by its title
+ * @property {string | { recipe: string } | Invite | Shared} start a path, a recipe of the
+ *   library by its title, an Invite another cook makes, or a recipe's Share Link (#799)
+ * @property {boolean} [signedOut] taken with no Session, as a stranger holding the link sees
+ *   it (#799)
+ * @property {boolean} [keepsCopy] the service worker let in, so Kamosu keeps its copy of the
+ *   library on the device, for a picture of that copy (#799). The worker's own requests pass
+ *   the tools' routes by (`leaveNoTrace`), so such a picture shows nothing those hold still
  * @property {PictureStep[]} steps what is done before the picture, each one tap, typed entry or scroll
  * @property {string} shows words the screen shows once there, waited for before the picture
  */
+
+/**
+ * @typedef {object} Invite an Invite a cook of the Sample Library makes for the picture to
+ *   open: one that makes an account, which only an Operator makes, one into a Kitchen of theirs,
+ *   or one to write their Cookbook together (#799)
+ * @property {'account' | 'kitchen' | 'cookbook'} invite
+ * @property {string} from the cook who makes it
+ * @property {string} [kitchen] the Kitchen, by its name, for a Kitchen invite
+ */
+
+/**
+ * @typedef {object} Shared a recipe's Share Link, as a stranger holding it opens it (#799)
+ * @property {string} shared the recipe, by its title
+ * @property {string} from the cook who shares it, making the link if it has none
+ */
+
+/** The Invites a picture can open, each a kind a cook makes (#799). */
+const INVITES = ['account', 'kitchen', 'cookbook'];
+
+/**
+ * What a picture's start is, read once for the list's check and for the run:
+ * a path, a recipe by its title, an Invite another cook makes, a recipe's
+ * Share Link, or nothing it can be (#799).
+ * @param {unknown} start
+ * @returns {'path' | 'recipe' | 'invite' | 'shared' | undefined}
+ */
+export function startKind(start) {
+	if (typeof start === 'string') return start.startsWith('/') ? 'path' : undefined;
+	if (typeof start !== 'object' || start === null) return undefined;
+	const named = /** @type {Record<string, unknown>} */ (start);
+	if ('recipe' in named) return typeof named.recipe === 'string' ? 'recipe' : undefined;
+	if ('shared' in named) {
+		return typeof named.shared === 'string' && named.shared.trim() !== '' ? 'shared' : undefined;
+	}
+	if ('invite' in named) return INVITES.includes(String(named.invite)) ? 'invite' : undefined;
+	return undefined;
+}
 
 /**
  * Where a picture's file may be written: under `docs/`, or beside the docs
@@ -103,6 +150,15 @@ function cooksOfTheStory() {
 	);
 }
 
+/** The Sample Library's Operator: the first Person of its story (#799). */
+function operatorOfTheStory() {
+	const story = JSON.parse(
+		fs.readFileSync(path.join(ROOT, 'sample-library', 'story.json'), 'utf8'),
+	);
+	return story.steps.find((/** @type {{ first_person?: string }} */ step) => step.first_person)
+		?.first_person;
+}
+
 /** The Languages the interface speaks, one message file each. */
 function languages() {
 	return fs
@@ -120,6 +176,7 @@ export function pictureFaults(pictures) {
 	/** @type {string[]} */
 	const faults = [];
 	const cooks = cooksOfTheStory();
+	const operator = operatorOfTheStory();
 	const spoken = languages();
 	const seen = new Set();
 	for (const raw of pictures) {
@@ -140,22 +197,66 @@ export function pictureFaults(pictures) {
 			faults.push(`${name}: the interface speaks no Language "${picture.language}"`);
 		if (!cooks.includes(String(picture.as)))
 			faults.push(`${name}: the Sample Library has no cook "${picture.as}"`);
-		const start = picture.start;
-		const startsRight =
-			(typeof start === 'string' && start.startsWith('/')) ||
-			(typeof start === 'object' && start !== null && typeof start.recipe === 'string');
-		if (!startsRight) faults.push(`${name}: its start is neither a path nor a recipe`);
+		const start = /** @type {Record<string, unknown>} */ (picture.start);
+		const kind = startKind(start);
+		if (!kind) {
+			faults.push(
+				`${name}: its start is none of a path, a recipe, an Invite or a recipe's Share Link`,
+			);
+		} else if (kind === 'shared') {
+			if (!cooks.includes(String(start.from)))
+				faults.push(`${name}: the Sample Library has no cook "${start.from}" to share its recipe`);
+		} else if (kind === 'invite') {
+			if (!cooks.includes(String(start.from)))
+				faults.push(`${name}: the Sample Library has no cook "${start.from}" to make its invite`);
+			else if (start.invite === 'account' && start.from !== operator)
+				faults.push(
+					`${name}: only ${operator}, the Operator, makes an Invite that makes an account`,
+				);
+			if (
+				start.invite === 'kitchen' &&
+				!(typeof start.kitchen === 'string' && start.kitchen.trim())
+			)
+				faults.push(`${name}: a Kitchen invite names its Kitchen`);
+		}
+		if (picture.signedOut !== undefined && typeof picture.signedOut !== 'boolean')
+			faults.push(`${name}: signedOut is true or false`);
+		if (picture.keepsCopy !== undefined && typeof picture.keepsCopy !== 'boolean')
+			faults.push(`${name}: keepsCopy is true or false`);
 		if (!picture.shows?.trim()) faults.push(`${name}: it names no words its screen shows`);
 		for (const [at, step] of (picture.steps ?? []).entries()) {
 			const where = `${name}, step ${at + 1}`;
 			if ('scroll' in step) {
 				if (!step.scroll?.trim()) faults.push(`${where}: it names nothing to scroll to`);
-			} else faults.push(...stepFaults(step, where));
+			} else {
+				faults.push(...stepFaults(step, where));
+				if (step.choose !== undefined) faults.push(...chooseFaults(step, where));
+			}
 		}
 		if (seen.has(name)) faults.push(`${name}: declared twice`);
 		seen.add(name);
 	}
 	return faults;
+}
+
+/**
+ * What is wrong with a step that chooses a file, or nothing: only a tap opens
+ * the chooser, and the file is one of the Sample Library's, so a picture never
+ * hands a browser anything else from the repository.
+ * @param {{ tap?: string, choose?: string }} step
+ * @param {string} where
+ */
+function chooseFaults(step, where) {
+	if (step.tap === undefined) return [`${where}: only a tap chooses a file`];
+	const file = String(step.choose);
+	const inside =
+		file.startsWith('sample-library/') &&
+		!file.split('/').includes('..') &&
+		fs.existsSync(path.join(ROOT, file)) &&
+		fs.statSync(path.join(ROOT, file)).isFile();
+	return inside
+		? []
+		: [`${where}: it chooses "${file}", which is not a file under sample-library/`];
 }
 
 /**
@@ -290,7 +391,14 @@ export async function takePicture(
 			if (!(await inView(control))) {
 				await control.evaluate((element) => element.scrollIntoView({ block: 'center' }));
 			}
-			if (step.tap !== undefined) await control.click();
+			if ('choose' in step && step.choose !== undefined) {
+				const [chooser] = await Promise.all([
+					page.waitForEvent('filechooser', { timeout: limit }).catch(() => undefined),
+					control.click(),
+				]);
+				if (!chooser) return await stop(where, `"${named}" opened no file chooser`);
+				await chooser.setFiles(path.join(ROOT, step.choose));
+			} else if (step.tap !== undefined) await control.click();
 			else await control.fill(/** @type {string} */ (step.type));
 		}
 		const still = await settle(page, requests);
@@ -325,6 +433,45 @@ async function drawAgain(page) {
 		body.style.display = '';
 		for (const { element, top, left } of scrolled) element.scrollTo(left, top);
 	});
+}
+
+/**
+ * The path of an Invite a cook makes, as that cook would send it (#799).
+ * @param {string} binary
+ * @param {string} data
+ * @param {string} api
+ * @param {Invite} invite
+ * @param {Record<string, string>} clock
+ */
+async function inviteLink(binary, data, api, invite, clock) {
+	const secret = await signInAs(binary, data, api, invite.from, clock);
+	if (invite.invite === 'account') return (await op(api, secret, 'mint_invite', {})).link;
+	if (invite.invite === 'cookbook') {
+		return `/cookbook-invite/${(await op(api, secret, 'invite_to_cookbook', {})).secret}`;
+	}
+	const { kitchens } = await op(api, secret, 'list_kitchens', {});
+	const kitchen = kitchens.find((/** @type {{ name: string }} */ k) => k.name === invite.kitchen);
+	if (!kitchen) throw new ToolError(`${invite.from} cooks in no Kitchen named "${invite.kitchen}"`);
+	const made = await op(api, secret, 'invite_to_kitchen', { kitchen_id: kitchen.id });
+	return `/kitchen-invite/${made.secret}`;
+}
+
+/**
+ * The path of a recipe's Share Link, made by the cook who shares it if the
+ * recipe has none yet (#799).
+ * @param {string} binary
+ * @param {string} data
+ * @param {string} api
+ * @param {Shared} shared
+ * @param {Record<string, string>} clock
+ */
+async function sharedLink(binary, data, api, shared, clock) {
+	const secret = await signInAs(binary, data, api, shared.from, clock);
+	const recipe = await startOf(api, secret, { recipe: shared.shared });
+	const branch_id = recipe.slice('/recipes/'.length);
+	let link = await op(api, secret, 'get_share_link', { branch_id });
+	if (!link.shared) link = await op(api, secret, 'share_recipe', { branch_id });
+	return new URL(link.url).pathname;
 }
 
 /** A run's length as people read it. */
@@ -373,16 +520,50 @@ async function main() {
 			const instance = await startInstance(binary, data, log, { env: clock });
 			let done = false;
 			try {
+				// The cook who makes an Invite signs in first: signing in through a
+				// recovery link ends every Session that cook held before.
+				const kind = startKind(picture.start);
+				const invited =
+					kind === 'invite'
+						? await inviteLink(
+								binary,
+								data,
+								instance.api,
+								/** @type {Invite} */ (picture.start),
+								clock,
+							)
+						: kind === 'shared'
+							? await sharedLink(
+									binary,
+									data,
+									instance.api,
+									/** @type {Shared} */ (picture.start),
+									clock,
+								)
+							: undefined;
 				const secret = await signInAs(binary, data, instance.api, picture.as, clock);
-				const start = await startOf(instance.api, secret, picture.start);
-				const context = await signedInContext(
-					browser,
-					instance.origin,
-					secret,
-					ALL_SIZES[picture.size],
-					picture.language,
-					{ touch: !MOUSE_SIZES.includes(picture.size), timezone: TIMEZONE },
-				);
+				const start =
+					invited ??
+					(await startOf(
+						instance.api,
+						secret,
+						/** @type {string | { recipe: string }} */ (picture.start),
+					));
+				const options = {
+					touch: !MOUSE_SIZES.includes(picture.size),
+					timezone: TIMEZONE,
+					worker: picture.keepsCopy === true,
+				};
+				const context = picture.signedOut
+					? await toolContext(browser, ALL_SIZES[picture.size], picture.language, options)
+					: await signedInContext(
+							browser,
+							instance.origin,
+							secret,
+							ALL_SIZES[picture.size],
+							picture.language,
+							options,
+						);
 				try {
 					const page = await context.newPage();
 					/** @type {string[]} */

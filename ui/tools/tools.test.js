@@ -1717,7 +1717,7 @@ describe('the pictures docs-pictures takes (#792)', () => {
 		...change,
 	});
 
-	it('declares the README’s six and the cook page’s with no fault, every phone at 390 × 844', () => {
+	it('declares the README’s six and the cook guide’s with no fault, every phone at 390 × 844', () => {
 		expect(pictureFaults(PICTURES)).toEqual([]);
 		expect(PICTURES.map(nameOf)).toEqual([
 			'readme/wide-recipe',
@@ -1735,6 +1735,78 @@ describe('the pictures docs-pictures takes (#792)', () => {
 			'en/pictures/cook-a-recipe/first-step',
 			'en/pictures/cook-a-recipe/more',
 			'en/pictures/cook-a-recipe/cooked',
+			'en/pictures/your-first-day/tour',
+			'en/pictures/your-first-day/join',
+			'en/pictures/your-first-day/keep-on-phone',
+			'en/pictures/your-first-day/log-in',
+			'en/pictures/add-a-recipe/add',
+			'en/pictures/add-a-recipe/web-page',
+			'en/pictures/add-a-recipe/send-photo',
+			'en/pictures/add-a-recipe/paste',
+			'en/pictures/add-a-recipe/video',
+			'en/pictures/add-a-recipe/report',
+			'en/pictures/add-a-recipe/sent',
+			'en/pictures/add-a-recipe/write',
+			'en/pictures/add-a-recipe/new-recipe',
+			'en/pictures/add-a-recipe/editing',
+			'en/pictures/add-a-recipe/save',
+			'en/pictures/add-a-recipe/save-from-phone',
+			'en/pictures/record-how-it-went/note-a-change',
+			'en/pictures/record-how-it-went/diary',
+			'en/pictures/record-how-it-went/cooking',
+			'en/pictures/record-how-it-went/use-photo',
+			'en/pictures/record-how-it-went/keep',
+			'en/pictures/versions-and-history/more',
+			'en/pictures/versions-and-history/editing',
+			'en/pictures/versions-and-history/save',
+			'en/pictures/versions-and-history/history',
+			'en/pictures/versions-and-history/older',
+			'en/pictures/versions-and-history/put-back',
+			'en/pictures/versions-and-history/variation',
+			'en/pictures/versions-and-history/two-versions',
+			'en/pictures/versions-and-history/translate',
+			'en/pictures/kitchens-and-cookbooks/kitchens',
+			'en/pictures/kitchens-and-cookbooks/kitchen-invite-link',
+			'en/pictures/kitchens-and-cookbooks/join-kitchen',
+			'en/pictures/kitchens-and-cookbooks/change-kitchen',
+			'en/pictures/kitchens-and-cookbooks/start-kitchen',
+			'en/pictures/kitchens-and-cookbooks/leave-kitchen',
+			'en/pictures/kitchens-and-cookbooks/cookbook',
+			'en/pictures/kitchens-and-cookbooks/join-cookbook',
+			'en/pictures/kitchens-and-cookbooks/cookbook-invite-link',
+			'en/pictures/kitchens-and-cookbooks/leave-cookbook',
+			'en/pictures/plan-the-week/plan',
+			'en/pictures/plan-the-week/plan-recipe',
+			'en/pictures/plan-the-week/add-to-day',
+			'en/pictures/plan-the-week/choose-recipe',
+			'en/pictures/plan-the-week/change',
+			'en/pictures/plan-the-week/move',
+			'en/pictures/plan-the-week/send',
+			'en/pictures/plan-the-week/calendar',
+			'en/pictures/plan-the-week/calendar-link',
+			'en/pictures/the-shopping-list/added',
+			'en/pictures/the-shopping-list/list',
+			'en/pictures/the-shopping-list/how-much',
+			'en/pictures/the-shopping-list/own',
+			'en/pictures/the-shopping-list/copied',
+			'en/pictures/search-and-tags/search',
+			'en/pictures/search-and-tags/filter-tags',
+			'en/pictures/search-and-tags/filter-cookbooks',
+			'en/pictures/search-and-tags/filter-cooked',
+			'en/pictures/search-and-tags/add-tag',
+			'en/pictures/search-and-tags/tags',
+			'en/pictures/search-and-tags/tag',
+			'en/pictures/share-a-recipe/share',
+			'en/pictures/share-a-recipe/before',
+			'en/pictures/share-a-recipe/link',
+			'en/pictures/share-a-recipe/shared-page',
+			'en/pictures/share-a-recipe/end',
+			'en/pictures/your-account/settings',
+			'en/pictures/your-account/name',
+			'en/pictures/your-account/password',
+			'en/pictures/your-account/history',
+			'en/pictures/your-account/sign-out',
+			'en/pictures/using-it-offline/device',
 		]);
 		for (const picture of PICTURES.filter((p) => !nameOf(p).startsWith('readme/wide'))) {
 			expect(SIZES[/** @type {keyof typeof SIZES} */ (picture.size)]).toEqual([390, 844]);
@@ -1771,11 +1843,82 @@ describe('the pictures docs-pictures takes (#792)', () => {
 			'a: there is no size "watch" in ui/tools/sizes.mjs',
 			'b: the interface speaks no Language "de"',
 			'c: the Sample Library has no cook "Stéphane"',
-			'd: its start is neither a path nor a recipe',
+			"d: its start is none of a path, a recipe, an Invite or a recipe's Share Link",
 			'e: it names no words its screen shows',
 			'f, step 1: "#save" is a selector, not words',
 			'f, step 2: it names nothing to scroll to',
 			'f: declared twice',
+		]);
+	});
+
+	it('takes a picture signed out, at an Invite or a Share Link another cook makes, and chooses a file of the Sample Library (#799)', () => {
+		expect(
+			pictureFaults([
+				one({ file: 'docs/g.png', signedOut: true, start: { invite: 'account', from: 'Camille' } }),
+				one({
+					file: 'docs/g2.png',
+					as: 'Lucía',
+					start: { invite: 'kitchen', from: 'Camille', kitchen: 'Family' },
+				}),
+				one({ file: 'docs/g3.png', as: 'Mum', start: { invite: 'cookbook', from: 'Camille' } }),
+				one({
+					file: 'docs/g4.png',
+					signedOut: true,
+					start: { shared: 'Tarte Tatin', from: 'Camille' },
+				}),
+				one({ file: 'docs/g5.png', keepsCopy: true, steps: [{ tap: 'Fetch it now' }] }),
+				one({
+					file: 'docs/h.png',
+					steps: [
+						{
+							tap: 'From a photo of a page',
+							partial: true,
+							choose: 'sample-library/originals/orange-cake-card.jpg',
+						},
+					],
+				}),
+			]),
+		).toEqual([]);
+		expect(
+			pictureFaults([
+				one({ file: 'docs/i.png', signedOut: /** @type {any} */ ('yes') }),
+				one({
+					file: 'docs/m.png',
+					start: /** @type {any} */ ({ invite: 'party', from: 'Camille' }),
+				}),
+				one({ file: 'docs/n.png', start: { invite: 'account', from: 'Stéphane' } }),
+				one({
+					file: 'docs/o.png',
+					start: /** @type {any} */ ({ invite: 'kitchen', from: 'Camille' }),
+				}),
+				one({ file: 'docs/p.png', start: { shared: 'Tarte Tatin', from: 'Inès' } }),
+				one({ file: 'docs/q.png', start: { shared: ' ', from: 'Camille' } }),
+				one({ file: 'docs/r.png', keepsCopy: /** @type {any} */ (1) }),
+				one({
+					file: 'docs/s.png',
+					start: /** @type {any} */ ({ invite: 'kitchen', from: 'Camille', kitchen: 3 }),
+				}),
+				one({ file: 'docs/t.png', start: { invite: 'account', from: 'Lucía' } }),
+				one({ file: 'docs/j.png', steps: [{ tap: 'Pick', choose: '.env' }] }),
+				one({ file: 'docs/k.png', steps: [{ tap: 'Pick', choose: 'sample-library/none.jpg' }] }),
+				one({
+					file: 'docs/l.png',
+					steps: [{ type: 'x', into: 'Name', choose: 'sample-library/story.json' }],
+				}),
+			]),
+		).toEqual([
+			'i: signedOut is true or false',
+			"m: its start is none of a path, a recipe, an Invite or a recipe's Share Link",
+			'n: the Sample Library has no cook "Stéphane" to make its invite',
+			'o: a Kitchen invite names its Kitchen',
+			'p: the Sample Library has no cook "Inès" to share its recipe',
+			"q: its start is none of a path, a recipe, an Invite or a recipe's Share Link",
+			'r: keepsCopy is true or false',
+			's: a Kitchen invite names its Kitchen',
+			't: only Camille, the Operator, makes an Invite that makes an account',
+			'j, step 1: it chooses ".env", which is not a file under sample-library/',
+			'k, step 1: it chooses "sample-library/none.jpg", which is not a file under sample-library/',
+			'l, step 1: only a tap chooses a file',
 		]);
 	});
 
@@ -1874,12 +2017,19 @@ describe('a picture taken (#792)', () => {
 		<p id="today"></p>
 		<button id="open">History</button>
 		<p id="said"></p>
+		<button id="pick">Pick</button><input id="file" type="file" hidden>
+		<p id="picked"></p>
 		<div style="height:2000px"></div>
 		<h2 id="far">Cooked on Sunday</h2>
 		<div style="height:2000px"></div>
 		<script>
 			const loaded = Date.now();
 			document.getElementById('today').textContent = new Date().toISOString().slice(0, 10);
+			const file = document.getElementById('file');
+			document.getElementById('pick').onclick = () => file.click();
+			file.onchange = () => {
+				document.getElementById('picked').textContent = 'Chose ' + file.files[0].name;
+			};
 			document.getElementById('open').onclick = () => {
 				document.getElementById('said').textContent =
 					'Every save is a Version' + (Date.now() > loaded ? ', the clock ticking' : '');
@@ -1954,6 +2104,20 @@ describe('a picture taken (#792)', () => {
 		);
 		expect(fs.existsSync(path.join(tmp, 'stopped', 'stopped.png'))).toBe(true);
 		expect(fs.existsSync(path.join(tmp, 'out', 'test.png'))).toBe(false);
+	});
+
+	it('chooses the named file through the chooser a tap opens (#799)', async () => {
+		const { page } = await taken({
+			steps: [{ tap: 'Pick', choose: 'sample-library/originals/orange-cake-card.jpg' }],
+			shows: 'Chose orange-cake-card.jpg',
+		});
+		expect(page).toContain('Chose orange-cake-card.jpg');
+	});
+
+	it('stops on a tap meant to choose a file that opens no chooser (#799)', async () => {
+		await expect(
+			taken({ steps: [{ tap: 'History', choose: 'sample-library/story.json' }] }),
+		).rejects.toThrow(/readme\/test, step 1: "History" opened no file chooser/);
 	});
 
 	it('stops when the screen never shows the words it names', async () => {
