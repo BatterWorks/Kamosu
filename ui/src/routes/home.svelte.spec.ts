@@ -14,7 +14,7 @@
  * do rather than shown four empty rows.
  */
 
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { screen, within, fireEvent } from '@testing-library/svelte';
 import Page from './+page.svelte';
 import { renderScreen } from '../testing/render';
@@ -25,7 +25,10 @@ import type {
 	HomeShelvesOutput,
 	ListKitchensOutput,
 } from '#lib/api/catalogue.js';
-import type { Answers } from '#lib/api/stand-in.js';
+import { standIn, type Answers } from '#lib/api/stand-in.js';
+import { Library } from '#lib/offline/library.svelte.js';
+import { canonical, KEPT_HEADER, readKey } from '#lib/offline/reads.js';
+import { OperationError } from '#lib/api/client.js';
 import { demo, INSTALL_KAMOSU, openWelcomeAgain } from '#lib/demo.svelte.js';
 import { m } from '#lib/paraglide/messages.js';
 
@@ -617,5 +620,90 @@ describe("a Demo's welcome card", () => {
 		await screen.findByRole('heading', { level: 1 });
 
 		expect(welcome()).toBeNull();
+	});
+});
+
+/**
+ * Home with Kamosu out of reach, after a first visit's library fill (#812).
+ * On a first visit Home asks for its shelves before the service worker takes
+ * the page, so that answer is never kept. The phone answers a read offline
+ * only from what it kept, under its input written out whole, so the stand-in
+ * here answers exactly the inputs the library fill asked with and fails every
+ * other ask as a phone with no network does.
+ */
+describe('Home offline, after a first visit filled the library', () => {
+	const shelves = home([{ name: 'cooked_most', recipes: [card({ title: 'Katsu Curry' })] }]);
+
+	beforeEach(() => {
+		localStorage.clear();
+		// A page a service worker controls, as on a phone.
+		vi.stubGlobal('isSecureContext', true);
+		Object.defineProperty(navigator, 'serviceWorker', {
+			value: { controller: {}, addEventListener() {}, removeEventListener() {} },
+			configurable: true,
+		});
+	});
+	afterEach(() => {
+		vi.unstubAllGlobals();
+		Reflect.deleteProperty(navigator, 'serviceWorker');
+		localStorage.clear();
+	});
+
+	/** The inputs of every `home_shelves` the library fill asked, as the phone keys them. */
+	async function keptByTheFill(answers: Answers = {}): Promise<Set<string>> {
+		const online = standIn({
+			search_recipes: { query: null, closest: false, recipes: [] },
+			get_person: TOM,
+			get_reading_preferences: { reading_language: 'en', reading_measures: 'metric' },
+			home_shelves: shelves,
+			...answers,
+		});
+		const library = new Library(online.client);
+		await library.start(false);
+		await library.fill();
+		return new Set(
+			online.calls
+				.filter((call) => call.operation === 'home_shelves')
+				.map((call) => canonical(call.input ?? {})),
+		);
+	}
+
+	const unreachable = (operation: string) => () => {
+		throw new OperationError(operation, 'internal', 'Kamosu could not be reached.', {
+			reached: false,
+		});
+	};
+
+	it('keeps the shelves even when the reading preferences were refused', async () => {
+		const kept = await keptByTheFill({ get_reading_preferences: { refuse: 'internal' } });
+		expect(kept).toEqual(new Set([canonical({})]));
+	});
+
+	it('leaves shelves the phone already keeps alone, so never cooked is not reshuffled', async () => {
+		// Home kept its own answer: asking again would refresh it behind and
+		// reorder never cooked under a cook looking at Home.
+		vi.stubGlobal('caches', {
+			match: async (key: string) =>
+				key === readKey(location.origin, 'home_shelves', {})
+					? new Response('{}', { headers: { [KEPT_HEADER]: String(Date.now()) } })
+					: undefined,
+		});
+		expect(await keptByTheFill()).toEqual(new Set());
+	});
+
+	it('shows the shelves the fill kept, Home never opened online', async () => {
+		const kept = await keptByTheFill();
+		renderHome({
+			get_person: unreachable('get_person'),
+			list_kitchens: unreachable('list_kitchens'),
+			get_cookbook: unreachable('get_cookbook'),
+			home_shelves: (input: unknown) =>
+				kept.has(canonical(input ?? {})) ? shelves : unreachable('home_shelves')(),
+		});
+
+		expect(await screen.findByText('Katsu Curry')).toBeInTheDocument();
+		expect(
+			screen.queryByText('Kamosu could not work out your shelves just now.'),
+		).not.toBeInTheDocument();
 	});
 });

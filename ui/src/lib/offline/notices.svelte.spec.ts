@@ -136,6 +136,8 @@ const library = (): Answers => ({
 	},
 	// What the phone adds its Shopping List up in with no network (#746).
 	get_reading_preferences: { reading_language: 'en', reading_measures: 'metric' },
+	// Home's shelves, which offline Home shows after a first visit's fill (#812).
+	home_shelves: { quick_tonight_minutes: 30, shelves: [] },
 });
 
 const device = (over: Partial<Device> = {}): Device => ({
