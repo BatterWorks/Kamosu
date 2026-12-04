@@ -1,6 +1,13 @@
 ---
 title: Kitchens and Cookbooks
 description: Invite people to cook your recipes in a Kitchen, write one Cookbook together, and leave either.
+describes:
+  - src/core/kitchens.rs
+  - src/core/cookbooks.rs
+  - ui/src/routes/kitchen-invite/
+  - ui/src/routes/cookbook-invite/
+  - ui/src/routes/settings/kitchens/
+  - ui/src/routes/settings/cookbook/
 sidebar:
   order: 6
 ---

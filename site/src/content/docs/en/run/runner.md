@@ -1,6 +1,10 @@
 ---
 title: Set up a Runner
 description: Start the agent Kamosu publishes beside your Kamosu, so a photo of a page, a scanned PDF or a video becomes a recipe, and check it.
+describes:
+  - src/core/runners.rs
+  - agent-image/
+  - ui/src/routes/settings/runner/
 sidebar:
   order: 9
 ---

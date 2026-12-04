@@ -1,6 +1,12 @@
 ---
 title: Plan the week
 description: Put recipes and meals on the days ahead, send them to the Shopping List, and see them in your phone's calendar.
+describes:
+  - src/core/meal_plan.rs
+  - src/core/calendar_links.rs
+  - src/calendar_file.rs
+  - ui/src/routes/plan/
+  - ui/src/routes/settings/calendar/
 sidebar:
   order: 7
 ---

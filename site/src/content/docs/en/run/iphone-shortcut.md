@@ -1,6 +1,8 @@
 ---
 title: Building the iPhone Shortcut
 description: How the Shortcut an iPhone adds recipes through is built, action by action, and published again.
+describes:
+  - src/core/sharing.rs
 sidebar:
   order: 15
 ---

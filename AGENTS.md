@@ -150,6 +150,16 @@ to these instructions.
   issue names its pull request the same way.
 - **The changelog is public.** It names no instance, no host and no person.
 
+**A ticket that changes what a person sees or does also updates its page on
+the docs site, in the same commit**, as it adds its changelog line (#800). A
+page names the code it describes as `describes:` in its frontmatter, and
+`just check` ends by naming each page that describes code the branch
+changed. Read each one it names, and change what it says that is no longer
+true. It prints and never fails: a change that leaves the page true leaves it
+alone. Three tables are held to the code by tests in `site/tests/`: the
+settings page's variables against `src/config.rs`, and the Runner reference's
+against `src/runner.rs`, `src/model_relay.rs` and `agent-image/`.
+
 ## Releasing
 
 A release is cut by two commands and nothing else (ADR 0047). **Read
@@ -215,8 +225,9 @@ line says which mode** (#616). `ui/tools/gate.mjs` decides:
   Production's nightly has no test step, so this run is the last full check
   before production.
 - **Site mode** runs when every changed path is documentation or the docs
-  site's (#793): anything under `site/`, and `CHANGELOG.md`, which the site's
-  changelog page reads, as `isSite` in the gate decides. `check` builds the
+  site's (#793): anything under `site/` but `site/describes.mjs`, which the
+  gate itself runs and so counts as code (#800), and `CHANGELOG.md`, which the
+  site's changelog page reads, as `isSite` in the gate decides. `check` builds the
   site, which fails on a dead link, a token the site wears that
   `ui/src/app.css` lost, or half the counter's settings, then reads what it
   built (`site/check-build.mjs`). `test` runs the site's own tests and the
@@ -418,6 +429,8 @@ static files. It shows the latest release only.
   tables, no MDX and no tabs. A link to another page is written from the root,
   `/en/run/install/`; a page's pictures sit beside it, in
   `<language>/pictures/<page>/`.
+- **A page names the code it describes** as `describes:` in its frontmatter
+  (#800), which `just check` reads, and `site/describes.mjs` explains.
 - **Read `site/src/content/docs/_rules.md` before writing or changing a page.**
   It holds the rules for a page (voice, shape, pictures, words), drawn from
   the maintainer's choices on #793. A page uses the words the interface uses,

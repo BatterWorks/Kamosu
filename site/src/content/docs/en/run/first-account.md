@@ -1,6 +1,10 @@
 ---
 title: The first account and inviting people
 description: What the Operator's account can do, how to invite the people you cook with, and how to look after their accounts.
+describes:
+  - ui/src/routes/settings/people/
+  - ui/src/routes/operator/
+  - ui/src/routes/recover/
 sidebar:
   order: 3
 ---

@@ -1,6 +1,9 @@
 ---
 title: Your first day
 description: Open your invite, make your account, sign in again later, and put Kamosu on your phone's Home screen.
+describes:
+  - ui/src/routes/invite/
+  - ui/static/manifest.webmanifest
 sidebar:
   order: 1
 ---

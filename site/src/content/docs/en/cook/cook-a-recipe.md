@@ -1,6 +1,11 @@
 ---
 title: Cook a recipe
 description: Open a recipe on your phone and cook it, one step at a time, with the amounts you need.
+describes:
+  - src/units.rs
+  - src/units/
+  - src/step_uses.rs
+  - ui/src/routes/cook/
 sidebar:
   order: 3
 ---

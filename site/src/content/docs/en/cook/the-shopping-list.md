@@ -1,6 +1,10 @@
 ---
 title: The Shopping List
 description: Put recipes on the Shopping List, change how much of each, add your own items, and copy the list to take shopping.
+describes:
+  - src/core/shopping_list.rs
+  - src/shopping.rs
+  - ui/src/routes/shopping/
 sidebar:
   order: 8
 ---

@@ -1,6 +1,9 @@
 ---
 title: Install with Docker or Podman
 description: Start Kamosu in one container on a machine you own, and create its first account.
+describes:
+  - Dockerfile
+  - docker-compose.yml
 sidebar:
   order: 1
 ---

@@ -1,6 +1,13 @@
 ---
 title: Share a recipe with someone outside
 description: Send a recipe to anyone, even without Kamosu, as a link or a PDF, stop sharing it, or move it to another Kamosu.
+describes:
+  - src/core/share_links.rs
+  - src/share_page.rs
+  - src/core/sheets.rs
+  - src/core/carrying_bundles.rs
+  - src/bundles.rs
+  - ui/src/routes/shared/
 sidebar:
   order: 10
 ---

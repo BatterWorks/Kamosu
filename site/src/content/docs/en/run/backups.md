@@ -1,6 +1,10 @@
 ---
 title: Backups and where the data lives
 description: What Kamosu keeps in its data folder, the three Backups it takes by itself, how to carry one off the machine, and how to restore one.
+describes:
+  - src/backups.rs
+  - src/core/keeping_backups.rs
+  - ui/src/routes/settings/backups/
 sidebar:
   order: 5
 ---

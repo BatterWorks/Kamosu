@@ -1,6 +1,13 @@
 ---
 title: Your account
 description: Change your name or password, sign in with a passkey, see where you are signed in, and sign out.
+describes:
+  - src/core/passkeys.rs
+  - ui/src/routes/settings/account/
+  - ui/src/routes/settings/name/
+  - ui/src/routes/settings/signing-in/
+  - ui/src/routes/settings/security/
+  - ui/src/routes/settings/language/
 sidebar:
   order: 11
 ---

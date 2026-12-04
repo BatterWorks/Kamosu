@@ -1,6 +1,12 @@
 ---
 title: Add a recipe
 description: Bring a recipe into Kamosu from a web page, a photo, a PDF, a video, text you copied or your phone's Share menu, or write it yourself.
+describes:
+  - src/core/sharing.rs
+  - src/core/originals.rs
+  - src/web_import.rs
+  - ui/src/routes/import/
+  - ui/src/routes/imports/
 sidebar:
   order: 2
 ---

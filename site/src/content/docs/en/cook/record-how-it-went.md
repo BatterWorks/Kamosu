@@ -1,6 +1,9 @@
 ---
 title: Record how it went
 description: Rate a cooking, write what you did differently, add its photos, and keep a change on the recipe for next time.
+describes:
+  - src/core/cooking.rs
+  - ui/src/routes/cooked/
 sidebar:
   order: 4
 ---
