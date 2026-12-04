@@ -33,6 +33,9 @@ import { noteTakenOut, takeAdded } from '#lib/adding/added.js';
 import { carrying } from '../../testing/drops';
 import { takePaste } from '#lib/pasted.svelte.js';
 import { forgetArrival, theArrival } from '#lib/arrival.svelte.js';
+import { Library } from '#lib/offline/library.svelte.js';
+import { canonical } from '#lib/offline/reads.js';
+import { OperationError } from '#lib/api/client.js';
 
 const kitchen = kitchenAnswer('k_home', {
 	name: 'Maison',
@@ -3319,5 +3322,94 @@ describe('finding your way on Recipes (#650)', () => {
 		expect(screen.getByRole('dialog', { name: 'Add a recipe' })).toBeInTheDocument();
 		// The field went with its step: no address box stands anywhere, under the search box least of all.
 		expect(screen.queryByLabelText('The page’s address')).not.toBeInTheDocument();
+	});
+});
+
+/**
+ * The shelf with Kamosu out of reach (#808). The phone answers a read only
+ * from what it kept, and it keeps an answer under its input written out
+ * whole, so the stand-in here answers exactly the inputs the library fill
+ * asked with and fails every other ask as a phone with no network does.
+ */
+describe('the recipes screen offline', () => {
+	beforeEach(() => {
+		localStorage.clear();
+		// A page a service worker controls, as on a phone.
+		vi.stubGlobal('isSecureContext', true);
+		Object.defineProperty(navigator, 'serviceWorker', {
+			value: { controller: {}, addEventListener() {}, removeEventListener() {} },
+			configurable: true,
+		});
+	});
+	afterEach(() => {
+		vi.unstubAllGlobals();
+		Reflect.deleteProperty(navigator, 'serviceWorker');
+		localStorage.clear();
+	});
+
+	// A to Z, as the server answers the whole shelf.
+	const library = [
+		entry({ lineage_id: 'l_2', branch_id: 'b_2', title: 'Apple Tart' }),
+		entry({ lineage_id: 'l_1', branch_id: 'b_1', title: 'Miso Soup' }),
+	];
+
+	/** The inputs of every `search_recipes` the library fill asked, as the phone keys them. */
+	async function keptByTheFill(): Promise<Set<string>> {
+		const online = standIn({
+			search_recipes: { query: null, closest: false, recipes: library },
+			get_person: { person_id: 'p_1', name: 'Stéphane', is_operator: false },
+		});
+		await new Library(online.client).start(false);
+		return new Set(
+			online.calls
+				.filter((call) => call.operation === 'search_recipes')
+				.map((call) => canonical(call.input ?? {})),
+		);
+	}
+
+	/** Every read fails as one with no network, but what the phone kept. */
+	const unreachable = (operation: string) => () => {
+		throw new OperationError(operation, 'internal', 'Kamosu could not be reached.', {
+			reached: false,
+		});
+	};
+
+	function offline(kept: Set<string>) {
+		return {
+			list_tags: unreachable('list_tags'),
+			list_kitchens: unreachable('list_kitchens'),
+			meaning_search_status: unreachable('meaning_search_status'),
+			runner_status: unreachable('runner_status'),
+			search_recipes: (input: unknown) =>
+				kept.has(canonical(input))
+					? { query: null, closest: false, recipes: library }
+					: unreachable('search_recipes')(),
+		};
+	}
+
+	it('lists the kept library on its first visit, never opened online', async () => {
+		renderScreen(Recipes, offline(await keptByTheFill()));
+		const miso = await screen.findByText('Miso Soup');
+		const tart = screen.getByText('Apple Tart');
+		// Apple Tart comes first on the page.
+		expect(tart.compareDocumentPosition(miso) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+		expect(screen.queryByText(/shelf could not be read/)).not.toBeInTheDocument();
+	});
+
+	it('says only that Kamosu could not be reached where nothing is kept and nothing is held', async () => {
+		renderScreen(Recipes, offline(new Set()));
+		expect(await screen.findByText('Kamosu could not be reached.')).toBeInTheDocument();
+		expect(screen.queryByText(/Searching and filtering/)).not.toBeInTheDocument();
+		expect(screen.queryByText(/restarting/)).not.toBeInTheDocument();
+	});
+
+	it('says a search the phone holds no answer for waits for Kamosu, and blames no restart', async () => {
+		renderScreen(Recipes, offline(await keptByTheFill()));
+		await screen.findByText('Miso Soup');
+		await fireEvent.input(screen.getByRole('searchbox'), { target: { value: 'tart' } });
+		expect(
+			await screen.findByText('Searching and filtering need Kamosu, which could not be reached.'),
+		).toBeInTheDocument();
+		expect(screen.queryByText(/restarting/)).not.toBeInTheDocument();
 	});
 });

@@ -855,6 +855,7 @@
   "recipes_count_one": "1 recette",
   "recipes_empty": "L’étagère est vide. Écrivez ou importez une recette et elle arrivera ici.",
   "recipes_failed": "L’étagère n’a pas pu être lue. Kamosu redémarre peut-être.",
+  "recipes_failed_offline": "Chercher et filtrer demandent Kamosu, qui est injoignable.",
   "recipes_cookbooks_title": "Carnets",
   "recipes_kitchens_title": "Cuisines",
   "recipes_cookbook_mine": "Le mien",

@@ -855,6 +855,7 @@
   "recipes_count_one": "1 receta",
   "recipes_empty": "El estante está vacío. Escribe o importa una receta y llegará aquí.",
   "recipes_failed": "No se pudo leer el estante. Puede que Kamosu se esté reiniciando.",
+  "recipes_failed_offline": "Buscar y filtrar necesitan Kamosu, y no se pudo contactar con él.",
   "recipes_cookbooks_title": "Recetarios",
   "recipes_kitchens_title": "Cocinas",
   "recipes_cookbook_mine": "El mío",

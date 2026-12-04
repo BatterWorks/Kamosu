@@ -137,7 +137,7 @@
 	import { useKamosu } from '#lib/kamosu.js';
 	import { OperationError } from '#lib/api/client.js';
 	import { MeaningSearch } from '#lib/meaning.svelte.js';
-	import { RecipeSearch } from '#lib/search.svelte.js';
+	import { RecipeSearch, shelfAsk } from '#lib/search.svelte.js';
 	import { byWord, sameWord, tagWord, type Tag } from '#lib/tags.js';
 	import { cookbookOnChip, kitchenName } from '#lib/cookbook.js';
 	import { ratingVerdict } from '#lib/rating.js';
@@ -436,21 +436,31 @@
 			// Read into a local first: a union held in state does not stay
 			// narrowed across the property reads below.
 			const asked = filter;
-			return {
+			return shelfAsk({
 				query: query === '' ? null : query,
 				kitchen_id: asked.kind === 'kitchen' ? asked.id : null,
 				cookbook_id: asked.kind === 'cookbook' ? asked.id : null,
 				mine: cookedOrWritten,
 				tag_id: tag,
-				// Sent only when held, so the ask with nothing held is the one
-				// the phone kept answers for before Cooking existed.
-				...(cooking.length > 0 ? { cooking: $state.snapshot(cooking) } : {}),
-			};
+				cooking: $state.snapshot(cooking),
+			});
 		},
 		() => meaning.generation,
 	);
 	const answer = $derived(search.answer);
 	const failed = $derived(search.failed);
+	/**
+	 * Whether the shelf is searched or filtered at all. Out of reach, the
+	 * phone answers the whole shelf from the kept library and only that, so
+	 * a failure says what waits for Kamosu only when something is held (#808).
+	 */
+	const holding = $derived(
+		typed.trim() !== '' ||
+			filter.kind !== 'all' ||
+			cookedOrWritten ||
+			tag !== null ||
+			cooking.length > 0,
+	);
 
 	const entries = $derived(answer?.recipes ?? []);
 	/** What the answer was actually for — never what the field says now. */
@@ -836,7 +846,15 @@
 	</div>
 
 	{#if failed}
-		<p class="text-body text-support" role="alert">{m.recipes_failed()}</p>
+		<p class="text-body text-support" role="alert">
+			{#if !search.unreached}
+				{m.recipes_failed()}
+			{:else if holding}
+				{m.recipes_failed_offline()}
+			{:else}
+				{m.instance_unreachable()}
+			{/if}
+		</p>
 	{:else if !answer}
 		<p class="text-body text-ink-2">{m.loading()}</p>
 	{:else if unmatched !== null}

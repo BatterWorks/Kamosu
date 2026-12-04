@@ -33,11 +33,37 @@ import type { KamosuClient, SearchRecipesInput, SearchRecipesOutput } from '#lib
  */
 const SETTLE_MS = 180;
 
+/**
+ * The shelf's ask, written once (#808). The phone keeps an answer under its
+ * input written out whole, an empty filter included, so the library fill
+ * asks this with nothing held: the answer it keeps is then the very one the
+ * shelf asks for first, offline as well as on.
+ *
+ * `cooking` is sent only when something is held, so the ask with nothing
+ * held stays the one the phone kept answers for before Cooking existed.
+ */
+export function shelfAsk(held: SearchRecipesInput = {}): SearchRecipesInput {
+	return {
+		query: held.query ?? null,
+		kitchen_id: held.kitchen_id ?? null,
+		cookbook_id: held.cookbook_id ?? null,
+		mine: held.mine ?? false,
+		tag_id: held.tag_id ?? null,
+		...(held.cooking && held.cooking.length > 0 ? { cooking: held.cooking } : {}),
+	};
+}
+
 export class RecipeSearch {
 	/** The last answer, for whatever was asked most recently. `undefined` until one arrives. */
 	answer = $state<SearchRecipesOutput | undefined>(undefined);
 	/** Whether the most recent ask was refused. */
 	failed = $state(false);
+	/**
+	 * Whether the most recent ask failed for want of Kamosu: the network, or a
+	 * server that is down, with no answer kept on the phone. Not a refusal,
+	 * so the screen does not say Kamosu may be restarting (#808).
+	 */
+	unreached = $state(false);
 
 	/**
 	 * Made while a component is being set up, like any `$effect`; the search
@@ -69,10 +95,14 @@ export class RecipeSearch {
 						if (current && asked === invalidatedBy()) {
 							this.answer = found;
 							this.failed = false;
+							this.unreached = false;
 						}
 					} catch (error) {
 						if (!(error instanceof OperationError)) throw error;
-						if (current) this.failed = true;
+						if (current) {
+							this.failed = true;
+							this.unreached = !error.reached;
+						}
 					}
 				})();
 			}, SETTLE_MS);
