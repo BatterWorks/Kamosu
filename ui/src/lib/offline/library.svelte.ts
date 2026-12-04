@@ -20,6 +20,7 @@ import { PHOTOGRAPHS_CACHE, keptAt } from './reads';
 import { forgetEverythingHeld } from './outbox';
 import { recipeGone } from './device.svelte';
 import { yoursAmong } from '#lib/cookbook.js';
+import { shelfAsk } from '#lib/search.svelte.js';
 
 /**
  * What one recipe costs the phone, measured on the dev library (2026-09-19,
@@ -167,13 +168,10 @@ export class Library {
 				.catch(() => {});
 		}
 		try {
-			// Exactly what the Recipes shelf asks on first open, so surveying the
-			// library is also what puts that shelf on the phone.
-			const found = await this.#kamosu.searchRecipes({
-				query: null,
-				kitchen_id: null,
-				mine: false,
-			});
+			// Exactly what the Recipes shelf asks on first open, written by the
+			// shelf's own function, so surveying the library is also what puts
+			// that shelf on the phone (#808).
+			const found = await this.#kamosu.searchRecipes(shelfAsk());
 			this.#entries = found.recipes;
 		} catch (error) {
 			if (!(error instanceof OperationError)) throw error;

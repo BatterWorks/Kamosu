@@ -855,6 +855,7 @@
   "recipes_count_one": "1 recept",
   "recipes_empty": "De plank is leeg. Schrijf of importeer een recept en het komt hier terecht.",
   "recipes_failed": "De plank kon niet worden gelezen. Kamosu start misschien opnieuw op.",
+  "recipes_failed_offline": "Zoeken en filteren hebben Kamosu nodig, en Kamosu was niet bereikbaar.",
   "recipes_cookbooks_title": "Kookboeken",
   "recipes_kitchens_title": "Keukens",
   "recipes_cookbook_mine": "Van mij",
