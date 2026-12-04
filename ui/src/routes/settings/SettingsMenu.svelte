@@ -17,6 +17,9 @@
 	is learnt by asking something only an Operator may ask, and a refusal
 	leaves the group out, as every Operator surface is left out (ADR 0040).
 
+	Help stands above About Kamosu, opening the cook guide on the docs site in
+	a new tab (#801, option A of 4 December 2026, `.dev/prototypes/801-help/`).
+
 	Sign out is set apart at the foot (#380, option A of 20 October 2026).
 	Signing out needs the server, so offline it waits for it, greyed.
 
@@ -33,7 +36,7 @@
 	import { Online } from '#lib/offline/device.svelte.js';
 	import ListRow from '#lib/ListRow.svelte';
 	import Section from '#lib/shell/Section.svelte';
-	import { ABOUT, GROUPS, LANGUAGE, NAME_PAGE, type PageEntry } from './pages';
+	import { ABOUT, GROUPS, HELP, LANGUAGE, NAME_PAGE, type PageEntry } from './pages';
 	import SignOut from './SignOut.svelte';
 
 	interface Props {
@@ -102,6 +105,7 @@
 		title={entry.title()}
 		line={entry.inside()}
 		current={room.wide && current === entry.href}
+		newTab={entry.newTab?.()}
 		inkLine
 	/>
 {/snippet}
@@ -185,6 +189,7 @@
 	{/each}
 
 	<div class="mt-8 list-rows">
+		{@render row(HELP)}
 		{@render row(ABOUT)}
 	</div>
 

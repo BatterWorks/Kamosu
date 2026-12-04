@@ -4,8 +4,10 @@
 // (ADR 0047). It merges the release pull request that `just release-prepare`
 // opened, once every box in the checklist on the merged version-bump pull
 // request is ticked, tags the merge, has the release hook build and push the
-// images, and publishes the draft GitHub Release. It deploys nothing: the
-// people a release is for pull the published image themselves.
+// images, publishes the draft GitHub Release, and has the hook move the docs
+// site and the public demo to it. Those two exist to show the latest release,
+// so they move with it; every instance people keep recipes in still pulls the
+// published image on its own schedule (ADR 0063, which changes ADR 0047).
 //
 // The agent runs it only after the maintainer approved the release title and
 // notes in the agent's own session. Nothing here checks that approval; it is
@@ -13,8 +15,8 @@
 //
 // Everything the public repository cannot know about, the build machines and
 // the registry's credentials, sits behind the hook named by
-// `KAMOSU_RELEASE_HOOK`, called as `<hook> images <version>`. The step is safe
-// to re-run.
+// `KAMOSU_RELEASE_HOOK`, called as `<hook> images <version>` and then
+// `<hook> deploy <version>`. Each step is safe to re-run.
 //
 // Every run works out where the release stands from git and GitHub, so a
 // re-run after a failure resumes at the first step not yet done. The hook
@@ -83,7 +85,7 @@ function requireHook() {
 	if (value === '') {
 		refuse(
 			'release hook',
-			`${HOOK_VARIABLE} is not set. Point it at the executable that runs \`<hook> images <version>\`.`,
+			`${HOOK_VARIABLE} is not set. Point it at the executable that runs \`<hook> images <version>\` and \`<hook> deploy <version>\`.`,
 		);
 	}
 	const hook = path.resolve(value);
@@ -447,7 +449,25 @@ async function main() {
 		console.log(`${tag} is already published: ${current.url}`);
 	}
 
-	console.log(`\n${tag} is released: ${githubRelease(tag).url}`);
+	// After publishing, so the docs site and the demo never show a release
+	// that is not public yet. A failure leaves the release published, and the
+	// next run carries on here.
+	if (existsSync(stepMarker(tag, 'deploy'))) {
+		console.log(`The hook's deploy step already succeeded for ${tag}.`);
+	} else {
+		const deploy = runHook(hook, 'deploy', version);
+		if (deploy !== 0) {
+			refuse(
+				'deploy',
+				`the hook's deploy step failed with exit status ${deploy}; its output is above. ${tag} stays published, and the docs site and the public demo may still show the release before it. Fix the cause and run \`just release-publish ${version}\` again to retry the deploy.`,
+			);
+		}
+		markDone(tag, 'deploy');
+	}
+
+	console.log(
+		`\n${tag} is released, and the docs site and the public demo moved to it: ${githubRelease(tag).url}`,
+	);
 }
 
 try {

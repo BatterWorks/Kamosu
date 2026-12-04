@@ -15,6 +15,9 @@
 	A row may carry a small drawing before its title in place of a picture
 	(`icon`), as Settings' Language row carries its globe (#653), and a row of
 	a list kept beside the page it opens says it is that page (`current`).
+	A row that opens a page outside Kamosu in a new tab (`newTab`, the words
+	a screen reader adds to say so) opens it in a new tab, and wears an arrow out of a
+	box in place of the arrow that opens, as Settings' Help does (#801).
 -->
 <script lang="ts">
 	import type { Snippet } from 'svelte';
@@ -34,7 +37,10 @@
 		 * in full ink rather than the secondary (#653, the audit's G2).
 		 */
 		inkLine?: boolean;
-	} & ({ href: string; onclick?: never } | { onclick: () => void; href?: never });
+	} & (
+		| { href: string; onclick?: never; newTab?: string }
+		| { onclick: () => void; href?: never; newTab?: never }
+	);
 
 	let {
 		title,
@@ -45,6 +51,7 @@
 		inkLine = false,
 		href,
 		onclick,
+		newTab,
 	}: Props = $props();
 </script>
 
@@ -73,6 +80,7 @@
 				>{line}</span
 			>
 		{/if}
+		{#if newTab}<span class="sr-only">, {newTab}</span>{/if}
 	</span>
 	<svg
 		viewBox="0 0 24 24"
@@ -84,11 +92,17 @@
 		stroke-linecap="round"
 		stroke-linejoin="round"
 	>
-		<path d="m9 5 7 7-7 7" />
+		{#if newTab}
+			<path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5" />
+		{:else}
+			<path d="m9 5 7 7-7 7" />
+		{/if}
 	</svg>
 {/snippet}
 
-{#if href !== undefined}
+{#if href !== undefined && newTab}
+	<a {href} target="_blank" rel="noopener" class="list-row">{@render inside()}</a>
+{:else if href !== undefined}
 	<a {href} class="list-row" aria-current={current ? 'page' : undefined}>{@render inside()}</a>
 {:else}
 	<button type="button" {onclick} class="list-row">{@render inside()}</button>

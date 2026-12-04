@@ -290,12 +290,12 @@ async function assertNothingDone(context) {
 	assert.equal(remoteTag(context), '');
 }
 
-test('merges, tags, builds images and publishes, in that order, and deploys nothing', async () => {
+test('merges, tags, builds images, publishes, then has the hook move the site and the demo, in that order', async () => {
 	const context = await fixture();
 
 	const result = publish(context);
 	assert.equal(result.status, 0, result.stderr);
-	assert.deepEqual(await actions(context), ['merge', 'hook images', 'publish']);
+	assert.deepEqual(await actions(context), ['merge', 'hook images', 'publish', 'hook deploy']);
 
 	const state = await stubState(context);
 	const mergeCall = state.calls.find((call) => call[1] === 'api');
@@ -322,7 +322,10 @@ test('merges, tags, builds images and publishes, in that order, and deploys noth
 	);
 
 	const hookCalls = state.calls.filter((call) => call[0] === 'hook');
-	assert.deepEqual(hookCalls, [['hook', 'images', VERSION]]);
+	assert.deepEqual(hookCalls, [
+		['hook', 'images', VERSION],
+		['hook', 'deploy', VERSION],
+	]);
 	const edit = state.calls.find((call) => call[2] === 'edit');
 	assert.ok(edit.includes('--draft=false'));
 	assert.ok(edit.includes('--latest'));
@@ -351,7 +354,7 @@ test('ships a fix the review committed to the bump branch', async () => {
 	const context = await fixture({ reviewFix: true });
 	const result = publish(context);
 	assert.equal(result.status, 0, result.stderr);
-	assert.deepEqual(await actions(context), ['merge', 'hook images', 'publish']);
+	assert.deepEqual(await actions(context), ['merge', 'hook images', 'publish', 'hook deploy']);
 	assert.equal(
 		spawnSync('git', ['--git-dir', context.origin, 'show', `refs/tags/${TAG}:README.md`], {
 			encoding: 'utf8',
@@ -532,7 +535,7 @@ test('once merged, the pre-merge checks are skipped and the run resumes after th
 
 	const resumed = publish(context);
 	assert.equal(resumed.status, 0, resumed.stderr);
-	assert.deepEqual(await actions(context), ['hook images', 'publish']);
+	assert.deepEqual(await actions(context), ['hook images', 'publish', 'hook deploy']);
 	assert.equal(remoteTag(context), tag, 'the tag is not recreated');
 });
 
@@ -547,8 +550,35 @@ test('resumes after a failed publish without merging, tagging or building again'
 
 	const resumed = publish(context);
 	assert.equal(resumed.status, 0, resumed.stderr);
-	assert.deepEqual(await actions(context), ['publish']);
+	assert.deepEqual(await actions(context), ['publish', 'hook deploy']);
 	assert.match(resumed.stdout, /images step already succeeded/);
+});
+
+test('a failed deploy leaves the release published, and the re-run only deploys (#801)', async () => {
+	const context = await fixture();
+	const failed = publish(context, [VERSION], { STUB_HOOK_DEPLOY_EXIT: '4' });
+	assertRefused(failed, 'deploy');
+	assert.match(failed.stderr, /deploy step failed with exit status 4/);
+	assert.match(failed.stderr, /stays published/);
+	assert.deepEqual(await actions(context), ['merge', 'hook images', 'publish', 'hook deploy']);
+	assert.equal((await stubState(context)).releases[0].isDraft, false);
+	await editState(context, (state) => {
+		state.calls = [];
+	});
+
+	const resumed = publish(context);
+	assert.equal(resumed.status, 0, resumed.stderr);
+	assert.deepEqual(await actions(context), ['hook deploy']);
+	assert.match(resumed.stdout, /already published/);
+	assert.match(resumed.stdout, /docs site and the public demo moved to it/);
+	await editState(context, (state) => {
+		state.calls = [];
+	});
+
+	const again = publish(context);
+	assert.equal(again.status, 0, again.stderr);
+	assert.deepEqual(await actions(context), []);
+	assert.match(again.stdout, /deploy step already succeeded/);
 });
 
 test('pushes a tag made locally before an interrupted push, without remaking it', async () => {

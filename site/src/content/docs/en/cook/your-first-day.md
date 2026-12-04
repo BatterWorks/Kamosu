@@ -4,6 +4,7 @@ description: Open your invite, make your account, sign in again later, and put K
 describes:
   - ui/src/routes/invite/
   - ui/static/manifest.webmanifest
+  - ui/src/routes/settings/pages.ts
 sidebar:
   order: 1
 ---
@@ -95,3 +96,8 @@ add one.
 
 Your Cookbook starts empty. [Add a recipe](/en/cook/add-a-recipe/) is the page after this one: a
 web page, a photo, a PDF, something you copied, or one you write yourself.
+
+To come back to this guide from Kamosu, tap **Settings**, then **Help** at
+the foot of the list. It opens in a new tab.
+
+![The foot of Settings on a phone: Help, How to cook with Kamosu, on its website, then About Kamosu and Sign out](../pictures/your-first-day/help.png)

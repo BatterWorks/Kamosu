@@ -1,5 +1,7 @@
 # A release is cut by two commands, and only the maintainer approves its notes
 
+_(Changed by [ADR 0063](./0063-a-release-moves-the-docs-site-and-the-demo.md), 2026-12-04: a release now has the hook move the docs site and the public demo, `<hook> deploy <version>`, once the GitHub Release is public, and `release-prepare` retakes the docs' pictures before the gates. Every instance people keep recipes in still follows its own schedule. "A release deploys nothing" and "No deploy step" below hold for those alone.)_
+
 `just release-prepare <version>` and `just release-publish <version>` cut a release of Kamosu, and nothing else does. Settled on 2026-10-11 on [#234](https://github.com/BatterWorks/Kamosu/issues/234). Until then v0.1.0 had been cut by hand and its steps were not kept, so `dev` ran 39 commits ahead of the only published image and nobody could cut the second release without working the first one out again.
 
 ## What was decided
