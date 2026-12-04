@@ -195,8 +195,9 @@ test('a branch changing only an ADR runs docs-only, and names the mode first', a
 	assert.deepEqual(testRun.steps, [['node', '--test', ...DOCS_READING_TESTS]]);
 });
 
-test('the Docker Hub page test is among the docs-only tests', () => {
+test('the Docker Hub page test and the quick start test are among the docs-only tests', () => {
 	assert.ok(DOCS_READING_TESTS.includes('ui/tools/docker-hub-page.test.mjs'));
+	assert.ok(DOCS_READING_TESTS.includes('ui/tools/quick-start.test.mjs'));
 });
 
 test('a branch touching src/ or ui/ runs both in full', async () => {

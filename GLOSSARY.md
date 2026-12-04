@@ -111,7 +111,7 @@ A way for a Person to log in with their device's face, fingerprint or screen loc
 _Avoid_: WebAuthn key, security key, biometric login, FIDO credential
 
 **Security Record**:
-What Kamosu notes of what happens at its doors, kept 90 days (#371). A Person reads their own: each sign-in and how it was made, a run of wrong passwords at their name as one entry, their passkeys, password, Access Keys and Sessions ended. Every Operator reads the instance's: changes to the House Notes and the public address, who administers, accounts ended, Operator keys, Runner Keys, Backups fetched, Invites and recovery links revoked and a crowd at the sign-in, each with who did it through which Credential. Every entry is also one line of the log, in a fixed format (`docs/security-record.md`). It names Credentials, never an address, and is sent nowhere.
+What Kamosu notes of what happens at its doors, kept 90 days (#371). A Person reads their own: each sign-in and how it was made, a run of wrong passwords at their name as one entry, their passkeys, password, Access Keys and Sessions ended. Every Operator reads the instance's: changes to the House Notes and the public address, who administers, accounts ended, Operator keys, Runner Keys, Backups fetched, Invites and recovery links revoked and a crowd at the sign-in, each with who did it through which Credential. Every entry is also one line of the log, in a fixed format (the docs site's `/en/run/security/`). It names Credentials, never an address, and is sent nowhere.
 _Avoid_: Audit log, activity log, history
 
 **Immediate Operation**:

@@ -60,9 +60,9 @@ test('the copy is the page, titled, its links sent to copies and its pictures de
 test("the changelog's links to the repository's own files point at them on GitHub", () => {
 	assert.equal(
 		repositoryLinks(
-			'See [SECURITY.md](SECURITY.md), [the docs](docs/runner.md) and [#3](https://x.com/3).',
+			'See [SECURITY.md](SECURITY.md), [the docs](docs/releasing.md) and [#3](https://x.com/3).',
 		),
-		'See [SECURITY.md](https://github.com/BatterWorks/Kamosu/blob/main/SECURITY.md), [the docs](https://github.com/BatterWorks/Kamosu/blob/main/docs/runner.md) and [#3](https://x.com/3).',
+		'See [SECURITY.md](https://github.com/BatterWorks/Kamosu/blob/main/SECURITY.md), [the docs](https://github.com/BatterWorks/Kamosu/blob/main/docs/releasing.md) and [#3](https://x.com/3).',
 	);
 	assert.equal(
 		repositoryLinks('[top](#v0.1.0) and [root](/en/)'),

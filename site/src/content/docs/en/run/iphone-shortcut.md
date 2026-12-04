@@ -1,11 +1,22 @@
-# The iPhone Shortcut, step by step
+---
+title: Building the iPhone Shortcut
+description: How the Shortcut an iPhone adds recipes through is built, action by action, and published again.
+sidebar:
+  order: 15
+---
 
 An iPhone lists no web app in its Share menu, so a cook on an iPhone adds a
-recipe from any app through an Apple Shortcut that Kamosu publishes (ADR 0055,
+recipe from any app through an Apple Shortcut that Kamosu publishes
+([ADR 0055](https://github.com/BatterWorks/Kamosu/blob/main/docs/adr/0055-a-phone-shares-into-kamosu-through-one-operation-and-an-add-only-key.md),
 [#452](https://github.com/BatterWorks/Kamosu/issues/452)). Apple publishes a
-Shortcut only from an Apple device, so it cannot be built from this
+Shortcut only from an Apple device, so it cannot be built from Kamosu's
 repository. This page is how it is built, action by action, so that it can be
 built again exactly if its iCloud link is ever lost.
+
+> [!NOTE]
+> To put the Shortcut on your own iPhone, you do not need this page. Open
+> **Settings › Save from your phone** in Kamosu on the iPhone, and follow
+> what it says.
 
 The Shortcut holds as little as it can. It sends what it was given to
 `add_this` and shows the message `add_this` answers with. Every rule lives in
@@ -27,12 +38,12 @@ Every request carries the header `Authorization: Bearer <key>`.
 
 ## The setup code
 
-Settings → Save from your phone shows one code, once: the format's name,
+**Settings › Save from your phone** shows one code, once: the format's name,
 `kamosu1`, the address the phone reaches Kamosu at, and the Add-only key, with
 one space between each.
 
-```
-kamosu1 https://recipes.kamosu.example 3f9c…e1a0
+```text
+kamosu1 https://kamosu.example.com 3f9c…e1a0
 ```
 
 No part holds a space. The address has no `/` at its end. The Shortcut splits
@@ -196,4 +207,4 @@ always holds.
    repository is public: the page must name no person and no Apple account.
 3. Put the link in `SHORTCUT_URL` in `ui/src/lib/sharing.ts` and below.
 
-The published Shortcut: <https://www.icloud.com/shortcuts/193a2777774d45bcb45944faec9f59d7>
+The published Shortcut: [its iCloud link](https://www.icloud.com/shortcuts/193a2777774d45bcb45944faec9f59d7).

@@ -4,9 +4,10 @@
 # instructions it follows, beside a Runner in a container of its own. The
 # Runner is Kamosu's own image started as `kamosu runner`, and hands each Job
 # over through a socket in a volume the two share, so the Runner Key is never
-# in this container (`docs/runner.md`, "The agent image Kamosu publishes"). The
-# model provider's key stays with the Runner too, which relays the agent's
-# model requests through a socket in a second volume (#372). The same image,
+# in this container (the docs site's Runner reference, "What the published
+# agent is", in `site/src/content/docs/en/run/runner-reference.md`). The model
+# provider's key stays with the Runner too, which relays the agent's model
+# requests through a socket in a second volume (#372). The same image,
 # started as `fence`, keeps the agent's container off the host's network.
 #
 # Alpine, as the thinnest base that carries every tool: a distroless image

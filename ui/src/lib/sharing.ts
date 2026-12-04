@@ -3,8 +3,9 @@
  * that sets a phone up needs to know, written once.
  *
  * An iPhone shares through an Apple Shortcut, which the maintainer builds on
- * an iPhone from `docs/sharing-from-an-iphone.md` and publishes as an iCloud
- * link. An Android phone shares into Kamosu itself, once it is installed.
+ * an iPhone from the docs site's page `/en/run/iphone-shortcut/`
+ * (`site/src/content/docs/en/run/iphone-shortcut.md`) and publishes as an
+ * iCloud link. An Android phone shares into Kamosu itself, once it is installed.
  */
 
 /**
@@ -20,7 +21,8 @@ export const SHORTCUT_URL: string =
  * name, `kamosu1`, the address this phone reaches Kamosu at, and the Add-only
  * key, one space between each. The Shortcut splits it at the spaces, so no
  * part may hold one. The format is written down beside the Shortcut's steps,
- * in `docs/sharing-from-an-iphone.md`, and a new one would be `kamosu2`.
+ * on the docs site's page `/en/run/iphone-shortcut/`, and a new one would be
+ * `kamosu2`.
  */
 export function setupCode(address: string, key: string): string {
 	return `kamosu1 ${address.replace(/\/+$/, '')} ${key}`;

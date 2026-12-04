@@ -114,7 +114,7 @@ fn sample_library(folder: &std::path::Path) -> i32 {
             return 1;
         }
     };
-    // A Demo started as the README says shows a link on every shared recipe
+    // A Demo started as the docs site's Demo page says shows a link on every shared recipe
     // (#468), checked in a Demo of its own beside the library.
     let links = match kamosu::core::links_a_demo_shows(&built, &folder.join("as-a-demo")) {
         Ok(links) => links,

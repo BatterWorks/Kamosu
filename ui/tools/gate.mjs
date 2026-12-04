@@ -48,7 +48,9 @@ const RECIPES = ['check', 'test'];
 const DOCUMENTATION_FOLDER = 'docs/';
 // tests/defences.rs reads SECURITY.md. Searched on 2026-11-19: no other root
 // Markdown file is read by anything under src/, tests/, ui/, build.rs, the
-// justfile or the Dockerfiles. A test that starts reading one adds it here.
+// justfile or the Dockerfiles, but the tests in DOCS_READING_TESTS, which
+// docs-only mode runs: the quick start test reads README.md (#798). Any
+// other test that starts reading one adds it here.
 const ROOT_DOCUMENTS_A_TEST_READS = new Set(['SECURITY.md']);
 
 // The docs site (#793): its own folder, and the documentation its build reads.
@@ -58,11 +60,17 @@ const ROOT_DOCUMENTS_A_TEST_READS = new Set(['SECURITY.md']);
 const SITE_FOLDER = 'site/';
 const DOCUMENTS_THE_SITE_READS = new Set(['CHANGELOG.md']);
 
-// The tests that read documentation, which `just test` runs in docs-only mode.
-// The Docker Hub page test reads docs/docker-hub/ and docs/runner.md. Searched
-// on 2026-11-16: nothing else under src/, tests/, build.rs or ui/ reads docs/
-// or the root Markdown files above. A new test that reads one belongs here.
-export const DOCS_READING_TESTS = ['ui/tools/docker-hub-page.test.mjs'];
+// The tests that read documentation, which `just test` runs in docs-only mode
+// and in site mode. The Docker Hub page test reads docs/docker-hub/ and the
+// site's Runner page; the quick start test reads README.md, the Docker Hub
+// overview and the site's install page (#798). Searched on 2026-11-16, and
+// again on 2026-12-04: nothing else under src/, tests/, build.rs or ui/ reads
+// docs/ or the root Markdown files above. A new test that reads one belongs
+// here.
+export const DOCS_READING_TESTS = [
+	'ui/tools/docker-hub-page.test.mjs',
+	'ui/tools/quick-start.test.mjs',
+];
 
 // Where the pass records live, inside the Cargo target folder. `just
 // dev-clean` deletes only the profile folders, so it keeps them.

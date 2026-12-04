@@ -25,9 +25,9 @@ const PAGES = [
 		shortDescription: 'docs/docker-hub/agent/short-description.txt',
 	},
 ];
-const [KAMOSU, AGENT] = PAGES;
-const COMPOSE_FILE = 'docker-compose.yml';
-const RUNNER_GUIDE = 'docs/runner.md';
+const AGENT = PAGES[1];
+// The docs site's page that starts the published agent beside a Runner.
+const RUNNER_PAGE = 'site/src/content/docs/en/run/runner.md';
 
 // Docker Hub's limits for the two fields.
 const SHORT_DESCRIPTION_MAX_CHARACTERS = 100;
@@ -79,14 +79,6 @@ function addresses(markdown) {
 		...text.matchAll(/^\s*\[[^\]]+\]:\s*<?(\S*?)>?\s*$/gm),
 		...text.matchAll(/\b(?:href|src)\s*=\s*["']?([^"'\s>]*)/gi),
 	].map(([, address]) => address);
-}
-
-// A Compose file as Docker reads it: no comment lines and no blank ones.
-function withoutComments(yaml) {
-	return yaml
-		.split('\n')
-		.filter((line) => line.trim() !== '' && !line.trim().startsWith('#'))
-		.join('\n');
 }
 
 for (const page of PAGES) {
@@ -150,13 +142,32 @@ async function composeBlock(file) {
 	return block[1];
 }
 
-test("the overview's Compose file is the repository's, without its comments", async () => {
-	assert.equal(
-		withoutComments(await composeBlock(KAMOSU.overview)),
-		withoutComments(await read(COMPOSE_FILE)),
+// The Compose file the Runner page writes with a heredoc, as a file.
+async function heredocCompose(file) {
+	const block = /^cat > docker-compose\.override\.yml <<EOF\n([\s\S]*?)^EOF$/m.exec(
+		await read(file),
 	);
-});
+	assert.ok(block, `a Compose file written by a heredoc in ${file}`);
+	return block[1];
+}
 
-test("the agent overview's Compose file is the Runner guide's", async () => {
-	assert.equal(await composeBlock(AGENT.overview), await composeBlock(RUNNER_GUIDE));
+// The Runner page's file as the agent overview gives it to copy: at the
+// reader's version, since the agent must match the Kamosu beside it, with its
+// files at `~` where the heredoc writes the folder `$HOME` stood for, and
+// with no container names, which the page gives so its later commands can
+// name each one.
+export function asTheOverviewGivesIt(heredoc) {
+	return heredoc
+		.replaceAll(':latest', ':<version>')
+		.replaceAll('$HOME/', '~/')
+		.split('\n')
+		.filter((line) => !/^\s+container_name: /.test(line))
+		.join('\n');
+}
+
+test("the agent overview's Compose file is the Runner page's", async () => {
+	assert.equal(
+		await composeBlock(AGENT.overview),
+		asTheOverviewGivesIt(await heredocCompose(RUNNER_PAGE)),
+	);
 });
