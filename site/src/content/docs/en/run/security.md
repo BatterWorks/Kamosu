@@ -1,6 +1,9 @@
 ---
 title: Security and the Security Record
 description: Running Kamosu safely, what its Security Record notes for 90 days, and how to watch its log lines.
+describes:
+  - src/core/security_record.rs
+  - ui/src/routes/settings/instance-security/
 sidebar:
   order: 13
 ---

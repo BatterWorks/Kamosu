@@ -1,6 +1,9 @@
 ---
 title: Settings and environment variables
 description: The eight environment variables Kamosu reads, none of them required, and the Settings an Operator changes from inside Kamosu.
+describes:
+  - src/config.rs
+  - ui/src/routes/settings/instance/
 sidebar:
   order: 6
 ---

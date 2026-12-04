@@ -1,6 +1,10 @@
 ---
 title: HTTPS and a reverse proxy
 description: Put Kamosu behind a reverse proxy that serves HTTPS, so people stay signed in on their phones and can cook offline.
+describes:
+  - src/admission.rs
+  - src/browser_policy.rs
+  - ui/src/routes/settings/address/
 sidebar:
   order: 2
 ---

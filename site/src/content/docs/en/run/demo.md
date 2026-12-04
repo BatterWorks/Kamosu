@@ -1,6 +1,10 @@
 ---
 title: Running a Demo
 description: Run a public Kamosu that anyone can open signed in, with a ready-made library that puts itself back every day.
+describes:
+  - src/core/demo.rs
+  - src/sample_library.rs
+  - sample-library/
 sidebar:
   order: 12
 ---

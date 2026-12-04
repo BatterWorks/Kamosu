@@ -1,6 +1,10 @@
 ---
 title: Versions and History
 description: Change a recipe, read every version it went through, put an older one back, start a variation, and translate it.
+describes:
+  - src/core/recipes.rs
+  - src/core/translation.rs
+  - ui/src/routes/recipes/[branchId]/
 sidebar:
   order: 5
 ---

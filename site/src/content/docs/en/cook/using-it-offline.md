@@ -1,6 +1,10 @@
 ---
 title: Using it offline
 description: Keep your recipes on your phone, cook with no connection, and know what waits until you are back online.
+describes:
+  - ui/src/lib/offline/
+  - ui/src/service-worker/
+  - ui/src/routes/settings/device/
 sidebar:
   order: 12
 ---

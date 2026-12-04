@@ -1,6 +1,9 @@
 ---
 title: Meaning Search
 description: Turn on searching by what a recipe is about, what it costs your machine, and how to turn it off.
+describes:
+  - src/meaning.rs
+  - ui/src/routes/settings/meaning/
 sidebar:
   order: 7
 ---

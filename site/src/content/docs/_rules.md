@@ -41,6 +41,12 @@ Each page has one reader, named in its group:
   plain Markdown table. No MDX, tabs or other Starlight-only syntax, so a page
   reads on GitHub as written.
 - A link to another page is written from the site's root: `/en/run/install/`.
+- **A page names the code it describes** in its frontmatter, as `describes:`,
+  a list of repository paths, a folder with its closing slash. `just check`
+  names the page to any branch that changes that code, and a test fails on a
+  path that is not there (#800). Name the code behind what the page tells,
+  the route of its screen and the file in `src/core/` that does it, not
+  every file it touches: a page named on every branch is a page nobody reads.
 
 ## Pictures
 

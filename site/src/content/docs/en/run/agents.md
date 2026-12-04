@@ -1,6 +1,10 @@
 ---
 title: Connecting an agent, and what a key can do
 description: Give an AI agent an Access Key and connect it to Kamosu's MCP address, with Claude Code, Codex or Hermes, and know what each kind of key reaches.
+describes:
+  - src/mcp_door.rs
+  - ui/src/routes/settings/keys/
+  - ui/src/routes/settings/agent/
 sidebar:
   order: 8
 ---

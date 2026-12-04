@@ -1,6 +1,18 @@
 ---
 title: Bringing recipes from another app
 description: Import the export file of Mealie, Paprika, Tandoor, Crouton and other recipe apps into Kamosu, and what happens when you import it again.
+describes:
+  - src/other_apps.rs
+  - src/mealie.rs
+  - src/mealie_backup.rs
+  - src/paprika.rs
+  - src/tandoor.rs
+  - src/crouton.rs
+  - src/schema_org.rs
+  - src/bar_assistant.rs
+  - src/kitchenowl.rs
+  - src/core/imports.rs
+  - ui/src/routes/settings/import/
 sidebar:
   order: 11
 ---

@@ -15,6 +15,10 @@
 // - **remembered pass**: this recipe already passed on these exact contents,
 //   in this mode or in a wider one, and the worktree is clean. Nothing runs.
 //
+// Whatever the mode and the result, `check` ends by naming the docs pages
+// that describe code the branch changed, by each page's `describes:` list
+// (#800, site/describes.mjs). It prints and never fails.
+//
 // A pass is recorded under the Cargo target folder, never in Git, keyed by the
 // recipe, the hash of the working tree's contents and the mode. The hash is of
 // the files as they stand, committed or not, so a run that passed before a
@@ -36,6 +40,8 @@ import {
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+
+import { pagesReport, pagesToLookAt, readDescriptions } from '../../site/describes.mjs';
 
 const RECIPES = ['check', 'test'];
 
@@ -59,6 +65,9 @@ const ROOT_DOCUMENTS_A_TEST_READS = new Set(['SECURITY.md']);
 // mode, and full mode builds the site too.
 const SITE_FOLDER = 'site/';
 const DOCUMENTS_THE_SITE_READS = new Set(['CHANGELOG.md']);
+// The one file under site/ that this gate itself runs (#800), so a change to
+// it runs the gate's own tests, in full mode, as any other code does.
+const SITE_FILES_THE_GATE_RUNS = new Set(['site/describes.mjs']);
 
 // The tests that read documentation, which `just test` runs in docs-only mode
 // and in site mode. The Docker Hub page test reads docs/docker-hub/ and the
@@ -91,7 +100,10 @@ export function isDocumentation(file) {
 }
 
 export function isSite(file) {
-	return file.startsWith(SITE_FOLDER) || DOCUMENTS_THE_SITE_READS.has(file);
+	return (
+		(file.startsWith(SITE_FOLDER) && !SITE_FILES_THE_GATE_RUNS.has(file)) ||
+		DOCUMENTS_THE_SITE_READS.has(file)
+	);
 }
 
 // Docs-only when something changed and every change is documentation the
@@ -263,10 +275,22 @@ export function gate({
 		throw new Error(`gate: KAMOSU_CHECK_MODE is "${asked}", and only "full" is understood`);
 	}
 	const forced = asked === 'full';
-	const base = forced ? null : mergeBase(root);
-	const mode = base === null ? 'full' : modeFor(changedPaths(root, base));
+	// The pages named at the end compare with dev even when a release forces
+	// full mode, so the merge base is found either way.
+	const base = mergeBase(root);
+	const changed = base === null ? [] : changedPaths(root, base);
+	const mode = forced || base === null ? 'full' : modeFor(changed);
 	const tree = workingTreeHash(root);
 	const folder = recordFolder(root, env);
+
+	// `just check` ends, whatever its result, by naming the docs pages that
+	// describe code the branch changed (#800). It prints; it never fails.
+	const namePages = (status) => {
+		if (recipe === 'check') {
+			for (const line of pagesReport(pagesToLookAt(readDescriptions(root), changed))) log(line);
+		}
+		return status;
+	};
 
 	if (!forced && isClean(root)) {
 		const earlier = rememberedPass(folder, recipe, tree, mode);
@@ -274,7 +298,7 @@ export function gate({
 			log(
 				`just ${recipe}: remembered pass. These exact contents passed in ${earlier.mode} mode at ${earlier.at.toISOString()}, and the worktree is clean, so nothing runs.`,
 			);
-			return 0;
+			return namePages(0);
 		}
 	}
 
@@ -290,7 +314,7 @@ export function gate({
 	for (const step of stepsFor(recipe, mode)) {
 		const status = run(step);
 		if (status !== 0) {
-			return status;
+			return namePages(status);
 		}
 	}
 
@@ -299,7 +323,7 @@ export function gate({
 	} else {
 		log(`just ${recipe}: the files changed during the run, so this pass is not remembered.`);
 	}
-	return 0;
+	return namePages(0);
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {

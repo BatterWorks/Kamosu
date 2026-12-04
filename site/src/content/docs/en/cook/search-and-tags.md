@@ -1,6 +1,12 @@
 ---
 title: Search and Tags
 description: Find a recipe by any word in it, narrow the list by Cookbook, cooking or tag, and tag recipes with your own words.
+describes:
+  - src/core/search.rs
+  - src/core/tags.rs
+  - ui/src/routes/recipes/+page.svelte
+  - ui/src/routes/recipes/FilterList.svelte
+  - ui/src/routes/settings/tags/
 sidebar:
   order: 9
 ---

@@ -1,6 +1,11 @@
 ---
 title: Runner reference
 description: What to look up about a Runner rather than follow, your own agent included, every setting and every message.
+describes:
+  - src/runner.rs
+  - src/model_relay.rs
+  - src/core/runners.rs
+  - agent-image/
 sidebar:
   order: 10
 ---
@@ -650,6 +655,7 @@ The agent's holds the rest:
 | `KAMOSU_AGENT_MODEL` | The model, as opencode names it: `provider/model`. The command below lists them. With `KAMOSU_AGENT_BASE_URL`, the provider part is a name of your choosing and the model part is the model's id at that service. |
 | `KAMOSU_AGENT_BASE_URL` | Optional. Says the model is at a service opencode does not know that offers an OpenAI-compatible API, such as `https://llm.kamosu.example/v1`. The Runner sends its requests to `KAMOSU_RUNNER_MODEL_ADDRESS`, so give the same address there. The model is then told it takes pictures, so make it one that does: a photo of a page and a scanned PDF reach it as pictures. |
 | `KAMOSU_AGENT_EFFORT` | Optional. How hard the model thinks before it answers, in opencode's words for that model, such as `low`, `high` or `max`. A model reached through `KAMOSU_AGENT_BASE_URL` takes `low`, `medium` or `high`. Without it, the model's own default. |
+| `KAMOSU_AGENT_SOCKET` | Optional. The socket the agent listens on, `/run/kamosu-agent/agent.sock` unless set. Change it only with `KAMOSU_RUNNER_AGENT_SOCKET`, to the same path. |
 
 An agent's container given `KAMOSU_RUNNER_KEY` refuses to work.
 

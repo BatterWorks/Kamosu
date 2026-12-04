@@ -367,3 +367,68 @@ test('with no dev branch to compare with, the run is full', async () => {
 	commit(root);
 	assert.match(runGate(root, 'check').first, /full mode/);
 });
+
+// #800: `just check` ends by naming the docs pages that describe code the
+// branch changed, by each page's `describes:` list.
+const SETTINGS_PAGE = 'site/src/content/docs/en/run/settings.md';
+const describing = (...paths) =>
+	[
+		'---',
+		'title: Settings',
+		'describes:',
+		...paths.map((p) => `  - ${p}`),
+		'---',
+		'',
+		'Text.',
+		'',
+	].join('\n');
+
+test('the module that names the pages is code the gate runs, not the site', () => {
+	assert.equal(isSite('site/describes.mjs'), false);
+	assert.equal(modeFor(['site/describes.mjs']), 'full');
+});
+
+test('check names the pages that describe code the branch changed, and test does not', async () => {
+	const root = await repository();
+	await put(root, SETTINGS_PAGE, describing('src/main.rs'));
+	await put(root, 'site/src/content/docs/en/run/backups.md', describing('src/backups.rs'));
+	commit(root, 'pages');
+	git(root, 'switch', '--quiet', 'dev');
+	git(root, 'merge', '--quiet', '--ff-only', 'work');
+	git(root, 'switch', '--quiet', '-c', 'second');
+	await put(root, 'src/main.rs', '// changed\n');
+	commit(root);
+
+	const check = runGate(root, 'check');
+	assert.match(check.lines.at(-2), /^Docs pages that describe code this branch changed/);
+	assert.equal(check.lines.at(-1), `  ${SETTINGS_PAGE}, for src/main.rs`);
+	assert.ok(!check.lines.some((line) => line.includes('backups.md')));
+
+	const again = runGate(root, 'check');
+	assert.match(again.first, /remembered pass/);
+	assert.equal(again.lines.at(-1), `  ${SETTINGS_PAGE}, for src/main.rs`);
+
+	const forced = runGate(root, 'check', { env: { KAMOSU_CHECK_MODE: 'full' }, fail: true });
+	assert.equal(forced.status, 1);
+	assert.match(forced.first, /^just check: full mode \(every check, as a release asks\)/);
+	assert.equal(forced.lines.at(-1), `  ${SETTINGS_PAGE}, for src/main.rs`);
+
+	const testRun = runGate(root, 'test');
+	assert.ok(!testRun.lines.some((line) => line.includes(SETTINGS_PAGE)));
+});
+
+test('a page changed with its code says so, and a branch changing no described code hears nothing', async () => {
+	const root = await repository();
+	await put(root, SETTINGS_PAGE, describing('src/'));
+	await put(root, 'src/main.rs', '// changed\n');
+	commit(root);
+	const check = runGate(root, 'check', { fail: true });
+	assert.equal(check.status, 1);
+	assert.equal(check.lines.at(-1), `  ${SETTINGS_PAGE} (changed on this branch), for src/main.rs`);
+
+	const quiet = await repository();
+	await put(quiet, 'ui/src/app.css', '/* changed */\n');
+	commit(quiet);
+	const none = runGate(quiet, 'check');
+	assert.ok(!none.lines.some((line) => line.startsWith('Docs pages')));
+});
