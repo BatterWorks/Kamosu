@@ -22,6 +22,8 @@ import {
 	writtenByMe,
 } from '../../testing/recipes';
 import NoticesTestHarness from './NoticesTestHarness.svelte';
+import ThisDevice from '../../routes/settings/device/+page.svelte';
+import { OperationError } from '#lib/api/client.js';
 import type { Device } from './device.svelte';
 import { sessionBegan } from './library.svelte';
 import { holdTheInstallOffer, reached } from './device.svelte';
@@ -186,9 +188,10 @@ function show(
 	answers: Answers = library(),
 	on: Device = device(),
 	room: 'phone' | 'wide' = 'phone',
+	below?: typeof ThisDevice,
 ) {
 	const kamosu = standIn(answers);
-	render(NoticesTestHarness, { props: { client: kamosu.client, device: on, room } });
+	render(NoticesTestHarness, { props: { client: kamosu.client, device: on, room, below } });
 	return kamosu;
 }
 
@@ -302,7 +305,10 @@ describe('the first fill', () => {
 	it("learns which recipes are the Kitchen's before any fill, and keeps that", async () => {
 		show();
 		await screen.findByText("Your library isn't on this phone yet");
-		expect(JSON.parse(localStorage.getItem('kamosu.library')!)).toEqual({ held: ['b_1', 'b_2'] });
+		expect(JSON.parse(localStorage.getItem('kamosu.library')!)).toEqual({
+			held: ['b_1', 'b_2'],
+			recipes: 2,
+		});
 	});
 
 	it('starts by itself where the phone says it is on wifi', async () => {
@@ -363,6 +369,137 @@ describe('the first fill', () => {
 		filled(['b_1']);
 		sessionBegan();
 		expect(localStorage.getItem('kamosu.library')).toBeNull();
+	});
+});
+
+describe('counting the library (#809)', () => {
+	/**
+	 * Two recipes on the shelf, as Recipes counts them, and three versions to
+	 * keep: b_1's Thread names a friend's version the shelf never shows.
+	 */
+	const withAFriendsVersion = (): Answers => ({
+		...library(),
+		get_thread: (input: unknown) =>
+			(input as { branch_id: string }).branch_id === 'b_1'
+				? thread('b_1', ['b_friend'])
+				: thread((input as { branch_id: string }).branch_id),
+	});
+
+	it("counts toward the shelf's number while it fetches, and never moves it", async () => {
+		const progress: string[] = [];
+		const answers = withAFriendsVersion();
+		const kamosu = show({
+			...answers,
+			// Each read waits a turn, so the screen has drawn the count before
+			// it is read off.
+			get_recipe: async (input: unknown) => {
+				await new Promise((resolve) => setTimeout(resolve, 0));
+				const said = document.body.textContent?.match(/Fetching your library · \d+ of \d+/);
+				if (said) progress.push(said[0]);
+				return recipe((input as { branch_id: string }).branch_id);
+			},
+		});
+		expect(await screen.findByText(/^2 recipes and their pictures/)).toBeInTheDocument();
+		await fireEvent.click(screen.getByRole('button', { name: 'Fetch it now' }));
+		await waitFor(() =>
+			expect(JSON.parse(localStorage.getItem('kamosu.library') ?? '{}').filledAt).toBeDefined(),
+		);
+		// All three versions were brought over, and the count stayed the shelf's.
+		expect(kamosu.calls.filter((c) => c.operation === 'get_recipe')).toHaveLength(3);
+		expect(progress.length).toBeGreaterThan(0);
+		for (const said of progress) expect(said).toMatch(/ of 2$/);
+	});
+
+	it('says on This device the number Recipes says, not how many versions it keeps', async () => {
+		show(withAFriendsVersion(), device(), 'phone', ThisDevice);
+		// Offered by Home's card and by This device alike.
+		const [fetch] = await screen.findAllByRole('button', { name: 'Fetch it now' });
+		await fireEvent.click(fetch);
+		expect(await screen.findByText(/^2 recipes on this phone, updated/)).toBeInTheDocument();
+		expect(JSON.parse(localStorage.getItem('kamosu.library')!).held).toHaveLength(3);
+	});
+
+	it('says the same number offline, from what the device kept', async () => {
+		localStorage.setItem(
+			'kamosu.library',
+			JSON.stringify({ filledAt: Date.now(), held: ['b_1', 'b_2', 'b_friend'], recipes: 2 }),
+		);
+		show(
+			{
+				...library(),
+				search_recipes: () => {
+					throw new OperationError('search_recipes', 'internal', 'gone', { reached: false });
+				},
+			},
+			device(),
+			'phone',
+			ThisDevice,
+		);
+		expect(await screen.findByText(/^2 recipes on this phone, updated/)).toBeInTheDocument();
+	});
+
+	it('says "Bring it up to date" ran, even with nothing new to bring', async () => {
+		filled(['b_1', 'b_2']);
+		show(library(), device(), 'phone', ThisDevice);
+		await fireEvent.click(await screen.findByRole('button', { name: 'Bring it up to date' }));
+		expect(
+			await screen.findByText('Checked just now: your library is up to date.'),
+		).toHaveAttribute('role', 'status');
+	});
+
+	it('says when "Bring it up to date" could not reach Kamosu', async () => {
+		filled(['b_1', 'b_2']);
+		show(
+			{
+				...library(),
+				get_recipe: () => {
+					throw new OperationError('get_recipe', 'internal', 'gone', { reached: false });
+				},
+			},
+			device(),
+			'phone',
+			ThisDevice,
+		);
+		await fireEvent.click(await screen.findByRole('button', { name: 'Bring it up to date' }));
+		expect(await screen.findByText('Kamosu could not be reached.')).toBeInTheDocument();
+	});
+
+	it('asks what the library is now, so a recipe added since is brought and counted', async () => {
+		filled(['b_1', 'b_2']);
+		const kamosu = show(library(), device(), 'phone', ThisDevice);
+		const bring = await screen.findByRole('button', { name: 'Bring it up to date' });
+		expect(screen.getByText(/^2 recipes on this phone/)).toBeInTheDocument();
+		kamosu.answer('search_recipes', {
+			query: null,
+			closest: false,
+			recipes: [entry('b_1', 'p_1'), entry('b_2'), entry('b_3')],
+		});
+		await fireEvent.click(bring);
+		expect(
+			await screen.findByText('Checked just now: your library is up to date.'),
+		).toBeInTheDocument();
+		expect(screen.getByText(/^3 recipes on this phone/)).toBeInTheDocument();
+		expect(
+			kamosu.calls
+				.filter((c) => c.operation === 'get_recipe')
+				.map((c) => (c.input as { branch_id: string }).branch_id),
+		).toContain('b_3');
+	});
+
+	it('says to sign in again when the Session has ended', async () => {
+		filled(['b_1', 'b_2']);
+		const kamosu = show(library(), device(), 'phone', ThisDevice);
+		const bring = await screen.findByRole('button', { name: 'Bring it up to date' });
+		kamosu.answer('search_recipes', {
+			refuse: 'unauthorized',
+			reason: 'credential_names_nobody',
+		});
+		await fireEvent.click(bring);
+		expect(
+			await screen.findByText(
+				'This device is signed out. Sign in again to bring your library up to date.',
+			),
+		).toHaveAttribute('role', 'status');
 	});
 });
 

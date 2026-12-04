@@ -44,6 +44,12 @@ interface Kept {
 	 * way to tell a recipe of theirs from one they only opened.
 	 */
 	held: string[];
+	/**
+	 * How many recipes the library is, counted as the Recipes shelf counts
+	 * them, one per Lineage (#809), so the device says the same number
+	 * offline. Absent where a device kept its library before it saved this.
+	 */
+	recipes?: number;
 }
 
 const KEY = 'kamosu.library';
@@ -77,15 +83,28 @@ function save(kept: Kept): void {
  */
 export type Phase = 'unknown' | 'unavailable' | 'absent' | 'filling' | 'kept';
 
+/**
+ * How bringing the library over ended (#809): `done`, with all of it on the
+ * device, or stopped because Kamosu was `unreached` or the Session ended
+ * (`signed-out`).
+ */
+export type Checked = 'done' | 'unreached' | 'signed-out';
+
 type Entry = { branch_id: string; main_photo: string | null };
 
 export class Library {
 	phase = $state<Phase>('unknown');
-	/** Recipes in the Person's Kitchens. */
+	/**
+	 * Recipes in the Person's Kitchens, counted as the Recipes shelf counts
+	 * them: one per Lineage, however many versions of it the phone keeps
+	 * (#809). Every place that says how much of the library is here says this.
+	 */
 	count = $state(0);
 	/** About how much a fill costs, in bytes. */
 	bytes = $state(0);
+	/** Recipes a fill has brought, each with every version of it, out of `total`. */
 	done = $state(0);
+	/** What a fill counts toward, fixed when it starts: `count` (#809). */
 	total = $state(0);
 	filledAt = $state<Date | undefined>(undefined);
 	/** Branches held by the Person's Kitchens, as last known. */
@@ -95,7 +114,7 @@ export class Library {
 
 	#kamosu: KamosuClient;
 	#entries: Entry[] = [];
-	#running: Promise<void> | undefined;
+	#running: Promise<Checked> | undefined;
 	/** Counts starts, so one overtaken while it waited for the worker can tell. */
 	#latestStart = 0;
 
@@ -111,14 +130,23 @@ export class Library {
 	 * counted as on the phone.
 	 */
 	#gone(branchId: string): void {
+		const before = this.#entries.length;
 		this.#entries = this.#entries.filter((entry) => entry.branch_id !== branchId);
+		// One of the shelf's own cards, so one recipe fewer as Recipes counts
+		// them; another version of a recipe leaves the count as it was.
+		const shelved = this.#entries.length < before;
+		if (shelved) this.count = this.#entries.length;
 		this.held.delete(branchId);
 		// Taken out of what the device keeps as it stands, rather than writing
 		// this Library's whole view back: a sign-in since may have changed it,
 		// and a fill still running saves its own at the end.
 		const kept = load();
 		if (kept?.held.includes(branchId)) {
-			save({ ...kept, held: kept.held.filter((id) => id !== branchId) });
+			save({
+				...kept,
+				held: kept.held.filter((id) => id !== branchId),
+				...(shelved ? { recipes: this.count } : {}),
+			});
 		}
 	}
 
@@ -127,12 +155,15 @@ export class Library {
 		const kept = load();
 		this.filledAt = kept?.filledAt ? new Date(kept.filledAt) : undefined;
 		this.known = kept !== undefined;
+		// A device that kept its library before it saved the count says how
+		// many versions it holds until it next reaches the server.
+		this.count = kept?.recipes ?? kept?.held.length ?? 0;
 		this.held.clear();
 		for (const id of kept?.held ?? []) this.held.add(id);
 	}
 
 	#remember(): void {
-		save({ filledAt: this.filledAt?.getTime(), held: [...this.held] });
+		save({ filledAt: this.filledAt?.getTime(), held: [...this.held], recipes: this.count });
 		this.known = true;
 	}
 
@@ -174,27 +205,11 @@ export class Library {
 				})
 				.catch(() => {});
 		}
-		try {
-			// Exactly what the Recipes shelf asks on first open, written by the
-			// shelf's own function, so surveying the library is also what puts
-			// that shelf on the phone (#808).
-			const found = await this.#kamosu.searchRecipes(shelfAsk());
-			this.#entries = found.recipes;
-		} catch (error) {
-			if (!(error instanceof OperationError)) throw error;
+		if ((await this.#survey()) !== 'done') {
 			// Signed out, or no server: nothing to fill, and nothing to offer.
 			this.phase = this.filledAt ? 'kept' : 'unavailable';
 			return;
 		}
-		this.count = this.#entries.length;
-		const photographs = new Set(this.#entries.flatMap((e) => (e.main_photo ? [e.main_photo] : [])));
-		this.bytes = photographs.size * BYTES_PER_PHOTOGRAPH + this.count * BYTES_PER_RECIPE;
-		// The shelf shows one entry per Lineage; a second Branch of it in another
-		// of the Person's Kitchens joins `held` when the fill reads its Thread.
-		// Added to rather than replaced, because a top-up reads no Thread and
-		// would otherwise forget those; a new Session starts it afresh.
-		for (const entry of this.#entries) this.held.add(entry.branch_id);
-		this.#remember();
 
 		if (this.filledAt) {
 			this.phase = 'kept';
@@ -206,30 +221,84 @@ export class Library {
 		}
 	}
 
-	/** Bring the whole library onto the phone now. `owed` fetches only what is missing. */
-	fill(options: { owed?: boolean } = {}): Promise<void> {
+	/**
+	 * Ask the server what the library is now, as the Recipes shelf asks, and
+	 * count it as that shelf does. Answers how the asking ended.
+	 */
+	async #survey(): Promise<Checked> {
+		try {
+			// Exactly what the Recipes shelf asks on first open, written by the
+			// shelf's own function, so surveying the library is also what puts
+			// that shelf on the phone (#808).
+			const found = await this.#kamosu.searchRecipes(shelfAsk());
+			this.#entries = found.recipes;
+		} catch (error) {
+			if (!(error instanceof OperationError)) throw error;
+			return error.sessionEnded ? 'signed-out' : 'unreached';
+		}
+		this.count = this.#entries.length;
+		const photographs = new Set(this.#entries.flatMap((e) => (e.main_photo ? [e.main_photo] : [])));
+		this.bytes = photographs.size * BYTES_PER_PHOTOGRAPH + this.count * BYTES_PER_RECIPE;
+		// The shelf shows one entry per Lineage; a second Branch of it in another
+		// of the Person's Kitchens joins `held` when the fill reads its Thread.
+		// Added to rather than replaced, because a top-up reads no Thread and
+		// would otherwise forget those; a new Session starts it afresh.
+		for (const entry of this.#entries) this.held.add(entry.branch_id);
+		this.#remember();
+		return 'done';
+	}
+
+	/**
+	 * Bring it up to date now, as a cook asks it to: look at what the library
+	 * is on the server, then bring every recipe of it over again (#809).
+	 * Answers how it ended, so a check that found nothing missing still says
+	 * it ran.
+	 */
+	async bringUpToDate(): Promise<Checked> {
+		// A fill already under way works from what the library was when it
+		// started, so this one starts after it, from what it is now.
+		await this.#running;
+		const surveyed = await this.#survey();
+		return surveyed === 'done' ? this.fill() : surveyed;
+	}
+
+	/**
+	 * Bring the whole library onto the phone now. `owed` fetches only what is
+	 * missing. Answers how it ended: `done` once the whole library is on the
+	 * phone, otherwise whether the network or the Session went first.
+	 */
+	fill(options: { owed?: boolean } = {}): Promise<Checked> {
 		this.#running ??= this.#fill(options.owed ?? false).finally(() => (this.#running = undefined));
 		return this.#running;
 	}
 
-	async #fill(owed: boolean): Promise<void> {
+	async #fill(owed: boolean): Promise<Checked> {
 		const was = this.phase;
 		const queue = [...this.#entries];
+		// Counted as Recipes counts: one per shelf card, each done once every
+		// version of it is in, so the total never moves under the cook (#809).
 		this.total = queue.length;
 		this.done = 0;
 		if (!owed) this.phase = 'filling';
 		void persist();
 
-		let failed = false;
+		/** What stopped the fill, if anything has: the network, or the Session. */
+		let stopped: Checked | undefined;
+		const stopping = (error: OperationError | TypeError): Checked | undefined =>
+			error instanceof TypeError || !error.reached
+				? 'unreached'
+				: error.sessionEnded
+					? 'signed-out'
+					: undefined;
 		// Reads kept for screens that read no recipe, each asked on its own, so
 		// one refused leaves the other asked. Only a network gone stops the fill.
 		const keep = async (read: () => Promise<unknown>) => {
-			if (failed) return;
+			if (stopped) return;
 			try {
 				await read();
 			} catch (error) {
 				if (!(error instanceof OperationError)) throw error;
-				failed = unreachable(error);
+				stopped ??= stopping(error);
 			}
 		};
 		// How this Person reads, which the phone adds its Shopping List up in
@@ -246,36 +315,41 @@ export class Library {
 		// reshuffle *never cooked* under a cook looking at Home.
 		if (!(await keptAt('home_shelves', {}))) await keep(() => this.#kamosu.homeShelves({}));
 		const reader = async () => {
-			for (let entry = queue.shift(); entry && !failed; entry = queue.shift()) {
-				try {
-					if (!owed || (await missing(entry))) {
-						for (const sibling of await this.#read(entry)) {
-							if (this.held.has(sibling.branch_id)) continue;
-							this.held.add(sibling.branch_id);
-							queue.push(sibling);
-							this.total += 1;
+			for (let card = queue.shift(); card && !stopped; card = queue.shift()) {
+				// The shelf's card, then every other version of it its Thread
+				// names, which the shelf's one-entry-per-Lineage never shows.
+				const versions = [card];
+				for (let entry = versions.shift(); entry && !stopped; entry = versions.shift()) {
+					try {
+						if (!owed || (await missing(entry))) {
+							for (const sibling of await this.#read(entry)) {
+								if (this.held.has(sibling.branch_id)) continue;
+								this.held.add(sibling.branch_id);
+								versions.push(sibling);
+							}
 						}
+					} catch (error) {
+						if (!(error instanceof OperationError) && !(error instanceof TypeError)) throw error;
+						// The network went, or the Session did: stop, and let the next
+						// start pick up the rest. A single recipe refused, deleted
+						// while this ran, is simply skipped.
+						// Never put back by another reader's single refused recipe.
+						stopped ??= stopping(error);
 					}
-				} catch (error) {
-					if (!(error instanceof OperationError) && !(error instanceof TypeError)) throw error;
-					// The network went, or the Session did: stop, and let the next
-					// start pick up the rest. A single recipe refused — deleted
-					// while this ran — is simply skipped.
-					// Never put back by another reader's single refused recipe.
-					failed ||= error instanceof OperationError ? unreachable(error) : true;
 				}
-				this.done += 1;
+				if (!stopped) this.done += 1;
 			}
 		};
 		await Promise.all(Array.from({ length: AT_ONCE }, reader));
 
-		if (failed) {
+		if (stopped) {
 			this.phase = was === 'kept' ? 'kept' : 'absent';
-			return;
+			return stopped;
 		}
 		this.filledAt = new Date();
 		this.#remember();
 		this.phase = 'kept';
+		return 'done';
 	}
 
 	/**
