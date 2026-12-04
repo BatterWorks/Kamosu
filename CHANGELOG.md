@@ -40,6 +40,7 @@
 
 ### Fixed
 
+- On a phone's first visit, the offer to keep the library on it appears once Kamosu's offline helper is ready, however long that takes. Before, when it took more than 10 seconds, the offer never came until the page was opened again. [#820]
 - Tapping the dimmed page around a panel closes it, as Escape does on a keyboard, and *More* on a recipe has a *Close* of its own. Before, on a phone, a panel with no *Close* could be left only by choosing something in it. [#770]
 - Kitchen, Cookbook and new-account invite links carry this Kamosu's public address once one is set, as a recipe's link does, and `invite_to_kitchen`, `invite_to_cookbook` and `mint_invite` answer the whole link as `url`, `mint_invite` with the `id` revoking it takes. Before, an invite carried whatever address your browser had open, which a friend outside your home network could not open. [#648]
 - A recovery link made under *Settings › People* carries this Kamosu's public address once one is set, and `mint_recovery_link` answers the whole link as `url`. Before, it carried whatever address your browser had open, so one sent to somebody away from home might not open. [#663]
@@ -135,6 +136,7 @@
 [#808]: https://github.com/BatterWorks/Kamosu/issues/808
 [#811]: https://github.com/BatterWorks/Kamosu/issues/811
 [#812]: https://github.com/BatterWorks/Kamosu/issues/812
+[#820]: https://github.com/BatterWorks/Kamosu/issues/820
 
 ## v0.6.0 - 2026-11-13
 

@@ -67,7 +67,8 @@ function save(kept: Kept): void {
 }
 
 /**
- * - `unknown`: not yet looked at, this visit.
+ * - `unknown`: not yet looked at, this visit, or waiting on a first visit for
+ *   the service worker to take the page.
  * - `unavailable`: nothing can be kept here — not a secure page, no service
  *   worker, or nobody signed in.
  * - `absent`: never filled; the first fill is waiting.
@@ -95,6 +96,8 @@ export class Library {
 	#kamosu: KamosuClient;
 	#entries: Entry[] = [];
 	#running: Promise<void> | undefined;
+	/** Counts starts, so one overtaken while it waited for the worker can tell. */
+	#latestStart = 0;
 
 	constructor(kamosu: KamosuClient) {
 		this.#kamosu = kamosu;
@@ -150,10 +153,14 @@ export class Library {
 	 */
 	async start(wifi: boolean | undefined, { byItself = true } = {}): Promise<void> {
 		this.#recall();
+		const started = ++this.#latestStart;
 		if (!(await controlled())) {
 			this.phase = 'unavailable';
 			return;
 		}
+		// A Session begun while this start waited for the worker started again,
+		// and that later start looks at the library in its place.
+		if (started !== this.#latestStart) return;
 		// Who this device is signed in as, for a device signed in before it
 		// kept that (#537): what they hold offline then stays theirs when they
 		// sign back in after their Session ends elsewhere. Not written over a
@@ -342,17 +349,11 @@ async function controlled(): Promise<boolean> {
 	}
 	const workers = navigator.serviceWorker;
 	if (workers.controller) return true;
-	// A first visit: the worker installs, then takes this page (`clients.claim`).
+	// A first visit: the worker installs, then takes this page (`clients.claim`),
+	// however long that takes on a slow phone (#820). Until then the library
+	// stays `unknown`, which every screen draws as it draws `unavailable`.
 	return new Promise((resolve) => {
-		const timer = setTimeout(() => resolve(false), 10_000);
-		workers.addEventListener(
-			'controllerchange',
-			() => {
-				clearTimeout(timer);
-				resolve(true);
-			},
-			{ once: true },
-		);
+		workers.addEventListener('controllerchange', () => resolve(true), { once: true });
 	});
 }
 

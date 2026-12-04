@@ -320,6 +320,45 @@ describe('the first fill', () => {
 		expect(screen.getByText('Keep Kamosu on your phone')).toBeInTheDocument();
 	});
 
+	describe('on a first visit, while the service worker installs (#820)', () => {
+		/** A page no worker answers yet; `takes()` is the worker taking it. */
+		function aFirstVisit() {
+			const workers = new EventTarget() as EventTarget & { controller: object | null };
+			workers.controller = null;
+			Object.defineProperty(navigator, 'serviceWorker', { value: workers, configurable: true });
+			return () => {
+				workers.controller = {};
+				workers.dispatchEvent(new Event('controllerchange'));
+			};
+		}
+
+		beforeEach(() => vi.useFakeTimers({ shouldAdvanceTime: true }));
+		afterEach(() => vi.useRealTimers());
+
+		it('is offered however long the worker takes to take the page', async () => {
+			const takes = aFirstVisit();
+			const kamosu = show();
+			await vi.advanceTimersByTimeAsync(30_000);
+			expect(kamosu.calls.filter((c) => c.operation === 'search_recipes')).toHaveLength(0);
+			expect(screen.queryByText("Your library isn't on this phone yet")).not.toBeInTheDocument();
+
+			takes();
+			expect(await screen.findByRole('button', { name: 'Fetch it now' })).toBeInTheDocument();
+		});
+
+		it('is looked at once when a Session begins while it waits', async () => {
+			const takes = aFirstVisit();
+			const kamosu = show();
+			await vi.advanceTimersByTimeAsync(1_000);
+			sessionBegan();
+			await vi.advanceTimersByTimeAsync(1_000);
+
+			takes();
+			await screen.findByRole('button', { name: 'Fetch it now' });
+			expect(kamosu.calls.filter((c) => c.operation === 'search_recipes')).toHaveLength(1);
+		});
+	});
+
 	it('is forgotten when someone else signs in on this phone', async () => {
 		filled(['b_1']);
 		sessionBegan();
