@@ -40,6 +40,7 @@
 
 ### Fixed
 
+- An Operator can enable a disabled account again with *Enable* on its row in *Settings › People*, and its password and passkeys sign in once more; agents call `enable_account`, and the Security Record notes `account_enabled`. Disabling an account now also ends a recovery link sent to it and not yet used, so enabling it brings that link back no more. Before, the panel that disables an account said it could be undone, and nothing undid it. [#805]
 - On a phone's first visit, the offer to keep the library on it appears once Kamosu's offline helper is ready, however long that takes. Before, when it took more than 10 seconds, the offer never came until the page was opened again. [#820]
 - Tapping the dimmed page around a panel closes it, as Escape does on a keyboard, and *More* on a recipe has a *Close* of its own. Before, on a phone, a panel with no *Close* could be left only by choosing something in it. [#770]
 - Kitchen, Cookbook and new-account invite links carry this Kamosu's public address once one is set, as a recipe's link does, and `invite_to_kitchen`, `invite_to_cookbook` and `mint_invite` answer the whole link as `url`, `mint_invite` with the `id` revoking it takes. Before, an invite carried whatever address your browser had open, which a friend outside your home network could not open. [#648]
@@ -133,6 +134,7 @@
 [#798]: https://github.com/BatterWorks/Kamosu/issues/798
 [#801]: https://github.com/BatterWorks/Kamosu/issues/801
 [#802]: https://github.com/BatterWorks/Kamosu/issues/802
+[#805]: https://github.com/BatterWorks/Kamosu/issues/805
 [#808]: https://github.com/BatterWorks/Kamosu/issues/808
 [#811]: https://github.com/BatterWorks/Kamosu/issues/811
 [#812]: https://github.com/BatterWorks/Kamosu/issues/812

@@ -446,7 +446,7 @@ async fn an_instance_with_no_https_name_offers_no_passkeys() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_disabled_persons_passkey_signs_in_to_nothing() {
+async fn a_disabled_persons_passkey_signs_in_to_nothing_until_enabled_again() {
     let app = support::spawn_app();
     let operator = an_instance(&app);
     let (_, minted) = app.post_op("mint_invite", Some(&operator), "{}");
@@ -467,6 +467,16 @@ async fn a_disabled_persons_passkey_signs_in_to_nothing() {
     assert_eq!(status, 200, "{ended}");
     let (status, body) = sign_in(&app, &mut device, ADDRESS);
     assert_eq!(status, 401, "{body}");
+
+    // Enabled again, the passkey the disable kept signs in once more (#805).
+    let (status, enabled) = app.post_op(
+        "enable_account",
+        Some(&operator),
+        &json!({ "name": "Camille" }).to_string(),
+    );
+    assert_eq!(status, 200, "{enabled}");
+    let (status, body) = sign_in(&app, &mut device, ADDRESS);
+    assert_eq!(status, 200, "{body}");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

@@ -64,9 +64,9 @@ nowhere.
   passkeys, password changes, Access Keys and signed-in devices ended.
 - **Settings › Instance security record** is every Operator's: changes to the
   House Notes and the public address, who was made an Operator or stood
-  down, accounts disabled or deleted, Operator keys and Runner Keys made or
-  revoked, Backups downloaded, invites and recovery links revoked, and a crowd
-  of sign-ins refused at once.
+  down, accounts disabled, enabled again or deleted, Operator keys and Runner
+  Keys made or revoked, Backups downloaded, invites and recovery links
+  revoked, and a crowd of sign-ins refused at once.
 
 Each entry says who did it and through what: which device's Session, or which
 key.
@@ -133,13 +133,13 @@ Every Operator's record:
 | --- | --- |
 | `house_notes_changed`, `public_address_changed` | |
 | `operator_raised`, `operator_stood_down` | `subject` is the Person. A Person who joins through an Operator Invite is noted as raised, with no `person`. |
-| `account_disabled`, `account_deleted` | `subject` is the Person. |
+| `account_disabled`, `account_enabled`, `account_deleted` | `subject` is the Person. Enabling an account already enabled notes nothing. |
 | `operator_key_minted` | Recorded beside its Person's `access_key_minted`, which is the one line written. The row names the Session that minted it. |
 | `sign_in_crowd` | Sign-ins refused because too many passwords were waiting to be checked at once: most likely a crowd of guesses at made-up names. One row while it lasts, ended by an hour with none. A line is written when it starts, then once a minute with the count so far while refusals keep coming, the last within a minute of the final refusal. A restart loses the refusals of its last minute. |
 | `runner_key_minted`, `runner_key_revoked` | A Runner Key a recovery link ended is `runner_key_revoked` by the recovered Person, through the Session the link opened (#378). |
 | `backup_fetched` | A Backup's archive was downloaded. It holds every password hash on the instance. |
 | `invite_revoked` | An Invite that makes an account was revoked before it was used. It says whether it would have made an Operator. |
-| `recovery_link_revoked` | A recovery link was revoked before it was used. `subject` is the Person whose account it opened. A link a newer one, a recovery or a password change ended is not noted. |
+| `recovery_link_revoked` | A recovery link was revoked before it was used. `subject` is the Person whose account it opened. A link a newer one, a recovery, a password change or ending the account ended is not noted. |
 
 For the Operators' events, `person` and `credential` say who made the change
 and through what. A change made through an Operator key that nobody remembers

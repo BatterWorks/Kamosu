@@ -187,6 +187,19 @@ pub fn disable_account(
     Ok(json!({ "disabled": true }))
 }
 
+pub fn enable_account(
+    core: &Core,
+    invocation: &Invocation,
+    input: Value,
+) -> Result<Value, OpError> {
+    let name = input
+        .get("name")
+        .and_then(Value::as_str)
+        .ok_or_else(|| OpError::bad_request("enable_account takes { name }"))?;
+    core.enable_account(caller_of(invocation)?, name)?;
+    Ok(json!({ "enabled": true }))
+}
+
 pub fn delete_account(
     core: &Core,
     invocation: &Invocation,

@@ -138,6 +138,12 @@ export function say(event: SecurityEvent): Said {
 				under: under(saidBy(event)),
 				warn: false,
 			};
+		case 'account_enabled':
+			return {
+				line: m.security_enabled({ name: about }),
+				under: under(saidBy(event)),
+				warn: false,
+			};
 		case 'account_deleted':
 			return {
 				line: m.security_deleted({ name: about }),

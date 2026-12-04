@@ -9603,6 +9603,134 @@ async fn an_operator_can_disable_delete_and_recover_accounts_without_reading_the
     );
 }
 
+/// A disabled account is enabled again by an Operator, as the disable panel
+/// promises (#805). The password signs in once more; what the disable ended
+/// stays ended. Only an Operator may enable, and only with a Session.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_operator_enables_a_disabled_account_again() {
+    let app = support::spawn_app();
+    let first = json!({ "name": "Stéphane", "password": "operator password", "session_name": "operator browser" });
+    let operator = app.post_auth_response("/auth/first-person", &first.to_string());
+    let operator_secret = support::session_cookie_secret(&operator);
+    let operator_secret = operator_secret.as_str();
+
+    let (_, invite) = app.post_op("mint_invite", Some(operator_secret), "{}");
+    let joining = json!({ "link": invite["result"]["link"], "name": "Marie", "password": "her own password", "session_name": "her phone" });
+    let joined = app.post_auth_response("/auth/invite", &joining.to_string());
+    assert_eq!(joined.status, 200, "{}", joined.text());
+    let old_session = support::session_cookie_secret(&joined);
+    let sign_in = || {
+        app.post_auth(
+            "/auth/login",
+            &json!({ "name": "Marie", "password": "her own password", "session_name": "laptop" })
+                .to_string(),
+        )
+    };
+
+    // Somebody who is not an Operator may not enable anyone, themselves
+    // included, nor may an Operator's Access Key.
+    let (status, refused) =
+        app.post_op("enable_account", Some(&old_session), r#"{"name":"Marie"}"#);
+    assert_eq!(status, 401, "{refused}");
+    let (_, key) = app.post_op(
+        "mint_access_key",
+        Some(operator_secret),
+        r#"{"name":"an agent","operator":true}"#,
+    );
+    let key = key["result"]["secret"].as_str().unwrap().to_string();
+    let (status, refused) = app.post_op("enable_account", Some(&key), r#"{"name":"Marie"}"#);
+    assert_eq!(status, 401, "{refused}");
+    assert!(
+        refused["error"]["message"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("never by an Access Key"),
+        "an Operator key is refused for being a key: {refused}"
+    );
+
+    // A recovery link sent before the disable dies with it, so enabling the
+    // account brings back no way in that was out of the Operator's sight.
+    let (status, early_link) = app.post_op(
+        "mint_recovery_link",
+        Some(operator_secret),
+        r#"{"name":"Marie"}"#,
+    );
+    assert_eq!(status, 200, "{early_link}");
+
+    let (status, disabled) = app.post_op(
+        "disable_account",
+        Some(operator_secret),
+        r#"{"name":"Marie"}"#,
+    );
+    assert_eq!(status, 200, "{disabled}");
+    assert_eq!(sign_in().0, 401);
+
+    let (status, enabled) = app.post_op(
+        "enable_account",
+        Some(operator_secret),
+        r#"{"name":"Marie"}"#,
+    );
+    assert_eq!(status, 200, "{enabled}");
+    assert_eq!(enabled["result"], json!({ "enabled": true }));
+    assert_eq!(sign_in().0, 200, "her password signs in again");
+    let (status, recovered) = app.post_auth(
+        "/auth/recover",
+        &json!({ "link": early_link["result"]["link"], "password": "somebody else's password",
+                 "session_name": "a stranger" })
+        .to_string(),
+    );
+    assert_ne!(
+        status, 200,
+        "a link from before the disable stays dead: {recovered}"
+    );
+    assert_eq!(
+        app.post_op("list_jobs", Some(&old_session), "{}").0,
+        401,
+        "the Session the disable ended stays ended"
+    );
+    let (_, listed) = app.post_op("list_accounts", Some(operator_secret), "{}");
+    let marie = listed["result"]["accounts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|account| account["name"] == "Marie")
+        .cloned()
+        .unwrap();
+    assert_eq!(marie["disabled"], json!(false), "{listed}");
+
+    // A recovery link can be minted for her again, which a disabled account
+    // refuses.
+    let (status, link) = app.post_op(
+        "mint_recovery_link",
+        Some(operator_secret),
+        r#"{"name":"Marie"}"#,
+    );
+    assert_eq!(status, 200, "{link}");
+
+    // Nobody by that name, or only a deleted one, is not there to enable.
+    let (status, refused) = app.post_op(
+        "enable_account",
+        Some(operator_secret),
+        r#"{"name":"Nobody"}"#,
+    );
+    assert_eq!(status, 404, "{refused}");
+    assert_eq!(
+        app.post_op(
+            "delete_account",
+            Some(operator_secret),
+            r#"{"name":"Marie"}"#
+        )
+        .0,
+        200
+    );
+    let (status, refused) = app.post_op(
+        "enable_account",
+        Some(operator_secret),
+        r#"{"name":"Marie"}"#,
+    );
+    assert_eq!(status, 404, "a deleted account is not enabled: {refused}");
+}
+
 /// The instance keeps somebody able to administer it (#103, ADR 0007).
 ///
 /// Every Operation that could appoint an Operator is one only an Operator may
@@ -49726,6 +49854,9 @@ async fn who_administers_and_whose_account_ended_is_in_every_operators_record() 
         json!({ "name": "Camille", "is_operator": false }),
     );
     call("disable_account", json!({ "name": "Camille" }));
+    call("enable_account", json!({ "name": "Camille" }));
+    // Enabling an account already enabled changes nothing, and notes nothing.
+    call("enable_account", json!({ "name": "Camille" }));
     call("delete_account", json!({ "name": "Marc" }));
 
     let (_, record) = app.post_op("list_instance_security_record", Some(&operator), "{}");
@@ -49754,6 +49885,7 @@ async fn who_administers_and_whose_account_ended_is_in_every_operators_record() 
         seen,
         vec![
             about("account_deleted", "Marc"),
+            about("account_enabled", "Camille"),
             about("account_disabled", "Camille"),
             about("operator_stood_down", "Camille"),
             about("operator_raised", "Camille"),
