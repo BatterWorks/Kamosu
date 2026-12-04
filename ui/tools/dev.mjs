@@ -369,22 +369,25 @@ export async function signedInContext(browser, origin, secret, size, locale = 'e
  *
  * With `timezone`, the window's clock reads in that zone rather than this
  * machine's, so `just docs-pictures` draws the same dates anywhere (#792).
+ *
+ * With `worker`, the service worker is let in, so Kamosu can keep its copy of
+ * the library on the device, as the docs' pictures of it need (#799).
  * @param {import('playwright').Browser} browser
  * @param {number[]} size
  * @param {string} [locale]
- * @param {{ touch?: boolean, timezone?: string }} [options]
+ * @param {{ touch?: boolean, timezone?: string, worker?: boolean }} [options]
  */
 export async function toolContext(
 	browser,
 	[width, height],
 	locale = 'en',
-	{ touch = false, timezone } = {},
+	{ touch = false, timezone, worker = false } = {},
 ) {
 	const context = await browser.newContext({
 		viewport: { width, height },
 		...(touch ? { hasTouch: true, isMobile: true } : {}),
 		...(timezone ? { timezoneId: timezone } : {}),
-		serviceWorkers: 'block',
+		serviceWorkers: worker ? 'allow' : 'block',
 		reducedMotion: 'reduce',
 	});
 	// Only into a browser that has chosen none yet: a screen that changes the
