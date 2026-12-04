@@ -137,7 +137,7 @@
 	import { useKamosu } from '#lib/kamosu.js';
 	import { OperationError } from '#lib/api/client.js';
 	import { MeaningSearch } from '#lib/meaning.svelte.js';
-	import { RecipeSearch, shelfAsk } from '#lib/search.svelte.js';
+	import { RecipeSearch, answerableFromKept, shelfAsk } from '#lib/search.svelte.js';
 	import { byWord, sameWord, tagWord, type Tag } from '#lib/tags.js';
 	import { cookbookOnChip, kitchenName } from '#lib/cookbook.js';
 	import { ratingVerdict } from '#lib/rating.js';
@@ -429,38 +429,31 @@
 	 * asked again — which is the only confirmation worth giving: the recipe you
 	 * were looking for appears.
 	 */
-	const search = new RecipeSearch(
-		kamosu,
-		() => {
-			const query = typed.trim();
-			// Read into a local first: a union held in state does not stay
-			// narrowed across the property reads below.
-			const asked = filter;
-			return shelfAsk({
-				query: query === '' ? null : query,
-				kitchen_id: asked.kind === 'kitchen' ? asked.id : null,
-				cookbook_id: asked.kind === 'cookbook' ? asked.id : null,
-				mine: cookedOrWritten,
-				tag_id: tag,
-				cooking: $state.snapshot(cooking),
-			});
-		},
-		() => meaning.generation,
-	);
+	function ask() {
+		const query = typed.trim();
+		// Read into a local first: a union held in state does not stay
+		// narrowed across the property reads below.
+		const asked = filter;
+		return shelfAsk({
+			query: query === '' ? null : query,
+			kitchen_id: asked.kind === 'kitchen' ? asked.id : null,
+			cookbook_id: asked.kind === 'cookbook' ? asked.id : null,
+			mine: cookedOrWritten,
+			tag_id: tag,
+			cooking: $state.snapshot(cooking),
+		});
+	}
+	const search = new RecipeSearch(kamosu, ask, () => meaning.generation, { keptShelf: true });
 	const answer = $derived(search.answer);
 	const failed = $derived(search.failed);
 	/**
-	 * Whether the shelf is searched or filtered at all. Out of reach, the
-	 * phone answers the whole shelf from the kept library and only that, so
-	 * a failure says what waits for Kamosu only when something is held (#808).
+	 * Whether a filter is held, which the kept shelf cannot answer. Out of
+	 * reach, the phone searches the kept whole shelf by words alone (#811),
+	 * so a failure says a filter waits for Kamosu only when one is held (#808).
 	 */
-	const holding = $derived(
-		typed.trim() !== '' ||
-			filter.kind !== 'all' ||
-			cookedOrWritten ||
-			tag !== null ||
-			cooking.length > 0,
-	);
+	const waitsForKamosu = $derived(!answerableFromKept(ask()));
+	/** Whether the list is the kept shelf searched on the phone, by titles alone (#811). */
+	const titlesOnly = $derived(search.narrowed && answer?.query != null);
 
 	const entries = $derived(answer?.recipes ?? []);
 	/** What the answer was actually for — never what the field says now. */
@@ -845,12 +838,17 @@
 		</label>
 	</div>
 
+	{#if titlesOnly && !failed}
+		<!-- Kamosu's own search reads far more than titles, so a search on the
+		     phone that misses a recipe says why it may have (#811). -->
+		<p class="mb-4 text-body" role="status">{m.recipes_search_offline()}</p>
+	{/if}
 	{#if failed}
 		<p class="text-body text-support" role="alert">
 			{#if !search.unreached}
 				{m.recipes_failed()}
-			{:else if holding}
-				{m.recipes_failed_offline()}
+			{:else if waitsForKamosu}
+				{m.recipes_filter_offline()}
 			{:else}
 				{m.instance_unreachable()}
 			{/if}

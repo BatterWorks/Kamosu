@@ -3347,11 +3347,38 @@ describe('the recipes screen offline', () => {
 		localStorage.clear();
 	});
 
+	const marcs = cookbookLabel('c_marc', ['Marc']);
 	// A to Z, as the server answers the whole shelf.
 	const library = [
 		entry({ lineage_id: 'l_2', branch_id: 'b_2', title: 'Apple Tart' }),
+		entry({ lineage_id: 'l_4', branch_id: 'b_4', title: 'Crème brûlée' }),
+		entry({
+			lineage_id: 'l_3',
+			branch_id: 'b_3',
+			title: 'Marc’s Tart',
+			cookbook: marcs,
+			mine: false,
+			writes: false,
+		}),
 		entry({ lineage_id: 'l_1', branch_id: 'b_1', title: 'Miso Soup' }),
 	];
+	/** Two Kitchens, so every filter Recipes has is offered: Marc's sees his Cookbook too. */
+	const kept = {
+		list_kitchens: {
+			kitchens: [
+				kitchen,
+				kitchenAnswer('k_marc', { name: 'Chez Marc', cookbooks: [cookbookLabel(), marcs] }),
+			],
+		},
+		list_tags: { tags: [shelfTag('t_spicy', 'spicy', 1)] },
+	};
+	/** The titles on the shelf, top to bottom. */
+	const titles = () =>
+		library
+			.map(({ title }) => screen.queryByText(title))
+			.filter((found): found is HTMLElement => found !== null)
+			.sort((a, b) => (a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : 1))
+			.map((found) => found.textContent);
 
 	/** The inputs of every `search_recipes` the library fill asked, as the phone keys them. */
 	async function keptByTheFill(): Promise<Set<string>> {
@@ -3374,17 +3401,18 @@ describe('the recipes screen offline', () => {
 		});
 	};
 
-	function offline(kept: Set<string>) {
+	function offline(kept: Set<string>, answered: Record<string, unknown> = {}) {
 		return {
 			list_tags: unreachable('list_tags'),
 			list_kitchens: unreachable('list_kitchens'),
+			...answered,
 			meaning_search_status: unreachable('meaning_search_status'),
 			runner_status: unreachable('runner_status'),
 			search_recipes: (input: unknown) =>
 				kept.has(canonical(input))
 					? { query: null, closest: false, recipes: library }
 					: unreachable('search_recipes')(),
-		};
+		} as Record<string, unknown>;
 	}
 
 	it('lists the kept library on its first visit, never opened online', async () => {
@@ -3399,17 +3427,55 @@ describe('the recipes screen offline', () => {
 	it('says only that Kamosu could not be reached where nothing is kept and nothing is held', async () => {
 		renderScreen(Recipes, offline(new Set()));
 		expect(await screen.findByText('Kamosu could not be reached.')).toBeInTheDocument();
-		expect(screen.queryByText(/Searching and filtering/)).not.toBeInTheDocument();
+		expect(screen.queryByText(/This filter needs/)).not.toBeInTheDocument();
 		expect(screen.queryByText(/restarting/)).not.toBeInTheDocument();
 	});
 
-	it('says a search the phone holds no answer for waits for Kamosu, and blames no restart', async () => {
+	it('narrows the kept shelf to the titles holding a word, and says it reads titles alone (#811)', async () => {
 		renderScreen(Recipes, offline(await keptByTheFill()));
 		await screen.findByText('Miso Soup');
-		await fireEvent.input(screen.getByRole('searchbox'), { target: { value: 'tart' } });
+		await fireEvent.input(screen.getByRole('searchbox'), { target: { value: 'TART' } });
+		await vi.waitFor(() => expect(titles()).toEqual(['Apple Tart', 'Marc’s Tart']));
 		expect(
-			await screen.findByText('Searching and filtering need Kamosu, which could not be reached.'),
+			screen.getByText(
+				'Kamosu could not be reached, so this searches recipe titles on this phone only.',
+			),
 		).toBeInTheDocument();
+		expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+		expect(screen.getByText('2 found')).toBeInTheDocument();
+
+		// Folded as Kamosu folds a search: no capitals, no accents.
+		await fireEvent.input(screen.getByRole('searchbox'), { target: { value: 'creme' } });
+		await vi.waitFor(() => expect(titles()).toEqual(['Crème brûlée']));
+
+		await fireEvent.input(screen.getByRole('searchbox'), { target: { value: 'osso buco' } });
+		expect(await screen.findByText('Nothing called “osso buco”')).toBeInTheDocument();
+
+		// Emptied, the box gives the whole shelf back, and the line goes.
+		await fireEvent.input(screen.getByRole('searchbox'), { target: { value: '' } });
+		await vi.waitFor(() => expect(titles()).toHaveLength(4));
+		expect(screen.queryByText(/searches recipe titles/)).not.toBeInTheDocument();
+	});
+
+	it.each([
+		['a Kitchen', () => pick('Kitchens', 'Chez Marc')],
+		// A recipe with a variation in Marc's Cookbook is one kept entry
+		// carrying one Cookbook, so the phone cannot tell it is in both.
+		['a Cookbook', () => pick('Cookbooks', 'Marc’s')],
+		['a Tag', () => pick('Tags', /spicy/)],
+		['Cooked or not', () => pick('Cooked or not', 'Never cooked')],
+		[
+			'Only ones I wrote or cooked',
+			() => fireEvent.click(screen.getByRole('checkbox', { name: 'Only ones I wrote or cooked' })),
+		],
+	])('says %s waits for Kamosu, and blames no restart (#811)', async (_, hold) => {
+		renderScreen(Recipes, offline(await keptByTheFill(), kept));
+		await screen.findByText('Miso Soup');
+		await hold();
+		expect(
+			await screen.findByText('This filter needs Kamosu, which could not be reached.'),
+		).toBeInTheDocument();
+		expect(titles()).toEqual([]);
 		expect(screen.queryByText(/restarting/)).not.toBeInTheDocument();
 	});
 });

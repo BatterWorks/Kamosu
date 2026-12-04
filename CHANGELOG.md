@@ -67,7 +67,7 @@
 - In French and Spanish, the words about a recipe's method say *préparation* and *preparación*, as the heading over its steps does: checking a pasted recipe, adding one from copied text or a PDF, and writing one. Before, they said *méthode* and *método*. [#765]
 - In French and Spanish, writing a recipe and an older version's differences name the times *Temps de préparation* and *Temps de cuisson*, *Tiempo de preparación* and *Tiempo de cocción*. Before, the prep time was *Préparation* or *Preparación*, the same word as the heading over the steps. [#767]
 - On a phone, the Meal Plan's heading over the week's meals with no day stands on a line of its own across the top of its box, so *Cualquier día* and *N'importe quel jour* fit. Before, it stood in the narrow column of the days' names, and in Spanish and French it ran out of its box and into the words beside it. [#756]
-- With no network, Recipes lists every recipe on a phone that keeps the library, the first time it is opened. A search or filter the phone holds no answer for says it needs Kamosu. Before, until Recipes had been opened once online, it said *The shelf could not be read. Kamosu may be restarting.* and listed nothing. [#808]
+- With no network, Recipes lists every recipe on a phone that keeps the library, the first time it is opened. A search there finds the recipes whose title holds the words, and says it reads titles alone. A filter says it needs Kamosu. Before, until Recipes had been opened once online, it said *The shelf could not be read. Kamosu may be restarting.* and listed nothing, and a search or filter offline listed nothing either. [#808] [#811]
 
 [#632]: https://github.com/BatterWorks/Kamosu/issues/632
 [#634]: https://github.com/BatterWorks/Kamosu/issues/634
@@ -130,6 +130,7 @@
 [#798]: https://github.com/BatterWorks/Kamosu/issues/798
 [#802]: https://github.com/BatterWorks/Kamosu/issues/802
 [#808]: https://github.com/BatterWorks/Kamosu/issues/808
+[#811]: https://github.com/BatterWorks/Kamosu/issues/811
 
 ## v0.6.0 - 2026-11-13
 
