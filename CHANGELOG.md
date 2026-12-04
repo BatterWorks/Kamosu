@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## v0.7.0 - 2026-12-04
+
 ### After upgrading
 
 - An Operator presses *Read every line again* on the Operator page once, so a line already saved with a long ingredient name, with a Spanish *u* between two foods or two numbers, or with the size of a can or any other container, such as *28oz can crushed tomatoes* or *1 28oz can crushed tomatoes*, takes today's reading. A Reading somebody set by hand is left alone. [#700] [#725] [#735] [#752] [#781]
