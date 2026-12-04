@@ -59,6 +59,14 @@ import {
 /** How long a screen is given to settle, and a control to appear. */
 const LIMIT_MS = 30_000;
 
+/**
+ * The longest a slow instance is waited on (#817): for a picture's words
+ * while its screen keeps changing, and for the service worker to become
+ * active. A debug build on a busy machine fetched the Sample Library's copy
+ * for over a minute, the screen counting the whole time.
+ */
+const SLOW_INSTANCE_MS = 5 * 60_000;
+
 /** Every size a picture may be taken at, by name. */
 const ALL_SIZES = /** @type {Record<string, number[]>} */ ({ ...SIZES, ...AUDIT_PHONES });
 
@@ -82,7 +90,8 @@ const ALL_SIZES = /** @type {Record<string, number[]>} */ ({ ...SIZES, ...AUDIT_
  *   it (#799)
  * @property {boolean} [keepsCopy] the service worker let in, so Kamosu keeps its copy of the
  *   library on the device, for a picture of that copy (#799). The worker's own requests pass
- *   the tools' routes by (`leaveNoTrace`), so such a picture shows nothing those hold still
+ *   the tools' routes by (`leaveNoTrace`), so such a picture shows nothing those hold still.
+ *   Its start is opened again once the worker is active (#817)
  * @property {PictureStep[]} steps what is done before the picture, each one tap, typed entry or scroll
  * @property {string} shows words the screen shows once there, waited for before the picture
  */
@@ -373,6 +382,25 @@ export async function takePicture(
 	const stop = (where, why) => stopHere(page, stoppedIn, `${name}, ${where}: ${why}`);
 	const unsettled = await openSettled(page, origin + picture.start, { limit });
 	if (unsettled) await stop('its start', `the screen did not settle: ${unsettled}`);
+	if (picture.keepsCopy) {
+		// Kamosu's library starts on a page the worker already holds, and gives
+		// one installing on a first visit ten seconds: on a busy machine it took
+		// longer, and the library said nothing could be kept (#817). So the
+		// start is opened again once the worker is active, however long it took.
+		const active = await page
+			.evaluate(
+				(longest) =>
+					Promise.race([
+						navigator.serviceWorker.ready.then(() => true),
+						new Promise((done) => setTimeout(() => done(false), longest)),
+					]),
+				SLOW_INSTANCE_MS,
+			)
+			.catch(() => false);
+		if (!active) await stop('its start', 'the service worker never became active');
+		const again = await openSettled(page, origin + picture.start, { limit });
+		if (again) await stop('its start', `the screen did not settle: ${again}`);
+	}
 	for (const [at, step] of picture.steps.entries()) {
 		const where = `step ${at + 1}`;
 		if ('scroll' in step) {
@@ -404,13 +432,37 @@ export async function takePicture(
 		const still = await settle(page, requests);
 		if (still) await stop(where, `the screen did not settle after it: ${still}`);
 	}
-	const shown = await firstVisible(page.getByText(picture.shows, { exact: false }), limit);
+	const shown = await shownWhileChanging(page, picture.shows, limit);
 	if (!shown) await stop('its screen', `it does not show "${picture.shows}"`);
 	await drawAgain(page);
 	const still = await settle(page, requests);
 	if (still) await stop('its screen', `the screen did not settle: ${still}`);
 	fs.mkdirSync(path.dirname(file), { recursive: true });
 	await photograph(page, file);
+}
+
+/**
+ * The words a picture's screen shows, waited for in turns of `limit`: another
+ * turn while the screen changed during the last one, and none past
+ * `SLOW_INSTANCE_MS` (#817). A screen still changing is on its way: This
+ * device counts a library arriving, which took over a minute on a busy
+ * machine. A still screen that does not show them stops after one turn, as
+ * before.
+ * @param {import('playwright').Page} page
+ * @param {string} words
+ * @param {number} limit
+ */
+async function shownWhileChanging(page, words, limit) {
+	const longest = Date.now() + SLOW_INSTANCE_MS;
+	for (;;) {
+		const turn = Math.min(limit, Math.max(0, longest - Date.now()));
+		const shown = await firstVisible(page.getByText(words, { exact: false }), turn);
+		if (shown || Date.now() >= longest) return shown;
+		const sinceChange = await page
+			.evaluate(() => performance.now() - /** @type {any} */ (window).__lastChange)
+			.catch(() => Infinity);
+		if (!(sinceChange < limit)) return undefined;
+	}
 }
 
 /**

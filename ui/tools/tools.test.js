@@ -2037,10 +2037,49 @@ describe('a picture taken (#792)', () => {
 			};
 		</script>`;
 
+	// A screen still changing long after the limit, as Settings › This device
+	// counts a library arriving over a slow instance (#817). Still for its
+	// first 1.5s, so the start settles, then a step every 1.5s, longer than the
+	// screen must be still to settle: the words come after 7.5s.
+	const COUNTING = `<!doctype html><meta charset="utf-8"><body>
+		<p id="line">Fetching your library · 0 of 4</p>
+		<script>
+			let done = 0;
+			const line = document.getElementById('line');
+			let tick;
+			setTimeout(() => (tick = setInterval(() => {
+				done += 1;
+				line.textContent = done < 4 ? 'Fetching your library · ' + done + ' of 4' : 'Bring it up to date';
+				if (done === 4) clearInterval(tick);
+			}, 1500)), 1500);
+		</script>`;
+
+	// A page that keeps a copy only when the service worker already held it as
+	// it loaded, as Kamosu's library does, and a worker slow to install (#817).
+	const KEEPING = `<!doctype html><meta charset="utf-8"><body>
+		<p id="kept"></p>
+		<script>
+			document.getElementById('kept').textContent = navigator.serviceWorker.controller
+				? 'Fetch it now'
+				: 'Nothing can be kept here';
+			navigator.serviceWorker.register('/slow-worker.js');
+		</script>`;
+	const SLOW_WORKER = `
+		self.addEventListener('install', (event) =>
+			event.waitUntil(new Promise((done) => setTimeout(done, 3000))));
+		self.addEventListener('activate', (event) => event.waitUntil(self.clients.claim()));
+		self.addEventListener('fetch', () => {});`;
+
 	beforeAll(async () => {
-		site = http.createServer((_request, response) => {
+		site = http.createServer((request, response) => {
+			if (request.url === '/slow-worker.js') {
+				response.setHeader('content-type', 'text/javascript');
+				return response.end(SLOW_WORKER);
+			}
 			response.setHeader('content-type', 'text/html');
-			response.end(PAGE);
+			response.end(
+				request.url === '/counting' ? COUNTING : request.url === '/keeping' ? KEEPING : PAGE,
+			);
 		});
 		await new Promise((done) => site.listen(0, '127.0.0.1', () => done(undefined)));
 		const { port } = /** @type {import('node:net').AddressInfo} */ (site.address());
@@ -2119,6 +2158,16 @@ describe('a picture taken (#792)', () => {
 		await expect(
 			taken({ steps: [{ tap: 'History', choose: 'sample-library/story.json' }] }),
 		).rejects.toThrow(/readme\/test, step 1: "History" opened no file chooser/);
+	});
+
+	it('waits for the words as long as the screen keeps changing, past the limit (#817)', async () => {
+		const { page } = await taken({ start: '/counting', shows: 'Bring it up to date' });
+		expect(page).toContain('Bring it up to date');
+	});
+
+	it('opens a picture that keeps a copy on a page the service worker already holds (#817)', async () => {
+		const { page } = await taken({ start: '/keeping', keepsCopy: true, shows: 'Fetch it now' });
+		expect(page).toContain('Fetch it now');
 	});
 
 	it('stops when the screen never shows the words it names', async () => {
