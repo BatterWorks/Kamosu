@@ -21,7 +21,7 @@ space they take, pictures included. Tap **Fetch it now**, or
 **When I'm on wifi** to wait. On wifi, Kamosu fetches them by itself.
 
 While it works, the box counts the recipes fetched: *Fetching your library ·
-16 of 47*. It takes a minute or so. When it is done, the box goes away, and
+16 of 40*. It takes a minute or so. When it is done, the box goes away, and
 Home may then ask you to keep Kamosu on your phone: see
 [Your first day](/en/cook/your-first-day/).
 
@@ -33,15 +33,18 @@ Home may then ask you to keep Kamosu on your phone: see
 ## See what is on your phone
 
 Open **Settings**, then **This device**, under **You**. Under
-**Offline copy**, Kamosu says how many recipes are on the phone and on which
-day they were last brought up to date. That count includes translations and
-other people's copies, so it can be higher than the number on **Recipes**.
+**Offline copy**, Kamosu says how many recipes are on the phone and when
+they were last brought up to date. It counts recipes as **Recipes** does,
+one for each, though the phone also keeps each one's translations and other
+people's copies.
 
 ![This device on a phone: Offline copy with how many recipes are on this phone and when it was updated, Bring it up to date, then Home screen](../pictures/using-it-offline/device.png)
 
 Kamosu keeps the copy up to date by itself whenever you open it with a
 connection. **Bring it up to date** does it now, such as just before you go
-somewhere with no signal.
+somewhere with no signal. It looks for recipes added since, then says
+*Checked just now: your library is up to date*, or that Kamosu could not be
+reached.
 
 ## Cook with no connection
 

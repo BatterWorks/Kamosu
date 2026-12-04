@@ -8,18 +8,35 @@
 	the account to every device rather than staying on this one.
 -->
 <script lang="ts">
-	import { aDate } from '#lib/dates.js';
+	import { aMoment } from '#lib/dates.js';
 	import { m } from '#lib/paraglide/messages.js';
 	import { useRoom } from '#lib/room.svelte.js';
 	import Screen from '#lib/shell/Screen.svelte';
 	import Section from '#lib/shell/Section.svelte';
 	import InstallSteps from '#lib/offline/InstallSteps.svelte';
 	import { thisDevice } from '#lib/offline/device.svelte.js';
-	import { readableSize, useLibrary } from '#lib/offline/library.svelte.js';
+	import { readableSize, useLibrary, type Checked } from '#lib/offline/library.svelte.js';
 
 	const room = useRoom();
 	const device = thisDevice();
 	const library = useLibrary();
+
+	/**
+	 * How the last "Bring it up to date" this visit ended, said under it so a
+	 * tap that found nothing missing still shows it ran (#809).
+	 */
+	let lastCheck = $state<Checked | undefined>(undefined);
+
+	async function bringUpToDate(): Promise<void> {
+		lastCheck = undefined;
+		lastCheck = await library.bringUpToDate();
+	}
+
+	const checkSaid: Record<Checked, () => string> = {
+		done: m.offline_phone_checked,
+		unreached: m.instance_unreachable,
+		'signed-out': m.offline_phone_signed_out,
+	};
 
 	/** Whether there is anything to say about the copy yet: none while it is unknown. */
 	const said = $derived(!device.secure || ['filling', 'kept', 'absent'].includes(library.phase));
@@ -36,13 +53,16 @@
 				{:else if library.phase === 'kept' && library.filledAt}
 					<p>
 						{(room.wide ? m.offline_phone_kept_device : m.offline_phone_kept)({
-							count: library.held.size,
-							date: aDate(library.filledAt),
+							count: library.count,
+							date: aMoment(library.filledAt),
 						})}
 					</p>
-					<button type="button" onclick={() => void library.fill()} class="second-button">
+					<button type="button" onclick={() => void bringUpToDate()} class="second-button">
 						{m.offline_phone_refresh()}
 					</button>
+					{#if lastCheck}
+						<p role="status" class="text-support">{checkSaid[lastCheck]()}</p>
+					{/if}
 				{:else if library.phase === 'absent'}
 					<p>
 						{m.offline_library_body({

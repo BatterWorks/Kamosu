@@ -73,6 +73,7 @@
 - On a phone, the Meal Plan's heading over the week's meals with no day stands on a line of its own across the top of its box, so *Cualquier día* and *N'importe quel jour* fit. Before, it stood in the narrow column of the days' names, and in Spanish and French it ran out of its box and into the words beside it. [#756]
 - With no network, Recipes lists every recipe on a phone that keeps the library, the first time it is opened. A search there finds the recipes whose title holds the words, and says it reads titles alone. A filter says it needs Kamosu. Before, until Recipes had been opened once online, it said *The shelf could not be read. Kamosu may be restarting.* and listed nothing, and a search or filter offline listed nothing either. [#808] [#811]
 - With no network, Home shows its shelves on a phone that keeps the library, the first time it is opened. Before, until Home had been opened once more online after the library arrived, it said *Kamosu could not work out your shelves just now.* [#812]
+- Keeping the library on a phone counts its recipes as *Recipes* does, one for each, on Home's box, while it fetches and on *Settings › This device*, and the count while it fetches no longer grows. *Bring it up to date* says *Checked just now: your library is up to date*, or that Kamosu could not be reached. Before, the Sample Library's 40 recipes were *16 of 47* while fetching and *58 recipes on this phone* afterwards, since that counted every translation and copy, and a tap that found nothing missing showed no change. [#809]
 
 [#632]: https://github.com/BatterWorks/Kamosu/issues/632
 [#634]: https://github.com/BatterWorks/Kamosu/issues/634
@@ -137,6 +138,7 @@
 [#802]: https://github.com/BatterWorks/Kamosu/issues/802
 [#805]: https://github.com/BatterWorks/Kamosu/issues/805
 [#808]: https://github.com/BatterWorks/Kamosu/issues/808
+[#809]: https://github.com/BatterWorks/Kamosu/issues/809
 [#811]: https://github.com/BatterWorks/Kamosu/issues/811
 [#812]: https://github.com/BatterWorks/Kamosu/issues/812
 [#820]: https://github.com/BatterWorks/Kamosu/issues/820
