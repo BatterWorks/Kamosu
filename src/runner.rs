@@ -512,8 +512,9 @@ impl Runner {
                 "The Runner holds no model key, so the agent holds its provider's key \
                  itself, where a page that tricks it can have it sent away. Move the key to \
                  the Runner, in {MODEL_KEY_VAR} with {MODEL_ADDRESS_VAR}, and take it out of \
-                 the agent's settings: see docs/runner.md. A provider that needs more than \
-                 a key cannot be relayed."
+                 the agent's settings, as \
+                 https://docs-kamosu.battercloud.cc/en/run/runner-reference/#the-model-relay \
+                 says. A provider that needs more than a key cannot be relayed."
             ),
         }
         let mut ask = fresh_mark();

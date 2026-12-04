@@ -232,11 +232,13 @@ line says which mode** (#616). `ui/tools/gate.mjs` decides:
   in full mode. Markdown anywhere else, such as `agent-image/instructions.md`,
   counts as code. Docs-only mode builds nothing.
   `check` runs no step, since none of its checks reads documentation, and
-  `test` runs the tests that do, today the Docker Hub page test alone. A new
-  test that reads a document under `docs/` goes into `DOCS_READING_TESTS` in
-  the gate. A test that reads a root Markdown file puts that file on the
-  gate's exception list beside `SECURITY.md` instead, so changing it runs in
-  full mode.
+  `test` runs the tests that do, today the Docker Hub page test and the quick
+  start test, which holds the README's to the install page's (#798). A new
+  test under `ui/tools/` that reads a document under `docs/` or a root
+  Markdown file goes into `DOCS_READING_TESTS` in the gate, since docs-only
+  mode runs that list. Any other test that reads a root Markdown file, such
+  as a Rust one, puts that file on the gate's exception list beside
+  `SECURITY.md` instead, so changing it runs in full mode.
 - **A remembered pass.** After a pass, each recipe writes a record under the
   Cargo target folder (`kamosu-passes/`, never in Git) naming the hash of the
   files as they stood and the mode. Run again on the same contents with a clean
@@ -634,8 +636,8 @@ src/core/           the Core, one file per area, all adding to one `Core`:
   security_record.rs
                     the Security Record: sign-ins, wrong passwords, keys
                     and changes to the instance, kept 90 days, each also
-                    one `kamosu-security` log line (#371,
-                    docs/security-record.md)
+                    one `kamosu-security` log line (#371, the
+                    docs site's /en/run/security/)
   keeping_backups.rs
                     taking and listing Backups
   shared.rs         the few helpers several areas call and none owns
@@ -815,12 +817,8 @@ agent-image/        the agent beside a Runner, in an Alpine image of its own,
                     follows, the program that takes one Job from the
                     Runner through a socket and ends, and the fence that
                     keeps it off the host's network (#315, #317, #345,
-                    #372, docs/runner.md)
+                    #372, the docs site's /en/run/runner/)
 docs/releasing.md   the release runbook
-docs/sharing-from-an-iphone.md
-                    the iPhone Shortcut, built from these steps on an iPhone
-                    and published as an iCloud link, and its setup code
-                    (#452)
 docs/docker-hub/    the Docker Hub page of the image: its overview and its one-line
                     description, published by a release and never edited on
                     Docker Hub (#235)

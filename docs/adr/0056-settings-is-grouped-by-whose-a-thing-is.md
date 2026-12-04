@@ -37,4 +37,4 @@ People got lost in Settings, cooks and Operators both. Its seven pages, made one
 ## Consequences
 
 - **A Kitchen Invite is a link now**, in the same change: it opens a page showing the Kitchen as its members see it, and an Operator's Invite can name one of the Operator's own Kitchens for its newcomer. The "Join a Kitchen" field and its code are gone.
-- **The published iPhone Shortcut's install question still names "Share from your phone"** until it is built again from `docs/sharing-from-an-iphone.md`, which names the page as it is now.
+- **The published iPhone Shortcut's install question still names "Share from your phone"** until it is built again from the docs site's `/en/run/iphone-shortcut/`, which names the page as it is now.

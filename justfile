@@ -821,9 +821,10 @@ relay_socket_volume := "kamosu-relay-socket"
 agent-image: podman-build
     podman build --format docker -t localhost/{{agent_container}} agent-image
 
-# Start both beside the dev instance, as docs/runner.md's compose file does.
+# Start both beside the dev instance, as the docs site's Runner page
+# (site/src/content/docs/en/run/runner.md) starts them with Compose.
 # The settings file stays outside the repository and holds KAMOSU_RUNNER_KEY
-# and the agent's settings, as docs/runner.md's tables name them: the Runner
+# and the agent's settings, as the Runner reference's tables name them: the Runner
 # is given its KAMOSU_RUNNER_ lines alone and the agent everything else. A
 # KAMOSU_RUNNER_MODEL_KEY there, with KAMOSU_RUNNER_MODEL_ADDRESS, has the
 # Runner relay the agent's model requests through a socket of its own (#372).
@@ -886,7 +887,7 @@ runner-start settings=(env_var("HOME") / ".config/kamosu-runner.env"): _check-ru
         agent_env=(--env-file "$dir/agent.env")
         runner_env=(--env-file "$dir/runner.env")
         # The agent's in-memory /tmp counts against its cap, as in
-        # docs/runner.md's compose file. --memory-swap equal to --memory
+        # the Runner page's Compose file. --memory-swap equal to --memory
         # allows no swap, which Podman would otherwise grant the same again.
         fence_limits=(--memory 128m --memory-swap 128m --cpus 0.25)
         agent_limits=(--memory 5g --memory-swap 5g --cpus 1)

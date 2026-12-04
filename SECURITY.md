@@ -36,8 +36,9 @@ not a company with a response time.
   Settings › Sign-in history lists each sign-in, wrong passwords at your
   name, and every change an Operator or an Operator key made to the
   instance, for 90 days. Each is also a `kamosu-security` line on standard
-  output for a log watcher to match; `docs/security-record.md` describes
-  the format.
+  output for a log watcher to match;
+  [Security and the Security Record](https://docs-kamosu.battercloud.cc/en/run/security/#its-log-lines)
+  describes the format.
 
 ## What Kamosu does not defend
 
@@ -112,8 +113,8 @@ Job Key for one Job. A page that tricks it can have it write that Job's one
 recipe wrong, send away what the Job Key reads, the library as the person who
 asked sees it, until the Job ends, and spend on the model for the length of
 the Job. It does not hold the model provider's key, which stays with the
-Runner, and the fence in `docs/runner.md` keeps its container off your own
-network. Set a spending limit at your provider all the same.
+Runner, and [the fence](https://docs-kamosu.battercloud.cc/en/run/runner-reference/#the-fence) keeps its container
+off your own network. Set a spending limit at your provider all the same.
 
 **Kamosu has not been audited by anyone.** It is a recipe app written for one
 household and shared.

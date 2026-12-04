@@ -71,7 +71,7 @@ for signum in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
 if os.getuid() != 0:
     refuse(
         "The fence starts as root, user 0, to set its rules, and becomes the agent's",
-        "user once they are set. Start it with `user: \"0:0\"`. See docs/runner.md.",
+        "user once they are set. Start it with `user: \"0:0\"`. See https://docs-kamosu.battercloud.cc/en/run/runner-reference/#the-fence",
     )
 
 
@@ -86,7 +86,7 @@ def allowed():
         if not host or not port.isdigit() or not 0 < int(port) < 65536:
             refuse(
                 f"KAMOSU_AGENT_FENCE_ALLOW holds `{entry}`. Give each address with its",
-                "port, such as kamosu:5266. See docs/runner.md.",
+                "port, such as kamosu:5266. See https://docs-kamosu.battercloud.cc/en/run/runner-reference/#the-fence",
             )
         try:
             addresses = {info[4][0] for info in socket.getaddrinfo(host, int(port), proto=socket.IPPROTO_TCP)}
@@ -145,7 +145,7 @@ if complaint:
     refuse(
         f"The fence could not set its rules: {complaint}",
         "Start it with the NET_ADMIN capability. Until it is up, the agent starts no",
-        "Job. See docs/runner.md.",
+        "Job. See https://docs-kamosu.battercloud.cc/en/run/runner-reference/#the-fence",
     )
 reachable = allowed()
 for address, port in reachable:
@@ -154,7 +154,7 @@ rules.append(f"ip daddr {{ {', '.join(REFUSED_V4)} }} reject")
 rules.append("meta nfproto ipv6 reject")
 complaint = fence(rules, "accept")
 if complaint:
-    refuse(f"The fence could not set its rules: {complaint}", "See docs/runner.md.")
+    refuse(f"The fence could not set its rules: {complaint}", "See https://docs-kamosu.battercloud.cc/en/run/runner-reference/#the-fence")
 
 # Root no longer: the agent's user keeps no capability, and the rules stay.
 os.setgroups([])
