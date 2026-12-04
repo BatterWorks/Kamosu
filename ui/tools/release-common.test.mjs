@@ -12,6 +12,8 @@ import {
 	latestReleaseVersion,
 	parseChecklist,
 	parseVersion,
+	picturesComment,
+	picturesSection,
 	readVersions,
 	releaseNotes,
 	releaseSection,
@@ -167,7 +169,7 @@ test('a version field inside another Cargo.toml table is not the package version
 });
 
 test('renders every item unticked', () => {
-	assert.equal(CHECKLIST_ITEMS.length, 11);
+	assert.equal(CHECKLIST_ITEMS.length, 12);
 	assert.equal(renderChecklist(), CHECKLIST_ITEMS.map((item) => `- [ ] ${item}`).join('\n'));
 });
 
@@ -190,7 +192,7 @@ test('reads ticks, and reports edited or deleted items as missing', () => {
 	assert.deepEqual(parsed.missing, [CHECKLIST_ITEMS[3], CHECKLIST_ITEMS[7]]);
 	assert.deepEqual(
 		parsed.items.map((item) => item.checked),
-		[true, true, false, false, false, false, false, false, false],
+		[true, true, false, false, false, false, false, false, false, false],
 	);
 });
 
@@ -200,4 +202,26 @@ test('a ticked box inside pasted output does not tick the real item', () => {
 	const last = CHECKLIST_ITEMS.at(-1);
 	const parsed = parseChecklist(`\`\`\`text\n- [x] ${last}\n\`\`\`\n\n${renderChecklist()}`);
 	assert.equal(parsed.items.find((item) => item.text === last).checked, false);
+});
+
+test('the checklist asks for what an After upgrading step needs of the public demo, which the release moves (#801)', () => {
+	assert.ok(
+		CHECKLIST_ITEMS.includes(
+			'Every step under `### After upgrading` that a Demo needs is made on the public demo before the release moves it.',
+		),
+	);
+});
+
+test('the bump names every picture it retook, or says none changed (#801)', () => {
+	const named = picturesSection('1.1.0', ['docs/a.png', 'site/b.png']);
+	assert.match(named, /^## Pictures this release retook\n/);
+	assert.match(named, /\n- `docs\/a\.png`\n- `site\/b\.png`$/);
+	assert.match(named, /before approving the release/);
+	const none = picturesSection('1.1.0', []);
+	assert.match(none, /each came out as it is committed/);
+	assert.doesNotMatch(none, /^- /m);
+	assert.match(
+		picturesComment('1.1.0', ['docs/a.png']),
+		/approving v1\.1\.0[\s\S]*\n- `docs\/a\.png`\n$/,
+	);
 });

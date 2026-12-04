@@ -178,6 +178,13 @@ const YOUR_FIRST_DAY = [
 		steps: [],
 		shows: 'Welcome back',
 	}),
+	// The foot of Settings, where Help opens this guide (#801). As Mum, a
+	// cook who runs nothing, so no group of the instance's is in the way.
+	phone('your-first-day/help', 'Mum', {
+		start: '/settings',
+		steps: [{ scroll: 'How to cook with Kamosu, on its website' }],
+		shows: 'About Kamosu',
+	}),
 ];
 
 // Lucía, since signing in as Camille through a recovery link ends the

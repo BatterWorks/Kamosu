@@ -382,7 +382,8 @@ docs-pictures *pictures:
 # tag or replaces a published version.
 
 # Prepare a release. The first run cuts docs/release-v<version> from dev, sets
-# the version, dates the changelog, runs `just check` and `just test`, and
+# the version, dates the changelog, retakes the docs' pictures and commits the
+# ones that changed (#801), runs `just check` and `just test`, and
 # opens the version-bump pull request with the release checklist beside a draft
 # GitHub Release. Run again once the bump has merged, it opens Release
 # v<version> from dev into main. It merges nothing. <version> is bare, as in
@@ -391,8 +392,9 @@ release-prepare version:
     @node ui/tools/release-prepare.mjs '{{version}}'
 
 # Publish a release: merge the release pull request, tag the merge, have the
-# release hook build and push the images, and publish the GitHub Release as
-# latest. Run it only after the maintainer approved the release title and notes
+# release hook build and push the images, publish the GitHub Release as
+# latest, and have the hook move the docs site and the public demo to it
+# (ADR 0063). Run it only after the maintainer approved the release title and notes
 # in this session. KAMOSU_RELEASE_HOOK names the hook.
 release-publish version:
     @node ui/tools/release-publish.mjs '{{version}}'

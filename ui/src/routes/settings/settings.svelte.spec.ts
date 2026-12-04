@@ -23,6 +23,7 @@ import Kitchens from './kitchens/+page.svelte';
 import Cookbook from './cookbook/+page.svelte';
 import Tags from './tags/+page.svelte';
 import About from './about/+page.svelte';
+import { COOK_GUIDE } from './pages';
 import { renderScreen, type ScreenComponent } from '../../testing/render';
 import type { Answers } from '#lib/api/stand-in.js';
 import { went } from '../../testing/navigation';
@@ -1123,6 +1124,7 @@ describe('the settings screen', () => {
 			'/settings/meaning',
 			'/settings/upkeep',
 			'/settings/instance-security',
+			COOK_GUIDE,
 			'/settings/about',
 		]);
 		const row = (href: string) => rows.find((each) => each.getAttribute('href') === href)!;
@@ -1159,6 +1161,23 @@ describe('the settings screen', () => {
 		// the instance, and nothing else: every page reads what it needs.
 		expect(kamosu.calls.map((call) => call.operation)).toEqual(['get_person']);
 		expect(screen.getByRole('button', { name: 'Sign out' })).toBeInTheDocument();
+	});
+
+	it('offers a cook Help at the foot, above About Kamosu, opening the cook guide in a new tab (#801, option A)', async () => {
+		renderScreen(Settings, {
+			get_person: { person_id: 'p_1', name: 'Camille', is_operator: false },
+		});
+
+		const help = await screen.findByRole('link', { name: /^Help/ });
+		expect(help).toHaveAttribute('href', COOK_GUIDE);
+		expect(help).toHaveAttribute('target', '_blank');
+		expect(help).toHaveAttribute('rel', 'noopener');
+		expect(help).toHaveTextContent('How to cook with Kamosu, on its website');
+		// It says it leaves Kamosu, to a screen reader as to the eye.
+		expect(help).toHaveAccessibleName(/opens Kamosu's website in a new tab/);
+		const links = screen.getAllByRole('link');
+		expect(links.at(-1)).toHaveAttribute('href', '/settings/about');
+		expect(links.at(-2)).toBe(help);
 	});
 
 	it('keeps the "not right now" facts once their cards are put away (#76)', async () => {

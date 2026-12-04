@@ -1739,6 +1739,7 @@ describe('the pictures docs-pictures takes (#792)', () => {
 			'en/pictures/your-first-day/join',
 			'en/pictures/your-first-day/keep-on-phone',
 			'en/pictures/your-first-day/log-in',
+			'en/pictures/your-first-day/help',
 			'en/pictures/add-a-recipe/add',
 			'en/pictures/add-a-recipe/web-page',
 			'en/pictures/add-a-recipe/send-photo',

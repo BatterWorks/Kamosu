@@ -50,6 +50,10 @@ if (noun === "pr" && verb === "list") {
   state.pulls.push({ number, url, state: "OPEN", base: option("--base"), head, title: option("--title"), body: option("--body") });
   save();
   console.log(url);
+} else if (noun === "pr" && verb === "comment") {
+  const pull = state.pulls.find((candidate) => candidate.url === args[2]);
+  (pull.comments ??= []).push(option("--body"));
+  save();
 } else if (noun === "release" && verb === "view") {
   const release = state.releases.find((candidate) => candidate.tag === args[2]);
   save();
@@ -78,6 +82,16 @@ const head = execFileSync("git", ["rev-parse", "HEAD"], { encoding: "utf8" }).tr
 state.calls.push(["just", ...args, head]);
 (state.checkModes ??= []).push(process.env.KAMOSU_CHECK_MODE ?? null);
 fs.writeFileSync(file, JSON.stringify(state, null, 2));
+if (args[0] === "docs-pictures") {
+  // Writes each picture STUB_PICTURES names, comma-separated, new bytes every
+  // run, as a changed screen gives, and STUB_PICTURES_OTHER beside them.
+  for (const file of (process.env.STUB_PICTURES ?? "").split(",").filter(Boolean)) {
+    fs.mkdirSync(require("node:path").dirname(file), { recursive: true });
+    fs.writeFileSync(file, "picture " + head + " " + Math.random() + "\\n");
+  }
+  if (process.env.STUB_PICTURES_OTHER) fs.writeFileSync(process.env.STUB_PICTURES_OTHER, "not a picture\\n");
+  process.exit(Number(process.env.STUB_PICTURES_EXIT ?? 0));
+}
 if (args[0] === "check" || args[0] === "test") {
   console.log("stub " + args[0]);
   process.exit(Number(process.env["STUB_" + args[0].toUpperCase() + "_EXIT"] ?? 0));
@@ -303,10 +317,14 @@ test('opens the bump with the checklist and draft release, ships a review fix th
 	assert.match(bump.body, /nothing else may merge into `dev`/);
 	assert.deepEqual(
 		(await stubState(context)).calls.filter((call) => call[0] === 'just').map((call) => call[1]),
-		['check', 'test'],
+		['docs-pictures', 'check', 'test'],
 	);
-	// Both in full, with no docs-only mode and no remembered pass (#616).
-	assert.deepEqual((await stubState(context)).checkModes, ['full', 'full']);
+	// Both gates in full, with no docs-only mode and no remembered pass (#616).
+	assert.deepEqual((await stubState(context)).checkModes.slice(1), ['full', 'full']);
+	assert.match(
+		bump.body,
+		/## Pictures this release retook\n\n[^\n]*each came out as it is committed/,
+	);
 	assert.match(
 		await readFile(path.join(context.root, 'CHANGELOG.md'), 'utf8'),
 		/^# Changelog\n\n## Unreleased\n\n## v1\.1\.0 - /,
@@ -608,4 +626,76 @@ test('a failed test run refuses under its own name, after the checks passed', as
 	assert.equal(await checksRun(context), 1);
 	assert.equal(git(context.root, 'ls-remote', '--heads', 'origin', BRANCH), '');
 	assert.equal((await stubState(context)).pulls.length, 0);
+});
+
+test('retakes the pictures before the gates, commits the changed ones, and names them on the bump (#801)', async () => {
+	const context = await fixture();
+	await write(context.root, 'docs/pictures/same.png', 'unchanged\n');
+	await write(context.root, 'docs/pictures/old.png', 'old\n');
+	git(context.root, 'add', '.');
+	git(context.root, 'commit', '--quiet', '-m', 'pictures');
+	git(context.root, 'push', '--quiet', 'origin', 'dev');
+
+	const first = prepare(context, ['1.1.0'], {
+		STUB_PICTURES: 'docs/pictures/old.png,site/pictures/new.png',
+	});
+	assert.equal(first.status, 0, first.stderr);
+	assert.deepEqual(git(context.root, 'log', '--format=%s', 'origin/dev..HEAD').split('\n'), [
+		'docs: retake the pictures for v1.1.0',
+		'docs: prepare the v1.1.0 release',
+	]);
+	assert.equal(
+		git(context.root, 'rev-parse', 'HEAD'),
+		git(context.root, 'rev-parse', `origin/${BRANCH}`),
+	);
+	// The gates test the commit that holds the pictures.
+	const [check] = await calls(context, 'just', 'check');
+	assert.equal(check.at(-1), git(context.root, 'rev-parse', 'HEAD'));
+	let bump = (await stubState(context)).pulls[0];
+	assert.match(
+		bump.body,
+		/these changed[\s\S]*\n- `docs\/pictures\/old\.png`\n- `site\/pictures\/new\.png`\n/,
+	);
+	assert.equal(bump.comments, undefined);
+
+	// A review fix whose run retakes a picture again names it in a comment.
+	await write(context.root, 'README.md', 'Fixed.\n');
+	git(context.root, 'add', '.');
+	git(context.root, 'commit', '--quiet', '-m', 'docs: fix a stale README');
+	const again = prepare(context, ['1.1.0'], { STUB_PICTURES: 'docs/pictures/same.png' });
+	assert.equal(again.status, 0, again.stderr);
+	assert.equal(
+		git(context.root, 'log', '-1', '--format=%s'),
+		'docs: retake the pictures for v1.1.0',
+	);
+	bump = (await stubState(context)).pulls[0];
+	assert.equal(bump.comments.length, 1);
+	assert.match(bump.comments[0], /approving v1\.1\.0[\s\S]*\n- `docs\/pictures\/same\.png`\n$/);
+
+	// A run with nothing new to push retakes nothing and names nothing.
+	const idle = prepare(context, ['1.1.0'], { STUB_PICTURES: 'docs/pictures/same.png' });
+	assert.equal(idle.status, 0, idle.stderr);
+	assert.equal((await calls(context, 'just', 'docs-pictures')).length, 2);
+	assert.equal((await stubState(context)).pulls[0].comments.length, 1);
+});
+
+test('a picture whose steps broke refuses before the gates and pushes nothing (#801)', async () => {
+	const context = await fixture();
+	const failed = prepare(context, ['1.1.0'], { STUB_PICTURES_EXIT: '1' });
+	assertRefused(failed, 'pictures');
+	assert.match(failed.stderr, /\.dev\/docs-pictures/);
+	assert.equal(await checksRun(context), 0);
+	assert.equal(git(context.root, 'ls-remote', '--heads', 'origin', BRANCH), '');
+});
+
+test('a retake that changed something other than a picture refuses and commits nothing (#801)', async () => {
+	const context = await fixture();
+	const failed = prepare(context, ['1.1.0'], {
+		STUB_PICTURES: 'docs/a.png',
+		STUB_PICTURES_OTHER: 'README.md',
+	});
+	assertRefused(failed, 'pictures');
+	assert.match(failed.stderr, /not pictures: README\.md/);
+	assert.equal(git(context.root, 'log', '-1', '--format=%s'), 'docs: prepare the v1.1.0 release');
+	assert.equal(await checksRun(context), 0);
 });

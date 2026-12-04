@@ -15,6 +15,13 @@
 // run opens the `dev` to `main` release pull request, which carries no
 // checklist.
 //
+// Before the gates, each run that has a commit to test retakes every picture
+// the docs show with `just docs-pictures` and commits the ones that changed
+// on the bump branch, so the release ships pictures of itself. The bump pull
+// request names every picture the branch changed, in its body when it opens
+// and in a comment for a later commit that changed more, for the maintainer
+// to see before approving the release (#801).
+//
 // Every run works out where the release stands from git and GitHub rather
 // than from local notes, so re-running after any step, or after a crash,
 // resumes at the first step not yet done instead of repeating one.
@@ -32,6 +39,8 @@ import {
 	parseVersion,
 	releaseHeadingPrefix,
 	releaseNotes,
+	picturesComment,
+	picturesSection,
 	releaseSection,
 	renameUnreleased,
 	renderChecklist,
@@ -49,6 +58,9 @@ const MAIN = 'main';
 
 // What a bump must pass before it is pushed: the repository's own gates.
 const CHECKS = ['check', 'test'];
+
+// The recipe that retakes every picture the docs show (#792, #801).
+const PICTURES = 'docs-pictures';
 
 class Refusal extends Error {}
 
@@ -306,6 +318,8 @@ async function checkBump(version, branch) {
 		return;
 	}
 
+	retakePictures(version, branch);
+
 	for (const recipe of CHECKS) {
 		console.log(
 			`\nRunning \`just ${recipe}\`. A cold build takes several minutes; its output follows.\n`,
@@ -327,6 +341,72 @@ async function checkBump(version, branch) {
 			);
 		}
 	}
+}
+
+// The paths `git status` names, untracked files one by one.
+function changedPaths() {
+	// Not through `git()`, whose trim would take the first entry's leading
+	// space, the half of its status that says it is unstaged.
+	const result = run('git', ['status', '--porcelain', '-z', '--untracked-files=all']);
+	if (result.status !== 0) {
+		throw new Error(`git status failed: ${result.stderr.trim()}`);
+	}
+	return result.stdout
+		.split('\0')
+		.filter(Boolean)
+		.map((entry) => entry.slice(3));
+}
+
+// Every picture the docs show, taken again from this commit's Sample Library,
+// and the ones that changed committed to the bump branch, so the gates below
+// test them and the release ships them (#801). The tree was clean when the run
+// started, so whatever the run changed is its doing. It writes pictures and
+// nothing else, and anything else it changed is left for a person to read.
+function retakePictures(version, branch) {
+	console.log(
+		`\nRunning \`just ${PICTURES}\` to take every picture the docs show again. It builds the Sample Library and takes each picture on an instance of its own, which takes several minutes; its output follows.\n`,
+	);
+	const result = spawnSync('just', [PICTURES], { cwd: repositoryRoot, stdio: 'inherit' });
+	if (result.error) {
+		throw result.error;
+	}
+	if (result.status !== 0) {
+		refuse(
+			'pictures',
+			`\`just ${PICTURES}\` exited with status ${result.status}, so a picture's steps no longer reach its screen. Its output above names the picture, and .dev/docs-pictures/ holds where it stopped. Fix it on ${branch}, commit it, and run this again.`,
+		);
+	}
+	const changed = changedPaths();
+	const others = changed.filter((file) => !file.endsWith('.png'));
+	if (others.length > 0) {
+		refuse(
+			'pictures',
+			`\`just ${PICTURES}\` changed files that are not pictures: ${others.join(', ')}. Read what changed, put the tree back as it was, and run this again.`,
+		);
+	}
+	if (changed.length === 0) {
+		console.log('Every picture came out as it is committed.');
+		return;
+	}
+	git('add', '--', ...changed);
+	git(
+		'commit',
+		'--quiet',
+		'-m',
+		`docs: retake the pictures for v${version}`,
+		'-m',
+		`Taken again from this release's Sample Library by \`just ${PICTURES}\`, run by \`just release-prepare ${version}\`.`,
+	);
+	console.log(`Committed ${changed.length} retaken picture${changed.length === 1 ? '' : 's'}.`);
+}
+
+// The pictures a range of commits added or changed, read from git, so a run
+// that stopped between committing them and naming them still names them on
+// the next run.
+function picturesIn(range) {
+	return git('diff', '--name-only', '--diff-filter=AM', '-z', range, '--', '*.png')
+		.split('\0')
+		.filter(Boolean);
 }
 
 // The remote branch must not hold a commit the local one lacks. Such a commit
@@ -359,7 +439,7 @@ function pushBranch(branch) {
 	console.log(`Pushed ${branch}.`);
 }
 
-function bumpPullRequestBody(version, branch) {
+function bumpPullRequestBody(version, branch, pictures) {
 	return `Sets the version to ${version} in ${VERSION_FILES.map((file) => `\`${file}\``).join(', ')}, and renames the changelog's \`## Unreleased\` section to \`## v${version} - <date>\`, leaving a new, empty \`## Unreleased\` above it.
 
 The version files agree, every \`[#N]\` in the section has a link definition, and \`just check\` and \`just test\` passed on this branch.
@@ -367,6 +447,8 @@ The version files agree, every \`[#N]\` in the section has a link definition, an
 The release is reviewed here, before this merges. Commit any fix the review needs to \`${branch}\` and run \`just release-prepare ${version}\` again, which tests and pushes it, so the fix ships in this release. \`just release-publish ${version}\` refuses while any box below is unticked. Tick each box only after doing the check it names, as \`docs/releasing.md\` describes it. From now until the release has merged into \`${MAIN}\`, nothing else may merge into \`${DEVELOPMENT}\`. Publishing waits for the maintainer to approve the release title and notes.
 
 Made by \`just release-prepare ${version}\`. Once this has merged, run it again to open the release pull request into \`${MAIN}\`.
+
+${picturesSection(version, pictures)}
 
 ## Release checklist
 
@@ -407,12 +489,26 @@ async function prepareBump(version, branch, bump, release) {
 	requireRemoteNotAhead(branch);
 	await applyBump(version);
 	await checkBump(version, branch);
-	pushBranch(branch);
 	let pullUrl;
 	if (bump) {
 		pullUrl = bump.url;
 		console.log(`The version-bump pull request is open: ${pullUrl}`);
+		// A commit this run is about to push may hold pictures the pull
+		// request does not name yet. Named before the push, so a run that
+		// stops in between names them again rather than not at all.
+		if (!isPushed(branch)) {
+			const from = refExists(remoteBranch(branch))
+				? remoteBranch(branch)
+				: `${REMOTE}/${DEVELOPMENT}`;
+			const pictures = picturesIn(`${from}..HEAD`);
+			if (pictures.length > 0) {
+				gh('pr', 'comment', pullUrl, '--body', picturesComment(version, pictures));
+				console.log(`Named ${pictures.length} more retaken pictures on ${pullUrl}.`);
+			}
+		}
+		pushBranch(branch);
 	} else {
+		pushBranch(branch);
 		pullUrl = gh(
 			'pr',
 			'create',
@@ -423,13 +519,13 @@ async function prepareBump(version, branch, bump, release) {
 			'--title',
 			`Prepare the v${version} release`,
 			'--body',
-			bumpPullRequestBody(version, branch),
+			bumpPullRequestBody(version, branch, picturesIn(`${REMOTE}/${DEVELOPMENT}...HEAD`)),
 		);
 		console.log(`Opened the version-bump pull request: ${pullUrl}`);
 	}
 	const releaseUrl = ensureDraftRelease(version, release, await readRepositoryFile('CHANGELOG.md'));
 	console.log(`
-Next: work through the checklist on ${pullUrl}. Commit any fix the review needs to ${branch} and run \`just release-prepare ${version}\` again to test and push it. Draft the release title and notes on ${releaseUrl}; the maintainer approves them. Nothing else may merge into ${DEVELOPMENT} until the release is published. Once every box is ticked, merge the pull request into ${DEVELOPMENT} and run \`just release-prepare ${version}\` again to open the release pull request.`);
+Next: work through the checklist on ${pullUrl}. Commit any fix the review needs to ${branch} and run \`just release-prepare ${version}\` again to test and push it. Draft the release title and notes on ${releaseUrl}; the maintainer approves them, after seeing the pictures ${pullUrl} names as retaken. Nothing else may merge into ${DEVELOPMENT} until the release is published. Once every box is ticked, merge the pull request into ${DEVELOPMENT} and run \`just release-prepare ${version}\` again to open the release pull request.`);
 }
 
 // ---------------------------------------------------------------------------
@@ -475,7 +571,7 @@ async function prepareRelease(version, bump, release) {
 	const releaseUrl = ensureDraftRelease(version, release, changelog);
 
 	console.log(`
-Next: give the maintainer the release title and notes on ${releaseUrl} to approve. \`just release-publish ${version}\` merges ${pullUrl}, and runs only after that approval.`);
+Next: give the maintainer the release title and notes on ${releaseUrl} to approve, with every picture ${bump.url} names as retaken. \`just release-publish ${version}\` merges ${pullUrl}, and runs only after that approval.`);
 }
 
 // ---------------------------------------------------------------------------

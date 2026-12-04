@@ -34,6 +34,8 @@ export interface PageEntry {
 	inside: () => string;
 	/** Whether the menu offers it here, where it is not offered everywhere. */
 	offered?: () => boolean;
+	/** A page outside Kamosu, opened in a new tab: the words a screen reader adds to say so. */
+	newTab?: () => string;
 }
 
 export interface Group {
@@ -139,6 +141,27 @@ export const GROUPS: Group[] = [
 		],
 	},
 ];
+
+/**
+ * The cook guide's first page on the docs site, which Help opens (#801). The
+ * site shows the latest release, and is in English alone for now (ADR 0062).
+ * The public docs address is one of the two hosts the repository may name,
+ * beside the public demo's (#791).
+ */
+export const COOK_GUIDE = 'https://docs-kamosu.battercloud.cc/en/cook/your-first-day/';
+
+/**
+ * Help, at the foot above About Kamosu, for everyone (#801, option A of
+ * 4 December 2026): the one way into the guide, which opens in a new tab.
+ * No screen carries a help link of its own (#791, decision 12). The
+ * prototype is `.dev/prototypes/801-help/`, its `A-phone.html`.
+ */
+export const HELP: PageEntry = {
+	href: COOK_GUIDE,
+	title: m.settings_help,
+	inside: m.settings_help_inside,
+	newTab: m.settings_help_opens,
+};
 
 /** At the foot of the menu, outside the groups, for everyone. */
 export const ABOUT: PageEntry = {

@@ -12,6 +12,7 @@
 - A recipe's link and every invite can be sent through your phone's share menu, to Messages or Mail in one tap, as well as copied. [#648]
 - Sharing a recipe can send it as a PDF, the page *Print this recipe* makes, at the recipe's own amount: *Make the PDF* under *Send it as a PDF*, then *Send the PDF* to Messages, WhatsApp, Mail or Files through your phone's share menu. A browser with no share menu for files opens the PDF in a tab. Before, the PDF was only printed from *More*. [#771]
 - A Kitchen lists the invites to it nobody has opened yet, each with *Cancel…*, as your Cookbook does, and agents read them in `list_kitchens` as `invites`. [#648]
+- Settings has *Help* at the foot, above *About Kamosu*, which opens the cook guide on Kamosu's website in a new tab. [#801]
 
 ### Changed
 
@@ -129,6 +130,7 @@
 [#781]: https://github.com/BatterWorks/Kamosu/issues/781
 [#795]: https://github.com/BatterWorks/Kamosu/issues/795
 [#798]: https://github.com/BatterWorks/Kamosu/issues/798
+[#801]: https://github.com/BatterWorks/Kamosu/issues/801
 [#802]: https://github.com/BatterWorks/Kamosu/issues/802
 [#808]: https://github.com/BatterWorks/Kamosu/issues/808
 [#811]: https://github.com/BatterWorks/Kamosu/issues/811

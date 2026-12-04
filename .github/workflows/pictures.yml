@@ -1,0 +1,144 @@
+name: Pictures
+
+# `just docs-pictures` takes every picture the docs show from the Sample
+# Library, each by steps named with the words a person sees (#792). A screen
+# that changes can leave a picture's steps pointing at a control that is gone,
+# and the release finds out only when `just release-prepare` retakes them
+# (ADR 0063). This run finds out within the week instead (#801).
+#
+# - Weekly against `dev`. A picture whose steps broke fails the run, which
+#   opens one issue, or comments on it while it stays open, so nobody has to
+#   watch the Actions tab.
+# - On a pull request into `dev` that changes the pictures' tools or this file,
+#   so a change to how pictures are taken is seen before it merges.
+#
+# Only a broken step fails it. A picture that came out different from the one
+# committed is not a failure here: this machine draws text a shade apart from
+# the one a release runs on, and the release is where pictures are committed.
+#
+# GitHub runs a schedule from the copy of this file on the default branch,
+# `main`, so the weekly run starts with the first release that carries it. It
+# takes the pictures of `dev` all the same.
+
+on:
+  pull_request:
+    branches: [dev]
+    paths:
+      - .github/workflows/pictures.yml
+      - ui/tools/docs-pictures.mjs
+      - ui/tools/take-pictures.mjs
+      - ui/tools/throwaway.mjs
+      - ui/tools/ux-walk.mjs
+      - ui/tools/dev.mjs
+  schedule:
+    # Tuesday, 05:43 UTC: off the hour, and a day apart from the audit.
+    - cron: '43 5 * * 2'
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  pictures:
+    name: pictures
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          # The schedule runs on `main`, where this file is read from, but it
+          # is `dev` whose screens the next release will show.
+          ref: ${{ github.event_name == 'schedule' && 'dev' || '' }}
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          # The Node the image builds the interface with (Dockerfile).
+          node-version: 24
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: just
+      - name: Install the pinned Rust toolchain
+        run: rustup toolchain install --profile minimal
+      - name: Install libfaketime
+        # It fixes the Sample Library's and the instance's clocks at the
+        # moment every picture is taken.
+        run: sudo apt-get update && sudo apt-get install --yes libfaketime
+      - name: Name the browser
+        # The tools drive the Chrome a runner already has, named the way a
+        # machine's `.env` names it.
+        run: echo "KAMOSU_DEV_BROWSER=$(command -v google-chrome)" > .env
+      - name: just docs-pictures
+        run: |
+          set -o pipefail
+          mkdir -p "$RUNNER_TEMP/pictures"
+          git rev-parse HEAD > "$RUNNER_TEMP/pictures/pictured-commit"
+          just docs-pictures 2>&1 | tee "$RUNNER_TEMP/pictures/pictures.txt"
+      - name: Gather where it stopped
+        # One folder, so the artifact keeps each file at its root, and none
+        # hidden, since the upload skips a hidden folder such as .dev.
+        if: failure()
+        run: |
+          mkdir -p "$RUNNER_TEMP/pictures"
+          if [ -d .dev/docs-pictures ]; then cp -r .dev/docs-pictures "$RUNNER_TEMP/pictures/stopped"; fi
+      - name: Keep where it stopped
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: pictures
+          path: ${{ runner.temp }}/pictures/
+          retention-days: 14
+
+  # A job of its own, so the token that can write issues never meets the code
+  # the pictures run, which includes every npm package's install script.
+  report:
+    name: report
+    needs: pictures
+    if: failure() && github.event_name == 'schedule'
+    runs-on: ubuntu-latest
+    permissions:
+      issues: write
+    concurrency: pictures-report
+    steps:
+      - uses: actions/download-artifact@v8
+        # A run that failed before the pictures, installing a tool say, left
+        # nothing to download, and is still reported.
+        continue-on-error: true
+        with:
+          name: pictures
+          path: pictures
+      - name: Open or update the pictures issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          title="A picture the docs show could not be taken on dev"
+          {
+            if [ -f pictures/pictures.txt ]; then
+              echo "The [pictures run]($RUN_URL) of \`$(cat pictures/pictured-commit)\` failed."
+            else
+              echo "The [pictures run]($RUN_URL) failed before \`just docs-pictures\` finished; its log says why."
+            fi
+            echo ""
+            echo "A picture's steps no longer reach its screen, so the next release's"
+            echo "\`just release-prepare\` will refuse until it is fixed. The run's"
+            echo "artifact holds, in stopped/, a picture of where it stopped and the instance's log."
+            echo "Fix the screen or the picture's declaration in"
+            echo "\`ui/tools/docs-pictures.mjs\`."
+            echo ""
+            # A fence of tildes, which a log of backticks cannot close.
+            echo '~~~~~~~~~~'
+            # An issue holds 65,536 characters; the end is where the failure
+            # is. Whole lines, so no character is cut in half.
+            if [ -f pictures/pictures.txt ]; then tail -n 300 pictures/pictures.txt | tail -c 60000 | tail -n +2; fi
+            echo '~~~~~~~~~~'
+          } > report.md
+          # Matched by its exact title among the open issues, never through
+          # GitHub's search, whose index can lag a new issue by minutes.
+          number="$(gh issue list --repo "$REPO" --state open --limit 1000 \
+            --json number,title --jq "map(select(.title == \"$title\")) | first | .number // empty")"
+          if [ -n "$number" ]; then
+            gh issue comment "$number" --repo "$REPO" --body-file report.md
+          else
+            gh issue create --repo "$REPO" --title "$title" --body-file report.md
+          fi

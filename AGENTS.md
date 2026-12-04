@@ -167,8 +167,8 @@ A release is cut by two commands and nothing else (ADR 0047). **Read
 checklist, the release hook's contract and every refusal.
 
 ```sh
-just release-prepare <version>   # the bump pull request, its checklist and a draft release; run again after the bump merges, the pull request into main
-just release-publish <version>   # merge, tag, have the hook build the images, publish
+just release-prepare <version>   # retake the pictures, the bump pull request, its checklist and a draft release; run again after the bump merges, the pull request into main
+just release-publish <version>   # merge, tag, have the hook build the images, publish, have the hook move the docs site and the demo
 just release-library <folder>    # the checklist's library check: a copy of a real library through every migration
 just sample-library              # the checklist's Demo check: build the Sample Library from sample-library/story.json
 ```
@@ -330,7 +330,10 @@ just docs-pictures [picture…]     # every picture the docs show, or the named 
   story, never staged by hand. Like `just ux-walk`, it builds `ui/build`, which
   leaves a running vite answering 500: run `just dev-start` after it, as it
   says when it ends. A failed picture leaves where it stopped, and its
-  instance's log, in `.dev/docs-pictures/`.
+  instance's log, in `.dev/docs-pictures/`. `just release-prepare` retakes
+  them all and commits the ones that changed on the bump branch, and
+  `.github/workflows/pictures.yml` takes them weekly on `dev`, opening an
+  issue when a picture's steps broke (#801, ADR 0063).
 - **The sizes are written once**, in `ui/tools/sizes.mjs`. A script that needs a
   screen size imports it from there.
 - **"Is the phone unchanged?" is two sets of pictures.** Run `just screens` into
