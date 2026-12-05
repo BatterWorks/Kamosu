@@ -51,7 +51,7 @@
 	import Section from '#lib/shell/Section.svelte';
 	import Empty from '#lib/shell/Empty.svelte';
 	import { rereads } from '#lib/offline/device.svelte.js';
-	import { counts, isMultiplier, said, same, stepped } from '#lib/how-much.js';
+	import { counts, isMultiplier, said, saidOf, same, stepped } from '#lib/how-much.js';
 	import { useRoom } from '#lib/room.svelte.js';
 
 	const kamosu = useKamosu();
@@ -87,6 +87,16 @@
 	 * server's list may not be the one this phone was showing.
 	 */
 	const reread = rereads('get_shopping_list');
+
+	// How this Person reads, asked only so the phone keeps it: with no
+	// network, the phone adds this list up itself in those measures and that
+	// Language, and with nothing kept it would fall back to American measures
+	// in English (#746). Its answer is not this screen's to show.
+	$effect(() => {
+		kamosu.getReadingPreferences({}).catch((error: unknown) => {
+			if (!(error instanceof OperationError)) throw error;
+		});
+	});
 
 	$effect(() => {
 		void reread.count;
@@ -141,8 +151,10 @@
 	function shoppingFor(entry: Chosen): string {
 		const wanted = entry.shopping_yield ?? entry.written_yield;
 		if (!wanted) return '';
-		// `said`: a multiplier from the recipe page (#109) is `×2`, not `2 `.
-		return m.shopping_shopping_for({ amount: said(wanted) ?? '' });
+		// `saidOf`: a multiplier from the recipe page (#109) is `×2`, not `2 `.
+		return m.shopping_shopping_for({
+			amount: saidOf(entry.shopping_yield, entry.written_yield, entry.yield_nouns) ?? '',
+		});
 	}
 
 	function typeItem(event: SubmitEvent) {
@@ -336,7 +348,7 @@
 														aria-label={m.shopping_yield_label({ recipe: entry.title })}
 														onclick={() => sizeUp(entry)}
 													>
-														{said(entry.shopping_yield ?? entry.written_yield)}
+														{saidOf(entry.shopping_yield, entry.written_yield, entry.yield_nouns)}
 													</button>
 													<button
 														type="button"
@@ -384,7 +396,9 @@
 									says where it started.
 								-->
 											<p class="w-full text-read text-ink-2">
-												{m.shopping_written_for({ amount: said(entry.written_yield) ?? '' })}
+												{m.shopping_written_for({
+													amount: said(entry.written_yield, entry.yield_nouns) ?? '',
+												})}
 											</p>
 										{/if}
 									</li>

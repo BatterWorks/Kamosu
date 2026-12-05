@@ -52,6 +52,8 @@
 		void refreshed.get('home_shelves');
 
 		let current = true;
+		// The library fill asks with the same input, so the phone keeps this
+		// answer for offline Home (#812): change one, change both.
 		kamosu
 			.homeShelves({})
 			.then((shelves) => {

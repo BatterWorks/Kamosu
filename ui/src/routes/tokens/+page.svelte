@@ -12,6 +12,10 @@
 	import { m } from '#lib/paraglide/messages.js';
 	import Screen from '#lib/shell/Screen.svelte';
 	import Section from '#lib/shell/Section.svelte';
+	import PlaceLink from '#lib/shell/PlaceLink.svelte';
+	import { places } from '#lib/shell/places.js';
+	import ListRow from '#lib/ListRow.svelte';
+	import NoticeCard from '#lib/NoticeCard.svelte';
 	import {
 		COLOUR_ORDER,
 		RADIUS_ORDER,
@@ -31,7 +35,14 @@
 	$effect(() => {
 		colours = COLOUR_ORDER.map((name) => ({ name, value: readToken(name) }));
 		radii = RADIUS_ORDER.map((name) => ({ name, value: readToken(name) }));
-		layout = ['--tile-w', '--hero-h', '--rule-w', '--noren-h', '--photo-thumb'].map((name) => ({
+		layout = [
+			'--tile-w',
+			'--hero-h',
+			'--rule-w',
+			'--noren-h',
+			'--photo-thumb',
+			'--row-picture',
+		].map((name) => ({
 			name,
 			value: readToken(name),
 		}));
@@ -53,6 +64,120 @@
 				</li>
 			{/each}
 		</ul>
+	</Section>
+
+	<!--
+		The shared pieces (#632), each in every state it has, named by the class
+		or component a screen uses. The one place more than two main buttons
+		stand together: these are specimens, not a screen's acts, and
+		`data-specimens` keeps them out of the count every screen test ends on.
+	-->
+	<Section heading={m.tokens_pieces()} data-specimens>
+		<div class="grid gap-2">
+			<button type="button" class="main-button w-full">main-button</button>
+			<div><button type="button" class="main-button">main-button</button></div>
+			<button type="button" class="main-button w-full" disabled>main-button · disabled</button>
+			<button type="button" class="main-button w-full" disabled aria-busy="true">
+				main-button · aria-busy
+			</button>
+			<button type="button" class="second-button w-full">second-button</button>
+			<button type="button" class="second-button w-full" disabled>second-button · disabled</button>
+			<button type="button" class="second-button w-full" disabled aria-busy="true">
+				second-button · aria-busy
+			</button>
+			<button type="button" class="second-button w-full loses">second-button loses</button>
+			<!-- A few short choices of one setting, the chosen one filled (#653). -->
+			<div class="segmented" role="group" aria-label="segmented">
+				<button type="button" aria-pressed="true">segmented</button>
+				<button type="button" aria-pressed="false">not chosen</button>
+				<button type="button" aria-pressed="false">a third</button>
+			</div>
+			<button type="button" class="second-button w-full" aria-pressed="true">
+				second-button · aria-pressed
+			</button>
+			<div class="flex gap-3">
+				<button type="button" class="quiet-button text-accent">quiet-button</button>
+				<button type="button" class="quiet-button text-support">quiet-button</button>
+				<a href="/tokens" aria-current="page" class="quiet-button text-accent">aria-current</a>
+			</div>
+		</div>
+
+		<div class="mt-6 flex items-center gap-6">
+			<a href="#tokens" aria-label="back-arrow" class="back-arrow text-accent">‹</a>
+			<div class="flex flex-1 bg-accent">
+				{#each places.slice(0, 2) as place, i (place.href)}
+					<div class="flex flex-1 flex-col">
+						<PlaceLink {place} current={i === 0} edge="top" />
+					</div>
+				{/each}
+			</div>
+		</div>
+
+		<ul class="mt-6 list-rows">
+			<li><ListRow href="#tokens" title="ListRow" line="line" /></li>
+			<li><ListRow href="#tokens" title="ListRow" /></li>
+		</ul>
+		<ul class="mt-4 list-rows">
+			<li>
+				<ListRow href="#tokens" title="ListRow · an empty picture" line="line" picture={null} />
+			</li>
+			<li>
+				<ListRow
+					onclick={() => {}}
+					title="ListRow · onclick · a title long enough to be cut after its second line, which is where a row stops"
+					picture={null}
+				/>
+			</li>
+		</ul>
+
+		<!-- The three pieces with one shape each that #763 added. -->
+		<ul class="mt-6">
+			<li><button type="button" class="paste-line text-line text-ink">paste-line</button></li>
+			<li>
+				<button type="button" class="paste-line text-line text-ink" aria-current="true">
+					paste-line · aria-current
+				</button>
+			</li>
+			<li>
+				<button
+					type="button"
+					class="paste-line text-label text-ink-2 uppercase"
+					data-kind="section"
+				>
+					paste-line · section
+				</button>
+			</li>
+		</ul>
+		<div class="mt-6 flex gap-2">
+			<button type="button" class="photo-choice" aria-pressed="false">photo-choice</button>
+			<button type="button" class="photo-choice" aria-pressed="true">aria-pressed</button>
+		</div>
+		<div class="mt-6 grid grid-cols-2 gap-2">
+			<button type="button" class="example-tile">example-tile</button>
+			<button type="button" class="example-tile">
+				<span aria-hidden="true" class="mb-1 block aspect-[4/3] rounded-sm bg-ground-2"></span>
+				example-tile
+			</button>
+		</div>
+
+		<div class="mt-6 grid gap-4">
+			<NoticeCard title="NoticeCard · plain" actions={[{ label: 'second-button', act: () => {} }]}>
+				<p>tone="plain"</p>
+			</NoticeCard>
+			<NoticeCard
+				title="NoticeCard · waiting"
+				tone="waiting"
+				actions={[
+					{ label: 'main-button', act: () => {}, main: true },
+					{ label: 'second-button', act: () => {} },
+				]}
+			>
+				<p>tone="waiting"</p>
+			</NoticeCard>
+			<NoticeCard title="NoticeCard · warning" tone="warning">
+				<p>tone="warning"</p>
+			</NoticeCard>
+		</div>
 	</Section>
 
 	<Section heading={m.tokens_type()}>

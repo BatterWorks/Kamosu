@@ -14,8 +14,11 @@ open_units = [
     "pot", "potje", "potjes", "potten",
     "fles", "flesje", "flesjes", "flessen",
     "doos", "doosje", "doosjes", "dozen",
-    "kuipje", "kuipjes", "beker", "bekertje", "bekers", "glas", "glaasje",
-    "glazen",
+    "kuipje", "kuipjes", "beker", "bekertje", "bekers", "bekertjes", "glas",
+    "glaasje", "glazen",
+    # Counted as a blik is: `1 bakje aardbeien` is one bakje of *aardbeien*
+    # (#781).
+    "bakje", "bakjes", "tube", "tubes",
     "bos", "bosje", "bosjes", "bossen", "bundel", "bundels",
     "tak", "takje", "takjes", "takken", "tros", "trosje", "trosjes",
     "stengel", "stengels", "krop", "kroppen",
@@ -43,6 +46,15 @@ open_units = [
     # A length of ginger, as in the other files.
     "cm",
 ]
+# What a food is sold in, so a measure before one is its size (#708).
+containers = [
+    "blik", "blikje", "blikjes", "blikken", "pot", "potje", "potjes",
+    "potten", "fles", "flesje", "flesjes", "flessen", "pak", "pakje",
+    "pakjes", "pakken", "zak", "zakje", "zakjes", "zakken", "doos", "doosje",
+    "doosjes", "dozen", "kuipje", "kuipjes", "beker", "bekertje", "bekers",
+    "bekertjes", "bakje", "bakjes", "tube", "tubes",
+]
+container_foods = ["pak choi", "pak choy", "pak soi"]
 # Dutch writes an adjective before the noun, so a word that says nothing about
 # what to buy is a size here wherever it says that: `verse peterselie` is
 # *peterselie*, and `fijngehakte ui` is *ui*. A word that does say what to buy
@@ -157,11 +169,16 @@ made_here = [
 ]
 name_tails = ["voor", "zoals", "bijvoorbeeld", "om"]
 amount_ranges = ["tot", "of", "a"]
+approximately = ["ca", "circa", "ongeveer"]
 choices = ["of", "en/of"]
 food_ends = [
     "aan", "op", "in", "met", "bij", "voor", "tot", "en", "dan", "daarna", "toe",
     "door", "over", "uit", "onder", "naar", "tegen", "erbij", "erdoor", "erop",
     "erin", "eraan",
+]
+not_in_a_long_name = [
+    "plus", "als", "die", "dat", "zoals", "zodat", "wanneer", "terwijl",
+    "maar", "per", "elk", "elke", "liefst", "ongeveer", "is", "zijn", "om",
 ]
 
 # --- Timers and ovens in a Step's text ---
@@ -170,6 +187,10 @@ degrees = ["graden", "graad"]
 timer_ranges = ["a", "tot", "of"]
 # `tal` is the Flemish `een 10tal minuten`.
 timer_more = ["extra", "tal"]
+past_wait_opens = ["na"]
+past_wait_done = []
+past_wait_of = ["van"]
+past_wait_names = ["tijd", "rijstijd", "rusttijd", "rijs", "rust"]
 spoken_half = ["en een half"]
 spoken_quarter = ["en een kwartier"]
 timer_joins = [
@@ -188,6 +209,12 @@ step_until = ["tot", "totdat"]
 step_when = ["wanneer", "zodra", "terwijl", "nadat"]
 step_for = ["voor"]
 step_stocks = ["bouillon", "fond"]
+step_kinds = [
+    "rood", "rode", "wit", "witte", "zwart", "zwarte", "groen", "groene",
+    "zoet", "zoete", "droog", "droge", "gerookt", "gerookte", "licht",
+    "lichte", "donker", "donkere",
+]
+step_left_in_the_pan = ["vet"]
 step_of = ["van"]
 step_ingredients = ["ingredient", "ingredienten"]
 step_articles = ["de", "het", "een", "n", "deze", "die", "dit", "dat"]
@@ -197,6 +224,22 @@ step_next_actions = [
     "bestrooi", "schep", "leg", "serveer", "garneer", "druppel", "verdeel",
 ]
 step_and = ["en"]
+step_also = ["ook", "met", "alle"]
+step_set_aside = ["apart"]
+step_except = ["behalve"]
+step_more = ["meer"]
+step_cooks = [
+    "bak", "bakken", "kook", "koken", "braad", "braden", "fruit", "fruiten",
+    "rooster", "roosteren", "sudder", "sudderen", "smoor", "smoren", "stoof",
+    "stoven", "blancheer", "grill", "grillen", "schroei",
+]
+step_back = ["terug"]
+step_portions = [
+    "rest", "overige", "resterende", "helft", "andere", "deel", "beetje",
+    "snufje", "scheutje", "handje",
+]
+step_each = ["elk", "elke"]
+step_each_time = ["keer", "maal"]
 
 # --- Reading a paste ---
 paste_ingredients = ["ingrediënten", "benodigdheden"]
@@ -257,9 +300,13 @@ tablespoon = [
 ]
 cup = ["kopje", "kopjes"]
 
-# --- The plurals no rule of `src/dutch.rs` reaches ---
+# --- The plurals no rule of `src/dutch.rs` reaches, for matching a food and wording a Yield (#705) ---
 
 [irregular]
+"personen" = "persoon"
+"glazen" = "glas"
+"muffins" = "muffin"
+"broden" = "brood"
 "champignons" = "champignon"
 "stuks" = "stuk"
 "cashews" = "cashew"

@@ -328,6 +328,8 @@ fn read_clauses(lists: &Words, line: &str) -> (Option<Reading>, bool) {
     }
     stand_the_unit_apart(lists, &mut tokens, 0);
     let pack_restated = drop_the_pack_size(lists, &mut tokens);
+    let container_restated = drop_the_container_size(lists, &mut tokens);
+    let pack_restated = pack_restated || container_restated;
     // A measure written after the Food is read where a measure is always
     // read, at the start: `Pâtes orzo 200 g` as `200 g Pâtes orzo` (#207).
     // Its amount may stand against its Unit, `Pâtes orzo 200g`, and the two
@@ -403,10 +405,23 @@ fn read_clauses(lists: &Words, line: &str) -> (Option<Reading>, bool) {
     // than promoting the Unit or a describing word into one (ADR 0002).
     let mut named = &rest[unit_taken..];
     let mut restating = pack_restated;
-    if reading.amount.is_some() && reading.unit.is_some() {
-        while let Some(taken) = restated(lists, named) {
-            named = &named[taken..];
-            restating = true;
+    let has_amount_and_unit = reading.amount.is_some() && reading.unit.is_some();
+    if has_amount_and_unit {
+        let sizes_containers = reading
+            .unit
+            .as_deref()
+            .and_then(|unit| lists.unit(unit))
+            .is_some_and(units::sizes_containers);
+        // A measure restated may stand before the container or after it.
+        loop {
+            if let Some(taken) = restated(lists, named) {
+                named = &named[taken..];
+                restating = true;
+            } else if sizes_containers && let Some(inside) = past_a_container(lists, named) {
+                named = inside;
+            } else {
+                break;
+            }
         }
     }
     let measured = reading.amount.is_some() || reading.unit.is_some();
@@ -420,9 +435,9 @@ fn read_clauses(lists: &Words, line: &str) -> (Option<Reading>, bool) {
     reading.target = if offers_a_choice(lists, named) {
         None
     } else if !food.is_empty() && !only_describing(lists, food) {
-        rejoin(food)
+        rejoin(lists, food, has_amount_and_unit)
     } else if !food.is_empty() || measured {
-        food_past_the_comma(lists, food, &later)
+        food_past_the_comma(lists, food, &later, has_amount_and_unit)
     } else {
         None
     };
@@ -469,7 +484,12 @@ fn measure_at_the_end(lists: &Words, words: &[&str]) -> Option<usize> {
 /// a measure straight before the comma, the first clause is the Food, as
 /// #160 made it. A choice, an empty clause, or running out of clauses before
 /// anything is named leaves the Reading naming no Food.
-fn food_past_the_comma(lists: &Words, describing: &[&str], later: &[String]) -> Option<String> {
+fn food_past_the_comma(
+    lists: &Words,
+    describing: &[&str],
+    later: &[String],
+    has_amount_and_unit: bool,
+) -> Option<String> {
     let mut name: Vec<String> = describing.iter().map(|word| word.to_string()).collect();
     for clause in later {
         let words: Vec<&str> = clause.split_whitespace().collect();
@@ -488,7 +508,7 @@ fn food_past_the_comma(lists: &Words, describing: &[&str], later: &[String]) -> 
         name.extend(words.iter().map(|word| word.to_string()));
         if !only_describing(lists, words) {
             let name: Vec<&str> = name.iter().map(String::as_str).collect();
-            return rejoin(&name);
+            return rejoin(lists, &name, has_amount_and_unit);
         }
     }
     None
@@ -501,6 +521,92 @@ fn only_describing(lists: &Words, words: &[&str]) -> bool {
         && words
             .iter()
             .all(|word| lists.describing.has(word) || lists.describing_joins.has(word))
+}
+
+/// One option of a choice ([`options_offered`]).
+pub struct ChoiceOption {
+    /// The Food it names.
+    pub name: String,
+    /// Whether it has a measure of its own, as both of `1 onion or 1 tsp
+    /// garlic powder` have.
+    pub measured: bool,
+    /// Whether a hyphen hangs on it. In Dutch that says the name goes on in
+    /// the other option: `kippen-` of `kippen- of groentebouillon` (#725).
+    pub hyphen_hangs: bool,
+}
+
+/// **The Foods a line offering a choice names, one per option**, each option
+/// read as a line of its own: `½ cup full fat canned coconut milk or heavy
+/// cream` names *full fat canned coconut milk* and *heavy cream* (#697).
+///
+/// The line's Reading still names no Food ([`offers_a_choice`], #148), since
+/// a Reading is one Food and the shopping list buys one. This is for what
+/// only has to find the line again, a Step naming it by either option. An
+/// option the reader reads no Food in, or only a Unit, such as the measure
+/// in `4 g or 1 tsp yeast`, gives nothing. An option that is only a word
+/// such as *soft* is kept: what may name a line is the Step linker's to
+/// judge. A line offering no choice gives nothing at all. What brackets
+/// hold is the cook's aside and offers no choice, and so is what follows the
+/// comma after a finished choice, `butter or oil, for the pan or grill` (#725).
+pub fn options_offered(line: &str, language: &str) -> Vec<ChoiceOption> {
+    let lists = words::of(language);
+    let line = without_brackets(line);
+    let clauses = split_clauses(&line);
+    let mut options: Vec<String> = vec![String::new()];
+    for (nth, clause) in clauses.iter().enumerate() {
+        let words: Vec<&str> = clause.split_whitespace().collect();
+        let last_clause = nth + 1 == clauses.len();
+        // `butter or margarine, softened, or oil` goes on offering.
+        let opens_with_a_choice = words.len() > 1 && is_a_choice(lists, &words, 0);
+        if nth > 0 && options.len() > 1 && !opens_with_a_choice {
+            let option = options.last().expect("never empty");
+            if is_a_finished_option(lists, option, language) {
+                continue;
+            }
+        }
+        if nth > 0 {
+            options.last_mut().expect("never empty").push(',');
+        }
+        for (at, word) in words.iter().enumerate() {
+            let inside = (nth > 0 || at > 0) && !(last_clause && at + 1 == words.len());
+            if inside && is_a_choice(lists, &words, at) {
+                options.push(String::new());
+            } else {
+                let option = options.last_mut().expect("never empty");
+                option.push(' ');
+                option.push_str(word);
+            }
+        }
+    }
+    if options.len() < 2 {
+        return Vec::new();
+    }
+    options
+        .iter()
+        .filter_map(|option| option_read(option, language))
+        .collect()
+}
+
+/// One option of a choice, read as a line of its own.
+fn option_read(option: &str, language: &str) -> Option<ChoiceOption> {
+    let option = option.trim_matches(|c: char| c == ',' || c.is_whitespace());
+    let read = read_line(option, language)?;
+    Some(ChoiceOption {
+        name: read.target.filter(|name| !is_a_unit_word(name))?,
+        measured: read.amount.is_some() || read.unit.is_some(),
+        hyphen_hangs: option.ends_with('-'),
+    })
+}
+
+/// Whether an option names a food a comma can end it on: not a measure alone,
+/// `1 tsp`, nor only words that describe what follows the comma, `bone-in`.
+fn is_a_finished_option(lists: &Words, option: &str, language: &str) -> bool {
+    option_read(option, language).is_some_and(|option| {
+        option
+            .name
+            .split_whitespace()
+            .any(|word| !names_nothing_alone(lists, word))
+    })
 }
 
 /// **Whether a Food is made only of describing words**, `boneless` or
@@ -543,6 +649,11 @@ fn phrase_at(phrases: &Phrases, words: &[&str], end: End) -> usize {
         .map(|phrase| phrase.len())
         .max()
         .unwrap_or(0)
+}
+
+/// Whether the words open with one of `phrases`.
+fn opens_with_one_of(phrases: &Phrases, words: &[&str]) -> bool {
+    phrase_at(phrases, words, End::Start) > 0
 }
 
 /// Whether two runs of words are the same once folded.
@@ -617,7 +728,7 @@ fn warmth_at(lists: &Words, words: &[&str], end: End) -> usize {
 }
 
 fn opens_a_fixed_name(lists: &Words, words: &[&str]) -> bool {
-    phrase_at(&lists.fixed_names, words, End::Start) > 0
+    opens_with_one_of(&lists.fixed_names, words)
 }
 
 /// **Whether a Food still carries a [`Words::to_taste`] phrase** anywhere in its
@@ -802,7 +913,7 @@ fn stand_the_unit_apart(lists: &Words, words: &mut Vec<&str>, from: usize) {
 }
 
 /// The signs a pack size is multiplied by: `2 x 400 g`, `2 × 400 g`.
-const TIMES: &[char] = &['x', 'X', '×'];
+pub(crate) const TIMES: &[char] = &['x', 'X', '×'];
 
 /// **A pack size after the amount taken out**, so `2 x 400 g tins of
 /// tomatoes` reads as `2 tins of tomatoes` does (#353). Left in, it named a
@@ -828,22 +939,68 @@ fn drop_the_pack_size<'a>(lists: &Words, words: &mut Vec<&'a str>) -> bool {
     if !parted.get(amount).is_some_and(|word| is_times(word)) {
         return false;
     }
-    let mut size = parted[amount + 1..].to_vec();
-    stand_the_unit_apart(lists, &mut size, 0);
-    let Some(number) = amount_words(lists, &size) else {
+    let Some((_, measured, restating)) = past_a_size(lists, &parted[amount + 1..]) else {
         return false;
     };
+    *words = parted[..amount].iter().chain(&measured).copied().collect();
+    restating
+}
+
+/// The words past a size that opens them, an amount and a Unit of the closed
+/// set, `400 g` or `400g`, and past the size restated after a slash, with
+/// the Unit and whether the size was restated. Nothing where no size opens
+/// them.
+fn past_a_size<'a>(lists: &Words, words: &[&'a str]) -> Option<(String, Vec<&'a str>, bool)> {
+    let mut size = words.to_vec();
+    stand_the_unit_apart(lists, &mut size, 0);
+    let number = amount_words(lists, &size)?;
     let unit = closed_unit_at(lists, &size[number..]);
     if unit == 0 {
-        return false;
+        return None;
     }
+    let unit_said = size[number..number + unit].join(" ");
     let mut measured = &size[number + unit..];
     let mut restating = false;
     while let Some(taken) = restated(lists, measured) {
         measured = &measured[taken..];
         restating = true;
     }
-    *words = parted[..amount].iter().chain(measured).copied().collect();
+    Some((unit_said, measured.to_vec(), restating))
+}
+
+/// **A container's size after the count of containers taken out**, so `1
+/// 28oz can crushed tomatoes` reads as `1 can crushed tomatoes` does (#752).
+/// Left in, it named a Food `28oz can crushed tomatoes`.
+///
+/// The size is an amount and a Unit of the closed set straight after the
+/// count, either standing against the other, `28oz`, and a container must
+/// follow it, a size or a word of praise allowed between: `1 400 g large tin`.
+/// Without the container the measure is left where it was, since nothing
+/// says what `1 400 g tomatoes` counts. The size restated after a slash goes
+/// with it, as [`drop_the_pack_size`]'s does, and the answer says whether one
+/// was.
+fn drop_the_container_size(lists: &Words, words: &mut Vec<&str>) -> bool {
+    let Some(count) = amount_words(lists, words) else {
+        return false;
+    };
+    let Some((unit, measured, restating)) = past_a_size(lists, &words[count..]) else {
+        return false;
+    };
+    // No can is sold by the spoon or the cup, so `1 2 cup bag flour` is left
+    // as it was, as the scaler leaves it.
+    let sold_by = lists.unit(&unit).is_some_and(units::sizes_containers);
+    // The container must be a Unit the count can measure, or the size would
+    // go and leave `tub ricotta` as the Food of `1 400 g tub ricotta`. Every
+    // container a word file lists is one since #781, which a test in
+    // `words.rs` holds.
+    let container = without_praise(lists, &measured);
+    let counted = container
+        .first()
+        .is_some_and(|word| lists.open_units.has(word));
+    if !sold_by || !counted || !starts_with_a_container(lists, container) {
+        return false;
+    }
+    *words = words[..count].iter().chain(&measured).copied().collect();
     restating
 }
 
@@ -851,6 +1008,46 @@ fn drop_the_pack_size<'a>(lists: &Words, words: &mut Vec<&'a str>) -> bool {
 fn is_times(word: &str) -> bool {
     let mut characters = word.chars();
     matches!((characters.next(), characters.next()), (Some(sign), None) if TIMES.contains(&sign))
+}
+
+/// The words after the container a measure is the size of, `crushed tomatoes`
+/// of `can crushed tomatoes`, and nothing where they open with no container
+/// (#735). A size or a word of praise may stand before it, `large can`, and
+/// so may the rest of the measure, the `8 oz` of `1 lb 8 oz jar`. Two
+/// containers may be offered, `can/jar` or `can / jar`.
+fn past_a_container<'a>(lists: &Words, words: &'a [&'a str]) -> Option<&'a [&'a str]> {
+    let words = without_praise(lists, words);
+    let words = words.strip_prefix(&["/"]).unwrap_or(words);
+    let glued = words
+        .first()
+        .and_then(|first| against_its_unit(lists, first))
+        .is_some_and(|(amount, _)| units::parse_amount(amount).is_some());
+    let rest_of_the_measure = match amount_words(lists, words) {
+        _ if glued => 1,
+        Some(amount) => match closed_unit_at(lists, &words[amount..]) {
+            0 => 0,
+            unit => amount + unit,
+        },
+        None => 0,
+    };
+    let words = without_praise(lists, &words[rest_of_the_measure..]);
+    let only_containers = words.first().is_some_and(|word| {
+        word.split('/')
+            .all(|part| lists.containers.has(part.trim_end_matches('.')))
+    });
+    (only_containers && starts_with_a_container(lists, words)).then(|| &words[1..])
+}
+
+/// Whether the words open with one of [`Words::containers`], `can` or the
+/// `can` of `can/jar`, and not with one of [`Words::container_foods`].
+pub(crate) fn starts_with_a_container(lists: &Words, words: &[&str]) -> bool {
+    // `pot-au-feu` is one word, and `can/jar` is two.
+    let first = words.first().and_then(|word| {
+        word.split(|c: char| !c.is_alphanumeric() && c != '-')
+            .next()
+    });
+    first.is_some_and(|word| lists.containers.has(word))
+        && !opens_with_one_of(&lists.container_foods, words)
 }
 
 /// A word cut either side of a [`TIMES`] sign written against a number,
@@ -905,16 +1102,16 @@ const LONGEST_RANGE: usize = 7;
 /// them. `4 g or 1 tsp` is therefore two measures and no range, and `1-inch`
 /// is a number measuring a word.
 ///
-/// The range is kept as written and is worth nothing: `parse_amount` answers
-/// nothing to it, so a range is never scaled, converted or added up on a
-/// shopping list (ADR 0016). What follows it is read as it is after any other
-/// amount, so `2-3 basil leaves` names basil leaves.
+/// The range is kept as written. `parse_amount` answers nothing to it, so it
+/// is never added up on a shopping list (ADR 0016), and the line beneath it
+/// scales and converts both ends (ADR 0060). What follows it is read as it is
+/// after any other amount, so `2-3 basil leaves` names basil leaves.
 fn range_words(lists: &Words, words: &[&str]) -> Option<usize> {
     (1..=words.len().min(LONGEST_RANGE)).rev().find(|&take| {
         let words = &words[..take];
         let joined = words
             .iter()
-            .position(|word| lists.amount_ranges.has(word))
+            .position(|word| lists.amount_ranges.has(word) && !word.ends_with('.'))
             .map(|at| (words[..at].join(" "), words[at + 1..].join(" ")));
         let dashed = || {
             let text = words.join(" ");
@@ -962,12 +1159,32 @@ fn slashes_apart(head: &str) -> String {
 /// French and Spanish forms offer the same choice.
 fn offers_a_choice(lists: &Words, words: &[&str]) -> bool {
     (0..words.len().saturating_sub(1)).any(|at| {
-        lists.choices.has(words[at])
+        is_a_choice(lists, words, at)
+            // `2 u hojas` is two units of leaves, and offers nothing.
+            && !(at == 0 && lists.choices_before_o.has(words[0]))
             && !at.checked_sub(1).is_some_and(|before| {
                 let word = words[before].to_lowercase().replace('\u{2019}', "'");
                 lists.elisions.has(&word)
             })
     })
+}
+
+/// Whether the word at `at` is one of [`Words::choices`]. One that is also in
+/// [`Words::choices_before_o`], Spanish *u*, is only before an *o* sound:
+/// *albahaca u orégano*, *8 u 11*. With a full stop on it such a letter is no *or*:
+/// *2 u. ostras* is two of them (#725).
+fn is_a_choice(lists: &Words, words: &[&str], at: usize) -> bool {
+    let word = words[at];
+    if !lists.choices.has(word) {
+        return false;
+    }
+    if !lists.choices_before_o.has(word) {
+        return true;
+    }
+    let before_o = words
+        .get(at + 1)
+        .is_some_and(|next| units::opens_with_an_o(&folded(next)));
+    before_o && !word.ends_with('.')
 }
 
 /// How many words at the start of `words` are a Unit, looking at no more than
@@ -990,7 +1207,11 @@ fn unit_at(lists: &Words, words: &[&str], longest: usize, after_an_amount: bool)
             let known = lists.unit(&written).is_some()
                 && (after_an_amount || !units::lone_letter(&written))
                 && !french_spoon;
-            known || (take == 1 && lists.open_units.has(words[0]))
+            // `1 pot roast` is one pot roast, not a pot of roast (#781).
+            let open = take == 1
+                && lists.open_units.has(words[0])
+                && !opens_with_one_of(&lists.container_foods, words);
+            known || open
         })
         .unwrap_or(0)
 }
@@ -1178,19 +1399,48 @@ fn split_elisions(lists: &Words, head: &str) -> String {
 /// `de`: the one in `On pourrait presque faire de l'ASMR !` still counts. A
 /// sentence of seven words that opens the same way, `Assez de sel pour
 /// relever le goût`, now reads as a Food: the words cannot tell it apart.
+///
+/// Behind an amount and its Unit a name may run to [`LONGEST_MEASURED_NAME`].
 const LONGEST_FOOD_NAME: usize = 6;
+
+/// **How long a name may be behind an amount and its Unit**, where the words
+/// are one run of names (#700). `30 g Sui Mi Ya Cai preserved mustard greens`
+/// is seven words and all of them the name. A measure says something to buy
+/// follows, and [`is_one_run_of_names`] says where the cook went on to speak
+/// of it: of the real lines this long behind a measure, every other one holds
+/// a word that joins, as in `fresh cilantro leaves torn into little pieces`.
+const LONGEST_MEASURED_NAME: usize = 8;
+
+/// Whether nothing among the words opens an aside or a sentence: no word that
+/// joins, none of [`Words::not_in_a_long_name`], no number, no mark standing alone,
+/// and no word ending as a sentence or a heading does. The `de` that makes
+/// one name of two nouns is no such word (#353).
+fn is_one_run_of_names(lists: &Words, words: &[&str], joins_two_nouns: bool) -> bool {
+    words.iter().enumerate().all(|(at, word)| {
+        let joins = only_joins(lists, word) && !(at == 1 && joins_two_nouns);
+        !joins
+            && !lists.not_in_a_long_name.has(word)
+            && !word.ends_with(['.', '!', '?', ':', ';'])
+            && !word.contains(char::is_numeric)
+            && word.contains(char::is_alphabetic)
+    })
+}
 
 /// The Food's name, put back together: elisions re-glued to their own word,
 /// nothing left if what remains is punctuation, and nothing left if what
 /// remains is prose. Refusing to name a Food is ADR 0002's "shown whole rather
 /// than guessed at" — the line still reads exactly as written.
-fn rejoin(words: &[&str]) -> Option<String> {
+fn rejoin(lists: &Words, words: &[&str], has_amount_and_unit: bool) -> Option<String> {
     use unicode_normalization::char::is_combining_mark;
     let joins_two_nouns = words.get(1).is_some_and(|word| {
         let elided = word.ends_with(['\'', '\u{2019}']);
         folded(word) == if elided { "d" } else { "de" }
     });
-    if words.len() - usize::from(joins_two_nouns) > LONGEST_FOOD_NAME {
+    let counted = words.len() - usize::from(joins_two_nouns);
+    let a_long_name = has_amount_and_unit
+        && counted <= LONGEST_MEASURED_NAME
+        && is_one_run_of_names(lists, words, joins_two_nouns);
+    if counted > LONGEST_FOOD_NAME && !a_long_name {
         return None;
     }
     let name = words
@@ -1220,6 +1470,12 @@ pub struct StepAmount {
     pub amount: String,
     pub unit: String,
     pub food: Option<String>,
+    /// The same amount said again in brackets in the other system, which
+    /// `start..end` takes in (#698).
+    pub restated: Option<units::Restated>,
+    /// One piece's share, *each weighing about 280g*, which converts and
+    /// never scales (#698): see [`Words::step_each`].
+    pub each: bool,
 }
 
 impl StepAmount {
@@ -1297,46 +1553,138 @@ fn amount_at(
     let first = word(index)?;
     let opened = first.len() - first.trim_start_matches(['(', '[']).len();
 
-    // The amount: `1 1/2` before `1`, as on an Ingredient Line.
-    let (amount, amount_words) = [2, 1].into_iter().find_map(|take| {
+    // The amount: `1 1/2` before `1`, as on an Ingredient Line, and `680g`
+    // with its Unit written against it (#698).
+    let (amount, amount_words, glued) = [2, 1].into_iter().find_map(|take| {
         let last = index + take - 1;
-        let candidate = &text[words[index].0 + opened..words.get(last)?.1];
-        let candidate = with_thousands_read(candidate, language);
-        units::parse_amount(&candidate).map(|_| (candidate, take))
+        let from = words[index].0 + opened;
+        let to = words.get(last)?.1;
+        let candidate = &text[from..to];
+        let read = with_thousands_read(candidate, language);
+        if units::parse_amount(&read).is_some() {
+            return Some((read, take, None));
+        }
+        let (cut, _) = candidate.char_indices().find(|(_, c)| c.is_alphabetic())?;
+        let unit_start = from + cut;
+        if unit_start <= words[last].0 {
+            return None;
+        }
+        let figure = with_thousands_read(&candidate[..cut], language);
+        units::parse_amount(&figure)?;
+        let unit_end = unit_start
+            + text[unit_start..to]
+                .trim_end_matches(|c: char| !c.is_alphanumeric() && c != '.')
+                .len();
+        let unit = &text[unit_start..unit_end];
+        // `180C` is an oven and `2t` too short to trust in a sentence.
+        if units::lone_letter(unit) {
+            return None;
+        }
+        lists.unit(unit)?;
+        Some((figure, take, Some((unit_start, unit_end))))
     })?;
 
     // The Unit: the longest window the closed set recognises, `c. à s.` being
     // three words. Only its last word can carry the sentence's punctuation.
     let unit_from = index + amount_words;
-    let (unit_end, unit_words) = (1..=3).rev().find_map(|take| {
-        let last = unit_from + take - 1;
-        let (from, to) = (words.get(unit_from)?.0, words.get(last)?.1);
-        let end = from
-            + text[from..to]
-                .trim_end_matches(|c: char| !c.is_alphanumeric() && c != '.')
-                .len();
-        let unit = &text[from..end];
-        // `180 C` in a sentence is an oven, never cups (#326).
-        if units::lone_cup(unit) {
-            return None;
+    let (unit_start, unit_end, unit_words) = match glued {
+        Some((start, end)) => (start, end, 0),
+        None => {
+            let (unit_end, unit_words) = (1..=3).rev().find_map(|take| {
+                let last = unit_from + take - 1;
+                let (from, to) = (words.get(unit_from)?.0, words.get(last)?.1);
+                let end = from
+                    + text[from..to]
+                        .trim_end_matches(|c: char| !c.is_alphanumeric() && c != '.')
+                        .len();
+                let unit = &text[from..end];
+                // `180 C` in a sentence is an oven, never cups (#326).
+                if units::lone_cup(unit) {
+                    return None;
+                }
+                lists.unit(unit).map(|_| (end, take))
+            })?;
+            (words[unit_from].0, unit_end, unit_words)
         }
-        lists.unit(unit).map(|_| (end, take))
-    })?;
-    let unit_start = words[unit_from].0;
-    let end = full_stop_left_out(text, unit_start, unit_end);
+    };
+    let unit_said_end = full_stop_left_out(text, unit_start, unit_end);
+    let unit = text[unit_start..unit_said_end].to_string();
 
-    let after = unit_from + unit_words;
+    // A bracket straight after that says the amount again in the other
+    // system, `680g (about 5 1/3 cups)`, is part of what is written, so the
+    // conversion goes after it rather than inside it (#698).
+    let restated = lists
+        .unit(&unit)
+        .and_then(|source| units::restated_after(&text[unit_said_end..], language, source, true));
+    let end = unit_said_end + restated.as_ref().map_or(0, |restated| restated.end);
+
+    let mut after = unit_from + unit_words;
+    while words.get(after).is_some_and(|(from, _)| *from < end) {
+        after += 1;
+    }
     let food = food_after(lists, &text[end..]);
+    let start = words[index].0 + opened;
+    let each = one_pieces_share(lists, text, start, end);
     Some((
         StepAmount {
-            start: words[index].0 + opened,
+            start,
             end,
             amount,
-            unit: text[unit_start..end].to_string(),
+            unit,
             food,
+            restated,
+            each,
         },
         after - index,
     ))
+}
+
+/// Whether the amount at `start..end` is one piece's share: a
+/// [`Words::step_each`] word before it in its clause, or straight after it,
+/// and not one that counts times, *each time* (#698).
+fn one_pieces_share(lists: &Words, text: &str, start: usize, end: usize) -> bool {
+    let (from, to) = clause_around(text, start, end);
+    let words = |part: &str| -> Vec<String> {
+        part.split(|c: char| !c.is_alphanumeric())
+            .filter(|word| !word.is_empty())
+            .map(units::fold_loosely)
+            .collect()
+    };
+    let before = words(&text[from..start]);
+    let after = words(&text[end..to]);
+    let each_at = |words: &[String], at: usize| {
+        words.get(at).is_some_and(|word| lists.step_each.has(word))
+            && !words
+                .get(at + 1)
+                .is_some_and(|next| lists.step_each_time.has(next))
+    };
+    (0..before.len()).any(|at| each_at(&before, at))
+        || (each_at(&after, 0) && !after.get(1).is_some_and(|next| next == "of"))
+}
+
+/// Where the clause of `text` that `start..end` sits in begins and ends: back to the mark before
+/// it and on to the mark after it, a comma, a semicolon, a colon or the full
+/// stop that ends a sentence. A dot between two digits, or after an
+/// abbreviation with the sentence going on, `approx. 280g`, ends nothing.
+fn clause_around(text: &str, start: usize, end: usize) -> (usize, usize) {
+    let ends_a_clause = |at: usize, c: char| {
+        matches!(c, ',' | ';' | ':' | '!' | '?')
+            || (c == '.'
+                && !text[at + 1..]
+                    .trim_start()
+                    .chars()
+                    .next()
+                    .is_some_and(|next| next.is_ascii_digit() || next.is_lowercase()))
+    };
+    let from = text[..start]
+        .char_indices()
+        .rfind(|&(at, c)| ends_a_clause(at, c))
+        .map_or(0, |(at, c)| at + c.len_utf8());
+    let to = text[end..]
+        .char_indices()
+        .find(|&(at, c)| ends_a_clause(end + at, c))
+        .map_or(text.len(), |(at, _)| end + at);
+    (from, to)
 }
 
 /// Whether the dot after a Unit is the Unit's own or the sentence's. The
@@ -1351,6 +1699,10 @@ fn full_stop_left_out(text: &str, start: usize, end: usize) -> usize {
     let Some(word) = text[start..end].strip_suffix('.') else {
         return end;
     };
+    // Nothing after it: the Step's own full stop.
+    if text[end..].trim().is_empty() {
+        return end - 1;
+    }
     let goes_on = text[end..]
         .trim_start()
         .chars()
@@ -1411,6 +1763,233 @@ mod tests {
             unit.map(str::to_string),
             target.map(str::to_string),
         ))
+    }
+
+    /// A measure straight before a container's word is the container's size,
+    /// and the Food is what is in it (#735).
+    #[test]
+    fn a_line_sizing_a_container_names_what_is_in_it() {
+        for (line, language, amount, unit, food) in [
+            (
+                "28oz can crushed tomatoes",
+                "en",
+                "28",
+                "oz",
+                "crushed tomatoes",
+            ),
+            (
+                "400 g tin chopped tomatoes",
+                "en",
+                "400",
+                "g",
+                "chopped tomatoes",
+            ),
+            ("400 g can of tomatoes", "en", "400", "g", "tomatoes"),
+            ("800 g (28 oz) can chickpeas", "en", "800", "g", "chickpeas"),
+            (
+                "400 g large tin tomatoes, drained",
+                "en",
+                "400",
+                "g",
+                "tomatoes",
+            ),
+            (
+                "14 oz can / 400 g tin tomatoes",
+                "en",
+                "14",
+                "oz",
+                "tomatoes",
+            ),
+            ("400g / 14oz can tomatoes", "en", "400", "g", "tomatoes"),
+            ("1 lb 8oz jar passata", "en", "1", "lb", "passata"),
+            ("400 g good tin tomatoes", "en", "400", "g", "tomatoes"),
+            ("3 lb pot roasts", "en", "3", "lb", "pot roasts"),
+            ("1 lb 8 oz jar passata", "en", "1", "lb", "passata"),
+            ("28 oz can / jar passata", "en", "28", "oz", "passata"),
+            ("28 oz can/jar passata", "en", "28", "oz", "passata"),
+            (
+                "28 oz can, crushed tomatoes",
+                "en",
+                "28",
+                "oz",
+                "crushed tomatoes",
+            ),
+            (
+                "400 g jar good roasted peppers",
+                "en",
+                "400",
+                "g",
+                "roasted peppers",
+            ),
+            (
+                "400g blik tomatenblokjes",
+                "nl",
+                "400",
+                "g",
+                "tomatenblokjes",
+            ),
+            ("400 g lata de tomate", "es", "400", "g", "tomate"),
+            ("400 g boîte de tomates", "fr", "400", "g", "tomates"),
+            ("400 g boîte d'abricots", "fr", "400", "g", "abricots"),
+            // A food's own name, a spoon, a word further on.
+            ("2 lb pot roast", "en", "2", "lb", "pot roast"),
+            ("300 g pak choi", "nl", "300", "g", "pak choi"),
+            ("300 g pak choy", "nl", "300", "g", "pak choy"),
+            ("500 g pot au feu", "fr", "500", "g", "pot au feu"),
+            ("1 tbsp jar pesto", "en", "1", "tbsp", "jar pesto"),
+            ("400 g canned tomatoes", "en", "400", "g", "canned tomatoes"),
+            (
+                "400 g tomatoes from a can",
+                "en",
+                "400",
+                "g",
+                "tomatoes from a can",
+            ),
+        ] {
+            let read = read_line(line, language).expect(line);
+            assert_eq!(
+                (
+                    read.amount.as_deref(),
+                    read.unit.as_deref(),
+                    read.target.as_deref()
+                ),
+                (Some(amount), Some(unit), Some(food)),
+                "{line}"
+            );
+        }
+        // A container's size with nothing said to be in it names no Food, and
+        // a choice still names none.
+        for line in ["28 oz can", "28 oz can tomatoes or passata"] {
+            assert_eq!(read_line(line, "en").expect(line).target, None, "{line}");
+        }
+    }
+
+    /// A count, then a container's size, then the container: the size is no
+    /// part of the Reading, as a pack size after its sign is not (#752).
+    #[test]
+    fn a_count_before_a_containers_size_counts_the_containers() {
+        for (line, language, amount, unit, food) in [
+            (
+                "1 28oz can crushed tomatoes",
+                "en",
+                "1",
+                "can",
+                "crushed tomatoes",
+            ),
+            ("2 14 oz cans tomatoes", "en", "2", "cans", "tomatoes"),
+            (
+                "2 400 g tins tomatoes, drained",
+                "en",
+                "2",
+                "tins",
+                "tomatoes",
+            ),
+            (
+                "1 14 oz (400 g) can chickpeas",
+                "en",
+                "1",
+                "can",
+                "chickpeas",
+            ),
+            ("1 400g / 14oz can tomatoes", "en", "1", "can", "tomatoes"),
+            ("1 400 g large tin tomatoes", "en", "1", "tin", "tomatoes"),
+            ("2 400 g boîtes de tomates", "fr", "2", "boîtes", "tomates"),
+            // Already read, and read as before.
+            ("1 1/2 lb beef", "en", "1 1/2", "lb", "beef"),
+            ("1 lb 8 oz jar passata", "en", "1", "lb", "passata"),
+            ("2 x 400 g tins tomatoes", "en", "2", "tins", "tomatoes"),
+        ] {
+            let read = read_line(line, language).expect(line);
+            assert_eq!(
+                (
+                    read.amount.as_deref(),
+                    read.unit.as_deref(),
+                    read.target.as_deref()
+                ),
+                (Some(amount), Some(unit), Some(food)),
+                "{line}"
+            );
+        }
+        // A size with no container behind it, a food's own name, or a size no
+        // container is sold by, is left where it was.
+        assert_eq!(
+            read("1 2 cup bag flour"),
+            parts(Some("1"), None, Some("2 cup bag flour"))
+        );
+        assert_eq!(
+            read("1 400 g tomatoes"),
+            parts(Some("1"), None, Some("400 g tomatoes"))
+        );
+        assert_eq!(
+            read("2 400 g pot roasts"),
+            parts(Some("2"), None, Some("400 g pot roasts"))
+        );
+    }
+
+    /// Every container a Language lists is a Unit a count measures, so `1 tub
+    /// ricotta` buys *ricotta* as `1 can tomatoes` buys *tomatoes* (#781).
+    #[test]
+    fn a_count_of_any_container_reads_the_container_as_its_unit() {
+        for (line, language, amount, unit, food) in [
+            ("1 tub ricotta", "en", "1", "tub", "ricotta"),
+            (
+                "2 cartons coconut milk",
+                "en",
+                "2",
+                "cartons",
+                "coconut milk",
+            ),
+            ("1 400 g tub ricotta", "en", "1", "tub", "ricotta"),
+            (
+                "1 400 ml carton coconut milk",
+                "en",
+                "1",
+                "carton",
+                "coconut milk",
+            ),
+            ("1 pouch tuna", "en", "1", "pouch", "tuna"),
+            ("1 punnet strawberries", "en", "1", "punnet", "strawberries"),
+            ("1 tube tomato paste", "en", "1", "tube", "tomato paste"),
+            ("1 bocal de cornichons", "fr", "1", "bocal", "cornichons"),
+            ("1 flacon de vanille", "fr", "1", "flacon", "vanille"),
+            ("1 400 g tarro de miel", "es", "1", "tarro", "miel"),
+            ("1 brik de nata", "es", "1", "brik", "nata"),
+            ("1 bakje aardbeien", "nl", "1", "bakje", "aardbeien"),
+        ] {
+            let read = read_line(line, language).expect(line);
+            assert_eq!(
+                (
+                    read.amount.as_deref(),
+                    read.unit.as_deref(),
+                    read.target.as_deref()
+                ),
+                (Some(amount), Some(unit), Some(food)),
+                "{line}"
+            );
+        }
+        // A food whose name opens with a container's word keeps its name.
+        for (line, amount, unit, food) in [
+            ("2 lb pot roast", "2", Some("lb"), "pot roast"),
+            ("3 lb pot roasts", "3", Some("lb"), "pot roasts"),
+            ("1 pot roast", "1", None, "pot roast"),
+            ("2 pot pies", "2", None, "pot pies"),
+            ("1 bottle gourd", "1", None, "bottle gourd"),
+            ("1 bunch pot marjoram", "1", Some("bunch"), "pot marjoram"),
+            ("8 brik pastry sheets", "8", None, "brik pastry sheets"),
+        ] {
+            assert_eq!(read(line), parts(Some(amount), unit, Some(food)), "{line}");
+        }
+        for (line, language, food) in [
+            ("1 pak choi", "nl", "pak choi"),
+            ("1 pot au feu", "fr", "pot au feu"),
+        ] {
+            let read = read_line(line, language).expect(line);
+            assert_eq!(
+                (read.unit, read.target.as_deref()),
+                (None, Some(food)),
+                "{line}"
+            );
+        }
     }
 
     #[test]
@@ -1657,10 +2236,172 @@ mod tests {
         assert_eq!(amounts_in_step(text, "fr")[0].amount, "1,020");
     }
 
+    /// The Sample Library's pizza dough writes its grams against the `g`
+    /// (#698): `680g` was one word, and read as nothing.
+    #[test]
+    fn a_step_reads_an_amount_written_against_its_unit() {
+        let text = "Divide into four equal pieces, each weighing about 280g.";
+        let found = amounts_in_step(text, "en");
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].written(text), "280g");
+        assert_eq!(
+            (found[0].amount.as_str(), found[0].unit.as_str()),
+            ("280", "g")
+        );
+        assert!(found[0].each, "one piece's weight, as much at any Yield");
+        // Found at review: a capital, an abbreviation's dot, and an amount
+        // added each time, which still scales.
+        let each = |text: &str| amounts_in_step(text, "en")[0].each;
+        assert!(each("Divide into 4 pieces. Each should weigh about 280g."));
+        assert!(each("Divide into four pieces, each weighing approx. 280g."));
+        assert!(each("Divide into four pieces of 280g each."));
+        assert!(!each("Add 120 ml of stock each time the pan is dry."));
+        assert!(!each("Each time the pan is dry add 120 ml of stock."));
+        assert!(!each("Add 100 g sugar to each of the two bowls."));
+        assert!(!amounts_in_step("Añade 50 ml de caldo cada vez.", "es")[0].each);
+        // An oven is still no cup, written against its letter or not.
+        assert!(amounts_in_step("Bake at 180C for 20 minutes.", "en").is_empty());
+        assert!(amounts_in_step("Warm it to 86F/30C.", "en").is_empty());
+        // A number against other letters is no amount.
+        assert!(amounts_in_step("Do it a 2nd time, 4x over.", "en").is_empty());
+    }
+
+    /// A Step that restates its amount in brackets in the other system has
+    /// one amount, and its conversion goes after the bracket, never inside it
+    /// (#698): the pizza dough at 8 read `(about 5 1/3 cups (about 10⅝ cups))`.
+    #[test]
+    fn a_step_amount_restated_in_brackets_is_one_amount() {
+        let text = "Mix warm water with olive oil, yeast, salt, and sugar then use a sturdy spoon to gradually add 680g (about 5 1/3 cups) of all-purpose flour to the bowl and combine until flour has hydrated and has formed into a clump of dough.";
+        let found = amounts_in_step(text, "en");
+        assert_eq!(found.len(), 1, "{found:?}");
+        let flour = &found[0];
+        assert_eq!(flour.written(text), "680g (about 5 1/3 cups)");
+        assert_eq!((flour.amount.as_str(), flour.unit.as_str()), ("680", "g"));
+        assert_eq!(
+            flour
+                .restated
+                .as_ref()
+                .map(|restated| (restated.amount.as_str(), restated.unit.as_str())),
+            Some(("5 1/3", "cups"))
+        );
+        assert_eq!(flour.food.as_deref(), Some("all-purpose flour"));
+        assert!(!flour.each);
+
+        // A bracket that adds to the amount is no restatement.
+        let more = "Add 1 cup (plus 2 tbsp) milk.";
+        let found = amounts_in_step(more, "en");
+        assert_eq!(found.len(), 2);
+        assert_eq!(found[0].written(more), "1 cup");
+        assert!(found[0].restated.is_none());
+    }
+
     #[test]
     fn a_step_amount_names_the_food_without_its_temperature() {
         let amounts = amounts_in_step("Ajouter 100 g de beurre froid en dés.", "fr");
         assert_eq!(amounts[0].food.as_deref(), Some("beurre"));
+    }
+
+    fn names_offered(line: &str, language: &str) -> Vec<String> {
+        options_offered(line, language)
+            .into_iter()
+            .map(|option| option.name)
+            .collect()
+    }
+
+    #[test]
+    fn a_line_offering_a_choice_names_each_option_for_a_step() {
+        let names = |line: &str| names_offered(line, "en");
+        assert_eq!(
+            names("½ cup full fat canned coconut milk or heavy cream"),
+            ["full fat canned coconut milk", "heavy cream"]
+        );
+        assert_eq!(
+            names("1/2 lbs ground pork or beef"),
+            ["ground pork", "beef"]
+        );
+        // `soft` is no Food, and a Step never names the line by it alone
+        // (`step_uses.rs`, `names_nothing_alone`).
+        assert_eq!(names("16 oz soft or silken tofu"), ["soft", "silken tofu"]);
+        // A measure on its own names nothing.
+        assert_eq!(names("4 g or 1 tsp instant yeast"), ["instant yeast"]);
+        // No choice, and none inside the cook's aside.
+        assert!(names("2 cups milk").is_empty());
+        assert!(names("1 cup milk (whole or skimmed)").is_empty());
+        // French gold is no choice: `or` against its elided article is one
+        // word with it, `d'or`, and a line breaks only at a word.
+        assert!(names_offered("1 pincée de poudre d'or", "fr").is_empty());
+        assert_eq!(
+            names_offered("200 g de beurre ou d'huile", "fr"),
+            ["beurre", "huile"]
+        );
+    }
+
+    #[test]
+    fn an_aside_after_a_choice_offers_no_option() {
+        let names = |line: &str| names_offered(line, "en");
+        assert_eq!(
+            names("2 tbsp butter or oil, for the pan or grill"),
+            ["butter", "oil"]
+        );
+        assert_eq!(
+            names("500 g beef or pork, minced, with or without fat"),
+            ["beef", "pork"]
+        );
+        // A comma before the choice is made ends nothing.
+        assert_eq!(names("1 cup, butter or oil"), ["butter", "oil"]);
+        assert_eq!(names("1 cup butter, or oil"), ["butter", "oil"]);
+        assert_eq!(names("butter, margarine or oil"), ["butter", "oil"]);
+        assert_eq!(
+            names("butter or margarine, softened, or oil"),
+            ["butter", "margarine", "oil"]
+        );
+        // Nor one the comma cut before it named a food.
+        assert_eq!(
+            names("4 g or 1 tsp, instant yeast or baking powder"),
+            ["instant yeast", "baking powder"]
+        );
+        assert!(
+            names("boneless or bone-in, skin-on chicken thighs")
+                .iter()
+                .any(|name| name.ends_with("chicken thighs"))
+        );
+        assert_eq!(
+            names_offered("albahaca o perejil, u orégano", "es"),
+            ["albahaca", "perejil", "orégano"]
+        );
+        // A decimal comma ends nothing.
+        assert_eq!(
+            names_offered("1,5 dl de lait ou 2,5 dl de crème", "fr"),
+            ["lait", "crème"]
+        );
+    }
+
+    #[test]
+    fn a_spanish_u_before_an_o_sound_offers_a_choice() {
+        let es = |line: &str| {
+            read_line(line, "es").map(|reading| (reading.amount, reading.unit, reading.target))
+        };
+        assert_eq!(
+            es("1 cucharada de albahaca u orégano"),
+            parts(Some("1"), Some("cucharada"), None)
+        );
+        assert_eq!(
+            es("1 taza de pan u hojaldre"),
+            es("1 taza de pan o hojaldre")
+        );
+        // Between two numbers it joins a range, as *o* does.
+        assert_eq!(
+            es("7 u 8 hojas de albahaca"),
+            parts(Some("7 u 8"), Some("hojas"), Some("albahaca"))
+        );
+        // Before any other sound it is no *or*, nor is the *u* of a unit.
+        assert!(es("2 u hojas de laurel").is_some_and(|read| read.2.is_some()));
+        assert_eq!(
+            es("1 u. 200 g queso").and_then(|read| read.0),
+            Some("1".to_string())
+        );
+        assert_ne!(es("pasta u like"), es("pasta o like"));
+        assert_ne!(es("2 u. ostras"), parts(Some("2"), None, None));
     }
 
     #[test]
@@ -1756,6 +2497,97 @@ mod tests {
         // Kamosu cannot tell it from the name, and `from` can be part of what
         // is bought. Left unread on purpose (#148).
         assert_eq!(read("Thick bellota steak burgers from the market"), None);
+    }
+
+    #[test]
+    fn a_long_name_behind_a_measure_is_a_food() {
+        // A line of an imported Dan Dan Noodles recipe (#700).
+        assert_eq!(
+            read("30 g Sui Mi Ya Cai preserved mustard greens , finely chopped Note 8 (1/4 cup)"),
+            parts(
+                Some("30"),
+                Some("g"),
+                Some("Sui Mi Ya Cai preserved mustard greens")
+            )
+        );
+        assert_eq!(
+            read("30 g Sui Mi Ya Cai preserved mustard greens"),
+            read("30 g Sui Mi Ya Cai preserved mustard greens, finely chopped")
+        );
+        // A comma straight after the measure ends nothing (#160).
+        assert_eq!(
+            read("30 g, Sui Mi Ya Cai preserved mustard greens"),
+            read("30 g Sui Mi Ya Cai preserved mustard greens")
+        );
+        // The `de` joining two nouns is no more a joining word here (#353).
+        assert_eq!(
+            read("50 ml d'huile d'olive vierge extra bio non filtrée"),
+            parts(
+                Some("50"),
+                Some("ml"),
+                Some("huile d'olive vierge extra bio non filtrée")
+            )
+        );
+        // With no measure, nothing says the words are a name.
+        assert_eq!(read("Sui Mi Ya Cai preserved mustard greens"), None);
+        assert_eq!(
+            read("2 Sui Mi Ya Cai preserved mustard greens"),
+            parts(Some("2"), None, None)
+        );
+    }
+
+    #[test]
+    fn a_measure_before_a_sentence_makes_it_no_food() {
+        // The first two are lines of real recipes: a word that only joins
+        // says an aside has begun.
+        for (line, language) in [
+            (
+                "1 Handful fresh cilantro leaves torn into little pieces",
+                "en",
+            ),
+            ("200 grammes lard fumé coupé en tout petits dés", "fr"),
+            (
+                "1 kg tomaten en een klein beetje zout erover gestrooid",
+                "nl",
+            ),
+            (
+                "2 tbsp brown butter melts While nobody stirs anything",
+                "en",
+            ),
+            ("200 g firm white fish like cod haddock pollock", "en"),
+            (
+                "1 cup all-purpose flour plus more as needed if sticky",
+                "en",
+            ),
+            ("200 g unsalted butter at room temperature cut small", "en"),
+            ("2 cups leftover cooked white rice preferably day old", "en"),
+            (
+                "200 g farine blanche bio tamisée plus quelques pincées supplémentaires",
+                "fr",
+            ),
+            ("200 g harina blanca tamizada según haga mucha falta", "es"),
+            (
+                "200 g witte bloem liefst gezeefde biologische soort thuis",
+                "nl",
+            ),
+            ("200 g plain white flour sifted 50g rye flour", "en"),
+            ("200 g soft salted butter + extra melted butter", "en"),
+            (
+                "200 g tomatoes peeled seeded. Drain them well afterwards",
+                "en",
+            ),
+            ("200 g hard yellow cheese: grate it very coarsely", "en"),
+            // Nine words naming one thing to buy have yet to be met.
+            (
+                "30 g Sui Mi Ya Cai preserved chopped salted mustard greens",
+                "en",
+            ),
+        ] {
+            let reading = read_line(line, language).expect("the measure is read");
+            assert!(reading.amount.is_some(), "{line}");
+            assert!(reading.unit.is_some(), "{line}");
+            assert_eq!(reading.target, None, "{line}");
+        }
     }
 
     #[test]
@@ -1933,27 +2765,27 @@ mod tests {
     }
 
     #[test]
-    fn a_range_is_worth_nothing() {
-        // No number, so no scaling, no conversion and no number on the
-        // shopping list (ADR 0016).
+    fn a_range_is_scaled_and_converted_but_never_added_up() {
+        // No single number, so nothing to add up on a shopping list and no
+        // share of a Component (ADR 0016).
         assert_eq!(units::parse_amount("2-3"), None);
-        for scale in [1.0, 2.0] {
-            assert_eq!(
-                units::measured_line(
-                    Some("½-1"),
-                    Some("cup"),
-                    scale,
-                    units::Measures::Metric,
-                    "en",
-                    None
-                ),
-                None
-            );
-        }
         assert_eq!(
             units::how_much_of(Some("2-3"), Some("cups"), Some("4"), Some("cups")),
             None
         );
+        // Beneath the line it scales and converts at both ends (ADR 0060).
+        let beneath = |scale| {
+            units::measured_line(
+                Some("½-1"),
+                Some("cup"),
+                scale,
+                units::Measures::Metric,
+                "en",
+                None,
+            )
+        };
+        assert_eq!(beneath(1.0), Some("about 120-240 ml".into()));
+        assert_eq!(beneath(2.0), Some("about 240-470 ml".into()));
     }
 
     #[test]
@@ -2986,7 +3818,7 @@ mod tests {
             ("2càs d'huile", "2 càs d'huile"),
             ("1cup sugar", "1 cup sugar"),
             ("2tbsp honey", "2 tbsp honey"),
-            // The twin is followed even where it reads imperfectly.
+            // Sizing a container (#735).
             ("400g can tomatoes", "400 g can tomatoes"),
             // An amount of several words, its last one against the Unit.
             ("1 1/2tsp salt", "1 1/2 tsp salt"),
@@ -3031,10 +3863,11 @@ mod tests {
         ] {
             assert_eq!(read(name), parts(None, None, Some(name)), "{name}");
         }
-        // A size that is not where an amount is read is left alone.
+        // A size that is not where an amount is read is not cut into one.
+        // Before a container it is the container's size, and goes (#752).
         assert_eq!(
             read("1 400g tin tomatoes"),
-            parts(Some("1"), None, Some("400g tin tomatoes"))
+            parts(Some("1"), Some("tin"), Some("tomatoes"))
         );
         assert_eq!(
             read("1 tin tomatoes 400g"),

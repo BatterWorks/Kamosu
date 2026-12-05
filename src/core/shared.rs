@@ -135,6 +135,59 @@ pub(crate) fn random_bytes(n: usize) -> Vec<u8> {
     bytes
 }
 
+std::thread_local! {
+    /// What a Sample Library build on this thread is told by, and how many
+    /// ids it has made, or nothing outside one.
+    static IDS_IN_A_BUILD: std::cell::RefCell<Option<(Vec<u8>, u64)>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// A new id for a row: its prefix, `_`, and sixteen hex digits, as `l_` and a
+/// Lineage's. An id names a row and grants nothing: whatever a row lets its
+/// holder do goes by a Secret of its own, which `generate_secret` makes.
+///
+/// Random, save inside a Sample Library build, where each id is the next of
+/// one fixed sequence drawn from the story. Every build of the same story then
+/// gives every row the same id, and what is drawn from an id is drawn alike
+/// each time: a recipe's Cover reads its Lineage id and nothing else, so `just
+/// docs-pictures` could not take the same picture twice of a recipe with no
+/// photograph (#792). Another story, a step added to it, draws another
+/// sequence, so no id of one story's recipe names a different recipe in
+/// another's.
+pub(crate) fn new_id(prefix: &str) -> String {
+    let bytes = IDS_IN_A_BUILD.with(|build| {
+        let mut build = build.borrow_mut();
+        let (story, count) = build.as_mut()?;
+        let mut hasher = Sha256::new();
+        hasher.update(&story[..]);
+        hasher.update(count.to_le_bytes());
+        *count += 1;
+        Some(hasher.finalize()[..8].to_vec())
+    });
+    let bytes = bytes.unwrap_or_else(|| random_bytes(8));
+    format!("{prefix}_{}", hex::encode(bytes))
+}
+
+/// While it is held, every id this thread makes is the next of the fixed
+/// sequence its story draws, from its start; once it is dropped, ids are
+/// random again. Only a Sample Library build holds one.
+pub(crate) struct SampleLibraryIds(());
+
+impl SampleLibraryIds {
+    /// `story` is the story's own text, which the sequence is drawn from.
+    pub(crate) fn start(story: &[u8]) -> Self {
+        let told_by = Sha256::digest(story).to_vec();
+        IDS_IN_A_BUILD.with(|build| *build.borrow_mut() = Some((told_by, 0)));
+        Self(())
+    }
+}
+
+impl Drop for SampleLibraryIds {
+    fn drop(&mut self) {
+        IDS_IN_A_BUILD.with(|build| *build.borrow_mut() = None);
+    }
+}
+
 pub(super) fn required_text<'a>(value: &'a str, field: &str) -> Result<&'a str, OpError> {
     let value = value.trim();
     if value.is_empty() {
@@ -182,5 +235,37 @@ mod tests {
         // And words that really are different stay different.
         assert_ne!(folded_word("dessert"), folded_word("desert"));
         assert_ne!(folded_word("été"), folded_word("ete"));
+    }
+}
+
+#[cfg(test)]
+mod ids {
+    use super::*;
+
+    #[test]
+    fn an_id_is_its_prefix_and_sixteen_hex_digits_and_random_outside_a_build() {
+        let one = new_id("l");
+        assert!(one.starts_with("l_") && is_sixteen_hex(&one[2..]), "{one}");
+        assert_ne!(new_id("l"), new_id("l"));
+    }
+
+    #[test]
+    fn every_build_of_a_story_makes_the_same_ids_in_the_same_order_and_only_while_it_lasts() {
+        let made = |story: &[u8]| {
+            let _build = SampleLibraryIds::start(story);
+            [new_id("l"), new_id("b"), new_id("t")]
+        };
+        let first = made(b"a story");
+        assert_eq!(first, made(b"a story"));
+        assert_ne!(first[0][2..], first[1][2..]);
+        // Another story draws another sequence.
+        let other = made(b"a story, one step longer");
+        assert!(
+            first.iter().all(|id| !other[..].contains(id)),
+            "{first:?} {other:?}"
+        );
+        // After the build, ids are random again.
+        assert_ne!(new_id("l"), new_id("l"));
+        assert!(!first.contains(&new_id("l")));
     }
 }

@@ -49,6 +49,7 @@ import { realPhotographUpload } from '#lib/api/upload.js';
 import { landedSend, noteReach, refreshed } from './device.svelte';
 import { asText, rows, yieldScale, type List, type Row } from './shopping';
 import { mondayOf, type Day } from '#lib/plan-days.js';
+import { cookedVersion } from '#lib/cooked-version.js';
 
 type Attempt = StartAttemptOutput;
 type DiaryEntry = ListAttemptsOutput['attempts'][number];
@@ -152,6 +153,21 @@ interface Held {
 	recipe: DiaryEntry['recipe'];
 	/** Thrown away, here or online. */
 	gone?: boolean;
+}
+
+/**
+ * What the Version cooked says it makes, for the diary (#109), and its noun
+ * for one and for many (#737), which a copy kept from before #705 has not.
+ */
+function makes(
+	recipe: GetRecipeOutput,
+	versionId: string,
+): Pick<Held['recipe'], 'written_yield' | 'yield_nouns'> {
+	const cooked = cookedVersion(recipe, versionId);
+	return {
+		written_yield: cooked?.content.yield ?? null,
+		yield_nouns: cooked?.yield_nouns ?? null,
+	};
 }
 
 /** Still going: neither finished nor thrown away. */
@@ -553,10 +569,6 @@ export class Outbox implements Keeping {
 			.inner('get_current_attempt', { lineage_id: recipe.lineage_id })
 			.catch(() => ({ attempt: null }))) as GetCurrentAttemptOutput;
 		const title = recipe.versions.at(-1)?.content.title ?? '';
-		/** What the Version cooked says it makes, for the diary (#109). */
-		const writtenYield = (versionId: string) =>
-			(recipe.versions.find((each) => each.version_id === versionId) ?? recipe.versions.at(-1))
-				?.content.yield ?? null;
 		// A cooking the read names that the phone already knows is one of
 		// those over, or it would have been resumed above: however the server
 		// described it before the network went, it is not one to resume.
@@ -567,7 +579,7 @@ export class Outbox implements Keeping {
 				recipe: {
 					branch_id: recipe.branch_id,
 					title,
-					written_yield: writtenYield(current.attempt.version_id),
+					...makes(recipe, current.attempt.version_id),
 				},
 			};
 			return { value: current.attempt };
@@ -595,7 +607,7 @@ export class Outbox implements Keeping {
 		};
 		kept.attempts[id] = {
 			attempt,
-			recipe: { branch_id: recipe.branch_id, title, written_yield: writtenYield(version_id) },
+			recipe: { branch_id: recipe.branch_id, title, ...makes(recipe, version_id) },
 		};
 		// Pinned to what the phone had, which a recipe edited meanwhile at home
 		// does not change: the Version cooked still exists, so this lands
@@ -638,6 +650,8 @@ export class Outbox implements Keeping {
 					gone: false,
 					shopping_yield: wanted,
 					written_yield: basis?.written_yield ?? content!.yield,
+					// A copy the phone kept from before #709 has no nouns.
+					yield_nouns: basis?.yield_nouns ?? recipe?.versions.at(-1)?.yield_nouns ?? null,
 				});
 				break;
 			}
@@ -726,6 +740,7 @@ export class Outbox implements Keeping {
 					gone: false,
 					planned_yield: (input.planned_yield ?? null) as Meal['planned_yield'],
 					written_yield: content.yield,
+					yield_nouns: recipe.versions.at(-1)?.yield_nouns ?? null,
 					main_photo: content.main_photo ?? null,
 					sent_factor: null,
 					sent_at: null,
@@ -746,6 +761,7 @@ export class Outbox implements Keeping {
 					gone: false,
 					planned_yield: null,
 					written_yield: null,
+					yield_nouns: null,
 					main_photo: null,
 					sent_factor: null,
 					sent_at: null,
@@ -975,12 +991,10 @@ export class Outbox implements Keeping {
 			const read = (await this.#world.inner('get_recipe', {
 				branch_id: recipe.branch_id,
 			})) as GetRecipeOutput;
-			const cooked =
-				read.versions.find((each) => each.version_id === versionId) ?? read.versions.at(-1);
 			return {
 				...recipe,
 				title: read.versions.at(-1)?.content.title ?? '',
-				written_yield: cooked?.content.yield ?? null,
+				...makes(read, versionId),
 			};
 		} catch (error) {
 			if (!(error instanceof OperationError)) throw error;
@@ -1099,6 +1113,7 @@ export class Outbox implements Keeping {
 				branch_id: before?.branch_id ?? (input.branch_id as string | undefined) ?? null,
 				title: before?.title ?? '',
 				written_yield: before?.written_yield ?? null,
+				yield_nouns: before?.yield_nouns ?? null,
 			},
 		};
 		this.#settle(kept);

@@ -81,7 +81,9 @@ export type MintInviteInput = {
 };
 /** What mint_invite answers. */
 export type MintInviteOutput = {
+	id: string;
 	link: string;
+	url: string | null;
 };
 
 /** Disable an account so it can no longer obtain a Credential. */
@@ -91,6 +93,15 @@ export type DisableAccountInput = {
 /** What disable_account answers. */
 export type DisableAccountOutput = {
 	disabled: boolean;
+};
+
+/** Enable a disabled account again. Its password and passkeys sign in once more; the Sessions, Access Keys and Calendar Link the disable ended stay ended. */
+export type EnableAccountInput = {
+	name: string;
+};
+/** What enable_account answers. */
+export type EnableAccountOutput = {
+	enabled: boolean;
 };
 
 /** Delete an account while preserving its Hand in history. The Person's name is freed for somebody new to sign in with; what they wrote keeps their Hand and the name they had. Disabling an account keeps the name. */
@@ -109,6 +120,7 @@ export type MintRecoveryLinkInput = {
 /** What mint_recovery_link answers. */
 export type MintRecoveryLinkOutput = {
 	link: string;
+	url: string | null;
 };
 
 /** List the live Invites and recovery links. Live is not yet spent, not revoked, and for a recovery link, its Person's account still open. Each by its id and when it was made, never its Secret. An Invite says whether it makes an Operator; a recovery link names whose account it opens. Kitchen and Cookbook Invites are not among them. */
@@ -282,7 +294,7 @@ export type ListInstanceSecurityRecordOutput = {
 			runner_key?: string;
 			taken_away?: boolean;
 		};
-		event: "signed_in" | "sign_in_failed" | "passkey_added" | "passkey_removed" | "password_changed" | "access_key_minted" | "access_key_ended" | "session_ended" | "calendar_link_made" | "calendar_link_ended" | "house_notes_changed" | "public_address_changed" | "operator_raised" | "operator_stood_down" | "account_disabled" | "account_deleted" | "operator_key_minted" | "sign_in_crowd" | "runner_key_minted" | "runner_key_revoked" | "backup_fetched" | "invite_revoked" | "recovery_link_revoked";
+		event: "signed_in" | "sign_in_failed" | "passkey_added" | "passkey_removed" | "password_changed" | "access_key_minted" | "access_key_ended" | "session_ended" | "calendar_link_made" | "calendar_link_ended" | "house_notes_changed" | "public_address_changed" | "operator_raised" | "operator_stood_down" | "account_disabled" | "account_enabled" | "account_deleted" | "operator_key_minted" | "sign_in_crowd" | "runner_key_minted" | "runner_key_revoked" | "backup_fetched" | "invite_revoked" | "recovery_link_revoked";
 		first_at: string;
 		id: number;
 	}[];
@@ -473,7 +485,7 @@ export type ListSecurityRecordOutput = {
 			runner_key?: string;
 			taken_away?: boolean;
 		};
-		event: "signed_in" | "sign_in_failed" | "passkey_added" | "passkey_removed" | "password_changed" | "access_key_minted" | "access_key_ended" | "session_ended" | "calendar_link_made" | "calendar_link_ended" | "house_notes_changed" | "public_address_changed" | "operator_raised" | "operator_stood_down" | "account_disabled" | "account_deleted" | "operator_key_minted" | "sign_in_crowd" | "runner_key_minted" | "runner_key_revoked" | "backup_fetched" | "invite_revoked" | "recovery_link_revoked";
+		event: "signed_in" | "sign_in_failed" | "passkey_added" | "passkey_removed" | "password_changed" | "access_key_minted" | "access_key_ended" | "session_ended" | "calendar_link_made" | "calendar_link_ended" | "house_notes_changed" | "public_address_changed" | "operator_raised" | "operator_stood_down" | "account_disabled" | "account_enabled" | "account_deleted" | "operator_key_minted" | "sign_in_crowd" | "runner_key_minted" | "runner_key_revoked" | "backup_fetched" | "invite_revoked" | "recovery_link_revoked";
 		first_at: string;
 		id: number;
 	}[];
@@ -593,6 +605,10 @@ export type ListKitchensOutput = {
 			name: string | null;
 		}[];
 		id: string;
+		invites: {
+			created_at: string;
+			invite_id: string;
+		}[];
 		members: {
 			name: string;
 			person_id: string;
@@ -630,6 +646,7 @@ export type InviteToKitchenInput = {
 export type InviteToKitchenOutput = {
 	invite_id: string;
 	secret: string;
+	url: string | null;
 };
 
 /** Open a Kitchen Invite: join the Kitchen it names. Spent on use. */
@@ -872,6 +889,7 @@ export type InviteToCookbookInput = Record<string, never>;
 export type InviteToCookbookOutput = {
 	invite_id: string;
 	secret: string;
+	url: string | null;
 };
 
 /** End a Cookbook Invite nobody has used yet. */
@@ -1553,6 +1571,10 @@ export type CreateRecipeOutput = {
 		sequence: number;
 		translates_version_id: string | null;
 		version_id: string;
+		yield_nouns: {
+			many: string;
+			one: string;
+		} | null;
 	}[];
 	writes: boolean;
 };
@@ -1842,6 +1864,10 @@ export type StartVariationOutput = {
 		sequence: number;
 		translates_version_id: string | null;
 		version_id: string;
+		yield_nouns: {
+			many: string;
+			one: string;
+		} | null;
 	}[];
 	writes: boolean;
 };
@@ -2040,6 +2066,10 @@ export type KeepVersionAsCopyOutput = {
 		sequence: number;
 		translates_version_id: string | null;
 		version_id: string;
+		yield_nouns: {
+			many: string;
+			one: string;
+		} | null;
 	}[];
 	writes: boolean;
 };
@@ -2329,6 +2359,10 @@ export type StartTranslationOutput = {
 		sequence: number;
 		translates_version_id: string | null;
 		version_id: string;
+		yield_nouns: {
+			many: string;
+			one: string;
+		} | null;
 	}[];
 	writes: boolean;
 };
@@ -3040,7 +3074,7 @@ export type TurnOffMeaningSearchOutput = {
 	state: "unasked" | "declined" | "accepted" | "on";
 };
 
-/** Read a Recipe: its Branch and every Version, oldest first. The Branch comes as it stands, with its whole chain of Versions. Each Version's `measured` lines are scaled to `wanted_yield` where one is given (null for the recipe as written), and otherwise to the Yield the caller's own In Progress Attempt is cooking to; `scaled_to` says which, or is null where the amounts are as written. Nothing is stored. */
+/** Read a Recipe: its Branch and every Version, oldest first. The Branch comes as it stands, with its whole chain of Versions. Each Version's `measured` lines are scaled to `wanted_yield` where one is given (null for the recipe as written), and otherwise to the Yield the caller's own In Progress Attempt is cooking to; `scaled_to` says which, or is null where the amounts are as written. Scaled, each Ingredient Line's `measured` slot is the whole line at the new amount (`1½ heads of garlic`); as written, it is the conversion alone. Nothing is stored. */
 export type GetRecipeInput = {
 	as_operator?: boolean;
 	branch_id: string;
@@ -3219,11 +3253,15 @@ export type GetRecipeOutput = {
 		sequence: number;
 		translates_version_id: string | null;
 		version_id: string;
+		yield_nouns: {
+			many: string;
+			one: string;
+		} | null;
 	}[];
 	writes: boolean;
 };
 
-/** Read the Thread: every Branch of one Lineage you may see. It holds every Version of every Branch of the Lineage this Person can see, oldest first per Branch, with every Attempt hanging off it. An Attempt's eaten_version_id is the Version its rating is about: the As Cooked once that was kept as a Version, otherwise the Version it started from. Its person_name is who cooked, and mine says whether that is you. branch_id is only the entry point — any Branch of the Lineage answers the same Thread. */
+/** Read the Thread: every Branch of one Lineage you may see. It holds every Version of every Branch of the Lineage this Person can see, oldest first per Branch, with every Attempt hanging off it. An Attempt's eaten_version_id is the Version its rating is about: the As Cooked once that was kept as a Version, otherwise the Version it started from. Its person_name is who cooked, and mine says whether that is you. branch_id is only the entry point: any Branch of the Lineage answers the same Thread, and title is what the recipe is called on that Branch. */
 export type GetThreadInput = {
 	as_operator?: boolean;
 	branch_id: string;
@@ -3300,7 +3338,20 @@ export type GetThreadOutput = {
 					noun: string;
 				} | null;
 			};
+			measured: {
+				ingredients: (string | null)[];
+				scaled_to: {
+					amount: string;
+					noun: string;
+				} | null;
+			};
 			promotion_declined: boolean;
+			readings: ({
+				amount: string | null;
+				lineage_id: string | null;
+				target: string | null;
+				unit: string | null;
+			} | null)[];
 			version_id: string;
 		} | null;
 		cooking_yield: {
@@ -3348,6 +3399,7 @@ export type GetThreadOutput = {
 		} | null;
 	}[];
 	lineage_id: string;
+	title: string;
 	versions: {
 		branch_id: string;
 		change_note: string | null;
@@ -3363,7 +3415,7 @@ export type GetThreadOutput = {
 	}[];
 };
 
-/** Turn a Recipe's Share Link on, and answer the link. One permanent, unguessable address per Recipe, never expiring, freely passed on. Asking twice for a Recipe already shared answers the link it already has rather than minting a second one, with its `url` again. The instance's public address is asked for at the first Share Link and stored once; a link is kept as a token rather than a URL, so `url` is always built against the address stored now. */
+/** Turn a Recipe's Share Link on, and answer the link. One permanent address per Recipe, named after it as it is called now, never expiring, freely passed on. Asking twice for a Recipe already shared answers the link it already has rather than minting a second one, with its `url` again. The instance's public address is asked for at the first Share Link and stored once; a link is kept as a token rather than a URL, so `url` is always built against the address stored now. */
 export type ShareRecipeInput = {
 	branch_id: string;
 	public_address?: string;
@@ -3566,8 +3618,9 @@ export type ImportBundleOutput = {
 	}[];
 };
 
-/** Read a Recipe through its Share Link token. The answer is the Recipe as it stands, its Translations, and its Thread complete back to the first Version with every name and *what changed* line. Never an Attempt, a rating or an Attempt photograph. Public, because holding the token is the whole of the permission — this is what the Share Link page consumes, and the page is not an Operation, so Parity is untouched. */
+/** Read a Recipe through its Share Link token. The answer is the Recipe as it stands, its Translations, and its Thread complete back to the first Version with every name and *what changed* line. Never an Attempt, a rating or an Attempt photograph. Public, because holding the token is the whole of the permission — this is what the Share Link page consumes, and the page is not an Operation, so Parity is untouched. With `measures`, each version and Component carries `measured`, as get_recipe answers it. */
 export type ReadSharedRecipeInput = {
+	measures?: "metric" | "us";
 	token: string;
 };
 /** What read_shared_recipe answers. */
@@ -3608,7 +3661,13 @@ export type ReadSharedRecipeOutput = {
 			} | null;
 			held: boolean;
 			lineage_id: string;
-			measured: null;
+			measured: {
+				ingredients: (string | null)[];
+				steps: ({
+					measured: string;
+					written: string;
+				}[] | null)[];
+			} | null;
 			path: number[];
 			readings: ({
 				amount: string | null;
@@ -3651,6 +3710,13 @@ export type ReadSharedRecipeOutput = {
 		};
 		language: string;
 		lineage_id: string;
+		measured?: {
+			ingredients: (string | null)[];
+			steps: ({
+				measured: string;
+				written: string;
+			}[] | null)[];
+		};
 		name: string | null;
 		readings: ({
 			amount: string | null;
@@ -3703,7 +3769,13 @@ export type ReadSharedRecipeOutput = {
 			} | null;
 			held: boolean;
 			lineage_id: string;
-			measured: null;
+			measured: {
+				ingredients: (string | null)[];
+				steps: ({
+					measured: string;
+					written: string;
+				}[] | null)[];
+			} | null;
 			path: number[];
 			readings: ({
 				amount: string | null;
@@ -3746,6 +3818,13 @@ export type ReadSharedRecipeOutput = {
 		};
 		language: string;
 		lineage_id: string;
+		measured?: {
+			ingredients: (string | null)[];
+			steps: ({
+				measured: string;
+				written: string;
+			}[] | null)[];
+		};
 		name: string | null;
 		readings: ({
 			amount: string | null;
@@ -4552,7 +4631,20 @@ export type StartAttemptOutput = {
 				noun: string;
 			} | null;
 		};
+		measured: {
+			ingredients: (string | null)[];
+			scaled_to: {
+				amount: string;
+				noun: string;
+			} | null;
+		};
 		promotion_declined: boolean;
+		readings: ({
+			amount: string | null;
+			lineage_id: string | null;
+			target: string | null;
+			unit: string | null;
+		} | null)[];
 		version_id: string;
 	} | null;
 	cooking_yield: {
@@ -4657,7 +4749,20 @@ export type AdvanceAttemptOutput = {
 				noun: string;
 			} | null;
 		};
+		measured: {
+			ingredients: (string | null)[];
+			scaled_to: {
+				amount: string;
+				noun: string;
+			} | null;
+		};
 		promotion_declined: boolean;
+		readings: ({
+			amount: string | null;
+			lineage_id: string | null;
+			target: string | null;
+			unit: string | null;
+		} | null)[];
 		version_id: string;
 	} | null;
 	cooking_yield: {
@@ -4760,7 +4865,20 @@ export type FinishAttemptOutput = {
 				noun: string;
 			} | null;
 		};
+		measured: {
+			ingredients: (string | null)[];
+			scaled_to: {
+				amount: string;
+				noun: string;
+			} | null;
+		};
 		promotion_declined: boolean;
+		readings: ({
+			amount: string | null;
+			lineage_id: string | null;
+			target: string | null;
+			unit: string | null;
+		} | null)[];
 		version_id: string;
 	} | null;
 	cooking_yield: {
@@ -4863,7 +4981,20 @@ export type EditAttemptOutput = {
 				noun: string;
 			} | null;
 		};
+		measured: {
+			ingredients: (string | null)[];
+			scaled_to: {
+				amount: string;
+				noun: string;
+			} | null;
+		};
 		promotion_declined: boolean;
+		readings: ({
+			amount: string | null;
+			lineage_id: string | null;
+			target: string | null;
+			unit: string | null;
+		} | null)[];
 		version_id: string;
 	} | null;
 	cooking_yield: {
@@ -5021,7 +5152,20 @@ export type SetAsCookedOutput = {
 				noun: string;
 			} | null;
 		};
+		measured: {
+			ingredients: (string | null)[];
+			scaled_to: {
+				amount: string;
+				noun: string;
+			} | null;
+		};
 		promotion_declined: boolean;
+		readings: ({
+			amount: string | null;
+			lineage_id: string | null;
+			target: string | null;
+			unit: string | null;
+		} | null)[];
 		version_id: string;
 	} | null;
 	cooking_yield: {
@@ -5119,7 +5263,20 @@ export type DeclinePromotionOutput = {
 				noun: string;
 			} | null;
 		};
+		measured: {
+			ingredients: (string | null)[];
+			scaled_to: {
+				amount: string;
+				noun: string;
+			} | null;
+		};
 		promotion_declined: boolean;
+		readings: ({
+			amount: string | null;
+			lineage_id: string | null;
+			target: string | null;
+			unit: string | null;
+		} | null)[];
 		version_id: string;
 	} | null;
 	cooking_yield: {
@@ -5238,7 +5395,20 @@ export type GetCurrentAttemptOutput = {
 					noun: string;
 				} | null;
 			};
+			measured: {
+				ingredients: (string | null)[];
+				scaled_to: {
+					amount: string;
+					noun: string;
+				} | null;
+			};
 			promotion_declined: boolean;
+			readings: ({
+				amount: string | null;
+				lineage_id: string | null;
+				target: string | null;
+				unit: string | null;
+			} | null)[];
 			version_id: string;
 		} | null;
 		cooking_yield: {
@@ -5335,7 +5505,20 @@ export type ListAttemptsOutput = {
 					noun: string;
 				} | null;
 			};
+			measured: {
+				ingredients: (string | null)[];
+				scaled_to: {
+					amount: string;
+					noun: string;
+				} | null;
+			};
 			promotion_declined: boolean;
+			readings: ({
+				amount: string | null;
+				lineage_id: string | null;
+				target: string | null;
+				unit: string | null;
+			} | null)[];
 			version_id: string;
 		} | null;
 		cooking_yield: {
@@ -5358,6 +5541,10 @@ export type ListAttemptsOutput = {
 			written_yield: {
 				amount: string;
 				noun: string;
+			} | null;
+			yield_nouns: {
+				many: string;
+				one: string;
 			} | null;
 		};
 		resumable: boolean;
@@ -5396,6 +5583,10 @@ export type GetShoppingListOutput = {
 		written_yield: {
 			amount: string;
 			noun: string;
+		} | null;
+		yield_nouns: {
+			many: string;
+			one: string;
 		} | null;
 	}[];
 	rows: {
@@ -5448,6 +5639,10 @@ export type ShoppingBasisOutput = {
 		amount: string;
 		noun: string;
 	} | null;
+	yield_nouns: {
+		many: string;
+		one: string;
+	} | null;
 };
 
 /** Choose a recipe to shop for. It is chosen at a Yield, a multiplier (a Yield with an empty noun) or as it is written. It holds the Branch at its latest Version, never a Lineage and never pinned, so a recipe edited between the planning and the shopping is right in the shop. Choosing one already on the list is not an error and makes no second entry: it moves that entry to the Yield given here, or back to the recipe as written when none is. Answers the whole list. */
@@ -5473,6 +5668,10 @@ export type AddToShoppingListOutput = {
 		written_yield: {
 			amount: string;
 			noun: string;
+		} | null;
+		yield_nouns: {
+			many: string;
+			one: string;
 		} | null;
 	}[];
 	rows: {
@@ -5513,6 +5712,10 @@ export type RemoveFromShoppingListOutput = {
 		written_yield: {
 			amount: string;
 			noun: string;
+		} | null;
+		yield_nouns: {
+			many: string;
+			one: string;
 		} | null;
 	}[];
 	rows: {
@@ -5557,6 +5760,10 @@ export type SetShoppingYieldOutput = {
 		written_yield: {
 			amount: string;
 			noun: string;
+		} | null;
+		yield_nouns: {
+			many: string;
+			one: string;
 		} | null;
 	}[];
 	rows: {
@@ -5604,6 +5811,10 @@ export type EmptyShoppingListOutput = {
 			amount: string;
 			noun: string;
 		} | null;
+		yield_nouns: {
+			many: string;
+			one: string;
+		} | null;
 	}[];
 	rows: {
 		id: string;
@@ -5645,6 +5856,10 @@ export type AddLooseItemOutput = {
 			amount: string;
 			noun: string;
 		} | null;
+		yield_nouns: {
+			many: string;
+			one: string;
+		} | null;
 	}[];
 	rows: {
 		id: string;
@@ -5684,6 +5899,10 @@ export type RemoveLooseItemOutput = {
 		written_yield: {
 			amount: string;
 			noun: string;
+		} | null;
+		yield_nouns: {
+			many: string;
+			one: string;
 		} | null;
 	}[];
 	rows: {
@@ -5734,6 +5953,10 @@ export type GetMealPlanOutput = {
 			amount: string;
 			noun: string;
 		} | null;
+		yield_nouns: {
+			many: string;
+			one: string;
+		} | null;
 	}[];
 };
 
@@ -5772,6 +5995,10 @@ export type PlanRecipeOutput = {
 			amount: string;
 			noun: string;
 		} | null;
+		yield_nouns: {
+			many: string;
+			one: string;
+		} | null;
 	} | null;
 };
 
@@ -5807,6 +6034,10 @@ export type SetPlannedYieldOutput = {
 			amount: string;
 			noun: string;
 		} | null;
+		yield_nouns: {
+			many: string;
+			one: string;
+		} | null;
 	} | null;
 };
 
@@ -5841,6 +6072,10 @@ export type PlanWordsOutput = {
 			amount: string;
 			noun: string;
 		} | null;
+		yield_nouns: {
+			many: string;
+			one: string;
+		} | null;
 	} | null;
 };
 
@@ -5872,6 +6107,10 @@ export type SetPlannedWordsOutput = {
 		written_yield: {
 			amount: string;
 			noun: string;
+		} | null;
+		yield_nouns: {
+			many: string;
+			one: string;
 		} | null;
 	} | null;
 };
@@ -5907,6 +6146,10 @@ export type MovePlannedMealOutput = {
 			amount: string;
 			noun: string;
 		} | null;
+		yield_nouns: {
+			many: string;
+			one: string;
+		} | null;
 	} | null;
 };
 
@@ -5937,6 +6180,10 @@ export type RemovePlannedMealOutput = {
 		written_yield: {
 			amount: string;
 			noun: string;
+		} | null;
+		yield_nouns: {
+			many: string;
+			one: string;
 		} | null;
 	} | null;
 };
@@ -5978,6 +6225,10 @@ export type SendToShoppingListOutput = {
 			amount: string;
 			noun: string;
 		} | null;
+		yield_nouns: {
+			many: string;
+			one: string;
+		} | null;
 	}[];
 	sent: {
 		added_factor: number;
@@ -5994,6 +6245,10 @@ export type SendToShoppingListOutput = {
 			amount: string;
 			noun: string;
 		} | null;
+		yield_nouns: {
+			many: string;
+			one: string;
+		} | null;
 	}[];
 	shopping_list: {
 		chosen: {
@@ -6007,6 +6262,10 @@ export type SendToShoppingListOutput = {
 			written_yield: {
 				amount: string;
 				noun: string;
+			} | null;
+			yield_nouns: {
+				many: string;
+				one: string;
 			} | null;
 		}[];
 		rows: {
@@ -6381,6 +6640,12 @@ export interface Operations {
 	disable_account: {
 		input: DisableAccountInput;
 		output: DisableAccountOutput;
+		kind: 'immediate';
+		permission: 'operator';
+	};
+	enable_account: {
+		input: EnableAccountInput;
+		output: EnableAccountOutput;
 		kind: 'immediate';
 		permission: 'operator';
 	};
@@ -7651,12 +7916,26 @@ export const CATALOGUE = [
 		"output_schema": {
 			"additionalProperties": false,
 			"properties": {
-				"link": {
+				"id": {
+					"description": "The Invite's id, which revoke_account_link takes.",
 					"type": "string"
+				},
+				"link": {
+					"description": "The link's path.",
+					"type": "string"
+				},
+				"url": {
+					"description": "The whole link at this instance's public address, or null while none is set.",
+					"type": [
+						"string",
+						"null"
+					]
 				}
 			},
 			"required": [
-				"link"
+				"id",
+				"link",
+				"url"
 			],
 			"type": "object"
 		}
@@ -7687,6 +7966,36 @@ export const CATALOGUE = [
 			},
 			"required": [
 				"disabled"
+			],
+			"type": "object"
+		}
+	},
+	{
+		"name": "enable_account",
+		"summary": "Enable a disabled account again. Its password and passkeys sign in once more; the Sessions, Access Keys and Calendar Link the disable ended stay ended.",
+		"permission": "operator",
+		"kind": "immediate",
+		"input_schema": {
+			"additionalProperties": false,
+			"properties": {
+				"name": {
+					"type": "string"
+				}
+			},
+			"required": [
+				"name"
+			],
+			"type": "object"
+		},
+		"output_schema": {
+			"additionalProperties": false,
+			"properties": {
+				"enabled": {
+					"type": "boolean"
+				}
+			},
+			"required": [
+				"enabled"
 			],
 			"type": "object"
 		}
@@ -7742,11 +8051,20 @@ export const CATALOGUE = [
 			"additionalProperties": false,
 			"properties": {
 				"link": {
+					"description": "The link's path.",
 					"type": "string"
+				},
+				"url": {
+					"description": "The whole link at this instance's public address, or null while none is set.",
+					"type": [
+						"string",
+						"null"
+					]
 				}
 			},
 			"required": [
-				"link"
+				"link",
+				"url"
 			],
 			"type": "object"
 		}
@@ -8479,6 +8797,7 @@ export const CATALOGUE = [
 									"operator_raised",
 									"operator_stood_down",
 									"account_disabled",
+									"account_enabled",
 									"account_deleted",
 									"operator_key_minted",
 									"sign_in_crowd",
@@ -9281,6 +9600,7 @@ export const CATALOGUE = [
 									"operator_raised",
 									"operator_stood_down",
 									"account_disabled",
+									"account_enabled",
 									"account_deleted",
 									"operator_key_minted",
 									"sign_in_crowd",
@@ -9783,6 +10103,25 @@ export const CATALOGUE = [
 							"id": {
 								"type": "string"
 							},
+							"invites": {
+								"items": {
+									"additionalProperties": false,
+									"properties": {
+										"created_at": {
+											"type": "string"
+										},
+										"invite_id": {
+											"type": "string"
+										}
+									},
+									"required": [
+										"invite_id",
+										"created_at"
+									],
+									"type": "object"
+								},
+								"type": "array"
+							},
 							"members": {
 								"items": {
 									"additionalProperties": false,
@@ -9817,7 +10156,8 @@ export const CATALOGUE = [
 							"name",
 							"nickname",
 							"members",
-							"cookbooks"
+							"cookbooks",
+							"invites"
 						],
 						"type": "object"
 					},
@@ -9929,11 +10269,19 @@ export const CATALOGUE = [
 				},
 				"secret": {
 					"type": "string"
+				},
+				"url": {
+					"description": "The whole link at this instance's public address, or null while none is set.",
+					"type": [
+						"string",
+						"null"
+					]
 				}
 			},
 			"required": [
 				"invite_id",
-				"secret"
+				"secret",
+				"url"
 			],
 			"type": "object"
 		}
@@ -11014,11 +11362,19 @@ export const CATALOGUE = [
 				},
 				"secret": {
 					"type": "string"
+				},
+				"url": {
+					"description": "The whole link at this instance's public address, or null while none is set.",
+					"type": [
+						"string",
+						"null"
+					]
 				}
 			},
 			"required": [
 				"invite_id",
-				"secret"
+				"secret",
+				"url"
 			],
 			"type": "object"
 		}
@@ -14384,6 +14740,25 @@ export const CATALOGUE = [
 							},
 							"version_id": {
 								"type": "string"
+							},
+							"yield_nouns": {
+								"additionalProperties": false,
+								"properties": {
+									"many": {
+										"type": "string"
+									},
+									"one": {
+										"type": "string"
+									}
+								},
+								"required": [
+									"one",
+									"many"
+								],
+								"type": [
+									"object",
+									"null"
+								]
 							}
 						},
 						"required": [
@@ -14401,7 +14776,8 @@ export const CATALOGUE = [
 							"components",
 							"translates_version_id",
 							"language",
-							"scaled_to"
+							"scaled_to",
+							"yield_nouns"
 						],
 						"type": "object"
 					},
@@ -15977,6 +16353,25 @@ export const CATALOGUE = [
 							},
 							"version_id": {
 								"type": "string"
+							},
+							"yield_nouns": {
+								"additionalProperties": false,
+								"properties": {
+									"many": {
+										"type": "string"
+									},
+									"one": {
+										"type": "string"
+									}
+								},
+								"required": [
+									"one",
+									"many"
+								],
+								"type": [
+									"object",
+									"null"
+								]
 							}
 						},
 						"required": [
@@ -15994,7 +16389,8 @@ export const CATALOGUE = [
 							"components",
 							"translates_version_id",
 							"language",
-							"scaled_to"
+							"scaled_to",
+							"yield_nouns"
 						],
 						"type": "object"
 					},
@@ -17095,6 +17491,25 @@ export const CATALOGUE = [
 							},
 							"version_id": {
 								"type": "string"
+							},
+							"yield_nouns": {
+								"additionalProperties": false,
+								"properties": {
+									"many": {
+										"type": "string"
+									},
+									"one": {
+										"type": "string"
+									}
+								},
+								"required": [
+									"one",
+									"many"
+								],
+								"type": [
+									"object",
+									"null"
+								]
 							}
 						},
 						"required": [
@@ -17112,7 +17527,8 @@ export const CATALOGUE = [
 							"components",
 							"translates_version_id",
 							"language",
-							"scaled_to"
+							"scaled_to",
+							"yield_nouns"
 						],
 						"type": "object"
 					},
@@ -18632,6 +19048,25 @@ export const CATALOGUE = [
 							},
 							"version_id": {
 								"type": "string"
+							},
+							"yield_nouns": {
+								"additionalProperties": false,
+								"properties": {
+									"many": {
+										"type": "string"
+									},
+									"one": {
+										"type": "string"
+									}
+								},
+								"required": [
+									"one",
+									"many"
+								],
+								"type": [
+									"object",
+									"null"
+								]
 							}
 						},
 						"required": [
@@ -18649,7 +19084,8 @@ export const CATALOGUE = [
 							"components",
 							"translates_version_id",
 							"language",
-							"scaled_to"
+							"scaled_to",
+							"yield_nouns"
 						],
 						"type": "object"
 					},
@@ -22191,7 +22627,7 @@ export const CATALOGUE = [
 	},
 	{
 		"name": "get_recipe",
-		"summary": "Read a Recipe: its Branch and every Version, oldest first. The Branch comes as it stands, with its whole chain of Versions. Each Version's `measured` lines are scaled to `wanted_yield` where one is given (null for the recipe as written), and otherwise to the Yield the caller's own In Progress Attempt is cooking to; `scaled_to` says which, or is null where the amounts are as written. Nothing is stored.",
+		"summary": "Read a Recipe: its Branch and every Version, oldest first. The Branch comes as it stands, with its whole chain of Versions. Each Version's `measured` lines are scaled to `wanted_yield` where one is given (null for the recipe as written), and otherwise to the Yield the caller's own In Progress Attempt is cooking to; `scaled_to` says which, or is null where the amounts are as written. Scaled, each Ingredient Line's `measured` slot is the whole line at the new amount (`1½ heads of garlic`); as written, it is the conversion alone. Nothing is stored.",
 		"permission": "person",
 		"kind": "immediate",
 		"input_schema": {
@@ -23197,6 +23633,25 @@ export const CATALOGUE = [
 							},
 							"version_id": {
 								"type": "string"
+							},
+							"yield_nouns": {
+								"additionalProperties": false,
+								"properties": {
+									"many": {
+										"type": "string"
+									},
+									"one": {
+										"type": "string"
+									}
+								},
+								"required": [
+									"one",
+									"many"
+								],
+								"type": [
+									"object",
+									"null"
+								]
 							}
 						},
 						"required": [
@@ -23214,7 +23669,8 @@ export const CATALOGUE = [
 							"components",
 							"translates_version_id",
 							"language",
-							"scaled_to"
+							"scaled_to",
+							"yield_nouns"
 						],
 						"type": "object"
 					},
@@ -23247,7 +23703,7 @@ export const CATALOGUE = [
 	},
 	{
 		"name": "get_thread",
-		"summary": "Read the Thread: every Branch of one Lineage you may see. It holds every Version of every Branch of the Lineage this Person can see, oldest first per Branch, with every Attempt hanging off it. An Attempt's eaten_version_id is the Version its rating is about: the As Cooked once that was kept as a Version, otherwise the Version it started from. Its person_name is who cooked, and mine says whether that is you. branch_id is only the entry point — any Branch of the Lineage answers the same Thread.",
+		"summary": "Read the Thread: every Branch of one Lineage you may see. It holds every Version of every Branch of the Lineage this Person can see, oldest first per Branch, with every Attempt hanging off it. An Attempt's eaten_version_id is the Version its rating is about: the As Cooked once that was kept as a Version, otherwise the Version it started from. Its person_name is who cooked, and mine says whether that is you. branch_id is only the entry point: any Branch of the Lineage answers the same Thread, and title is what the recipe is called on that Branch.",
 		"permission": "person",
 		"kind": "immediate",
 		"input_schema": {
@@ -23642,8 +24098,90 @@ export const CATALOGUE = [
 										],
 										"type": "object"
 									},
+									"measured": {
+										"additionalProperties": false,
+										"properties": {
+											"ingredients": {
+												"items": {
+													"type": [
+														"string",
+														"null"
+													]
+												},
+												"type": "array"
+											},
+											"scaled_to": {
+												"additionalProperties": false,
+												"properties": {
+													"amount": {
+														"type": "string"
+													},
+													"noun": {
+														"description": "What the amount counts, as the recipe's own Yield names it. Empty makes the amount a multiplier of the recipe as written.",
+														"type": "string"
+													}
+												},
+												"required": [
+													"amount",
+													"noun"
+												],
+												"type": [
+													"object",
+													"null"
+												]
+											}
+										},
+										"required": [
+											"ingredients",
+											"scaled_to"
+										],
+										"type": "object"
+									},
 									"promotion_declined": {
 										"type": "boolean"
+									},
+									"readings": {
+										"items": {
+											"additionalProperties": false,
+											"properties": {
+												"amount": {
+													"type": [
+														"string",
+														"null"
+													]
+												},
+												"lineage_id": {
+													"description": "The Recipe this line names, which makes the Ingredient a Component. It may name a Lineage this instance does not hold — deleted, never received, or held by nobody here — and the line still reads correctly, because the written line was always the truth.",
+													"type": [
+														"string",
+														"null"
+													]
+												},
+												"target": {
+													"type": [
+														"string",
+														"null"
+													]
+												},
+												"unit": {
+													"type": [
+														"string",
+														"null"
+													]
+												}
+											},
+											"required": [
+												"amount",
+												"unit",
+												"target",
+												"lineage_id"
+											],
+											"type": [
+												"object",
+												"null"
+											]
+										},
+										"type": "array"
 									},
 									"version_id": {
 										"type": "string"
@@ -23653,7 +24191,9 @@ export const CATALOGUE = [
 									"version_id",
 									"content",
 									"against",
-									"promotion_declined"
+									"promotion_declined",
+									"readings",
+									"measured"
 								],
 								"type": [
 									"object",
@@ -23901,6 +24441,9 @@ export const CATALOGUE = [
 				"lineage_id": {
 					"type": "string"
 				},
+				"title": {
+					"type": "string"
+				},
 				"versions": {
 					"items": {
 						"additionalProperties": false,
@@ -23977,6 +24520,7 @@ export const CATALOGUE = [
 			},
 			"required": [
 				"lineage_id",
+				"title",
 				"branches",
 				"versions",
 				"attempts"
@@ -23986,7 +24530,7 @@ export const CATALOGUE = [
 	},
 	{
 		"name": "share_recipe",
-		"summary": "Turn a Recipe's Share Link on, and answer the link. One permanent, unguessable address per Recipe, never expiring, freely passed on. Asking twice for a Recipe already shared answers the link it already has rather than minting a second one, with its `url` again. The instance's public address is asked for at the first Share Link and stored once; a link is kept as a token rather than a URL, so `url` is always built against the address stored now.",
+		"summary": "Turn a Recipe's Share Link on, and answer the link. One permanent address per Recipe, named after it as it is called now, never expiring, freely passed on. Asking twice for a Recipe already shared answers the link it already has rather than minting a second one, with its `url` again. The instance's public address is asked for at the first Share Link and stored once; a link is kept as a token rather than a URL, so `url` is always built against the address stored now.",
 		"permission": "person",
 		"kind": "immediate",
 		"input_schema": {
@@ -24939,12 +25483,20 @@ export const CATALOGUE = [
 	},
 	{
 		"name": "read_shared_recipe",
-		"summary": "Read a Recipe through its Share Link token. The answer is the Recipe as it stands, its Translations, and its Thread complete back to the first Version with every name and *what changed* line. Never an Attempt, a rating or an Attempt photograph. Public, because holding the token is the whole of the permission — this is what the Share Link page consumes, and the page is not an Operation, so Parity is untouched.",
+		"summary": "Read a Recipe through its Share Link token. The answer is the Recipe as it stands, its Translations, and its Thread complete back to the first Version with every name and *what changed* line. Never an Attempt, a rating or an Attempt photograph. Public, because holding the token is the whole of the permission — this is what the Share Link page consumes, and the page is not an Operation, so Parity is untouched. With `measures`, each version and Component carries `measured`, as get_recipe answers it.",
 		"permission": "public",
 		"kind": "immediate",
 		"input_schema": {
 			"additionalProperties": false,
 			"properties": {
+				"measures": {
+					"description": "The measures a reader picked on the page (#683): metric is grams and millilitres, us is cups and ounces. Left out, nothing is converted.",
+					"enum": [
+						"metric",
+						"us"
+					],
+					"type": "string"
+				},
 				"token": {
 					"type": "string"
 				}
@@ -25157,7 +25709,51 @@ export const CATALOGUE = [
 										"type": "string"
 									},
 									"measured": {
-										"type": "null"
+										"additionalProperties": false,
+										"properties": {
+											"ingredients": {
+												"items": {
+													"type": [
+														"string",
+														"null"
+													]
+												},
+												"type": "array"
+											},
+											"steps": {
+												"items": {
+													"items": {
+														"additionalProperties": false,
+														"properties": {
+															"measured": {
+																"type": "string"
+															},
+															"written": {
+																"type": "string"
+															}
+														},
+														"required": [
+															"written",
+															"measured"
+														],
+														"type": "object"
+													},
+													"type": [
+														"array",
+														"null"
+													]
+												},
+												"type": "array"
+											}
+										},
+										"required": [
+											"ingredients",
+											"steps"
+										],
+										"type": [
+											"object",
+											"null"
+										]
 									},
 									"path": {
 										"items": {
@@ -25417,6 +26013,50 @@ export const CATALOGUE = [
 						"lineage_id": {
 							"description": "What a Cover is drawn from, for a recipe with no photograph — the Lineage id and nothing else (#46).",
 							"type": "string"
+						},
+						"measured": {
+							"additionalProperties": false,
+							"properties": {
+								"ingredients": {
+									"items": {
+										"type": [
+											"string",
+											"null"
+										]
+									},
+									"type": "array"
+								},
+								"steps": {
+									"items": {
+										"items": {
+											"additionalProperties": false,
+											"properties": {
+												"measured": {
+													"type": "string"
+												},
+												"written": {
+													"type": "string"
+												}
+											},
+											"required": [
+												"written",
+												"measured"
+											],
+											"type": "object"
+										},
+										"type": [
+											"array",
+											"null"
+										]
+									},
+									"type": "array"
+								}
+							},
+							"required": [
+								"ingredients",
+								"steps"
+							],
+							"type": "object"
 						},
 						"name": {
 							"description": "The Branch's name where it has one: a variation, or a Branch named when two Cookbooks joined. Null on an unnamed Branch.",
@@ -25726,7 +26366,51 @@ export const CATALOGUE = [
 											"type": "string"
 										},
 										"measured": {
-											"type": "null"
+											"additionalProperties": false,
+											"properties": {
+												"ingredients": {
+													"items": {
+														"type": [
+															"string",
+															"null"
+														]
+													},
+													"type": "array"
+												},
+												"steps": {
+													"items": {
+														"items": {
+															"additionalProperties": false,
+															"properties": {
+																"measured": {
+																	"type": "string"
+																},
+																"written": {
+																	"type": "string"
+																}
+															},
+															"required": [
+																"written",
+																"measured"
+															],
+															"type": "object"
+														},
+														"type": [
+															"array",
+															"null"
+														]
+													},
+													"type": "array"
+												}
+											},
+											"required": [
+												"ingredients",
+												"steps"
+											],
+											"type": [
+												"object",
+												"null"
+											]
 										},
 										"path": {
 											"items": {
@@ -25986,6 +26670,50 @@ export const CATALOGUE = [
 							"lineage_id": {
 								"description": "What a Cover is drawn from, for a recipe with no photograph — the Lineage id and nothing else (#46).",
 								"type": "string"
+							},
+							"measured": {
+								"additionalProperties": false,
+								"properties": {
+									"ingredients": {
+										"items": {
+											"type": [
+												"string",
+												"null"
+											]
+										},
+										"type": "array"
+									},
+									"steps": {
+										"items": {
+											"items": {
+												"additionalProperties": false,
+												"properties": {
+													"measured": {
+														"type": "string"
+													},
+													"written": {
+														"type": "string"
+													}
+												},
+												"required": [
+													"written",
+													"measured"
+												],
+												"type": "object"
+											},
+											"type": [
+												"array",
+												"null"
+											]
+										},
+										"type": "array"
+									}
+								},
+								"required": [
+									"ingredients",
+									"steps"
+								],
+								"type": "object"
 							},
 							"name": {
 								"description": "The Branch's name where it has one: a variation, or a Branch named when two Cookbooks joined. Null on an unnamed Branch.",
@@ -30307,8 +31035,90 @@ export const CATALOGUE = [
 							],
 							"type": "object"
 						},
+						"measured": {
+							"additionalProperties": false,
+							"properties": {
+								"ingredients": {
+									"items": {
+										"type": [
+											"string",
+											"null"
+										]
+									},
+									"type": "array"
+								},
+								"scaled_to": {
+									"additionalProperties": false,
+									"properties": {
+										"amount": {
+											"type": "string"
+										},
+										"noun": {
+											"description": "What the amount counts, as the recipe's own Yield names it. Empty makes the amount a multiplier of the recipe as written.",
+											"type": "string"
+										}
+									},
+									"required": [
+										"amount",
+										"noun"
+									],
+									"type": [
+										"object",
+										"null"
+									]
+								}
+							},
+							"required": [
+								"ingredients",
+								"scaled_to"
+							],
+							"type": "object"
+						},
 						"promotion_declined": {
 							"type": "boolean"
+						},
+						"readings": {
+							"items": {
+								"additionalProperties": false,
+								"properties": {
+									"amount": {
+										"type": [
+											"string",
+											"null"
+										]
+									},
+									"lineage_id": {
+										"description": "The Recipe this line names, which makes the Ingredient a Component. It may name a Lineage this instance does not hold — deleted, never received, or held by nobody here — and the line still reads correctly, because the written line was always the truth.",
+										"type": [
+											"string",
+											"null"
+										]
+									},
+									"target": {
+										"type": [
+											"string",
+											"null"
+										]
+									},
+									"unit": {
+										"type": [
+											"string",
+											"null"
+										]
+									}
+								},
+								"required": [
+									"amount",
+									"unit",
+									"target",
+									"lineage_id"
+								],
+								"type": [
+									"object",
+									"null"
+								]
+							},
+							"type": "array"
 						},
 						"version_id": {
 							"type": "string"
@@ -30318,7 +31128,9 @@ export const CATALOGUE = [
 						"version_id",
 						"content",
 						"against",
-						"promotion_declined"
+						"promotion_declined",
+						"readings",
+						"measured"
 					],
 					"type": [
 						"object",
@@ -30856,8 +31668,90 @@ export const CATALOGUE = [
 							],
 							"type": "object"
 						},
+						"measured": {
+							"additionalProperties": false,
+							"properties": {
+								"ingredients": {
+									"items": {
+										"type": [
+											"string",
+											"null"
+										]
+									},
+									"type": "array"
+								},
+								"scaled_to": {
+									"additionalProperties": false,
+									"properties": {
+										"amount": {
+											"type": "string"
+										},
+										"noun": {
+											"description": "What the amount counts, as the recipe's own Yield names it. Empty makes the amount a multiplier of the recipe as written.",
+											"type": "string"
+										}
+									},
+									"required": [
+										"amount",
+										"noun"
+									],
+									"type": [
+										"object",
+										"null"
+									]
+								}
+							},
+							"required": [
+								"ingredients",
+								"scaled_to"
+							],
+							"type": "object"
+						},
 						"promotion_declined": {
 							"type": "boolean"
+						},
+						"readings": {
+							"items": {
+								"additionalProperties": false,
+								"properties": {
+									"amount": {
+										"type": [
+											"string",
+											"null"
+										]
+									},
+									"lineage_id": {
+										"description": "The Recipe this line names, which makes the Ingredient a Component. It may name a Lineage this instance does not hold — deleted, never received, or held by nobody here — and the line still reads correctly, because the written line was always the truth.",
+										"type": [
+											"string",
+											"null"
+										]
+									},
+									"target": {
+										"type": [
+											"string",
+											"null"
+										]
+									},
+									"unit": {
+										"type": [
+											"string",
+											"null"
+										]
+									}
+								},
+								"required": [
+									"amount",
+									"unit",
+									"target",
+									"lineage_id"
+								],
+								"type": [
+									"object",
+									"null"
+								]
+							},
+							"type": "array"
 						},
 						"version_id": {
 							"type": "string"
@@ -30867,7 +31761,9 @@ export const CATALOGUE = [
 						"version_id",
 						"content",
 						"against",
-						"promotion_declined"
+						"promotion_declined",
+						"readings",
+						"measured"
 					],
 					"type": [
 						"object",
@@ -31412,8 +32308,90 @@ export const CATALOGUE = [
 							],
 							"type": "object"
 						},
+						"measured": {
+							"additionalProperties": false,
+							"properties": {
+								"ingredients": {
+									"items": {
+										"type": [
+											"string",
+											"null"
+										]
+									},
+									"type": "array"
+								},
+								"scaled_to": {
+									"additionalProperties": false,
+									"properties": {
+										"amount": {
+											"type": "string"
+										},
+										"noun": {
+											"description": "What the amount counts, as the recipe's own Yield names it. Empty makes the amount a multiplier of the recipe as written.",
+											"type": "string"
+										}
+									},
+									"required": [
+										"amount",
+										"noun"
+									],
+									"type": [
+										"object",
+										"null"
+									]
+								}
+							},
+							"required": [
+								"ingredients",
+								"scaled_to"
+							],
+							"type": "object"
+						},
 						"promotion_declined": {
 							"type": "boolean"
+						},
+						"readings": {
+							"items": {
+								"additionalProperties": false,
+								"properties": {
+									"amount": {
+										"type": [
+											"string",
+											"null"
+										]
+									},
+									"lineage_id": {
+										"description": "The Recipe this line names, which makes the Ingredient a Component. It may name a Lineage this instance does not hold — deleted, never received, or held by nobody here — and the line still reads correctly, because the written line was always the truth.",
+										"type": [
+											"string",
+											"null"
+										]
+									},
+									"target": {
+										"type": [
+											"string",
+											"null"
+										]
+									},
+									"unit": {
+										"type": [
+											"string",
+											"null"
+										]
+									}
+								},
+								"required": [
+									"amount",
+									"unit",
+									"target",
+									"lineage_id"
+								],
+								"type": [
+									"object",
+									"null"
+								]
+							},
+							"type": "array"
 						},
 						"version_id": {
 							"type": "string"
@@ -31423,7 +32401,9 @@ export const CATALOGUE = [
 						"version_id",
 						"content",
 						"against",
-						"promotion_declined"
+						"promotion_declined",
+						"readings",
+						"measured"
 					],
 					"type": [
 						"object",
@@ -31968,8 +32948,90 @@ export const CATALOGUE = [
 							],
 							"type": "object"
 						},
+						"measured": {
+							"additionalProperties": false,
+							"properties": {
+								"ingredients": {
+									"items": {
+										"type": [
+											"string",
+											"null"
+										]
+									},
+									"type": "array"
+								},
+								"scaled_to": {
+									"additionalProperties": false,
+									"properties": {
+										"amount": {
+											"type": "string"
+										},
+										"noun": {
+											"description": "What the amount counts, as the recipe's own Yield names it. Empty makes the amount a multiplier of the recipe as written.",
+											"type": "string"
+										}
+									},
+									"required": [
+										"amount",
+										"noun"
+									],
+									"type": [
+										"object",
+										"null"
+									]
+								}
+							},
+							"required": [
+								"ingredients",
+								"scaled_to"
+							],
+							"type": "object"
+						},
 						"promotion_declined": {
 							"type": "boolean"
+						},
+						"readings": {
+							"items": {
+								"additionalProperties": false,
+								"properties": {
+									"amount": {
+										"type": [
+											"string",
+											"null"
+										]
+									},
+									"lineage_id": {
+										"description": "The Recipe this line names, which makes the Ingredient a Component. It may name a Lineage this instance does not hold — deleted, never received, or held by nobody here — and the line still reads correctly, because the written line was always the truth.",
+										"type": [
+											"string",
+											"null"
+										]
+									},
+									"target": {
+										"type": [
+											"string",
+											"null"
+										]
+									},
+									"unit": {
+										"type": [
+											"string",
+											"null"
+										]
+									}
+								},
+								"required": [
+									"amount",
+									"unit",
+									"target",
+									"lineage_id"
+								],
+								"type": [
+									"object",
+									"null"
+								]
+							},
+							"type": "array"
 						},
 						"version_id": {
 							"type": "string"
@@ -31979,7 +33041,9 @@ export const CATALOGUE = [
 						"version_id",
 						"content",
 						"against",
-						"promotion_declined"
+						"promotion_declined",
+						"readings",
+						"measured"
 					],
 					"type": [
 						"object",
@@ -32777,8 +33841,90 @@ export const CATALOGUE = [
 							],
 							"type": "object"
 						},
+						"measured": {
+							"additionalProperties": false,
+							"properties": {
+								"ingredients": {
+									"items": {
+										"type": [
+											"string",
+											"null"
+										]
+									},
+									"type": "array"
+								},
+								"scaled_to": {
+									"additionalProperties": false,
+									"properties": {
+										"amount": {
+											"type": "string"
+										},
+										"noun": {
+											"description": "What the amount counts, as the recipe's own Yield names it. Empty makes the amount a multiplier of the recipe as written.",
+											"type": "string"
+										}
+									},
+									"required": [
+										"amount",
+										"noun"
+									],
+									"type": [
+										"object",
+										"null"
+									]
+								}
+							},
+							"required": [
+								"ingredients",
+								"scaled_to"
+							],
+							"type": "object"
+						},
 						"promotion_declined": {
 							"type": "boolean"
+						},
+						"readings": {
+							"items": {
+								"additionalProperties": false,
+								"properties": {
+									"amount": {
+										"type": [
+											"string",
+											"null"
+										]
+									},
+									"lineage_id": {
+										"description": "The Recipe this line names, which makes the Ingredient a Component. It may name a Lineage this instance does not hold — deleted, never received, or held by nobody here — and the line still reads correctly, because the written line was always the truth.",
+										"type": [
+											"string",
+											"null"
+										]
+									},
+									"target": {
+										"type": [
+											"string",
+											"null"
+										]
+									},
+									"unit": {
+										"type": [
+											"string",
+											"null"
+										]
+									}
+								},
+								"required": [
+									"amount",
+									"unit",
+									"target",
+									"lineage_id"
+								],
+								"type": [
+									"object",
+									"null"
+								]
+							},
+							"type": "array"
 						},
 						"version_id": {
 							"type": "string"
@@ -32788,7 +33934,9 @@ export const CATALOGUE = [
 						"version_id",
 						"content",
 						"against",
-						"promotion_declined"
+						"promotion_declined",
+						"readings",
+						"measured"
 					],
 					"type": [
 						"object",
@@ -33291,8 +34439,90 @@ export const CATALOGUE = [
 							],
 							"type": "object"
 						},
+						"measured": {
+							"additionalProperties": false,
+							"properties": {
+								"ingredients": {
+									"items": {
+										"type": [
+											"string",
+											"null"
+										]
+									},
+									"type": "array"
+								},
+								"scaled_to": {
+									"additionalProperties": false,
+									"properties": {
+										"amount": {
+											"type": "string"
+										},
+										"noun": {
+											"description": "What the amount counts, as the recipe's own Yield names it. Empty makes the amount a multiplier of the recipe as written.",
+											"type": "string"
+										}
+									},
+									"required": [
+										"amount",
+										"noun"
+									],
+									"type": [
+										"object",
+										"null"
+									]
+								}
+							},
+							"required": [
+								"ingredients",
+								"scaled_to"
+							],
+							"type": "object"
+						},
 						"promotion_declined": {
 							"type": "boolean"
+						},
+						"readings": {
+							"items": {
+								"additionalProperties": false,
+								"properties": {
+									"amount": {
+										"type": [
+											"string",
+											"null"
+										]
+									},
+									"lineage_id": {
+										"description": "The Recipe this line names, which makes the Ingredient a Component. It may name a Lineage this instance does not hold — deleted, never received, or held by nobody here — and the line still reads correctly, because the written line was always the truth.",
+										"type": [
+											"string",
+											"null"
+										]
+									},
+									"target": {
+										"type": [
+											"string",
+											"null"
+										]
+									},
+									"unit": {
+										"type": [
+											"string",
+											"null"
+										]
+									}
+								},
+								"required": [
+									"amount",
+									"unit",
+									"target",
+									"lineage_id"
+								],
+								"type": [
+									"object",
+									"null"
+								]
+							},
+							"type": "array"
 						},
 						"version_id": {
 							"type": "string"
@@ -33302,7 +34532,9 @@ export const CATALOGUE = [
 						"version_id",
 						"content",
 						"against",
-						"promotion_declined"
+						"promotion_declined",
+						"readings",
+						"measured"
 					],
 					"type": [
 						"object",
@@ -33900,8 +35132,90 @@ export const CATALOGUE = [
 									],
 									"type": "object"
 								},
+								"measured": {
+									"additionalProperties": false,
+									"properties": {
+										"ingredients": {
+											"items": {
+												"type": [
+													"string",
+													"null"
+												]
+											},
+											"type": "array"
+										},
+										"scaled_to": {
+											"additionalProperties": false,
+											"properties": {
+												"amount": {
+													"type": "string"
+												},
+												"noun": {
+													"description": "What the amount counts, as the recipe's own Yield names it. Empty makes the amount a multiplier of the recipe as written.",
+													"type": "string"
+												}
+											},
+											"required": [
+												"amount",
+												"noun"
+											],
+											"type": [
+												"object",
+												"null"
+											]
+										}
+									},
+									"required": [
+										"ingredients",
+										"scaled_to"
+									],
+									"type": "object"
+								},
 								"promotion_declined": {
 									"type": "boolean"
+								},
+								"readings": {
+									"items": {
+										"additionalProperties": false,
+										"properties": {
+											"amount": {
+												"type": [
+													"string",
+													"null"
+												]
+											},
+											"lineage_id": {
+												"description": "The Recipe this line names, which makes the Ingredient a Component. It may name a Lineage this instance does not hold — deleted, never received, or held by nobody here — and the line still reads correctly, because the written line was always the truth.",
+												"type": [
+													"string",
+													"null"
+												]
+											},
+											"target": {
+												"type": [
+													"string",
+													"null"
+												]
+											},
+											"unit": {
+												"type": [
+													"string",
+													"null"
+												]
+											}
+										},
+										"required": [
+											"amount",
+											"unit",
+											"target",
+											"lineage_id"
+										],
+										"type": [
+											"object",
+											"null"
+										]
+									},
+									"type": "array"
 								},
 								"version_id": {
 									"type": "string"
@@ -33911,7 +35225,9 @@ export const CATALOGUE = [
 								"version_id",
 								"content",
 								"against",
-								"promotion_declined"
+								"promotion_declined",
+								"readings",
+								"measured"
 							],
 							"type": [
 								"object",
@@ -34416,8 +35732,90 @@ export const CATALOGUE = [
 										],
 										"type": "object"
 									},
+									"measured": {
+										"additionalProperties": false,
+										"properties": {
+											"ingredients": {
+												"items": {
+													"type": [
+														"string",
+														"null"
+													]
+												},
+												"type": "array"
+											},
+											"scaled_to": {
+												"additionalProperties": false,
+												"properties": {
+													"amount": {
+														"type": "string"
+													},
+													"noun": {
+														"description": "What the amount counts, as the recipe's own Yield names it. Empty makes the amount a multiplier of the recipe as written.",
+														"type": "string"
+													}
+												},
+												"required": [
+													"amount",
+													"noun"
+												],
+												"type": [
+													"object",
+													"null"
+												]
+											}
+										},
+										"required": [
+											"ingredients",
+											"scaled_to"
+										],
+										"type": "object"
+									},
 									"promotion_declined": {
 										"type": "boolean"
+									},
+									"readings": {
+										"items": {
+											"additionalProperties": false,
+											"properties": {
+												"amount": {
+													"type": [
+														"string",
+														"null"
+													]
+												},
+												"lineage_id": {
+													"description": "The Recipe this line names, which makes the Ingredient a Component. It may name a Lineage this instance does not hold — deleted, never received, or held by nobody here — and the line still reads correctly, because the written line was always the truth.",
+													"type": [
+														"string",
+														"null"
+													]
+												},
+												"target": {
+													"type": [
+														"string",
+														"null"
+													]
+												},
+												"unit": {
+													"type": [
+														"string",
+														"null"
+													]
+												}
+											},
+											"required": [
+												"amount",
+												"unit",
+												"target",
+												"lineage_id"
+											],
+											"type": [
+												"object",
+												"null"
+											]
+										},
+										"type": "array"
 									},
 									"version_id": {
 										"type": "string"
@@ -34427,7 +35825,9 @@ export const CATALOGUE = [
 									"version_id",
 									"content",
 									"against",
-									"promotion_declined"
+									"promotion_declined",
+									"readings",
+									"measured"
 								],
 								"type": [
 									"object",
@@ -34533,12 +35933,32 @@ export const CATALOGUE = [
 											"object",
 											"null"
 										]
+									},
+									"yield_nouns": {
+										"additionalProperties": false,
+										"properties": {
+											"many": {
+												"type": "string"
+											},
+											"one": {
+												"type": "string"
+											}
+										},
+										"required": [
+											"one",
+											"many"
+										],
+										"type": [
+											"object",
+											"null"
+										]
 									}
 								},
 								"required": [
 									"branch_id",
 									"title",
-									"written_yield"
+									"written_yield",
+									"yield_nouns"
 								],
 								"type": "object"
 							},
@@ -34721,6 +36141,25 @@ export const CATALOGUE = [
 									"object",
 									"null"
 								]
+							},
+							"yield_nouns": {
+								"additionalProperties": false,
+								"properties": {
+									"many": {
+										"type": "string"
+									},
+									"one": {
+										"type": "string"
+									}
+								},
+								"required": [
+									"one",
+									"many"
+								],
+								"type": [
+									"object",
+									"null"
+								]
 							}
 						},
 						"required": [
@@ -34728,7 +36167,8 @@ export const CATALOGUE = [
 							"title",
 							"gone",
 							"shopping_yield",
-							"written_yield"
+							"written_yield",
+							"yield_nouns"
 						],
 						"type": "object"
 					},
@@ -34998,12 +36438,32 @@ export const CATALOGUE = [
 						"object",
 						"null"
 					]
+				},
+				"yield_nouns": {
+					"additionalProperties": false,
+					"properties": {
+						"many": {
+							"type": "string"
+						},
+						"one": {
+							"type": "string"
+						}
+					},
+					"required": [
+						"one",
+						"many"
+					],
+					"type": [
+						"object",
+						"null"
+					]
 				}
 			},
 			"required": [
 				"branch_id",
 				"title",
 				"written_yield",
+				"yield_nouns",
 				"lines"
 			],
 			"type": "object"
@@ -35108,6 +36568,25 @@ export const CATALOGUE = [
 									"object",
 									"null"
 								]
+							},
+							"yield_nouns": {
+								"additionalProperties": false,
+								"properties": {
+									"many": {
+										"type": "string"
+									},
+									"one": {
+										"type": "string"
+									}
+								},
+								"required": [
+									"one",
+									"many"
+								],
+								"type": [
+									"object",
+									"null"
+								]
 							}
 						},
 						"required": [
@@ -35115,7 +36594,8 @@ export const CATALOGUE = [
 							"title",
 							"gone",
 							"shopping_yield",
-							"written_yield"
+							"written_yield",
+							"yield_nouns"
 						],
 						"type": "object"
 					},
@@ -35305,6 +36785,25 @@ export const CATALOGUE = [
 									"object",
 									"null"
 								]
+							},
+							"yield_nouns": {
+								"additionalProperties": false,
+								"properties": {
+									"many": {
+										"type": "string"
+									},
+									"one": {
+										"type": "string"
+									}
+								},
+								"required": [
+									"one",
+									"many"
+								],
+								"type": [
+									"object",
+									"null"
+								]
 							}
 						},
 						"required": [
@@ -35312,7 +36811,8 @@ export const CATALOGUE = [
 							"title",
 							"gone",
 							"shopping_yield",
-							"written_yield"
+							"written_yield",
+							"yield_nouns"
 						],
 						"type": "object"
 					},
@@ -35522,6 +37022,25 @@ export const CATALOGUE = [
 									"object",
 									"null"
 								]
+							},
+							"yield_nouns": {
+								"additionalProperties": false,
+								"properties": {
+									"many": {
+										"type": "string"
+									},
+									"one": {
+										"type": "string"
+									}
+								},
+								"required": [
+									"one",
+									"many"
+								],
+								"type": [
+									"object",
+									"null"
+								]
 							}
 						},
 						"required": [
@@ -35529,7 +37048,8 @@ export const CATALOGUE = [
 							"title",
 							"gone",
 							"shopping_yield",
-							"written_yield"
+							"written_yield",
+							"yield_nouns"
 						],
 						"type": "object"
 					},
@@ -35736,6 +37256,25 @@ export const CATALOGUE = [
 									"object",
 									"null"
 								]
+							},
+							"yield_nouns": {
+								"additionalProperties": false,
+								"properties": {
+									"many": {
+										"type": "string"
+									},
+									"one": {
+										"type": "string"
+									}
+								},
+								"required": [
+									"one",
+									"many"
+								],
+								"type": [
+									"object",
+									"null"
+								]
 							}
 						},
 						"required": [
@@ -35743,7 +37282,8 @@ export const CATALOGUE = [
 							"title",
 							"gone",
 							"shopping_yield",
-							"written_yield"
+							"written_yield",
+							"yield_nouns"
 						],
 						"type": "object"
 					},
@@ -35938,6 +37478,25 @@ export const CATALOGUE = [
 									"object",
 									"null"
 								]
+							},
+							"yield_nouns": {
+								"additionalProperties": false,
+								"properties": {
+									"many": {
+										"type": "string"
+									},
+									"one": {
+										"type": "string"
+									}
+								},
+								"required": [
+									"one",
+									"many"
+								],
+								"type": [
+									"object",
+									"null"
+								]
 							}
 						},
 						"required": [
@@ -35945,7 +37504,8 @@ export const CATALOGUE = [
 							"title",
 							"gone",
 							"shopping_yield",
-							"written_yield"
+							"written_yield",
+							"yield_nouns"
 						],
 						"type": "object"
 					},
@@ -36135,6 +37695,25 @@ export const CATALOGUE = [
 									"object",
 									"null"
 								]
+							},
+							"yield_nouns": {
+								"additionalProperties": false,
+								"properties": {
+									"many": {
+										"type": "string"
+									},
+									"one": {
+										"type": "string"
+									}
+								},
+								"required": [
+									"one",
+									"many"
+								],
+								"type": [
+									"object",
+									"null"
+								]
 							}
 						},
 						"required": [
@@ -36142,7 +37721,8 @@ export const CATALOGUE = [
 							"title",
 							"gone",
 							"shopping_yield",
-							"written_yield"
+							"written_yield",
+							"yield_nouns"
 						],
 						"type": "object"
 					},
@@ -36382,6 +37962,25 @@ export const CATALOGUE = [
 									"object",
 									"null"
 								]
+							},
+							"yield_nouns": {
+								"additionalProperties": false,
+								"properties": {
+									"many": {
+										"type": "string"
+									},
+									"one": {
+										"type": "string"
+									}
+								},
+								"required": [
+									"one",
+									"many"
+								],
+								"type": [
+									"object",
+									"null"
+								]
 							}
 						},
 						"required": [
@@ -36395,6 +37994,7 @@ export const CATALOGUE = [
 							"gone",
 							"planned_yield",
 							"written_yield",
+							"yield_nouns",
 							"main_photo",
 							"sent_factor",
 							"sent_at",
@@ -36566,6 +38166,25 @@ export const CATALOGUE = [
 								"object",
 								"null"
 							]
+						},
+						"yield_nouns": {
+							"additionalProperties": false,
+							"properties": {
+								"many": {
+									"type": "string"
+								},
+								"one": {
+									"type": "string"
+								}
+							},
+							"required": [
+								"one",
+								"many"
+							],
+							"type": [
+								"object",
+								"null"
+							]
 						}
 					},
 					"required": [
@@ -36579,6 +38198,7 @@ export const CATALOGUE = [
 						"gone",
 						"planned_yield",
 						"written_yield",
+						"yield_nouns",
 						"main_photo",
 						"sent_factor",
 						"sent_at"
@@ -36739,6 +38359,25 @@ export const CATALOGUE = [
 								"object",
 								"null"
 							]
+						},
+						"yield_nouns": {
+							"additionalProperties": false,
+							"properties": {
+								"many": {
+									"type": "string"
+								},
+								"one": {
+									"type": "string"
+								}
+							},
+							"required": [
+								"one",
+								"many"
+							],
+							"type": [
+								"object",
+								"null"
+							]
 						}
 					},
 					"required": [
@@ -36752,6 +38391,7 @@ export const CATALOGUE = [
 						"gone",
 						"planned_yield",
 						"written_yield",
+						"yield_nouns",
 						"main_photo",
 						"sent_factor",
 						"sent_at"
@@ -36904,6 +38544,25 @@ export const CATALOGUE = [
 								"object",
 								"null"
 							]
+						},
+						"yield_nouns": {
+							"additionalProperties": false,
+							"properties": {
+								"many": {
+									"type": "string"
+								},
+								"one": {
+									"type": "string"
+								}
+							},
+							"required": [
+								"one",
+								"many"
+							],
+							"type": [
+								"object",
+								"null"
+							]
 						}
 					},
 					"required": [
@@ -36917,6 +38576,7 @@ export const CATALOGUE = [
 						"gone",
 						"planned_yield",
 						"written_yield",
+						"yield_nouns",
 						"main_photo",
 						"sent_factor",
 						"sent_at"
@@ -37061,6 +38721,25 @@ export const CATALOGUE = [
 								"object",
 								"null"
 							]
+						},
+						"yield_nouns": {
+							"additionalProperties": false,
+							"properties": {
+								"many": {
+									"type": "string"
+								},
+								"one": {
+									"type": "string"
+								}
+							},
+							"required": [
+								"one",
+								"many"
+							],
+							"type": [
+								"object",
+								"null"
+							]
 						}
 					},
 					"required": [
@@ -37074,6 +38753,7 @@ export const CATALOGUE = [
 						"gone",
 						"planned_yield",
 						"written_yield",
+						"yield_nouns",
 						"main_photo",
 						"sent_factor",
 						"sent_at"
@@ -37225,6 +38905,25 @@ export const CATALOGUE = [
 								"object",
 								"null"
 							]
+						},
+						"yield_nouns": {
+							"additionalProperties": false,
+							"properties": {
+								"many": {
+									"type": "string"
+								},
+								"one": {
+									"type": "string"
+								}
+							},
+							"required": [
+								"one",
+								"many"
+							],
+							"type": [
+								"object",
+								"null"
+							]
 						}
 					},
 					"required": [
@@ -37238,6 +38937,7 @@ export const CATALOGUE = [
 						"gone",
 						"planned_yield",
 						"written_yield",
+						"yield_nouns",
 						"main_photo",
 						"sent_factor",
 						"sent_at"
@@ -37377,6 +39077,25 @@ export const CATALOGUE = [
 								"object",
 								"null"
 							]
+						},
+						"yield_nouns": {
+							"additionalProperties": false,
+							"properties": {
+								"many": {
+									"type": "string"
+								},
+								"one": {
+									"type": "string"
+								}
+							},
+							"required": [
+								"one",
+								"many"
+							],
+							"type": [
+								"object",
+								"null"
+							]
 						}
 					},
 					"required": [
@@ -37390,6 +39109,7 @@ export const CATALOGUE = [
 						"gone",
 						"planned_yield",
 						"written_yield",
+						"yield_nouns",
 						"main_photo",
 						"sent_factor",
 						"sent_at"
@@ -37579,6 +39299,25 @@ export const CATALOGUE = [
 									"object",
 									"null"
 								]
+							},
+							"yield_nouns": {
+								"additionalProperties": false,
+								"properties": {
+									"many": {
+										"type": "string"
+									},
+									"one": {
+										"type": "string"
+									}
+								},
+								"required": [
+									"one",
+									"many"
+								],
+								"type": [
+									"object",
+									"null"
+								]
 							}
 						},
 						"required": [
@@ -37592,6 +39331,7 @@ export const CATALOGUE = [
 							"gone",
 							"planned_yield",
 							"written_yield",
+							"yield_nouns",
 							"main_photo",
 							"sent_factor",
 							"sent_at"
@@ -37663,6 +39403,25 @@ export const CATALOGUE = [
 									"object",
 									"null"
 								]
+							},
+							"yield_nouns": {
+								"additionalProperties": false,
+								"properties": {
+									"many": {
+										"type": "string"
+									},
+									"one": {
+										"type": "string"
+									}
+								},
+								"required": [
+									"one",
+									"many"
+								],
+								"type": [
+									"object",
+									"null"
+								]
 							}
 						},
 						"required": [
@@ -37673,7 +39432,8 @@ export const CATALOGUE = [
 							"planned_meals",
 							"was_on_list",
 							"shopping_yield",
-							"written_yield"
+							"written_yield",
+							"yield_nouns"
 						],
 						"type": "object"
 					},
@@ -37733,6 +39493,25 @@ export const CATALOGUE = [
 											"object",
 											"null"
 										]
+									},
+									"yield_nouns": {
+										"additionalProperties": false,
+										"properties": {
+											"many": {
+												"type": "string"
+											},
+											"one": {
+												"type": "string"
+											}
+										},
+										"required": [
+											"one",
+											"many"
+										],
+										"type": [
+											"object",
+											"null"
+										]
 									}
 								},
 								"required": [
@@ -37740,7 +39519,8 @@ export const CATALOGUE = [
 									"title",
 									"gone",
 									"shopping_yield",
-									"written_yield"
+									"written_yield",
+									"yield_nouns"
 								],
 								"type": "object"
 							},
@@ -39284,6 +41064,7 @@ export const METHOD_NAMES = {
 	list_accounts: 'listAccounts',
 	mint_invite: 'mintInvite',
 	disable_account: 'disableAccount',
+	enable_account: 'enableAccount',
 	delete_account: 'deleteAccount',
 	mint_recovery_link: 'mintRecoveryLink',
 	list_account_links: 'listAccountLinks',
@@ -39465,6 +41246,8 @@ export interface KamosuClient {
 	mintInvite(input: MintInviteInput): Promise<Answer<'mint_invite'>>;
 	/** Disable an account so it can no longer obtain a Credential. */
 	disableAccount(input: DisableAccountInput): Promise<Answer<'disable_account'>>;
+	/** Enable a disabled account again. Its password and passkeys sign in once more; the Sessions, Access Keys and Calendar Link the disable ended stay ended. */
+	enableAccount(input: EnableAccountInput): Promise<Answer<'enable_account'>>;
 	/** Delete an account while preserving its Hand in history. The Person's name is freed for somebody new to sign in with; what they wrote keeps their Hand and the name they had. Disabling an account keeps the name. */
 	deleteAccount(input: DeleteAccountInput): Promise<Answer<'delete_account'>>;
 	/** Mint a recovery link for a Person who forgot their password. The link is spent on its one use, and ends any earlier one of theirs still unspent. Setting a password with it signs out everything the old one reached: Sessions, Access Keys, Runner Keys minted with it, and passkeys. */
@@ -39657,11 +41440,11 @@ export interface KamosuClient {
 	buildMeaningIndex(input?: BuildMeaningIndexInput): Promise<Answer<'build_meaning_index'>>;
 	/** Stop matching on meaning and throw the index away. Discards nothing that cannot be rebuilt — the index is derived from the recipes — and keeps both the acceptance, which is history, and the downloaded weights, so turning it back on is a rebuild rather than another download. */
 	turnOffMeaningSearch(input?: TurnOffMeaningSearchInput): Promise<Answer<'turn_off_meaning_search'>>;
-	/** Read a Recipe: its Branch and every Version, oldest first. The Branch comes as it stands, with its whole chain of Versions. Each Version's `measured` lines are scaled to `wanted_yield` where one is given (null for the recipe as written), and otherwise to the Yield the caller's own In Progress Attempt is cooking to; `scaled_to` says which, or is null where the amounts are as written. Nothing is stored. */
+	/** Read a Recipe: its Branch and every Version, oldest first. The Branch comes as it stands, with its whole chain of Versions. Each Version's `measured` lines are scaled to `wanted_yield` where one is given (null for the recipe as written), and otherwise to the Yield the caller's own In Progress Attempt is cooking to; `scaled_to` says which, or is null where the amounts are as written. Scaled, each Ingredient Line's `measured` slot is the whole line at the new amount (`1½ heads of garlic`); as written, it is the conversion alone. Nothing is stored. */
 	getRecipe(input: GetRecipeInput): Promise<Answer<'get_recipe'>>;
-	/** Read the Thread: every Branch of one Lineage you may see. It holds every Version of every Branch of the Lineage this Person can see, oldest first per Branch, with every Attempt hanging off it. An Attempt's eaten_version_id is the Version its rating is about: the As Cooked once that was kept as a Version, otherwise the Version it started from. Its person_name is who cooked, and mine says whether that is you. branch_id is only the entry point — any Branch of the Lineage answers the same Thread. */
+	/** Read the Thread: every Branch of one Lineage you may see. It holds every Version of every Branch of the Lineage this Person can see, oldest first per Branch, with every Attempt hanging off it. An Attempt's eaten_version_id is the Version its rating is about: the As Cooked once that was kept as a Version, otherwise the Version it started from. Its person_name is who cooked, and mine says whether that is you. branch_id is only the entry point: any Branch of the Lineage answers the same Thread, and title is what the recipe is called on that Branch. */
 	getThread(input: GetThreadInput): Promise<Answer<'get_thread'>>;
-	/** Turn a Recipe's Share Link on, and answer the link. One permanent, unguessable address per Recipe, never expiring, freely passed on. Asking twice for a Recipe already shared answers the link it already has rather than minting a second one, with its `url` again. The instance's public address is asked for at the first Share Link and stored once; a link is kept as a token rather than a URL, so `url` is always built against the address stored now. */
+	/** Turn a Recipe's Share Link on, and answer the link. One permanent address per Recipe, named after it as it is called now, never expiring, freely passed on. Asking twice for a Recipe already shared answers the link it already has rather than minting a second one, with its `url` again. The instance's public address is asked for at the first Share Link and stored once; a link is kept as a token rather than a URL, so `url` is always built against the address stored now. */
 	shareRecipe(input: ShareRecipeInput): Promise<Answer<'share_recipe'>>;
 	/** End a Recipe's Share Link. Permanent: the link stops working and turning sharing back on mints a new one, so a withdrawn link stays dead. It reaches no copy already sent, and Kamosu says so rather than letting that be discovered. Answers `shared: false` and no `url`. */
 	endShareLink(input: EndShareLinkInput): Promise<Answer<'end_share_link'>>;
@@ -39679,7 +41462,7 @@ export interface KamosuClient {
 	makeSharedSheet(input: MakeSharedSheetInput): Promise<Answer<'make_shared_sheet'>>;
 	/** Receive a Bundle into your own Cookbook, as a Job. Every recipe it carries is placed under the sender's Hands and travels on under the sender's ids, its Versions, Readings and Photographs exactly as they were sent, while your Cookbook holds it under an id of this instance's own; one your Cookbook already holds is extended by whatever the Bundle carries past it, so the same friend's next Bundle continues their recipe. Another Cookbook here holding it is no part of the question: each Cookbook receives its own copy. Receiving makes nothing of your own — changing what arrived does. A recipe whose history is damaged arrives as a new recipe of your own with no history, and the Import Report says so. Send the file to POST /api/uploads and pass the `upload_id` it answers, or pass it base64-encoded as `data`. */
 	importBundle(input: ImportBundleInput): Promise<Answer<'import_bundle'>>;
-	/** Read a Recipe through its Share Link token. The answer is the Recipe as it stands, its Translations, and its Thread complete back to the first Version with every name and *what changed* line. Never an Attempt, a rating or an Attempt photograph. Public, because holding the token is the whole of the permission — this is what the Share Link page consumes, and the page is not an Operation, so Parity is untouched. */
+	/** Read a Recipe through its Share Link token. The answer is the Recipe as it stands, its Translations, and its Thread complete back to the first Version with every name and *what changed* line. Never an Attempt, a rating or an Attempt photograph. Public, because holding the token is the whole of the permission — this is what the Share Link page consumes, and the page is not an Operation, so Parity is untouched. With `measures`, each version and Component carries `measured`, as get_recipe answers it. */
 	readSharedRecipe(input: ReadSharedRecipeInput): Promise<Answer<'read_shared_recipe'>>;
 	/** Find the last Version two Branches share. It is found by walking both chains back until they meet: never declared, always computed. A chain that does not converge on a shared first Version answers a damaged-Bundle error rather than a guess. A Translation has no Branch Point with its source, nor with another Translation of it: its chain starts fresh, so the two share no Version and the call is refused. Read the link from `translation` on the Branch in `get_thread` or `get_recipe`, or from `translates_version_id` on each of the Translation's Versions. */
 	branchPoint(input: BranchPointInput): Promise<Answer<'branch_point'>>;

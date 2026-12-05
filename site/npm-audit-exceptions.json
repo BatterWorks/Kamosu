@@ -1,0 +1,4 @@
+{
+	"about": "npm advisories read and judged not to apply to the docs site, each with its reason: ui/npm-audit-exceptions.json's twin for site/'s tree, read by ui/tools/npm-audit.mjs when `just audit` runs. The site is static files built on a developer's machine or a release's, and nothing of its tree runs on a server. An id belongs here only when the advisory has been read and the real fix tried first, never to quiet a build.",
+	"ignore": []
+}

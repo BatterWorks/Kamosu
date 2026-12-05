@@ -13,11 +13,29 @@
  * #49). A screen shows what `get_recipe` answers and never works a line out.
  */
 import type { ReadonlyURLSearchParams } from '$app/state';
+import { m } from '#lib/paraglide/messages.js';
 import { parseAmount, yieldScale } from '#lib/offline/shopping.js';
 import type { GetRecipeOutput } from '#lib/api/catalogue.js';
 
 export type Written = GetRecipeOutput['versions'][number]['content']['yield'];
 export type Wanted = GetRecipeOutput['versions'][number]['scaled_to'];
+/** The Yield's noun for one and for many, from the Core (#705). */
+export type YieldNouns = GetRecipeOutput['versions'][number]['yield_nouns'];
+
+/**
+ * The recipe's noun worded for `count` (#705): `1 serving`, `2 servings`.
+ * One and any part of one take the singular, and two and more the plural.
+ * Between the two a Language decides, French staying singular (*1½ portion*),
+ * and the Core sends no Language, so the noun is as the recipe wrote it
+ * (#709). So it is for a range, and with no nouns from the Core.
+ */
+export function nounFor(count: string, written: Written, nouns?: YieldNouns): string {
+	const noun = written?.noun ?? '';
+	const counted = parseAmount(count);
+	if (!nouns || counted === null || counted <= 0) return noun;
+	if (counted <= 1) return nouns.one;
+	return counted >= 2 ? nouns.many : noun;
+}
 
 /**
  * Whether a choice is a multiplier (`×2`) rather than an amount of what the
@@ -66,6 +84,8 @@ export function timesOf(written: Written, times: number): Wanted {
 
 /** One of the quick choices: what it is, and the two halves of its label. */
 export interface Choice {
+	/** Which of the four it is: half, as written, double or triple. */
+	of: (typeof TIMES)[number];
 	wanted: Wanted;
 	/** `×2`, `×½`, or null for the recipe as written. */
 	times: string | null;
@@ -77,6 +97,7 @@ export function choices(written: Written): Choice[] {
 	return TIMES.map((times) => {
 		const wanted = timesOf(written, times);
 		return {
+			of: times,
 			wanted,
 			times: times === 1 ? null : `×${timesText(times)}`,
 			count:
@@ -122,9 +143,21 @@ export function counts(written: Written): boolean {
  * A Yield as a reader says it — `24 servings`, or `×2` for a multiplier — or
  * null for none. What a recipe makes is said the same way.
  */
-export function said(wanted: Wanted | Written): string | null {
+export function said(wanted: Wanted | Written, nouns?: YieldNouns): string | null {
 	if (!wanted) return null;
-	return isMultiplier(wanted) ? `×${wanted.amount}` : `${wanted.amount} ${wanted.noun}`;
+	if (isMultiplier(wanted)) return `×${wanted.amount}`;
+	return `${wanted.amount} ${nounFor(wanted.amount, wanted, nouns)}`;
+}
+
+/**
+ * How much of a recipe is planned, shopped for or was cooked (#737), or what
+ * it makes where nothing was chosen (#709). Its noun is worded only where it is the recipe's
+ * own: one typed or sent by an agent, such as *trays*, scales nothing and
+ * stays as it was typed, so it never reads as an amount that does.
+ */
+export function saidOf(wanted: Wanted, written: Written, nouns?: YieldNouns): string | null {
+	const shown = wanted ?? written;
+	return said(shown, shown?.noun === written?.noun ? nouns : null);
 }
 
 /**
@@ -156,4 +189,34 @@ export function fromSearch(search: ReadonlyURLSearchParams): Wanted | undefined 
 	const noun = search.get('noun');
 	if (amount === null || noun === null) return undefined;
 	return { amount, noun };
+}
+
+/**
+ * A quick choice's words (#651). Where it counts in the recipe's noun it is
+ * the short name, and what it comes to stands beside it; where it does not,
+ * it says what it is of the recipe in whole.
+ */
+export function choiceName(of: number, counted: boolean): string {
+	if (counted)
+		return of === 0.5
+			? m.how_much_half()
+			: of === 2
+				? m.how_much_double()
+				: of === 3
+					? m.how_much_triple()
+					: m.how_much_as_written();
+	return wholeRecipe(of) ?? m.how_much_recipe_as_written();
+}
+
+/**
+ * A multiple of the whole recipe in words, where it is one of the four:
+ * *Twice the recipe* rather than `×2`, which the audit found needed decoding
+ * (#651, C3). Any other multiple has no words, and is said as `×1.5`.
+ */
+export function wholeRecipe(of: number | null): string | null {
+	if (of === 0.5) return m.how_much_half_recipe();
+	if (of === 1) return m.how_much_recipe_as_written();
+	if (of === 2) return m.how_much_twice_recipe();
+	if (of === 3) return m.how_much_three_times_recipe();
+	return null;
 }

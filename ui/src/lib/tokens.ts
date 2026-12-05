@@ -32,6 +32,10 @@ export const COLOUR_ORDER = [
 	'--color-cook-panel',
 	'--color-cook-accent',
 	'--color-cook-on-accent',
+	'--color-cook-soft',
+	'--color-cook-line',
+	'--color-cook-beni',
+	'--color-cook-accent-2',
 ] as const;
 
 export const RADIUS_ORDER = ['--radius-sm', '--radius-md', '--radius-lg', '--radius-pill'] as const;
@@ -44,14 +48,21 @@ export const TYPE_ORDER = [
 	'--text-step',
 	'--text-title',
 	'--text-panel-figure',
+	// Kamosu's name in the phone's header (#655).
+	'--text-name',
 	'--text-shelf-heading',
 	'--text-line',
 	'--text-list-title',
 	'--text-body',
 	'--text-tile-title',
 	'--text-step-reading',
+	// The letters down Recipes' edge on the wide layout, and on the phone (#650).
+	'--text-letter-wide',
+	// A place's word in the tab bar and the rail (#655).
+	'--text-place',
 	'--text-read',
 	'--text-label',
+	'--text-letter',
 	// The cooking screen on the wide layout, read from the counter (#197).
 	// Its Step is larger than everything above.
 	'--text-step-far',

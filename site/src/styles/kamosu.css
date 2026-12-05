@@ -1,0 +1,136 @@
+/* The docs site in Kamosu's look (#793): Starlight's own shape, wearing
+   Kamosu's paper, indigo ink, two typefaces and mark. The maintainer chose
+   look B on #793: an indigo band across the top, as Kamosu's cooking screen
+   is indigo, the sidebar on paper, the page on card, and section headings in
+   the interface's sans face under titles in the display face. Every colour and face
+   here is a token from ui/src/app.css, which kamosu-look.mjs copies into
+   kamosu-tokens.css at each build; none is written twice. Light only, since
+   Kamosu has no dark mode (ADR 0045). */
+
+:root,
+:root[data-theme='light'],
+[data-theme='light'] ::backdrop {
+	color-scheme: light;
+
+	--sl-font: var(--font-sans);
+
+	/* Starlight's light theme names its greys from the strongest ink
+	   (`white`) to the page itself (`black`). */
+	--sl-color-white: var(--color-ink);
+	--sl-color-gray-1: var(--color-ink);
+	--sl-color-gray-2: var(--color-ink);
+	--sl-color-gray-3: var(--color-ink-2);
+	--sl-color-gray-4: var(--color-ink-2);
+	--sl-color-gray-5: var(--color-rule);
+	--sl-color-gray-6: var(--color-ground-2);
+	--sl-color-gray-7: var(--color-ground);
+	--sl-color-black: var(--color-ground);
+
+	--sl-color-accent-high: var(--color-accent);
+	--sl-color-accent: var(--color-accent);
+	--sl-color-accent-low: var(--color-ground-2);
+	--sl-color-text-accent: var(--color-accent);
+	--sl-color-text-invert: var(--color-on-accent);
+	--sl-color-bg-accent: var(--color-accent);
+
+	--sl-color-text: var(--color-ink);
+	--sl-color-bg: var(--color-card);
+	--sl-color-bg-nav: var(--color-accent);
+	--sl-color-bg-sidebar: var(--color-ground);
+	--sl-color-bg-inline-code: var(--color-ground-2);
+	--sl-color-hairline: var(--color-rule);
+	--sl-color-hairline-light: var(--color-rule);
+	--sl-color-hairline-shade: var(--color-rule);
+}
+
+/* Titles in the display face, as a recipe's title is in Kamosu; the
+   headings inside a page in the interface's sans face. */
+h1,
+.site-title,
+.hero h1 {
+	font-family: var(--font-display);
+	font-weight: 600;
+	letter-spacing: -0.01em;
+}
+
+.sl-markdown-content :is(h2, h3) {
+	font-family: var(--font-sans);
+	font-weight: 700;
+	letter-spacing: 0;
+}
+
+/* The indigo band: the site's title and the controls in it in paper. */
+header.header {
+	border-bottom-color: var(--color-accent);
+}
+
+.site-title,
+.site-title span {
+	color: var(--color-on-accent);
+	font-size: 1.375rem;
+}
+
+.site-title img {
+	border-radius: var(--radius-md);
+	outline: 1px solid var(--color-on-accent);
+}
+
+header.header site-search button,
+header.header starlight-menu-button button {
+	background: var(--color-accent-2);
+	border-color: var(--color-accent-2);
+	color: var(--color-on-accent);
+}
+
+header.header site-search button kbd {
+	background: var(--color-accent);
+	border-color: var(--color-accent);
+	color: var(--color-on-accent);
+}
+
+/* On a phone, the page's own contents sit under the band, on paper. */
+mobile-starlight-toc nav {
+	background-color: var(--color-ground);
+	border-top-color: var(--color-rule);
+}
+
+.hero {
+	border-bottom: 1px solid var(--color-rule);
+}
+
+/* Corners are near-square everywhere in Kamosu. */
+.sl-markdown-content :is(pre, code, table, img, .expressive-code .frame),
+starlight-tabs,
+.sl-link-card,
+.card,
+site-search button,
+.sl-link-button {
+	border-radius: var(--radius-md);
+}
+
+/* A picture of a phone's screen is drawn 300px wide (the maintainer's
+   choice on #793), centred, with a hairline, so a paper-coloured screen does not melt into the paper-coloured
+   page. */
+.sl-markdown-content img {
+	display: block;
+	width: 300px;
+	max-width: 100%;
+	height: auto;
+	margin-inline: auto;
+	border: 1px solid var(--color-rule);
+}
+
+.sl-markdown-content a {
+	text-underline-offset: 0.2em;
+}
+
+/* Starlight's filled button: indigo, as Kamosu's one thing to tap is. */
+.sl-link-button.primary {
+	background: var(--color-accent);
+	border-color: var(--color-accent);
+	color: var(--color-on-accent);
+}
+.sl-link-button.secondary {
+	border-color: var(--color-accent);
+	color: var(--color-accent);
+}

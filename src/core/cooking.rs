@@ -98,7 +98,7 @@ impl Core {
 
             let id = attempt_id
                 .map(str::to_string)
-                .unwrap_or_else(|| format!("at_{}", hex::encode(random_bytes(8))));
+                .unwrap_or_else(|| new_id("at"));
             conn.execute(
                 "INSERT INTO attempts (id, lineage_id, person_id, version_id, created_at, last_action_at) \
                  VALUES (?1, ?2, ?3, ?4, ?5, ?5)",
@@ -779,6 +779,9 @@ impl Core {
                 .map_err(|e| OpError::internal(format!("cannot read the diary: {e}")))?
                 .collect::<Result<_, _>>()
                 .map_err(|e| OpError::internal(format!("cannot read the diary: {e}")))?;
+            for entry in &mut entries {
+                measure_as_cooked(conn, entry)?;
+            }
 
             // Keyed by Lineage *and* the Version cooked, because those are the
             // two things the answer turns on: a Lineage that has left the shelf
@@ -1217,14 +1220,46 @@ fn attempt_photographs(conn: &Connection, attempt_id: &str) -> Result<Vec<String
 }
 
 fn attempt_by_id(conn: &Connection, id: &str) -> Result<Value, OpError> {
-    conn.query_row(
-        &format!("SELECT {ATTEMPT_COLUMNS} FROM attempts WHERE id = ?1"),
-        params![id],
-        attempt_row,
-    )
-    .optional()
-    .map_err(|e| OpError::internal(format!("cannot read Attempt: {e}")))?
-    .ok_or_else(no_such_attempt)
+    let mut attempt = conn
+        .query_row(
+            &format!("SELECT {ATTEMPT_COLUMNS} FROM attempts WHERE id = ?1"),
+            params![id],
+            attempt_row,
+        )
+        .optional()
+        .map_err(|e| OpError::internal(format!("cannot read Attempt: {e}")))?
+        .ok_or_else(no_such_attempt)?;
+    measure_as_cooked(conn, &mut attempt)?;
+    Ok(attempt)
+}
+
+/// Lay beside an Attempt's As Cooked its lines read and measured for its cook,
+/// at the Yield the cooking holds (#713). Nothing where the cooking followed
+/// the recipe. Only the cook is ever served an As Cooked, so the cook is the
+/// reader.
+pub(super) fn measure_as_cooked(conn: &Connection, attempt: &mut Value) -> Result<(), OpError> {
+    if attempt["as_cooked"].is_null() {
+        return Ok(());
+    }
+    let person_id = attempt["person_id"]
+        .as_str()
+        .expect("person_id is always a string");
+    let version_id = attempt["version_id"]
+        .as_str()
+        .expect("version_id is always a string");
+    let measured = as_cooked_measured(
+        conn,
+        version_id,
+        &attempt["as_cooked"]["content"],
+        &Reader::of(conn, person_id)?,
+        &attempt["cooking_yield"],
+    )?;
+    attempt["as_cooked"]["readings"] = json!(measured.readings);
+    attempt["as_cooked"]["measured"] = json!({
+        "ingredients": measured.ingredients,
+        "scaled_to": measured.scaled_to,
+    });
+    Ok(())
 }
 
 /// The recipe one diary entry was cooked from: which Branch it opens, and
@@ -1270,42 +1305,71 @@ fn diary_recipe(
     // What the Version COOKED says it makes, off that Version rather than the
     // shelf's head, so a recipe edited since still says what it said then
     // beside how much was cooked (#109).
-    let written_yield: Option<String> = conn
+    let cooked: Value = conn
         .query_row(
-            "SELECT json_extract(content, '$.yield') FROM versions WHERE id = ?1",
+            "SELECT content FROM versions WHERE id = ?1",
             params![version_id],
-            |row| row.get(0),
+            |row| row.get::<_, String>(0),
         )
         .optional()
         .map_err(|e| OpError::internal(format!("cannot read the Version cooked: {e}")))?
-        .flatten();
-    let written_yield = written_yield
-        .and_then(|text| serde_json::from_str::<Value>(&text).ok())
+        .and_then(|text| serde_json::from_str(&text).ok())
         .unwrap_or(Value::Null);
+    let language = cooked_language(conn, person_id, lineage_id, version_id, &cooked)?;
 
-    // `title` is an `Option` only because `json_extract` is: every Version
-    // carries a non-empty title by construction (`parse_recipe_content`
+    // `title` is an `Option` only because reading it out of JSON is: every
+    // Version carries a non-empty title by construction (`parse_recipe_content`
     // refuses one without), so the empty string below is the shape of a
     // hand-edited database rather than anything a Door can produce.
     let (branch_id, title) = match on_the_shelf {
         Some((branch_id, title)) => (Some(branch_id), title),
-        None => {
-            let remembered: Option<String> = conn
-                .query_row(
-                    "SELECT json_extract(content, '$.title') FROM versions WHERE id = ?1",
-                    params![version_id],
-                    |row| row.get(0),
-                )
-                .optional()
-                .map_err(|e| OpError::internal(format!("cannot read the Version cooked: {e}")))?
-                .flatten();
-            (None, remembered)
-        }
+        None => (None, cooked["title"].as_str().map(str::to_string)),
     };
     Ok(json!({
         "branch_id": branch_id,
         "title": title.unwrap_or_default(),
-        "written_yield": written_yield,
+        "written_yield": cooked["yield"],
+        "yield_nouns": yield_nouns_of(&cooked["yield"], &language),
+    }))
+}
+
+/// The Language the Version cooked is written in, for its Yield's noun (#737).
+///
+/// Not [`written_language`], which asks every Branch holding the Version: a
+/// Version is its content (ADR 0004), so another recipe written alike, or
+/// somebody's Copy, holds the same one and may say another Language of it.
+/// This asks the Branches of this recipe the cook sees, their own first. A
+/// Branch holding it twice had its Language set, and the later occurrence
+/// says. Where the cook sees none, the recipe deleted for one, the text itself
+/// is read.
+fn cooked_language(
+    conn: &Connection,
+    person_id: &str,
+    lineage_id: &str,
+    version_id: &str,
+    content: &Value,
+) -> Result<String, OpError> {
+    let recorded: Option<String> = conn
+        .query_row(
+            &format!(
+                "SELECT COALESCE(branch_versions.language, branches.language) \
+                   FROM branch_versions \
+                   JOIN branches ON branches.id = branch_versions.branch_id \
+                  WHERE branches.lineage_id = ?2 AND {} \
+                    AND branch_versions.version_id = ?3 \
+                  ORDER BY {}, branch_versions.sequence DESC LIMIT 1",
+                visible_to("branches", "?1"),
+                own_first("branches", "?1"),
+            ),
+            params![person_id, lineage_id, version_id],
+            |row| row.get(0),
+        )
+        .optional()
+        .map_err(|e| OpError::internal(format!("cannot read a Version's Language: {e}")))?;
+    Ok(recorded.unwrap_or_else(|| {
+        crate::language::detect_content(content)
+            .unwrap_or(crate::language::UNKNOWN)
+            .to_string()
     }))
 }
 
@@ -1443,7 +1507,7 @@ pub(super) fn record_finished_attempt(
     conn: &Connection,
     attempt: FinishedAttempt<'_>,
 ) -> Result<String, OpError> {
-    let id = format!("at_{}", hex::encode(random_bytes(8)));
+    let id = new_id("at");
     conn.execute(
         "INSERT INTO attempts (id, lineage_id, person_id, version_id, note, photographs, \
                                finished_at, created_at, last_action_at) \

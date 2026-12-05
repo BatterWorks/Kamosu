@@ -13,10 +13,31 @@ open_units = [
     "sheets", "block", "blocks", "cube", "cubes", "bundle", "bundles",
     # A pour of oil or wine, as #181 made `filet` one in French (#186).
     "glug", "glugs",
+    # Every container below is counted the way a can is: `1 tub ricotta` is
+    # one tub of *ricotta* (#781).
+    "pack", "packs", "pkg", "pkgs", "pouch", "pouches", "carton", "cartons",
+    "tub", "tubs", "tube", "tubes", "pot", "pots", "punnet", "punnets",
+    "container", "containers",
     # A length of ginger or lemongrass, the same in all three Languages
     # (#207): `Gingembre : 1 à 3 cm`. It measures the Food and converts to
     # nothing, as a *gousse* does.
     "cm",
+]
+# What a food is sold in, so a measure before one is its size (#708).
+containers = [
+    "can", "cans", "tin", "tins", "jar", "jars", "bottle", "bottles", "box",
+    "boxes", "bag", "bags", "packet", "packets", "package", "packages",
+    "pack", "packs", "pkg", "pkgs", "sachet", "sachets", "pouch", "pouches",
+    "carton", "cartons", "tub", "tubs", "tube", "tubes", "pot", "pots",
+    "punnet", "punnets", "container", "containers",
+]
+container_foods = [
+    "pot roast", "pot roasts", "pot barley", "pot sticker", "pot stickers",
+    "pot pie", "pot pies", "pot noodle", "pot noodles", "pot liquor",
+    "bottle gourd", "bottle gourds", "bottle masala", "tube pasta",
+    "tube steak", "tube steaks", "pot cheese", "pot marjoram",
+    # The Tunisian pastry, which a Spanish brik of cream is not (#781).
+    "brik pastry", "brik sheets", "brik leaves",
 ]
 sizes = [
     "large", "small", "medium", "big", "whole", "extra", "jumbo",
@@ -74,7 +95,8 @@ names_nothing_alone = [
     "cube", "cubes", "piece", "pieces", "chunk", "chunks", "flake", "flakes",
     "wedge", "wedges", "fillet", "fillets", "stem", "stems", "seed", "seeds",
     "sheet", "sheets", "ball", "balls", "portion", "portions", "pouch",
-    "pouches", "spoon", "spoons", "bulk", "loaf", "splash", "minute",
+    "pouches", "spoon", "spoons", "bulk", "loaf", "splash", "minute", "soft",
+    "silken", "firm",
 ]
 cuts_and_parts = [
     "thigh", "thighs", "breast", "breasts", "drumstick", "drumsticks", "wing",
@@ -96,6 +118,9 @@ made_from = [
     "broth", "bouillon", "sauce", "flour", "meal", "oil", "butter", "milk",
     "cream", "syrup", "vinegar", "purée", "puree", "concentrate", "jam",
     "jelly", "water",
+    # *500 g carrot and onion mix* is no onion where a line of onions
+    # stands beside it (#704).
+    "mix",
 ]
 made_here = [
     "sauce", "mixture", "marinade", "dressing", "batter", "dough", "glaze",
@@ -107,12 +132,20 @@ name_tails = [
 amount_ranges = [
     "to", "or",
 ]
+approximately = [
+    "about", "approx", "approximately", "around", "roughly", "ca", "circa",
+]
 choices = [
     "or", "and/or",
 ]
 food_ends = [
     "to", "into", "onto", "over", "with", "in", "on", "for", "from", "and",
     "then", "until",
+]
+not_in_a_long_name = [
+    "plus", "more", "as", "if", "at", "but", "by", "so", "that", "which",
+    "when", "while", "once", "like", "such", "preferably", "ideally",
+    "optionally", "about", "per", "each", "is", "are",
 ]
 
 # --- Timers and ovens in a Step's text ---
@@ -124,6 +157,18 @@ timer_ranges = [
 ]
 timer_more = [
     "more", "additional", "further", "extra", "other",
+]
+past_wait_opens = [
+    "after", "once", "when",
+]
+past_wait_done = [
+    "has", "have", "had",
+]
+past_wait_of = [
+    "of",
+]
+past_wait_names = [
+    "time", "rest", "rise", "proof", "fermentation", "resting", "rising", "proofing",
 ]
 spoken_half = [
     "and a half",
@@ -150,6 +195,14 @@ step_for = [
 step_stocks = [
     "stock", "broth", "bouillon",
 ]
+step_kinds = [
+    "red", "white", "black", "green", "yellow", "brown", "pink", "golden",
+    "sweet", "dry", "light", "dark", "smoked", "salted", "unsalted",
+    "sweetened", "unsweetened",
+]
+step_left_in_the_pan = [
+    "fat", "grease", "drippings", "juices",
+]
 step_ingredients = [
     "ingredient", "ingredients",
 ]
@@ -166,6 +219,57 @@ step_next_actions = [
 ]
 step_and = [
     "and",
+]
+step_also = [
+    "also", "with", "plus", "all",
+]
+step_set_aside = [
+    "aside", "reserve",
+]
+step_except = [
+    "besides", "except", "excluding",
+]
+step_more = [
+    "more",
+]
+step_cooks = [
+    "cook", "boil", "fry", "brown", "sear", "roast", "bake", "grill", "toast",
+    "simmer", "saute", "poach", "steam", "braise", "stew", "blanch", "render",
+    "caramelise", "caramelize", "soften", "sweat",
+]
+step_softens = [
+    "soften",
+]
+step_softened_foods = [
+    "butter", "margarine", "shortening", "lard", "cheese", "cheeses", "ice",
+    "gelatin", "gelatine", "yeast", "raisins", "sultanas", "currants", "dates",
+    "prunes", "figs", "apricots", "tortilla", "tortillas",
+]
+step_sweats = [
+    "sweat",
+]
+step_salt = [
+    "salt",
+]
+step_back = [
+    "back", "return",
+]
+step_portions = [
+    "rest", "remaining", "remainder", "half", "other", "portion", "part",
+    "little", "bit", "some", "pinch", "splash", "dash", "drizzle", "handful",
+]
+step_rest = [
+    "rest", "remaining", "remainder", "other",
+]
+step_other_forms = [
+    "powder", "paste", "extract", "seed", "seeds", "flake", "flakes",
+    "granule", "granules",
+]
+step_each = [
+    "each", "apiece",
+]
+step_each_time = [
+    "time", "times",
 ]
 
 # --- Reading a paste ---
@@ -283,4 +387,58 @@ minute = [
 ]
 hour = [
     "hour", "hours", "hr", "hrs", "h",
+]
+
+# --- The plurals no rule of `units::english_plural` reaches, each with its singular ---
+
+[irregular]
+"people" = "person"
+"leaves" = "leaf"
+"loaves" = "loaf"
+"halves" = "half"
+"tomatoes" = "tomato"
+"potatoes" = "potato"
+"cookies" = "cookie"
+"pies" = "pie"
+"molasses" = "molasses"
+"fries" = "fries"
+"fish" = "fish"
+
+# --- What a Step calls a food by that its name never holds, and the names it stands for ---
+
+[step_other_names]
+"mince" = [
+    "ground beef", "ground pork", "ground lamb", "ground veal", "ground turkey",
+    "ground chicken", "ground meat", "minced beef", "minced pork", "minced lamb",
+    "minced meat",
+]
+# *Cut the meat* is the beef, though no beef stock cube is the meat: a name
+# here counts only where it holds the line's main word (#704).
+"meat" = [
+    "beef", "pork", "lamb", "veal", "mutton", "venison", "goat", "rabbit",
+    "chicken", "duck", "turkey", "chuck", "brisket", "shank", "oxtail",
+]
+"herbs" = [
+    "sage", "thyme", "rosemary", "parsley", "basil", "oregano", "marjoram",
+    "tarragon", "dill", "chives", "mint", "cilantro", "chervil",
+    "bay leaf", "bay leaves", "savory",
+]
+# The vegetables a recipe cooks together. Tomatoes, potatoes, garlic and
+# chillies are left out, since a recipe as often adds them apart from *the
+# vegetables*, and a wrong link is worse than a missing one. Bare *pepper* and
+# *fennel* are as often the spice, and bare *pea* the split or the chick pea
+# (#706).
+"vegetables" = [
+    "artichoke", "asparagus", "aubergine", "beetroot", "bell pepper",
+    "bok choy", "broccoli", "broccolini", "brussels sprout", "cabbage",
+    "capsicum", "carrot", "cauliflower", "cavolo nero", "celeriac", "celery",
+    "chard",
+    "courgette", "cucumber", "eggplant", "endive", "fennel bulb",
+    "green bean", "green pepper", "kale", "leek", "mangetout", "mushroom",
+    "okra", "onion",
+    "orange pepper", "pak choi", "parsnip", "garden pea", "green pea", "frozen pea", "pumpkin", "radish",
+    "red pepper", "romanesco",
+    "rutabaga", "shallot", "snow pea", "spinach", "squash",
+    "sugar snap", "swede", "sweet pepper", "sweetcorn", "turnip",
+    "yellow pepper", "zucchini",
 ]

@@ -49,6 +49,7 @@ async function drawnPage(): Promise<string> {
 		get_recipe: recipeWithTheAddress(),
 		get_thread: {
 			lineage_id: 'l_1',
+			title: 'Tteokbokki',
 			branches: [threadBranch('b_1', { hand_id: 'h_1', head_version_id: 'v_1' })],
 			versions: [],
 			attempts: [],
@@ -64,7 +65,13 @@ async function drawnPage(): Promise<string> {
 		},
 		list_kitchens: MY_KITCHENS,
 		note_recipe_opened: { lineage_id: 'l_1', opened_at: '2026-09-22T00:00:00Z' },
-		shopping_basis: { branch_id: 'b_1', title: 'Miso Soup', written_yield: null, lines: [] },
+		shopping_basis: {
+			branch_id: 'b_1',
+			title: 'Miso Soup',
+			written_yield: null,
+			yield_nouns: null,
+			lines: [],
+		},
 		get_shopping_list: { chosen: [], rows: [] },
 	});
 	render(RecipeTestHarness, { props: { client: kamosu.client, branchId: 'b_1' } });

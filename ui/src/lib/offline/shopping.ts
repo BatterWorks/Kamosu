@@ -186,6 +186,7 @@ const UNITS: Unit[] = [
 	{ id: 'teaspoon', family: 'volume', system: 'customary', base: CUP / 48 },
 	{ id: 'tablespoon', family: 'volume', system: 'customary', base: CUP / 16 },
 	{ id: 'cup', family: 'volume', system: 'customary', base: CUP },
+	{ id: 'quart', family: 'volume', system: 'customary', base: CUP * 4 },
 	{ id: 'fluid ounce', family: 'volume', system: 'customary', base: 29.5735295625 },
 	{ id: 'imperial tablespoon', family: 'volume', system: 'customary', base: 17.758164 },
 	{ id: 'australian tablespoon', family: 'volume', system: 'customary', base: 20 },
@@ -239,16 +240,29 @@ function inCustomaryMass(grams: number): Measured {
 	return grams < pound ? at(grams, 'ounce', unit('ounce').base) : at(grams, 'pound', pound);
 }
 
-/** `units::round_to`: to something a scale or a jug can show. */
+/** `units::step_of`: the mark an amount is rounded to. */
+function stepOf(quantity: number, id: string | null): number {
+	if (id === 'gram') return quantity < 100 ? 1 : 5;
+	if (id === 'kilogram' || id === 'litre') return 0.05;
+	if (id === 'millilitre') return quantity < 25 ? 1 : quantity < 100 ? 5 : 10;
+	if (id === 'teaspoon') return quantity < 1 ? 0.125 : 0.25;
+	if (id === 'tablespoon' || id === 'ounce' || id === 'pound') return 0.25;
+	return 0.125;
+}
+
+/** `units::rounds_to_nothing`: under half the smallest mark (#702). */
+function roundsToNothing(quantity: number, id: string | null): boolean {
+	return quantity > 0 && roundHalfAway(quantity / stepOf(quantity, id)) === 0;
+}
+
+/** `units::round_to`: to something a scale or a jug can show, and never to nothing. */
 function roundTo(quantity: number, id: string | null): number {
-	let step = 0.125;
-	if (id === 'gram') step = quantity < 100 ? 1 : 5;
-	else if (id === 'kilogram' || id === 'litre') step = 0.05;
-	else if (id === 'millilitre') step = quantity < 25 ? 1 : quantity < 100 ? 5 : 10;
-	else if (id === 'cup') step = 0.125;
-	else if (id === 'teaspoon' || id === 'tablespoon' || id === 'ounce' || id === 'pound')
-		step = 0.25;
-	return roundHalfAway(quantity / step) * step;
+	const step = stepOf(quantity, id);
+	if (roundsToNothing(quantity, id)) return step;
+	const rounded = roundHalfAway(quantity / step) * step;
+	const thirds = roundHalfAway(quantity * 3) / 3;
+	const nearer = Math.abs(thirds - quantity) < Math.abs(rounded - quantity);
+	return (id === null || id === 'cup') && thirds > 0 && nearer ? thirds : rounded;
 }
 
 /** Rust's `f64::round`: halves go away from zero, where `Math.round` sends -0.5 up. */
@@ -258,7 +272,12 @@ function roundHalfAway(value: number): number {
 
 /** `units::as_decimal`: `250`, `1.5`, never `1.50`. */
 export function asDecimal(quantity: number): string {
-	return quantity.toFixed(2).replace(/0+$/, '').replace(/\.$/, '');
+	return trimmed(quantity.toFixed(2));
+}
+
+/** `units::trimmed`: a figure written to fixed places, with its trailing zeroes off. */
+function trimmed(rendered: string): string {
+	return rendered.replace(/0+$/, '').replace(/\.$/, '');
 }
 
 /** `units::as_fraction`: `4½`, the way the cups in the drawer are marked. */
@@ -293,6 +312,7 @@ function display(of: Unit, language: string, plural: boolean): string {
 		ounce: 'oz',
 		pound: 'lb',
 		'fluid ounce': 'fl oz',
+		quart: 'qt',
 		'imperial tablespoon': 'imperial tbsp',
 		'australian tablespoon': 'australian tbsp',
 	};
@@ -332,8 +352,11 @@ function wordIt(measured: Measured, language: string): string {
 	return `${about(language)} ${number} ${display(measured.unit, language, plural(quantity, language))}`;
 }
 
+/** `units::worded_mass`: too little for an ounce mark is said in grams (#702). */
 function wordedMass(grams: number, measures: Measures, language: string): string {
-	return wordIt(measures === 'us' ? inCustomaryMass(grams) : inMetricMass(grams), language);
+	const ounces = inCustomaryMass(grams);
+	const customary = measures === 'us' && !roundsToNothing(ounces.quantity, ounces.unit.id);
+	return wordIt(customary ? ounces : inMetricMass(grams), language);
 }
 
 export function wordedVolume(millilitres: number, measures: Measures, language: string): string {
@@ -344,8 +367,35 @@ export function wordedVolume(millilitres: number, measures: Measures, language: 
 }
 
 /** `units::plain_number`: a count, or the figure before a word Kamosu does not know. */
-export function plainNumber(quantity: number): string {
+function plainNumber(quantity: number): string {
+	if (roundsToNothing(quantity, null)) return smallestDecimal(quantity);
 	return asFraction(roundTo(quantity, null));
+}
+
+/** `units::smallest_decimal`: as many places as two figures take. */
+function smallestDecimal(quantity: number): string {
+	for (let places = 2; places <= 9; places++) {
+		if (/[1-9]/.test(quantity.toFixed(places)))
+			return quantity.toFixed(places + 1).replace(/0+$/, '');
+	}
+	return '0';
+}
+
+/** `units::plain_number_in`: `plainNumber` with its reader's decimal mark. */
+export function plainNumberIn(quantity: number, language: string): string {
+	return withDecimalMark(plainNumber(quantity), language);
+}
+
+/** `units::metric_number_in`: a metric total left as written, a decimal (#729). */
+function metricNumberIn(quantity: number, language: string): string {
+	const rounded = (places: number) => roundHalfAway(quantity * 10 ** places) / 10 ** places;
+	const ends = [3, 4, 5, 6].find((places) => Math.abs(rounded(places) - quantity) < 1e-9);
+	const places = ends ?? 3;
+	const number =
+		ends === undefined && quantity > 0 && quantity < 0.005
+			? smallestDecimal(quantity)
+			: trimmed(rounded(places).toFixed(places));
+	return withDecimalMark(number, language);
 }
 
 function noAmountWritten(language: string): string {
@@ -380,7 +430,13 @@ function partsFor(contributions: Contribution[], measures: Measures, language: s
 	let grams = 0;
 	let millilitres = 0;
 	let count = 0;
-	const asWritten: { key: string; word: string; total: number; sources: string[] }[] = [];
+	const asWritten: {
+		key: string;
+		word: string;
+		metric: boolean;
+		total: number;
+		sources: string[];
+	}[] = [];
 	const massFrom: string[] = [];
 	const volumeFrom: string[] = [];
 	const countFrom: string[] = [];
@@ -392,29 +448,32 @@ function partsFor(contributions: Contribution[], measures: Measures, language: s
 			continue;
 		}
 		const known =
-			contribution.unit !== null && measures !== 'as_written' && contribution.unitId !== null
+			contribution.unit !== null && contribution.unitId !== null
 				? unitById(contribution.unitId)
 				: undefined;
-		if (!known && contribution.unit === null) {
+		const convertBy = measures === 'as_written' ? undefined : known;
+		if (!convertBy && contribution.unit === null) {
 			count += contribution.amount;
 			remember(countFrom, contribution.recipe);
-		} else if (!known) {
+		} else if (!convertBy) {
 			const key = contribution.unitKey ?? fold(contribution.unit!);
 			const held = asWritten.find((entry) => entry.key === key);
 			if (held) {
 				held.total += contribution.amount;
+				held.metric ||= known?.system === 'metric';
 				remember(held.sources, contribution.recipe);
 			} else {
 				asWritten.push({
 					key,
 					word: contribution.unit!,
+					metric: known?.system === 'metric',
 					total: contribution.amount,
 					sources: [contribution.recipe],
 				});
 			}
 		} else {
-			const base = contribution.amount * known.base;
-			const mass = inGrams(base, known, measures, contribution.cupWeight);
+			const base = contribution.amount * convertBy.base;
+			const mass = inGrams(base, convertBy, measures, contribution.cupWeight);
 			if (mass !== null) {
 				grams += mass;
 				remember(massFrom, contribution.recipe);
@@ -435,13 +494,15 @@ function partsFor(contributions: Contribution[], measures: Measures, language: s
 			sources: volumeFrom,
 		});
 	if (countFrom.length > 0)
-		parts.push({ kind: 'count', text: plainNumber(count), sources: countFrom });
-	for (const entry of asWritten)
+		parts.push({ kind: 'count', text: plainNumberIn(count, language), sources: countFrom });
+	for (const entry of asWritten) {
+		const number = (entry.metric ? metricNumberIn : plainNumberIn)(entry.total, language);
 		parts.push({
 			kind: 'as_written',
-			text: `${plainNumber(entry.total)} ${entry.word}`,
+			text: `${number} ${entry.word}`,
 			sources: entry.sources,
 		});
+	}
 	if (unstatedFrom.length > 0)
 		parts.push({ kind: 'no_amount', text: noAmountWritten(language), sources: unstatedFrom });
 	return parts;

@@ -4,11 +4,13 @@ The cooking screen — one **Step** at a time, filling the phone, used at arm's 
 
 The rest of Kamosu's shape follows from the same session: **Home** is shelves rather than a list, **Recipes** is a separate screen holding the whole library and its search, a recipe is one long page led by its photograph, and the tab bar is **Home · Recipes · Shopping · Cooked** with settings behind a card in the header rather than a fifth tab. That card was to bear the Kitchen's name; [#102](https://github.com/BatterWorks/Kamosu/issues/102) made it the *You* card instead, for the reasons recorded there. What is decided here — that settings are not a tab — is untouched by that.
 
-_(Amended by [ADR 0044](./0044-one-app-laid-out-by-room-and-designed-by-role.md), 2026-10-10: the *You* card is a gear on the phone ([#218](https://github.com/BatterWorks/Kamosu/issues/218)), and on the wide layout Settings is a fifth place on the sidebar. The cooking screen there shows the next Step, small, beside the one being cooked ([#197](https://github.com/BatterWorks/Kamosu/issues/197)), and a phone turned sideways sets the amounts beside the Step ([#222](https://github.com/BatterWorks/Kamosu/issues/222)). On an upright phone what this ADR decides is as it was: one Step, its amounts above it, and no tab for settings.)_
+_(Amended by [ADR 0044](./0044-wide-screens-are-the-same-app-laid-out-by-room-and-designed-by-role.md), 2026-10-10: the *You* card is a gear on the phone ([#218](https://github.com/BatterWorks/Kamosu/issues/218)), with *Settings* written beside it since [#655](https://github.com/BatterWorks/Kamosu/issues/655), and on the wide layout Settings is a fifth place on the sidebar. The cooking screen there shows the next Step, small, beside the one being cooked ([#197](https://github.com/BatterWorks/Kamosu/issues/197)), and a phone turned sideways sets the amounts beside the Step ([#222](https://github.com/BatterWorks/Kamosu/issues/222)). On an upright phone what this ADR decides is as it was: one Step, its amounts above it, and no tab for settings.)_
 
 _(Amended by [ADR 0054](./0054-a-step-s-lines-may-be-corrected-by-hand.md), 2026-10-24: which Ingredients a Step uses is still worked out from the Readings, and a person may now correct it for one Step, kept while the Step and those lines stay as they are ([#439](https://github.com/BatterWorks/Kamosu/issues/439)).)_
 
 _(Amended by [ADR 0058](./0058-a-meal-plan-is-a-persons-own-days-ahead.md), 2026-10-31: the tab bar is Home · Recipes · Plan · Shopping · Cooked. Settings is still not a tab.)_
+
+_(Amended by [ADR 0061](./0061-the-cooking-screen-shows-tonights-amounts.md), 2026-11-26: a Step that uses no line shows the Step alone, with no *nothing new to add*. At another Yield the cooking screen shows the scaled line alone in place of the Ingredient Line with its Reading beneath; at the Yield as written that rule holds.)_
 
 ## Why
 

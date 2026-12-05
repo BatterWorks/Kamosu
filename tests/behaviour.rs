@@ -380,6 +380,138 @@ async fn any_person_may_create_a_kitchen_named_by_its_creator() {
     assert_eq!(listed["result"]["kitchens"].as_array().unwrap().len(), 1);
 }
 
+/// An invite link carries the instance's public address once one is set, as a
+/// Share Link does, rather than whatever address the inviter's browser had
+/// open (#648). Before one is set there is no address to give, and the answer
+/// says so with `null`.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn every_invite_answers_its_link_at_the_public_address_once_one_is_set() {
+    let app = support::spawn_app();
+    let (session, _) = operator_signed_in(&app);
+    let (_, created) = app.post_op(
+        "create_kitchen",
+        Some(&session),
+        &json!({ "name": "Home" }).to_string(),
+    );
+    let kitchen_id = created["result"]["id"].as_str().unwrap().to_string();
+    let kitchen = json!({ "kitchen_id": kitchen_id }).to_string();
+
+    let invites = |app: &support::TestApp| {
+        let (status, k) = app.post_op("invite_to_kitchen", Some(&session), &kitchen);
+        assert_eq!(status, 200, "{k}");
+        let (status, c) = app.post_op("invite_to_cookbook", Some(&session), "{}");
+        assert_eq!(status, 200, "{c}");
+        let (status, p) = app.post_op("mint_invite", Some(&session), "{}");
+        assert_eq!(status, 200, "{p}");
+        (
+            k["result"].clone(),
+            c["result"].clone(),
+            p["result"].clone(),
+        )
+    };
+
+    let (k, c, p) = invites(&app);
+    assert_eq!(k["url"], Value::Null, "no address yet: {k}");
+    assert_eq!(c["url"], Value::Null, "no address yet: {c}");
+    assert_eq!(p["url"], Value::Null, "no address yet: {p}");
+    assert!(p["id"].as_str().is_some_and(|id| !id.is_empty()), "{p}");
+
+    let (status, set) = app.post_op(
+        "set_public_address",
+        Some(&session),
+        &json!({ "public_address": "https://cuisine.example" }).to_string(),
+    );
+    assert_eq!(status, 200, "{set}");
+
+    let (k, c, p) = invites(&app);
+    let secret = k["secret"].as_str().unwrap();
+    assert_eq!(
+        k["url"],
+        json!(format!("https://cuisine.example/kitchen-invite/{secret}"))
+    );
+    let secret = c["secret"].as_str().unwrap();
+    assert_eq!(
+        c["url"],
+        json!(format!("https://cuisine.example/cookbook-invite/{secret}"))
+    );
+    let link = p["link"].as_str().unwrap();
+    assert!(link.starts_with("/invite/"), "{p}");
+    assert_eq!(p["url"], json!(format!("https://cuisine.example{link}")));
+
+    // The id an Invite answers is the one its revoking takes.
+    let (status, revoked) = app.post_op(
+        "revoke_account_link",
+        Some(&session),
+        &json!({ "id": p["id"] }).to_string(),
+    );
+    assert_eq!(status, 200, "{revoked}");
+}
+
+/// A Kitchen lists the invites to it nobody has opened yet, so a member can
+/// see one left behind and cancel it, as a Cookbook lists its own (#648).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_kitchen_lists_the_invites_nobody_has_opened_yet() {
+    let app = support::spawn_app();
+    let alice = app.core.create_person("Alice").expect("person");
+    let alice_key = app
+        .core
+        .mint_access_key(&alice, "browser", false)
+        .unwrap()
+        .secret;
+    let bob = app.core.create_person("Bob").expect("person");
+    let bob_key = app
+        .core
+        .mint_access_key(&bob, "browser", false)
+        .unwrap()
+        .secret;
+    let (_, created) = app.post_op(
+        "create_kitchen",
+        Some(&alice_key),
+        &json!({ "name": "Home" }).to_string(),
+    );
+    let kitchen_id = created["result"]["id"].as_str().unwrap().to_string();
+    let kitchen = json!({ "kitchen_id": kitchen_id }).to_string();
+
+    let mint = || {
+        let (status, minted) = app.post_op("invite_to_kitchen", Some(&alice_key), &kitchen);
+        assert_eq!(status, 200, "{minted}");
+        minted["result"].clone()
+    };
+    let opened = mint();
+    let cancelled = mint();
+    let waiting = mint();
+
+    let (status, joined) = app.post_op(
+        "accept_kitchen_invite",
+        Some(&bob_key),
+        &json!({ "secret": opened["secret"] }).to_string(),
+    );
+    assert_eq!(status, 200, "{joined}");
+    let (status, ended) = app.post_op(
+        "cancel_kitchen_invite",
+        Some(&alice_key),
+        &json!({ "invite_id": cancelled["invite_id"] }).to_string(),
+    );
+    assert_eq!(status, 200, "{ended}");
+
+    // Every member sees the one still waiting, and nothing else.
+    for key in [&alice_key, &bob_key] {
+        let (status, listed) = app.post_op("list_kitchens", Some(key), "{}");
+        assert_eq!(status, 200, "{listed}");
+        let home = listed["result"]["kitchens"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|k| k["id"] == json!(kitchen_id))
+            .expect("Home is listed")
+            .clone();
+        let invites = home["invites"].as_array().expect("invites");
+        assert_eq!(invites.len(), 1, "{home}");
+        assert_eq!(invites[0]["invite_id"], waiting["invite_id"]);
+        assert!(invites[0]["created_at"].as_str().is_some(), "{home}");
+    }
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn any_member_may_rename_a_kitchen_and_set_their_own_private_nickname() {
     let app = support::spawn_app();
@@ -1849,6 +1981,41 @@ async fn only_the_hand_that_wrote_a_version_may_rename_it() {
         [&json!("Mine"), &json!(null)],
         "a refusal renames nothing"
     );
+}
+
+/// The History names the recipe it is the history of (#652): the title of
+/// the newest Version of the Branch it was opened from, the one the recipe
+/// page shows.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_thread_says_the_title_of_the_recipe_it_was_opened_from() {
+    let app = support::spawn_app();
+    let first =
+        json!({ "name": "Stéphane", "password": "the right password", "session_name": "phone" });
+    let signed_up = app.post_auth_response("/auth/first-person", &first.to_string());
+    assert_eq!(signed_up.status, 200, "{}", signed_up.text());
+    let secret = support::session_cookie_secret(&signed_up);
+    let secret = secret.as_str();
+    let (_, created) = app.post_op(
+        "create_recipe",
+        Some(secret),
+        &json!({ "title": "Soupe" }).to_string(),
+    );
+    let branch_id = created["result"]["branch_id"].as_str().unwrap().to_string();
+    backdate_branch_head(&app, &branch_id);
+    let (status, saved) = app.post_op(
+        "save_recipe_version",
+        Some(secret),
+        &json!({ "branch_id": branch_id, "title": "Soupe à l'oignon" }).to_string(),
+    );
+    assert_eq!(status, 200, "{saved}");
+
+    let (status, thread) = app.post_op(
+        "get_thread",
+        Some(secret),
+        &json!({ "branch_id": branch_id }).to_string(),
+    );
+    assert_eq!(status, 200, "{thread}");
+    assert_eq!(thread["result"]["title"], json!("Soupe à l'oignon"));
 }
 
 /// Spec item 22, ADR 0015 (#113). A Hand is named live, so renaming yourself
@@ -7192,6 +7359,50 @@ async fn a_recovery_link_ends_every_session_and_access_key_the_account_held() {
     );
 }
 
+/// A recovery link carries the instance's public address once one is set, as
+/// an invite does since #648, because the Person who forgot their password may
+/// be outside the home network when they open it (#663). Before one is set
+/// there is no address to give, and `url` says so with `null`.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_recovery_link_answers_its_link_at_the_public_address_once_one_is_set() {
+    let app = support::spawn_app();
+    let (session, _) = operator_signed_in(&app);
+    invited(&app, &session, "Marie");
+    let mint = |app: &support::TestApp| {
+        let (status, minted) =
+            app.post_op("mint_recovery_link", Some(&session), r#"{"name":"Marie"}"#);
+        assert_eq!(status, 200, "{minted}");
+        minted["result"].clone()
+    };
+
+    let before = mint(&app);
+    assert_eq!(
+        before.get("url"),
+        Some(&Value::Null),
+        "no address yet: {before}"
+    );
+    assert!(
+        before["link"].as_str().unwrap().starts_with("/recover/"),
+        "{before}"
+    );
+
+    let (status, set) = app.post_op(
+        "set_public_address",
+        Some(&session),
+        &json!({ "public_address": "https://cuisine.example" }).to_string(),
+    );
+    assert_eq!(status, 200, "{set}");
+
+    let after = mint(&app);
+    let link = after["link"].as_str().unwrap();
+    assert!(link.starts_with("/recover/"), "{after}");
+    assert_eq!(
+        after["url"],
+        json!(format!("https://cuisine.example{link}"))
+    );
+    assert_eq!(recover_with(&app, link, "her own new password"), 200);
+}
+
 /// A recovery link minted for `name` at the web door, as its path.
 fn recovery_link(app: &support::TestApp, operator: &str, name: &str) -> String {
     let (status, minted) = app.post_op(
@@ -9390,6 +9601,134 @@ async fn an_operator_can_disable_delete_and_recover_accounts_without_reading_the
         .0,
         401
     );
+}
+
+/// A disabled account is enabled again by an Operator, as the disable panel
+/// promises (#805). The password signs in once more; what the disable ended
+/// stays ended. Only an Operator may enable, and only with a Session.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_operator_enables_a_disabled_account_again() {
+    let app = support::spawn_app();
+    let first = json!({ "name": "Stéphane", "password": "operator password", "session_name": "operator browser" });
+    let operator = app.post_auth_response("/auth/first-person", &first.to_string());
+    let operator_secret = support::session_cookie_secret(&operator);
+    let operator_secret = operator_secret.as_str();
+
+    let (_, invite) = app.post_op("mint_invite", Some(operator_secret), "{}");
+    let joining = json!({ "link": invite["result"]["link"], "name": "Marie", "password": "her own password", "session_name": "her phone" });
+    let joined = app.post_auth_response("/auth/invite", &joining.to_string());
+    assert_eq!(joined.status, 200, "{}", joined.text());
+    let old_session = support::session_cookie_secret(&joined);
+    let sign_in = || {
+        app.post_auth(
+            "/auth/login",
+            &json!({ "name": "Marie", "password": "her own password", "session_name": "laptop" })
+                .to_string(),
+        )
+    };
+
+    // Somebody who is not an Operator may not enable anyone, themselves
+    // included, nor may an Operator's Access Key.
+    let (status, refused) =
+        app.post_op("enable_account", Some(&old_session), r#"{"name":"Marie"}"#);
+    assert_eq!(status, 401, "{refused}");
+    let (_, key) = app.post_op(
+        "mint_access_key",
+        Some(operator_secret),
+        r#"{"name":"an agent","operator":true}"#,
+    );
+    let key = key["result"]["secret"].as_str().unwrap().to_string();
+    let (status, refused) = app.post_op("enable_account", Some(&key), r#"{"name":"Marie"}"#);
+    assert_eq!(status, 401, "{refused}");
+    assert!(
+        refused["error"]["message"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("never by an Access Key"),
+        "an Operator key is refused for being a key: {refused}"
+    );
+
+    // A recovery link sent before the disable dies with it, so enabling the
+    // account brings back no way in that was out of the Operator's sight.
+    let (status, early_link) = app.post_op(
+        "mint_recovery_link",
+        Some(operator_secret),
+        r#"{"name":"Marie"}"#,
+    );
+    assert_eq!(status, 200, "{early_link}");
+
+    let (status, disabled) = app.post_op(
+        "disable_account",
+        Some(operator_secret),
+        r#"{"name":"Marie"}"#,
+    );
+    assert_eq!(status, 200, "{disabled}");
+    assert_eq!(sign_in().0, 401);
+
+    let (status, enabled) = app.post_op(
+        "enable_account",
+        Some(operator_secret),
+        r#"{"name":"Marie"}"#,
+    );
+    assert_eq!(status, 200, "{enabled}");
+    assert_eq!(enabled["result"], json!({ "enabled": true }));
+    assert_eq!(sign_in().0, 200, "her password signs in again");
+    let (status, recovered) = app.post_auth(
+        "/auth/recover",
+        &json!({ "link": early_link["result"]["link"], "password": "somebody else's password",
+                 "session_name": "a stranger" })
+        .to_string(),
+    );
+    assert_ne!(
+        status, 200,
+        "a link from before the disable stays dead: {recovered}"
+    );
+    assert_eq!(
+        app.post_op("list_jobs", Some(&old_session), "{}").0,
+        401,
+        "the Session the disable ended stays ended"
+    );
+    let (_, listed) = app.post_op("list_accounts", Some(operator_secret), "{}");
+    let marie = listed["result"]["accounts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|account| account["name"] == "Marie")
+        .cloned()
+        .unwrap();
+    assert_eq!(marie["disabled"], json!(false), "{listed}");
+
+    // A recovery link can be minted for her again, which a disabled account
+    // refuses.
+    let (status, link) = app.post_op(
+        "mint_recovery_link",
+        Some(operator_secret),
+        r#"{"name":"Marie"}"#,
+    );
+    assert_eq!(status, 200, "{link}");
+
+    // Nobody by that name, or only a deleted one, is not there to enable.
+    let (status, refused) = app.post_op(
+        "enable_account",
+        Some(operator_secret),
+        r#"{"name":"Nobody"}"#,
+    );
+    assert_eq!(status, 404, "{refused}");
+    assert_eq!(
+        app.post_op(
+            "delete_account",
+            Some(operator_secret),
+            r#"{"name":"Marie"}"#
+        )
+        .0,
+        200
+    );
+    let (status, refused) = app.post_op(
+        "enable_account",
+        Some(operator_secret),
+        r#"{"name":"Marie"}"#,
+    );
+    assert_eq!(status, 404, "a deleted account is not enabled: {refused}");
 }
 
 /// The instance keeps somebody able to administer it (#103, ADR 0007).
@@ -23490,18 +23829,31 @@ async fn a_steps_amounts_reach_the_reader_converted_and_scaled_beside_the_text()
         doubled["steps"][0],
         json!([
             { "written": "425°", "measured": "about 220 °C" },
-            { "written": "1 lb.", "measured": doubled["ingredients"][0] },
+            { "written": "1 lb.", "measured": "about 905 g" },
         ]),
         "the oven does not scale; the chicken does"
     );
+    // The step says the same figure the list does. The list's line is the
+    // whole line at the new amount (#680), and the step's addition only the
+    // figure, beside the step's own words.
     assert_eq!(
         doubled["steps"][3],
         json!([
-            { "written": "1½ cups", "measured": doubled["ingredients"][5] },
-            { "written": "8 oz.", "measured": doubled["ingredients"][6] },
+            { "written": "1½ cups", "measured": "about 710 ml" },
+            { "written": "8 oz.", "measured": "about 455 g" },
         ])
     );
-    assert_eq!(doubled["ingredients"][0], json!("about 905 g"));
+    assert_eq!(
+        [&doubled["ingredients"][5], &doubled["ingredients"][6]],
+        [
+            &json!("about 710 ml homemade or store-bought marinara sauce"),
+            &json!("about 455 g mozzarella, coarsely grated")
+        ]
+    );
+    assert_eq!(
+        doubled["ingredients"][0],
+        json!("about 905 g ground chicken")
+    );
 
     // The Food need not follow the Unit at once: the one named soonest after
     // it is what the amount measures, so this cup is a cup of flour and weighs
@@ -23564,7 +23916,7 @@ async fn a_steps_amounts_reach_the_reader_converted_and_scaled_beside_the_text()
     );
     assert_eq!(
         scaled["result"]["versions"][0]["measured"]["steps"],
-        json!([[{ "written": "200 g", "measured": "about 400 g" }]])
+        json!([[{ "written": "200 g", "measured": "400 g" }]])
     );
 
     // An agent asks the MCP Door and gets the same answer.
@@ -23579,6 +23931,639 @@ async fn a_steps_amounts_reach_the_reader_converted_and_scaled_beside_the_text()
     assert_eq!(
         over_mcp["result"]["structuredContent"]["versions"][0]["measured"]["steps"],
         *steps
+    );
+}
+
+/// **A scaled line reads whole** (#680). Cooked at another Yield, the line
+/// beneath an Ingredient Line is the line itself at the new amount, so the
+/// cooking screen, which leads with it, still says what it is an amount of.
+/// A range scales at both ends, "about" is said only where Kamosu rounded or
+/// converted, and a line with no amount has nothing beneath it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_scaled_line_reads_whole_with_its_food_and_its_range() {
+    let app = support::spawn_app();
+    let (_person, key, _) = person_with_kitchen(&app, "Hélène");
+    app.post_op(
+        "set_reading_preferences",
+        Some(&key),
+        &json!({ "reading_language": "en", "reading_measures": "metric" }).to_string(),
+    );
+    let (_, created) = app.post_op(
+        "create_recipe",
+        Some(&key),
+        &json!({
+            "title": "Tomato soup",
+            "yield": { "amount": "4", "noun": "servings" },
+            "ingredients": [
+                { "kind": "ingredient", "text": "500-700 g cherry tomatoes" },
+                { "kind": "ingredient", "text": "1 head of garlic" },
+                { "kind": "ingredient", "text": "1 yellow onion" },
+                { "kind": "ingredient", "text": "olive oil" },
+                { "kind": "ingredient", "text": "½ cup full fat canned coconut milk" },
+                { "kind": "ingredient", "text": "2 tablespoons butter" },
+            ],
+            "steps": [{ "kind": "step", "text": "Roast everything." }],
+        })
+        .to_string(),
+    );
+    let branch_id = created["result"]["branch_id"].as_str().unwrap();
+
+    // As written, a conversion is still the short line beside the line.
+    assert_eq!(
+        created["result"]["versions"][0]["measured"]["ingredients"],
+        json!([null, null, null, null, "about 120 ml", "about 28 g"])
+    );
+
+    let (_, scaled) = app.post_op(
+        "get_recipe",
+        Some(&key),
+        &json!({
+            "branch_id": branch_id,
+            "wanted_yield": { "amount": "6", "noun": "servings" },
+        })
+        .to_string(),
+    );
+    assert_eq!(
+        scaled["result"]["versions"][0]["measured"]["ingredients"],
+        json!([
+            "750-1050 g cherry tomatoes",
+            "1½ heads of garlic",
+            "1½ yellow onions",
+            null,
+            "about 180 ml full fat canned coconut milk",
+            "about 43 g butter",
+        ]),
+        "{scaled}"
+    );
+
+    // Halved, the counted word goes back to one.
+    let (_, halved) = app.post_op(
+        "get_recipe",
+        Some(&key),
+        &json!({
+            "branch_id": branch_id,
+            "wanted_yield": { "amount": "2", "noun": "servings" },
+        })
+        .to_string(),
+    );
+    assert_eq!(
+        halved["result"]["versions"][0]["measured"]["ingredients"][1],
+        json!("½ head of garlic"),
+        "{halved}"
+    );
+}
+
+/// The Sample Library's pizza sauce names a can by its size, and twice the
+/// recipe is two of that can rather than one nobody sells (#708). A Step
+/// naming the can keeps its size too, whatever the Yield.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn twice_a_recipe_is_two_cans_of_the_size_the_line_names() {
+    let app = support::spawn_app();
+    let (_person, key, _) = person_with_kitchen(&app, "Stéphane");
+    let (_, created) = app.post_op(
+        "create_recipe",
+        Some(&key),
+        &json!({
+            "title": "Easiest Actually Good Pizza Dough",
+            "yield": { "amount": "4", "noun": "pizzas" },
+            "ingredients": [
+                { "kind": "ingredient", "text": "28oz can crushed tomatoes" },
+                { "kind": "ingredient", "text": "1 can (14 oz) tomatoes" },
+                { "kind": "ingredient", "text": "800 g (28 oz) can chickpeas" },
+                { "kind": "ingredient", "text": "16 fl oz jar honey" },
+            ],
+            "steps": [
+                { "kind": "step", "text": "Pour the 28oz can of crushed tomatoes into a bowl." },
+                { "kind": "step", "text": "Set 28 oz of the sauce aside." },
+                { "kind": "step", "text": "Add the 14 oz can of tomatoes." },
+                { "kind": "step", "text": "Add the 800 g can of chickpeas." },
+                { "kind": "step", "text": "Add the 800 g can chickpeas." },
+                { "kind": "step", "text": "Stir in the 16 fl oz jar of honey." },
+            ],
+        })
+        .to_string(),
+    );
+    let branch_id = created["result"]["branch_id"].as_str().unwrap();
+    let measured = |amount: &str| {
+        let (_, read) = app.post_op(
+            "get_recipe",
+            Some(&key),
+            &json!({
+                "branch_id": branch_id,
+                "wanted_yield": { "amount": amount, "noun": "pizzas" },
+            })
+            .to_string(),
+        );
+        read["result"]["versions"][0]["measured"].clone()
+    };
+
+    reads_in(&app, &key, "en", "us");
+    let eight = measured("8");
+    assert_eq!(
+        eight["ingredients"],
+        json!([
+            "2 × 28oz can crushed tomatoes",
+            "2 cans (14 oz) tomatoes",
+            "2 × 800 g (28 oz) can chickpeas",
+            "2 × 16 fl oz jar honey"
+        ])
+    );
+    assert_eq!(
+        eight["steps"],
+        json!([
+            null,
+            [{ "written": "28 oz", "measured": "3½ lb" }],
+            null,
+            // The list's own ounces, as at the Yield as written (#705).
+            [{ "written": "800 g", "measured": "28 oz" }],
+            [{ "written": "800 g", "measured": "28 oz" }],
+            null,
+        ]),
+        "only a can of a size the list names keeps it"
+    );
+    assert_eq!(
+        measured("2")["ingredients"],
+        json!([
+            "½ × 28oz can crushed tomatoes",
+            "½ can (14 oz) tomatoes",
+            "½ × 800 g (28 oz) can chickpeas",
+            "½ × 16 fl oz jar honey"
+        ])
+    );
+
+    reads_in(&app, &key, "en", "metric");
+    let eight = measured("8");
+    assert_eq!(
+        eight["ingredients"],
+        json!([
+            "2 × about 795 g can crushed tomatoes",
+            "2 cans (14 oz) tomatoes",
+            "2 × 800 g (28 oz) can chickpeas",
+            "2 × about 470 ml jar honey",
+        ])
+    );
+    assert_eq!(
+        eight["steps"][0],
+        json!([{ "written": "28oz", "measured": "about 795 g" }])
+    );
+    // A jar's volume stays one, though honey has a Cup Weight (#735).
+    assert_eq!(
+        eight["steps"][5],
+        json!([{ "written": "16 fl oz", "measured": "about 470 ml" }])
+    );
+}
+
+/// The Sample Library's shakshuka counts its tin before the tin's size, `1 x
+/// 400g tin`, and twice the recipe is two of that tin, counted once (#795).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_line_counting_its_tins_first_scales_that_count() {
+    let app = support::spawn_app();
+    let (_person, key, _) = person_with_kitchen(&app, "Stéphane");
+    let (_, created) = app.post_op(
+        "create_recipe",
+        Some(&key),
+        &json!({
+            "title": "Sunny Side Shakshuka",
+            "yield": { "amount": "2", "noun": "servings" },
+            "ingredients": [
+                { "kind": "ingredient", "text": "1 x 400g tin chopped tomatoes" },
+                { "kind": "ingredient", "text": "2 x 400g tins" },
+                { "kind": "ingredient", "text": "1 × 400 g tin" },
+                { "kind": "ingredient", "text": "1 x 400g tin chopped tomatoes" },
+            ],
+        })
+        .to_string(),
+    );
+    let branch_id = created["result"]["branch_id"].as_str().unwrap();
+    // The Sample Library's agent reads the first line as the tin's size; the
+    // last is the same line as the line reader reads it, one tin.
+    let (status, set) = app.post_op(
+        "set_reading",
+        Some(&key),
+        &json!({
+            "branch_id": branch_id,
+            "line_index": 0,
+            "amount": "400",
+            "unit": "g",
+            "target": "chopped tomatoes",
+        })
+        .to_string(),
+    );
+    assert_eq!(status, 200, "{set}");
+    let measured = |amount: &str| {
+        let (_, read) = app.post_op(
+            "get_recipe",
+            Some(&key),
+            &json!({
+                "branch_id": branch_id,
+                "wanted_yield": { "amount": amount, "noun": "servings" },
+            })
+            .to_string(),
+        );
+        read["result"]["versions"][0]["measured"]["ingredients"].clone()
+    };
+
+    reads_in(&app, &key, "en", "metric");
+    assert_eq!(
+        measured("4"),
+        json!([
+            "2 × 400g tin chopped tomatoes",
+            "4 × 400g tins",
+            "2 × 400 g tin",
+            "2 × 400g tin chopped tomatoes"
+        ])
+    );
+    reads_in(&app, &key, "en", "us");
+    assert_eq!(
+        measured("4"),
+        json!([
+            "2 × about 14 oz tin chopped tomatoes",
+            "4 × about 14 oz tins",
+            "2 × about 14 oz tin",
+            "2 × about 14 oz tin chopped tomatoes"
+        ])
+    );
+    assert_eq!(
+        measured("2"),
+        json!(["about 14 oz", null, null, null]),
+        "the Yield as written is as it was"
+    );
+    reads_in(&app, &key, "en", "metric");
+    assert_eq!(
+        measured("2"),
+        json!([null, null, null, null]),
+        "the Yield as written is as it was"
+    );
+}
+
+/// A count written against its sign, `2x400g tins`, scales as `2 x 400g
+/// tins` does: the tins are counted and their size kept (#802).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_count_written_against_its_sign_keeps_the_tins_size() {
+    let app = support::spawn_app();
+    let (_person, key, _) = person_with_kitchen(&app, "Stéphane");
+    let (_, created) = app.post_op(
+        "create_recipe",
+        Some(&key),
+        &json!({
+            "title": "Tomato Soup",
+            "yield": { "amount": "2", "noun": "servings" },
+            "ingredients": [
+                { "kind": "ingredient", "text": "2x400g tins" },
+                { "kind": "ingredient", "text": "1x 400g tin" },
+            ],
+        })
+        .to_string(),
+    );
+    let branch_id = created["result"]["branch_id"].as_str().unwrap();
+    let measured = |amount: &str| {
+        let (_, read) = app.post_op(
+            "get_recipe",
+            Some(&key),
+            &json!({
+                "branch_id": branch_id,
+                "wanted_yield": { "amount": amount, "noun": "servings" },
+            })
+            .to_string(),
+        );
+        read["result"]["versions"][0]["measured"]["ingredients"].clone()
+    };
+
+    reads_in(&app, &key, "en", "metric");
+    assert_eq!(measured("4"), json!(["4 × 400g tins", "2 × 400g tin"]));
+    reads_in(&app, &key, "en", "us");
+    assert_eq!(
+        measured("4"),
+        json!(["4 × about 14 oz tins", "2 × about 14 oz tin"])
+    );
+}
+
+/// The Sample Library's pizza dough, cooked at twice and half its Yield by a
+/// cook who reads in US measures (#698). Its lines write grams against the
+/// `g` and restate them in spoons and cups, and its Steps do the same.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_pizza_dough_scales_in_the_measures_it_already_gives_an_american() {
+    let app = support::spawn_app();
+    let (_person, key, _) = person_with_kitchen(&app, "Stéphane");
+    reads_in(&app, &key, "en", "us");
+
+    let (_, created) = app.post_op(
+        "create_recipe",
+        Some(&key),
+        &json!({
+            "title": "Easiest Actually Good Pizza Dough",
+            "yield": { "amount": "4", "noun": "pizzas" },
+            "ingredients": [
+                { "kind": "ingredient", "text": "400g (1 2/3c) Warm Water, 86F/30C" },
+                { "kind": "ingredient", "text": "7g (2t) Instant Yeast" },
+                { "kind": "ingredient", "text": "680g (5 3/4c) All-purpose flour" },
+            ],
+            "steps": [
+                { "kind": "step", "text": "Mix warm water with olive oil, yeast, salt, and sugar then use a sturdy spoon to gradually add 680g (about 5 1/3 cups) of all-purpose flour to the bowl and combine until flour has hydrated and has formed into a clump of dough." },
+                { "kind": "step", "text": "After the total fermentation time of 90 minutes, turn the dough out onto a lightly floured surface." },
+                { "kind": "step", "text": "Divide into four equal pieces, each weighing about 280g." },
+                { "kind": "step", "text": "Bake at the oven's hottest, 275 °C here: 12 to 14 minutes for the pan pizza, 11 to 12 on a stone or steel." },
+            ],
+        })
+        .to_string(),
+    );
+    let branch_id = created["result"]["branch_id"].as_str().unwrap();
+    let version = &created["result"]["versions"][0];
+    // As written, every line already gives her spoons and cups.
+    assert_eq!(
+        version["measured"]["ingredients"],
+        json!([null, null, null]),
+        "{created}"
+    );
+    assert_eq!(
+        version["cooking"]["steps"][1]["timer_seconds"],
+        json!(null),
+        "the 90 minutes are the rests before this Step, already waited"
+    );
+    assert_eq!(
+        version["yield_nouns"],
+        json!({ "one": "pizza", "many": "pizzas" }),
+        "a screen counting pizzas says `1 pizza` (#705)"
+    );
+
+    let measured = |amount: &str| {
+        let (_, read) = app.post_op(
+            "get_recipe",
+            Some(&key),
+            &json!({
+                "branch_id": branch_id,
+                "wanted_yield": { "amount": amount, "noun": "pizzas" },
+            })
+            .to_string(),
+        );
+        read["result"]["versions"][0]["measured"].clone()
+    };
+
+    let eight = measured("8");
+    assert_eq!(
+        eight["ingredients"],
+        json!([
+            "3⅓ cups Warm Water, 86F/30C",
+            "1 tbsp + 1 tsp Instant Yeast",
+            "11½ cups All-purpose flour",
+        ])
+    );
+    // The Step's 680 g is the list's 680 g, so it gives the list's cups,
+    // though it restates them as 5 1/3 where the list says 5 3/4 (#705).
+    assert_eq!(
+        eight["steps"],
+        json!([
+            [{ "written": "680g (about 5 1/3 cups)", "measured": "11½ cups" }],
+            null,
+            // One piece of dough weighs the same however many pizzas.
+            [{ "written": "280g", "measured": "about 10 oz" }],
+            [{ "written": "275 °C", "measured": "about 525 °F" }],
+        ])
+    );
+
+    let two = measured("2");
+    assert_eq!(
+        two["steps"][0],
+        json!([{ "written": "680g (about 5 1/3 cups)", "measured": "2¾ cups + 2 tbsp" }])
+    );
+    assert_eq!(
+        version["measured"]["steps"][0],
+        json!(null),
+        "as written, the Step's own cups stand, as the recipe wrote them"
+    );
+    assert_eq!(
+        two["ingredients"],
+        json!([
+            // No measuring cup holds ⅞ or ⅚ of a cup (#712).
+            "¾ cup + 1 tbsp + 1 tsp Warm Water, 86F/30C",
+            "1 tsp Instant Yeast",
+            "2¾ cups + 2 tbsp All-purpose flour",
+        ])
+    );
+}
+
+/// A Step that names its line's own amount, read as written, is given the
+/// measure the line restates in the reader's own system (#705), found at
+/// review: it said nothing, since that measure is already the reader's.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_step_naming_its_lines_amount_is_given_the_lines_measure() {
+    let app = support::spawn_app();
+    let (_person, key, _) = person_with_kitchen(&app, "Stéphane");
+    for (measures, line, step, written, said) in [
+        (
+            "us",
+            "680g (5 3/4c) All-purpose flour",
+            "Add 680g all-purpose flour and mix.",
+            "680g",
+            "5¾ cups",
+        ),
+        (
+            "metric",
+            "2 tbsp (30 ml) olive oil",
+            "Heat 2 tbsp olive oil in a pan.",
+            "2 tbsp",
+            "30 ml",
+        ),
+    ] {
+        reads_in(&app, &key, "en", measures);
+        let (_, created) = app.post_op(
+            "create_recipe",
+            Some(&key),
+            &json!({
+                "title": "One line",
+                "ingredients": [{ "kind": "ingredient", "text": line }],
+                "steps": [{ "kind": "step", "text": step }],
+            })
+            .to_string(),
+        );
+        assert_eq!(
+            created["result"]["versions"][0]["measured"]["steps"],
+            json!([[{ "written": written, "measured": said }]]),
+            "{measures}: {created}"
+        );
+    }
+}
+
+/// The Sample Library's Dan Dan Noodles at twice the recipe, for a cook who
+/// reads in US measures (#705): a pound is no plural, and spoons that reach
+/// the next tool are carried up into it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn dan_dan_noodles_doubled_carries_its_spoons_up() {
+    let app = support::spawn_app();
+    let (_person, key, _) = person_with_kitchen(&app, "Stéphane");
+    reads_in(&app, &key, "en", "us");
+    let (_, created) = app.post_op(
+        "create_recipe",
+        Some(&key),
+        &json!({
+            "title": "Dan Dan Noodles",
+            "ingredients": [
+                { "kind": "ingredient", "text": "1/2 lbs ground pork or beef" },
+                { "kind": "ingredient", "text": "2 tsp minced ginger" },
+                { "kind": "ingredient", "text": "5 tbsp Sichuan chili oil" },
+            ],
+            "steps": [{ "kind": "step", "text": "Combine all sauce ingredients." }],
+        })
+        .to_string(),
+    );
+    let branch_id = created["result"]["branch_id"].as_str().unwrap();
+    let (_, read) = app.post_op(
+        "get_recipe",
+        Some(&key),
+        &json!({
+            "branch_id": branch_id,
+            "wanted_yield": { "amount": "2", "noun": "" },
+        })
+        .to_string(),
+    );
+    assert_eq!(
+        read["result"]["versions"][0]["measured"]["ingredients"],
+        json!([
+            "1 lb ground pork or beef",
+            "1 tbsp + 1 tsp minced ginger",
+            "½ cup + 2 tbsp Sichuan chili oil",
+        ]),
+        "{read}"
+    );
+    assert_eq!(
+        read["result"]["versions"][0]["yield_nouns"],
+        json!(null),
+        "a recipe that never said what it makes has no noun to count"
+    );
+}
+
+/// The Sample Library's Dan Dan Noodles, whose pork line's Reading was
+/// corrected by hand to `lb` on a line that writes `lbs`, at twice the recipe
+/// for a cook who reads in US measures (#712): the line the cooking screen
+/// shows says `1 lb`, with no `s` left over from the word written.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_pound_corrected_by_hand_doubles_to_one_pound() {
+    let app = support::spawn_app();
+    let (_person, key, _) = person_with_kitchen(&app, "Stéphane");
+    reads_in(&app, &key, "en", "us");
+    let (_, created) = app.post_op(
+        "create_recipe",
+        Some(&key),
+        &json!({
+            "title": "Dan Dan Noodles",
+            "ingredients": [
+                { "kind": "ingredient", "text": "2 tbsp neutral oil" },
+                { "kind": "ingredient", "text": "1/2 lbs ground pork or beef" },
+            ],
+            "steps": [{
+                "kind": "step",
+                "text": "In a pan, heat oil on medium heat and cook mince until the water has evaporated and the fat starts to render and sizzle (6-8 minutes).",
+            }],
+        })
+        .to_string(),
+    );
+    let branch_id = created["result"]["branch_id"].as_str().unwrap();
+    let (status, set) = app.post_op(
+        "set_reading",
+        Some(&key),
+        &json!({
+            "branch_id": branch_id,
+            "line_index": 1,
+            "amount": "1/2",
+            "unit": "lb",
+            "target": "ground pork or beef",
+        })
+        .to_string(),
+    );
+    assert_eq!(status, 200, "{set}");
+    let at = |amount: &str| {
+        let (_, read) = app.post_op(
+            "get_recipe",
+            Some(&key),
+            &json!({
+                "branch_id": branch_id,
+                "wanted_yield": { "amount": amount, "noun": "" },
+            })
+            .to_string(),
+        );
+        read["result"]["versions"][0]["measured"]["ingredients"][1].clone()
+    };
+    assert_eq!(at("2"), json!("1 lb ground pork or beef"));
+    assert_eq!(at("4"), json!("2 lbs ground pork or beef"));
+}
+
+/// A tomato soup written for 4 servings, at 5 and at 6, for a cook who reads
+/// in US measures (#712): a cup no measuring cup holds is said as cups and
+/// spoons, and a quarter chile scaled is the nearest of quarters and thirds.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_scaled_tomato_soup_is_said_in_the_cups_and_counts_a_cook_has() {
+    let app = support::spawn_app();
+    let (_person, key, _) = person_with_kitchen(&app, "Stéphane");
+    reads_in(&app, &key, "en", "us");
+    let (_, created) = app.post_op(
+        "create_recipe",
+        Some(&key),
+        &json!({
+            "title": "Tomato soup",
+            "yield": { "amount": "4", "noun": "servings" },
+            "ingredients": [
+                { "kind": "ingredient", "text": "1/2 cup full fat canned coconut milk" },
+                { "kind": "ingredient", "text": "2/3 cup vegetable stock" },
+                { "kind": "ingredient", "text": "1/4 red chile" },
+            ],
+            "steps": [{
+                "kind": "step",
+                "text": "Stir in 1/2 cup full fat canned coconut milk and simmer.",
+            }],
+        })
+        .to_string(),
+    );
+    let branch_id = created["result"]["branch_id"].as_str().unwrap();
+    let (_, read) = app.post_op(
+        "get_recipe",
+        Some(&key),
+        &json!({
+            "branch_id": branch_id,
+            "wanted_yield": { "amount": "5", "noun": "servings" },
+        })
+        .to_string(),
+    );
+    assert_eq!(
+        read["result"]["versions"][0]["measured"]["steps"],
+        json!([[{ "written": "1/2 cup", "measured": "½ cup + 2 tbsp" }]]),
+        "the step says the cup and spoons its line does"
+    );
+    let at = |amount: &str| {
+        let (_, read) = app.post_op(
+            "get_recipe",
+            Some(&key),
+            &json!({
+                "branch_id": branch_id,
+                "wanted_yield": { "amount": amount, "noun": "servings" },
+            })
+            .to_string(),
+        );
+        read["result"]["versions"][0]["measured"]["ingredients"].clone()
+    };
+    assert_eq!(
+        at("5"),
+        json!([
+            "½ cup + 2 tbsp full fat canned coconut milk",
+            "¾ cup + 1 tbsp + 1 tsp vegetable stock",
+            "about ⅓ red chile",
+        ])
+    );
+    assert_eq!(
+        at("6"),
+        json!([
+            "¾ cup full fat canned coconut milk",
+            "1 cup vegetable stock",
+            "about ⅓ red chile",
+        ])
+    );
+    assert_eq!(
+        at("1"),
+        json!([
+            "2 tbsp full fat canned coconut milk",
+            "2 tbsp + 2 tsp vegetable stock",
+            "about ¼ red chile",
+        ]),
+        "an amount between a tablespoon's marks is said with teaspoons (#710)"
     );
 }
 
@@ -23729,14 +24714,15 @@ async fn the_one_line_scales_to_the_yield_being_cooked_and_still_never_two() {
     assert_eq!(
         measured_ingredients(&app, &key, &branch_id),
         json!([
-            // Scaled AND converted, in one line: 4 cups of flour at 125 g.
-            "about 500 g",
+            // Scaled AND converted, in one line: 4 cups of flour at 125 g,
+            // and the line whole, so it still says what it is (#680).
+            "about 500 g flour",
             // Scaled but not converted — she already measures in grams. Same
-            // one slot, and nothing on screen says which of the two happened.
-            "about 500 g",
+            // one slot, and exact, so no "about" (#680).
+            "500 g butter",
             // An unrecognised Unit still scales: the quantity multiplies and
             // the cook's own word is untouched (ADR 0016).
-            "about 4 poignée",
+            "4 poignées de sucre",
             // **And a line with no Reading scales unchanged** (#44): there is
             // no number here to double, so the line is simply the line.
             null,
@@ -23866,7 +24852,7 @@ async fn a_recipe_page_reads_at_the_yield_it_names_and_stores_none_of_it() {
             Some(json!({ "amount": "8", "noun": "servings" }))
         ),
         json!({
-            "measured": ["about 500 g", "about 500 g", null],
+            "measured": ["about 500 g flour", "500 g butter", null],
             "scaled_to": { "amount": "8", "noun": "servings" },
         }),
     );
@@ -23954,7 +24940,7 @@ async fn a_recipe_that_never_said_what_it_makes_is_cooked_at_a_multiplier() {
     assert_eq!(advanced["result"]["cooking_yield"], twice);
     assert_eq!(
         read_at(&app, &key, &branch_id, None),
-        json!({ "measured": ["about 500 g", "about 500 g", null], "scaled_to": twice }),
+        json!({ "measured": ["about 500 g flour", "500 g butter", null], "scaled_to": twice }),
     );
 
     // A multiplier Kamosu cannot read would scale nothing while claiming to.
@@ -24042,6 +25028,121 @@ async fn the_diary_says_what_the_recipe_makes_beside_what_was_cooked() {
     );
     // Off the Version cooked, so a recipe edited since still reads right.
     assert_eq!(entry["recipe"]["written_yield"], made);
+}
+
+/// **The diary carries the Yield's noun for one and for many** (#737), off the
+/// Version cooked and in its Language, so a cooking at 1 reads `1 serving`.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_diary_words_a_yields_noun_as_the_version_cooked_does() {
+    let app = support::spawn_app();
+    let (_, key) = someone(&app, "Stéphane");
+    let cooked = |made: Value| {
+        let (status, made) = app.post_op("create_recipe", Some(&key), &made.to_string());
+        assert_eq!(status, 200, "{made}");
+        let branch_id = made["result"]["branch_id"].as_str().unwrap().to_string();
+        let (status, started) = app.post_op(
+            "start_attempt",
+            Some(&key),
+            &json!({ "branch_id": branch_id }).to_string(),
+        );
+        assert_eq!(status, 200, "{started}");
+        branch_id
+    };
+    let nouns = |index: usize| {
+        let (status, diary) = app.post_op("list_attempts", Some(&key), "{}");
+        assert_eq!(status, 200, "{diary}");
+        diary["result"]["attempts"][index]["recipe"]["yield_nouns"].clone()
+    };
+
+    cooked(json!({ "title": "Toast" }));
+    assert_eq!(nouns(0), Value::Null, "a recipe that never said");
+
+    cooked(json!({
+        "title": "Soup",
+        "language": "en",
+        "yield": { "amount": "4", "noun": "servings" },
+    }));
+    assert_eq!(nouns(0), json!({ "one": "serving", "many": "servings" }));
+
+    // In a Language of its own: the grammar is the recipe's, not the reader's.
+    let stew = cooked(json!({
+        "title": "Stoofvlees",
+        "language": "nl",
+        "yield": { "amount": "4", "noun": "porties" },
+        "steps": [{ "kind": "step", "text": "Snijd het vlees in blokjes en bak het bruin in de boter." }],
+    }));
+    let dutch = json!({ "one": "portie", "many": "porties" });
+    assert_eq!(nouns(0), dutch);
+
+    // The recipe edited since, in another Language: what was cooked stays.
+    let (status, edited) = app.post_op(
+        "edit_recipe",
+        Some(&key),
+        &json!({ "branch_id": stew, "title": "Beef stew", "yield": { "amount": "4", "noun": "loaves" } })
+            .to_string(),
+    );
+    assert_eq!(status, 200, "{edited}");
+    let (status, set) = app.post_op(
+        "set_recipe_language",
+        Some(&key),
+        &json!({ "branch_id": stew, "language": "en" }).to_string(),
+    );
+    assert_eq!(status, 200, "{set}");
+    assert_eq!(nouns(0), dutch);
+
+    // And the recipe deleted: no Branch is left to say, so its text does.
+    let (status, gone) = app.post_op(
+        "delete_recipe",
+        Some(&key),
+        &json!({ "branch_id": stew }).to_string(),
+    );
+    assert_eq!(status, 200, "{gone}");
+    assert_eq!(nouns(0), dutch);
+}
+
+/// A Version is its content (ADR 0004), so two recipes written alike hold the
+/// same one, and each may say another Language of it. The diary reads it in the
+/// Language last set on the recipe cooked (#737), as `get_recipe` does.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn another_recipes_language_never_rewords_a_diary() {
+    let app = support::spawn_app();
+    let (_, key) = someone(&app, "Stéphane");
+    let post = |operation: &str, input: Value| {
+        let (status, answer) = app.post_op(operation, Some(&key), &input.to_string());
+        assert_eq!(status, 200, "{answer}");
+        answer["result"].clone()
+    };
+    let stew = |language: &str| {
+        let made = post(
+            "create_recipe",
+            json!({
+                "title": "Stoofvlees",
+                "language": language,
+                "yield": { "amount": "4", "noun": "porties" },
+            }),
+        );
+        (made["branch_id"].clone(), made["head_version_id"].clone())
+    };
+    // The other recipe first, as the older comes first where nothing else tells.
+    let (alike, alike_version) = stew("nl");
+    let (cooked, cooked_version) = stew("en");
+    assert_eq!(cooked_version, alike_version, "one Version, two recipes");
+    let set = |branch_id: &Value, language: &str| {
+        post(
+            "set_recipe_language",
+            json!({ "branch_id": branch_id, "language": language }),
+        );
+    };
+    post("start_attempt", json!({ "branch_id": cooked }));
+    let one =
+        || post("list_attempts", json!({}))["attempts"][0]["recipe"]["yield_nouns"]["one"].clone();
+    assert_eq!(one(), json!("porty"), "the Language it was written in");
+    set(&cooked, "nl");
+    assert_eq!(one(), json!("portie"), "the one set since");
+    // More often on the other recipe, so its occurrence is the latest of all.
+    set(&alike, "fr");
+    set(&alike, "en");
+    assert_eq!(one(), json!("portie"), "and never the other recipe's");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -24647,6 +25748,58 @@ async fn a_step_names_a_food_as_a_whole_word_and_never_as_a_fragment() {
     );
 }
 
+/// A Step finds a line offering a choice by either option (#695), while the
+/// line's Reading names no Food (#148) and its row on the Shopping List is the
+/// line as written.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_step_uses_a_choice_line_that_the_shopping_list_gives_no_food() {
+    let app = support::spawn_app();
+    let (_person, key, _) = person_with_kitchen(&app, "Stéphane");
+    let line = "½ cup full fat canned coconut milk or heavy cream";
+    for (step, title) in [
+        ("Stir in the coconut milk.", "Tomato soup"),
+        ("Pour in the cream.", "Tomato bisque"),
+    ] {
+        let (status, created) = app.post_op(
+            "create_recipe",
+            Some(&key),
+            &json!({
+                "title": title,
+                "language": "en",
+                "ingredients": [{ "kind": "ingredient", "text": line }],
+                "steps": [{ "kind": "step", "text": step }],
+            })
+            .to_string(),
+        );
+        assert_eq!(status, 200, "{created}");
+        let branch_id = created["result"]["branch_id"].as_str().unwrap();
+
+        let (_, fetched) = app.post_op(
+            "get_recipe",
+            Some(&key),
+            &json!({ "branch_id": branch_id }).to_string(),
+        );
+        let version = &fetched["result"]["versions"][0];
+        assert_eq!(version["cooking"]["steps"][0]["uses"], json!([0]), "{step}");
+        assert_eq!(version["readings"][0]["amount"], json!("½"));
+        assert_eq!(version["readings"][0]["target"], json!(null));
+
+        app.post_op(
+            "add_to_shopping_list",
+            Some(&key),
+            &json!({ "branch_id": branch_id }).to_string(),
+        );
+    }
+
+    let (_, list) = app.post_op("get_shopping_list", Some(&key), "{}");
+    let rows = list["result"]["rows"].as_array().unwrap();
+    assert_eq!(rows.len(), 2, "two lines with no Food never merge: {list}");
+    for row in rows {
+        assert_eq!(row["kind"], json!("line"), "{list}");
+        assert_eq!(row["name"], json!(line), "{list}");
+    }
+}
+
 /// A Step links a Food by the main word of its name, and which end of the
 /// name that sits at is the Branch's Language (#212): the last word in
 /// English, the first in French. *Steamed rice* is no mention of the rice
@@ -25235,7 +26388,7 @@ async fn the_amounts_a_step_uses_carry_the_one_subordinate_line_already_worked_o
     );
     assert_eq!(
         version["measured"]["ingredients"][panko],
-        json!("about 470 ml"),
+        json!("about 470 ml panko"),
         "two cups of panko for a doubled cook, in this reader's measures — one \
          slot doing scaling and conversion together (#49). Millilitres rather \
          than grams because panko has no Cup Weight, which ADR 0016 calls a line \
@@ -26095,6 +27248,232 @@ fn share(app: &support::TestApp, key: &str, branch_id: &str) -> (String, String)
     (token, url)
 }
 
+/// The random end of a Share Link's Secret: this many characters, none of them
+/// mistaken for another when it is read out or typed (#682).
+fn assert_random_part(random: &str, length: usize) {
+    assert_eq!(random.len(), length, "{random}");
+    assert!(
+        random
+            .chars()
+            .all(|c| "abcdefghjkmnpqrstuvwxyz23456789".contains(c)),
+        "{random}"
+    );
+}
+
+/// A recipe written with this title, shared: (branch_id, token).
+fn shared_as(app: &support::TestApp, key: &str, title: &str) -> (String, String) {
+    let branch_id = written(app, key, title);
+    let (token, _url) = share(app, key, &branch_id);
+    (branch_id, token)
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_share_link_is_named_after_its_recipe_and_the_name_is_part_of_the_key() {
+    let app = support::spawn_app();
+    let (_person, key, _) = person_with_kitchen(&app, "Stéphane");
+    let photograph = upload_a_picture(&app, &key, 12);
+    let (status, created) = app.post_op(
+        "create_recipe",
+        Some(&key),
+        &json!({
+            "title": "Œufs à la crème",
+            "main_photo": photograph,
+            "ingredients": [{ "kind": "ingredient", "text": "6 œufs" }],
+        })
+        .to_string(),
+    );
+    assert_eq!(status, 200, "{created}");
+    let branch_id = created["result"]["branch_id"].as_str().unwrap().to_string();
+    let (status, translated) = app.post_op(
+        "start_translation",
+        Some(&key),
+        &json!({ "branch_id": branch_id, "language": "en", "title": "Eggs in cream" }).to_string(),
+    );
+    assert_eq!(status, 200, "{translated}");
+    let (token, _url) = share(&app, &key, &branch_id);
+    let random = token
+        .strip_prefix("oeufs-a-la-creme-")
+        .unwrap_or_else(|| panic!("the link names its recipe: {token}"));
+    assert_random_part(random, 6);
+
+    // The address opens everything a Share Link opens. The Translation's page
+    // stays under the original's name.
+    let pages = |token: &str| {
+        [
+            format!("/s/{token}"),
+            format!("/s/{token}/in/en"),
+            format!("/s/{token}/photo/{photograph}"),
+            format!("/s/{token}/card"),
+            format!("/s/{token}/bundle"),
+        ]
+    };
+    for page in pages(&token) {
+        let (status, _type, _body) = app.get_bytes(&page, None);
+        assert_eq!(status, 200, "{page}");
+    }
+    let (_status, _type, page) = app.get(&format!("/s/{token}/in/en"));
+    assert!(page.contains("Eggs in cream"), "the Translation: {page}");
+    let sheet_of = |token: &str| {
+        let (status, asked) = app.post_op(
+            "make_shared_sheet",
+            None,
+            &json!({ "token": token }).to_string(),
+        );
+        assert_eq!(status, 200, "{asked}");
+        let job_id = asked["result"]["job_id"].as_str().unwrap().to_string();
+        let job = support::wait_terminal(&app, None, &job_id);
+        (job, format!("/s/{token}/sheet/{job_id}"))
+    };
+    let (_job, sheet) = sheet_of(&token);
+    let (status, content_type, _pdf) = app.get_bytes(&sheet, None);
+    assert_eq!((status, content_type.as_str()), (200, "application/pdf"));
+
+    // With the name cut off or changed, nothing opens, and the answer is that
+    // of a link never made.
+    let never = "soupe-au-pistou-k7m2xq";
+    let body = |page: &str| {
+        let (status, _type, body) = app.get_bytes(page, None);
+        (status, String::from_utf8_lossy(&body).into_owned())
+    };
+    for wrong in [
+        random.to_string(),
+        format!("-{random}"),
+        format!("oeufs-{random}"),
+        format!("oeufs-a-la-neige-{random}"),
+        format!("OEUFS-A-LA-CREME-{random}"),
+    ] {
+        for (page, unminted) in pages(&wrong).iter().zip(pages(never).iter()) {
+            let (status, said) = body(page);
+            assert_eq!(status, 404, "{page}: {said}");
+            assert_eq!(
+                said.replace(&wrong, never),
+                body(unminted).1,
+                "{page} answers as a link that was never made"
+            );
+        }
+        let (job, _sheet) = sheet_of(&wrong);
+        assert_eq!(job["error"], sheet_of(never).0["error"], "{wrong}: {job}");
+        assert_eq!(job["status"], json!("failed"), "{wrong}: {job}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_share_links_name_comes_from_the_title_whatever_the_title_is() {
+    let app = support::spawn_app();
+    let (_person, key, _) = person_with_kitchen(&app, "Stéphane");
+    for (title, name) in [
+        (
+            "  Grandma's “Best” Crème Brûlée!  ",
+            "grandma-s-best-creme-brulee-",
+        ),
+        ("Smørrebrød", "smorrebrod-"),
+        ("Æblekage", "aeblekage-"),
+        ("Grünkohl & Straßenfest", "grunkohl-strassenfest-"),
+        // Exactly 40 stays whole, though more follows it.
+        (
+            "Slow roasted shoulder of spring lamb, and with rosemary",
+            "slow-roasted-shoulder-of-spring-lamb-and-",
+        ),
+        // A word that would reach 41 is left out whole.
+        (
+            "Slow roasted shoulder of spring lamb thym rosemary",
+            "slow-roasted-shoulder-of-spring-lamb-",
+        ),
+        (
+            "Rindfleischetikettierungsueberwachungsaufgabenuebertragung",
+            "rindfleischetikettierungsueberwachungsau-",
+        ),
+    ] {
+        let (_branch, token) = shared_as(&app, &key, title);
+        let random = token
+            .strip_prefix(name)
+            .unwrap_or_else(|| panic!("{title}: {token}"));
+        assert_random_part(random, 6);
+    }
+
+    // Nothing of this title can be written in an address, so nothing but the
+    // random part protects it, and it is longer.
+    let (_branch, token) = shared_as(&app, &key, "肉じゃが");
+    assert_random_part(&token, 10);
+    let (status, _type, page) = app.get(&format!("/s/{token}"));
+    assert_eq!(status, 200);
+    assert!(page.contains("肉じゃが"), "{page}");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_share_links_name_is_the_title_it_was_made_with() {
+    let app = support::spawn_app();
+    let (_person, key, _) = person_with_kitchen(&app, "Stéphane");
+    let (branch_id, first) = shared_as(&app, &key, "Daube");
+    let (status, renamed) = app.post_op(
+        "edit_recipe",
+        Some(&key),
+        &json!({ "branch_id": branch_id, "title": "Daube provençale" }).to_string(),
+    );
+    assert_eq!(status, 200, "{renamed}");
+
+    // Renamed, the recipe's link is the one already sent.
+    let (status, _type, page) = app.get(&format!("/s/{first}"));
+    assert_eq!(status, 200);
+    assert!(page.contains("Daube provençale"), "{page}");
+    let (web, _mcp) = share_link_at_both_doors(&app, &key, &branch_id);
+    assert_eq!(
+        web["url"],
+        json!(format!("https://kamosu.example/s/{first}"))
+    );
+
+    // Ended and shared again, it is named for the title as it stands now.
+    let (status, ended) = app.post_op(
+        "end_share_link",
+        Some(&key),
+        &json!({ "branch_id": branch_id }).to_string(),
+    );
+    assert_eq!(status, 200, "{ended}");
+    let (second, _url) = share(&app, &key, &branch_id);
+    assert_random_part(
+        second
+            .strip_prefix("daube-provencale-")
+            .unwrap_or_else(|| panic!("{second}")),
+        6,
+    );
+    let (_status, _type, page) = app.get(&format!("/s/{first}"));
+    assert!(page.contains("This link was ended"), "{page}");
+}
+
+/// A link minted before #682 is 64 hexadecimal characters, and stays the
+/// recipe's link: it opens, and the share screen shows the same address.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_share_link_from_before_it_was_named_opens_and_is_shown() {
+    let app = support::spawn_app();
+    let (_person, key, _) = person_with_kitchen(&app, "Stéphane");
+    let (branch_id, _token) = shared_as(&app, &key, "Pot-au-feu");
+    let old = "4b8c6f26".repeat(8);
+    app.core
+        .db()
+        .with_conn(|conn| {
+            conn.execute(
+                "UPDATE share_links SET secret = ?1, secret_hash = ?2 WHERE branch_id = ?3",
+                rusqlite::params![old, kamosu::core::hash_secret(&old), branch_id],
+            )
+            .map_err(|e| kamosu::core::OpError::internal(e.to_string()))
+        })
+        .expect("a link as it was minted before");
+
+    let (status, _type, page) = app.get(&format!("/s/{old}"));
+    assert_eq!(status, 200);
+    assert!(page.contains("Pot-au-feu"), "{page}");
+    let url = json!(format!("https://kamosu.example/s/{old}"));
+    let (web, mcp) = share_link_at_both_doors(&app, &key, &branch_id);
+    assert_eq!((&web["url"], &mcp["url"]), (&url, &url));
+    let (status, again) = app.post_op(
+        "share_recipe",
+        Some(&key),
+        &json!({ "branch_id": branch_id }).to_string(),
+    );
+    assert_eq!(status, 200, "{again}");
+    assert_eq!(again["result"]["url"], url);
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_share_link_is_one_permanent_address_and_asking_twice_does_not_mint_a_second() {
     let app = support::spawn_app();
@@ -26108,10 +27487,12 @@ async fn a_share_link_is_one_permanent_address_and_asking_twice_does_not_mint_a_
 
     let (token, url) = share(&app, &key, &branch_id);
     assert!(url.starts_with("https://kamosu.example/s/"));
-    // 256 bits of Secret, as hex. Enumeration is answered by the size of the
-    // Secret and by nothing else (ADR 0031, ADR 0032).
-    assert_eq!(token.len(), 64, "a Share Link token is 256 bits");
-    assert!(token.chars().all(|c| c.is_ascii_hexdigit()));
+    // The dish's name and six random characters, the whole of it the Secret
+    // (#682, ADR 0031 as amended).
+    let random = token
+        .strip_prefix("tarte-aux-pommes-")
+        .unwrap_or_else(|| panic!("the link names its recipe: {token}"));
+    assert_random_part(random, 6);
 
     // Asking again is one intention, not two: the same link comes back, and a
     // second live link is never minted.
@@ -26751,6 +28132,305 @@ async fn a_shared_recipes_translations_are_readable_under_the_same_token() {
     let (status, _type, fallback) = app.get(&format!("/s/{token}/in/de"));
     assert_eq!(status, 200);
     assert!(fallback.contains("Shortbread"));
+}
+
+/// A reader of a Share Link picks Grams or Cups (#683): the page and both
+/// Doors answer each amount converted into those measures, beside the words
+/// as written, and without a choice everything is as it was.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_shared_recipe_converts_into_the_measures_its_reader_picks() {
+    let app = support::spawn_app();
+    let (_person, key, _) = person_with_kitchen(&app, "Stéphane");
+    let (branch_id, _) = recipe_with(
+        &app,
+        &key,
+        "Riz au lait de coco",
+        None,
+        json!([
+            { "kind": "ingredient", "text": "½ tasse de lait de coco" },
+            { "kind": "ingredient", "text": "1 pincée de sel" },
+        ]),
+        json!([
+            { "kind": "step", "text": "Préchauffer le four à 350°F." },
+            { "kind": "step", "text": "Verser ½ tasse de lait de coco et mélanger." },
+        ]),
+    );
+    let (status, set) = app.post_op(
+        "set_recipe_language",
+        Some(&key),
+        &json!({ "branch_id": branch_id, "language": "fr" }).to_string(),
+    );
+    assert_eq!(status, 200, "{set}");
+    translate(
+        &app,
+        &key,
+        &branch_id,
+        "en",
+        json!({
+            "title": "Coconut rice pudding",
+            "ingredients": [{ "kind": "ingredient", "text": "½ cup coconut milk" }],
+            "steps": [{ "kind": "step", "text": "Heat the oven to 350°F." }],
+        }),
+    );
+    // A Translation already written in metric, which Grams leaves unchanged.
+    translate(
+        &app,
+        &key,
+        &branch_id,
+        "es",
+        json!({
+            "title": "Arroz con leche de coco",
+            "ingredients": [{ "kind": "ingredient", "text": "120 ml de leche de coco" }],
+            "steps": [{ "kind": "step", "text": "Mezclar todo." }],
+        }),
+    );
+    let (token, _url) = share(&app, &key, &branch_id);
+
+    // Without a choice, the answer keeps the shape it had: no `measured`.
+    let (status, plain) = app.post_op(
+        "read_shared_recipe",
+        None,
+        &json!({ "token": token }).to_string(),
+    );
+    assert_eq!(status, 200, "{plain}");
+    assert!(
+        plain["result"]["recipe"].get("measured").is_none(),
+        "{plain}"
+    );
+
+    // With one, both Doors answer the same conversions, in the recipe's own
+    // Language, on the recipe and on its Translation.
+    let (status, web) = app.post_op(
+        "read_shared_recipe",
+        None,
+        &json!({ "token": token, "measures": "metric" }).to_string(),
+    );
+    assert_eq!(status, 200, "{web}");
+    let call = json!({
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "tools/call",
+        "params": {
+            "name": "read_shared_recipe",
+            "arguments": { "token": token, "measures": "metric" },
+        },
+    });
+    let (status, mcp) = app.post_mcp(&call.to_string(), None);
+    assert_eq!(status, 200, "{mcp}");
+    assert_eq!(
+        web["result"], mcp["result"]["structuredContent"],
+        "the same answer at both Doors"
+    );
+    let measured = &web["result"]["recipe"]["measured"];
+    let milk = measured["ingredients"][0]
+        .as_str()
+        .expect("the cup converts");
+    assert!(
+        milk.starts_with("environ") && milk.ends_with("ml"),
+        "{milk}"
+    );
+    assert_eq!(measured["ingredients"][1], Value::Null, "{measured}");
+    assert_eq!(
+        measured["steps"][0][0]["written"],
+        json!("350°F"),
+        "{measured}"
+    );
+    let oven = measured["steps"][0][0]["measured"].as_str().unwrap();
+    assert!(
+        oven.starts_with("environ") && oven.ends_with("°C"),
+        "{oven}"
+    );
+    // An amount a Step writes converts as an Ingredient Line does.
+    let poured = &measured["steps"][1][0];
+    assert_eq!(poured["written"], json!("½ tasse"), "{measured}");
+    let poured = poured["measured"].as_str().unwrap();
+    let english = &web["result"]["translations"][0]["measured"];
+    assert!(
+        english["ingredients"][0]
+            .as_str()
+            .is_some_and(|line| line.starts_with("about")),
+        "a Translation's words are its own Language's: {english}"
+    );
+
+    // The page as written offers Grams and not Cups: the recipe is in cups.
+    let (status, _type, page) = app.get(&format!("/s/{token}"));
+    assert_eq!(status, 200);
+    assert!(!page.contains(milk), "nothing converted before a choice");
+    assert!(
+        page.contains(&format!(r#"href="/s/{token}?measures=metric""#)),
+        "{page}"
+    );
+    assert!(!page.contains("?measures=us"), "{page}");
+    assert!(page.contains("Grammes") && page.contains("Tel quel"));
+
+    // Picked, each line carries its line beneath it and each Step its oven.
+    let (status, _type, metric) = app.get(&format!("/s/{token}?measures=metric"));
+    assert_eq!(status, 200);
+    assert!(metric.contains(milk), "{metric}");
+    assert!(
+        metric.contains("½ tasse de lait de coco"),
+        "never rewritten"
+    );
+    assert!(metric.contains("350°F&nbsp;<span"), "{metric}");
+    assert!(metric.contains(&format!("({oven})")), "{metric}");
+    assert!(metric.contains("½ tasse&nbsp;<span"), "{metric}");
+    assert!(metric.contains(&format!("({poured})")), "{metric}");
+    assert!(
+        metric.contains(&format!(r#"href="/s/{token}">Tel quel</a>"#)),
+        "As written drops the choice: {metric}"
+    );
+    // It carries over to the Translation and back.
+    assert!(
+        metric.contains(&format!(r#"href="/s/{token}/in/en?measures=metric""#)),
+        "{metric}"
+    );
+    let (status, _type, translated) = app.get(&format!("/s/{token}/in/en?measures=metric"));
+    assert_eq!(status, 200);
+    assert!(translated.contains("½ cup coconut milk"), "{translated}");
+    assert!(translated.contains("about 120 ml"), "{translated}");
+    assert!(
+        translated.contains(&format!(r#"href="/s/{token}?measures=metric""#)),
+        "{translated}"
+    );
+    assert!(
+        translated.contains(&format!(r#"href="/s/{token}/in/en">As written</a>"#)),
+        "{translated}"
+    );
+
+    // What leaves the page carries no choice: the Sheet prints as written,
+    // and the card and its address are the link's own.
+    assert!(metric.contains(&format!(r#"href="/s/{token}/sheet""#)));
+    assert!(!metric.contains("/sheet?measures"));
+    let og_url = metric
+        .split(r#"property="og:url" content=""#)
+        .nth(1)
+        .and_then(|rest| rest.split('"').next())
+        .expect("an og:url");
+    assert!(!og_url.contains("measures"), "{og_url}");
+    assert!(!metric.contains("/card?measures"));
+
+    // An unknown value is the page as written. The Operation refuses it.
+    let (_status, _type, unknown) = app.get(&format!("/s/{token}?measures=imperial"));
+    assert_eq!(unknown, page);
+    let (status, refused) = app.post_op(
+        "read_shared_recipe",
+        None,
+        &json!({ "token": token, "measures": "imperial" }).to_string(),
+    );
+    assert_eq!(status, 400, "{refused}");
+
+    // A Translation the pick changes nothing on still carries it onward.
+    let (status, _type, spanish) = app.get(&format!("/s/{token}/in/es?measures=metric"));
+    assert_eq!(status, 200);
+    assert!(
+        !spanish.contains("Gramos"),
+        "nothing to pick here: {spanish}"
+    );
+    assert!(
+        spanish.contains(&format!(r#"href="/s/{token}?measures=metric""#)),
+        "the way back keeps the pick: {spanish}"
+    );
+
+    // An ended link and a token nobody minted ignore a pick.
+    let (status, ended) = app.post_op(
+        "end_share_link",
+        Some(&key),
+        &json!({ "branch_id": branch_id }).to_string(),
+    );
+    assert_eq!(status, 200, "{ended}");
+    let (_status, _type, ended) = app.get(&format!("/s/{token}?measures=metric"));
+    let (_status, _type, ended_plain) = app.get(&format!("/s/{token}"));
+    assert_eq!(ended, ended_plain);
+    assert!(ended.contains("This link was ended"), "{ended}");
+    let (status, _type, missing) = app.get("/s/nobody-made-this?measures=metric");
+    assert_eq!(status, 404, "{missing}");
+}
+
+/// A recipe in grams offers Cups and not Grams; its Component converts in the
+/// list and in the annexe at the amounts the page shows it in; a recipe with
+/// nothing to convert offers neither (#683).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_shared_recipe_offers_only_the_measures_that_change_it() {
+    let app = support::spawn_app();
+    let (_person, key, _) = person_with_kitchen(&app, "Stéphane");
+    let (_dough, dough_lineage) = recipe_with(
+        &app,
+        &key,
+        "Pizza Dough",
+        Some(("1", "kg")),
+        json!([{ "kind": "ingredient", "text": "500 g bread flour" }]),
+        json!([{ "kind": "step", "text": "Bake at 250 °C for eight minutes." }]),
+    );
+    let (pizza, _) = recipe_with(
+        &app,
+        &key,
+        "Pizza",
+        Some(("2", "pizzas")),
+        json!([
+            { "kind": "ingredient", "text": "Dough for 2 pizzas" },
+            { "kind": "ingredient", "text": "200 g tomato passata" },
+        ]),
+        json!([{ "kind": "step", "text": "Stretch, top and bake." }]),
+    );
+    make_component(
+        &app,
+        &key,
+        &pizza,
+        0,
+        Some("500"),
+        Some("g"),
+        &dough_lineage,
+    );
+    let (token, _url) = share(&app, &key, &pizza);
+
+    let (status, _type, page) = app.get(&format!("/s/{token}"));
+    assert_eq!(status, 200);
+    assert!(page.contains("?measures=us"), "{page}");
+    assert!(!page.contains("?measures=metric"), "{page}");
+
+    let (status, answered) = app.post_op(
+        "read_shared_recipe",
+        None,
+        &json!({ "token": token, "measures": "us" }).to_string(),
+    );
+    assert_eq!(status, 200, "{answered}");
+    let carried = &answered["result"]["recipe"]["components"][0];
+    let flour = carried["measured"]["ingredients"][0]
+        .as_str()
+        .expect("the Component's line converts");
+    // The page shows the dough's lines as written, half of it or not, so the
+    // conversion is of what is written: 500 g is about a pound.
+    assert_eq!(flour, "about 1 lb", "{carried}");
+    let oven = carried["measured"]["steps"][0][0]["measured"]
+        .as_str()
+        .unwrap();
+
+    let (status, _type, cups) = app.get(&format!("/s/{token}?measures=us"));
+    assert_eq!(status, 200);
+    assert!(
+        cups.contains(flour),
+        "the Component's line, in the list: {cups}"
+    );
+    assert!(
+        cups.contains(&format!("({oven})")),
+        "its Step, in the annexe"
+    );
+    assert!(cups.contains("about 7 oz"), "the recipe's own line: {cups}");
+
+    let (salad, _) = recipe_with(
+        &app,
+        &key,
+        "Salad",
+        None,
+        json!([{ "kind": "ingredient", "text": "Tomatoes, a few" }]),
+        json!([{ "kind": "step", "text": "Slice and season." }]),
+    );
+    let (salad_token, _url) = share(&app, &key, &salad);
+    for query in ["", "?measures=metric", "?measures=us"] {
+        let (status, _type, page) = app.get(&format!("/s/{salad_token}{query}"));
+        assert_eq!(status, 200);
+        assert!(!page.contains("measures="), "{query}: {page}");
+    }
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -27417,6 +29097,7 @@ async fn a_recipe_planned_on_a_day_is_read_back_in_the_order_it_was_put_there() 
             "gone": false,
             "planned_yield": Value::Null,
             "written_yield": Value::Null,
+            "yield_nouns": Value::Null,
             "main_photo": Value::Null,
             "sent_factor": Value::Null,
             "sent_at": Value::Null,
@@ -27654,6 +29335,99 @@ async fn a_planned_recipe_is_its_branch_at_its_newest_version() {
         meal["written_yield"],
         json!({ "amount": "4", "noun": "bowls" })
     );
+}
+
+/// **The plan and the Shopping List carry the Yield's noun for one and for
+/// many** (#709), the same `get_recipe` answers, so one serving reads
+/// `1 serving` on both.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_plan_and_the_shopping_list_word_a_yields_noun_as_the_recipe_does() {
+    let app = support::spawn_app();
+    let (_, key) = someone(&app, "Stéphane");
+    // In a Language of its own: the grammar is the recipe's, not the reader's.
+    let (status, made) = app.post_op(
+        "create_recipe",
+        Some(&key),
+        &json!({
+            "title": "Stoofvlees",
+            "language": "nl",
+            "yield": { "amount": "4", "noun": "porties" },
+        })
+        .to_string(),
+    );
+    assert_eq!(status, 200, "{made}");
+    let stew = made["result"]["branch_id"].as_str().unwrap().to_string();
+    let nouns = json!({ "one": "portie", "many": "porties" });
+    assert_eq!(made["result"]["versions"][0]["yield_nouns"], nouns);
+
+    let one = json!({ "amount": "1", "noun": "porties" });
+    let meal = plan(
+        &app,
+        &key,
+        json!({ "branch_id": stew, "day": "2026-11-05", "planned_yield": one }),
+    );
+    assert_eq!(
+        planned(&app, &key, "2026-11-05", "2026-11-05")[0]["yield_nouns"],
+        nouns
+    );
+    let (_, set) = plan_op(
+        &app,
+        &key,
+        "set_planned_yield",
+        json!({ "planned_meal_id": meal, "planned_yield": one }),
+    );
+    assert_eq!(set["planned_meal"]["yield_nouns"], nouns, "{set}");
+
+    let sent = send_plan(&app, &key, json!({ "days": ["2026-11-05"] }));
+    assert_eq!(sent["sent"][0]["yield_nouns"], nouns, "{sent}");
+    assert_eq!(
+        on_list(&sent["shopping_list"], &stew)["yield_nouns"],
+        nouns,
+        "{sent}"
+    );
+    let (_, basis) = app.post_op(
+        "shopping_basis",
+        Some(&key),
+        &json!({ "branch_id": stew }).to_string(),
+    );
+    assert_eq!(basis["result"]["yield_nouns"], nouns, "{basis}");
+
+    // The same Version said to stand in another Language, and then a newer
+    // Version written in it: each time what `get_recipe` answers.
+    let agree = |expected: Value| {
+        let (_, read) = app.post_op(
+            "get_recipe",
+            Some(&key),
+            &json!({ "branch_id": stew }).to_string(),
+        );
+        let newest = read["result"]["versions"].as_array().unwrap().last();
+        assert_eq!(newest.unwrap()["yield_nouns"], expected, "{read}");
+        assert_eq!(
+            planned(&app, &key, "2026-11-05", "2026-11-05")[0]["yield_nouns"],
+            expected
+        );
+        let (_, list) = app.post_op("get_shopping_list", Some(&key), "{}");
+        assert_eq!(on_list(&list["result"], &stew)["yield_nouns"], expected);
+    };
+    let (status, set) = app.post_op(
+        "set_recipe_language",
+        Some(&key),
+        &json!({ "branch_id": stew, "language": "en" }).to_string(),
+    );
+    assert_eq!(status, 200, "{set}");
+    agree(json!({ "one": "porty", "many": "porties" }));
+    let (status, edited) = app.post_op(
+        "edit_recipe",
+        Some(&key),
+        &json!({
+            "branch_id": stew,
+            "title": "Beef stew",
+            "yield": { "amount": "4", "noun": "loaves" },
+        })
+        .to_string(),
+    );
+    assert_eq!(status, 200, "{edited}");
+    agree(json!({ "one": "loaf", "many": "loaves" }));
 }
 
 /// **A planned Yield follows the Shopping List's rule** (#109): a Yield in the
@@ -27983,6 +29757,7 @@ async fn written_words_on_the_plan_are_kept_as_written_and_never_read() {
             "gone": false,
             "planned_yield": Value::Null,
             "written_yield": Value::Null,
+            "yield_nouns": Value::Null,
             "main_photo": Value::Null,
             "sent_factor": Value::Null,
             "sent_at": Value::Null,
@@ -28581,6 +30356,7 @@ async fn sending_a_week_adds_its_recipes_to_what_the_shopping_list_holds() {
             "was_on_list": true,
             "shopping_yield": { "amount": "12", "noun": "people" },
             "written_yield": { "amount": "4", "noun": "people" },
+            "yield_nouns": { "one": "person", "many": "people" },
         }]),
         "4 people by hand, and 4 and 4 planned, read 12 people"
     );
@@ -28729,6 +30505,7 @@ async fn a_second_send_adds_only_what_was_raised_since_and_takes_nothing_off() {
             "was_on_list": false,
             "shopping_yield": { "amount": "2", "noun": "bowls" },
             "written_yield": { "amount": "4", "noun": "bowls" },
+            "yield_nouns": { "one": "bowl", "many": "bowls" },
         }]),
         "only the guest's share goes"
     );
@@ -29434,6 +31211,7 @@ async fn the_yield_being_shopped_for_moves_every_amount_with_it() {
             "gone": false,
             "shopping_yield": { "amount": "8", "noun": "servings" },
             "written_yield": { "amount": "4", "noun": "servings" },
+            "yield_nouns": { "one": "serving", "many": "servings" },
         })
     );
 
@@ -29556,6 +31334,7 @@ async fn a_recipe_that_can_no_longer_be_read_stays_on_the_list_and_says_so() {
             "gone": true,
             "shopping_yield": Value::Null,
             "written_yield": Value::Null,
+            "yield_nouns": Value::Null,
         })
     );
     assert_eq!(
@@ -30052,7 +31831,7 @@ async fn a_component_is_an_ingredient_whose_reading_names_a_recipe_and_it_arrive
     assert_eq!(written, ["600 g tipo 00 flour", "390 ml cold water"]);
     assert_eq!(
         dough["measured"]["ingredients"],
-        json!(["about 300 g", "about 200 ml"]),
+        json!(["300 g tipo 00 flour", "about 200 ml cold water"]),
         "the dough arrives halved, worded by the same code as every other line"
     );
 
@@ -30849,7 +32628,7 @@ async fn scaling_the_outer_recipe_carries_into_how_much_of_the_component_is_want
     );
     assert_eq!(
         at_rest[0]["measured"]["ingredients"],
-        json!(["about 300 g"])
+        json!(["300 g tipo 00 flour"])
     );
 
     // Now cook four pizzas instead of two. An In Progress Attempt at another
@@ -32091,6 +33870,134 @@ async fn the_diary_says_which_cookings_hold_changes_not_yet_kept() {
         "keeping where the diary says lands the very Version that was cooked"
     );
     assert_eq!(entry(&tweaked)["unkept"], json!(null));
+}
+
+/// A line the cook changed or added while cooking is scaled and converted for
+/// the amount being cooked, as the recipe's own lines are (#713). The cooking
+/// screen's editor says its fields hold the recipe's own amounts, so a cook
+/// writing `2 heads of garlic` there at 6 servings of a recipe for 4 means 3.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_line_changed_while_cooking_is_measured_for_the_amount_being_cooked() {
+    let app = support::spawn_app();
+    let (_person, key, _kitchen) = person_with_kitchen(&app, "Stéphane");
+    reads_in(&app, &key, "en", "us");
+
+    let (_, created) = app.post_op(
+        "create_recipe",
+        Some(&key),
+        &json!({
+            "title": "Tomato soup",
+            "yield": { "amount": "4", "noun": "servings" },
+            "ingredients": [
+                { "kind": "ingredient", "text": "1 head of garlic" },
+                { "kind": "ingredient", "text": "1 yellow onion" },
+                { "kind": "ingredient", "text": "500-700 g cherry tomatoes" },
+            ],
+            "steps": [{ "kind": "step", "text": "Roast everything." }],
+        })
+        .to_string(),
+    );
+    let branch_id = created["result"]["branch_id"].as_str().unwrap().to_string();
+    // The onion's Reading cleared by hand: a cooking leaving that line alone
+    // reads it no more than the recipe does.
+    let (status, cleared) = app.post_op(
+        "set_reading",
+        Some(&key),
+        &json!({ "branch_id": branch_id, "line_index": 1 }).to_string(),
+    );
+    assert_eq!(status, 200, "{cleared}");
+    let (_, started) = app.post_op(
+        "start_attempt",
+        Some(&key),
+        &json!({ "branch_id": branch_id }).to_string(),
+    );
+    let attempt_id = started["result"]["id"].as_str().unwrap().to_string();
+    let (status, advanced) = app.post_op(
+        "advance_attempt",
+        Some(&key),
+        &json!({
+            "attempt_id": attempt_id,
+            "cooking_yield": { "amount": "6", "noun": "servings" },
+        })
+        .to_string(),
+    );
+    assert_eq!(status, 200, "{advanced}");
+    assert_eq!(
+        measured_ingredients(&app, &key, &branch_id),
+        json!(["1½ heads of garlic", null, "about 1¾-2¼ lb cherry tomatoes",]),
+    );
+
+    // Twice the garlic written over the recipe's line, `halved` added to the
+    // tomatoes with no amount changed, and a line of salt the recipe never had.
+    let (status, answered) = app.post_op(
+        "set_as_cooked",
+        Some(&key),
+        &json!({
+            "attempt_id": attempt_id,
+            "as_cooked": {
+                "title": "Tomato soup",
+                "yield": { "amount": "4", "noun": "servings" },
+                "ingredients": [
+                    { "kind": "ingredient", "text": "2 heads of garlic" },
+                    { "kind": "ingredient", "text": "1 yellow onion" },
+                    { "kind": "ingredient", "text": "500-700 g cherry tomatoes, halved" },
+                    { "kind": "ingredient", "text": "2 tsp salt" },
+                ],
+                "steps": [{ "kind": "step", "text": "Roast everything." }],
+            },
+        })
+        .to_string(),
+    );
+    assert_eq!(status, 200, "{answered}");
+    let lines = json!([
+        "3 heads of garlic",
+        null,
+        "about 1¾-2¼ lb cherry tomatoes, halved",
+        "1 tbsp salt",
+    ]);
+    assert_eq!(
+        answered["result"]["as_cooked"]["measured"]["ingredients"], lines,
+        "{answered}"
+    );
+    assert_eq!(
+        answered["result"]["as_cooked"]["measured"]["scaled_to"],
+        json!({ "amount": "6", "noun": "servings" }),
+    );
+    assert_eq!(answered["result"]["as_cooked"]["readings"][1], json!(null));
+
+    // And so it stays when the cooking is opened again.
+    let (_, lineage) = app.post_op(
+        "get_recipe",
+        Some(&key),
+        &json!({ "branch_id": branch_id }).to_string(),
+    );
+    let (_, current) = app.post_op(
+        "get_current_attempt",
+        Some(&key),
+        &json!({ "lineage_id": lineage["result"]["lineage_id"] }).to_string(),
+    );
+    assert_eq!(
+        current["result"]["attempt"]["as_cooked"]["measured"]["ingredients"],
+        lines,
+    );
+
+    // Back to the Yield as written, a changed line gets the conversion beside
+    // it, as a recipe's own line does, and a line already in the cook's
+    // measures gets nothing.
+    let (_, as_written) = app.post_op(
+        "advance_attempt",
+        Some(&key),
+        &json!({ "attempt_id": attempt_id, "cooking_yield": null }).to_string(),
+    );
+    assert_eq!(
+        as_written["result"]["as_cooked"]["measured"]["ingredients"],
+        json!([null, null, "about 1-1½ lb", null]),
+        "{as_written}"
+    );
+    assert_eq!(
+        as_written["result"]["as_cooked"]["measured"]["scaled_to"],
+        json!(null)
+    );
 }
 
 /// A recipe with a variation: a cooking of the variation is kept onto the
@@ -37712,7 +39619,7 @@ async fn a_sheet_carries_the_recipe_and_leaves_the_library_behind() {
         "Neapolitan Pizza Dough",
         "½ of the recipe",
         "600 g tipo 00 flour",
-        "about 300 g",
+        "300 g tipo 00 flour",
         "Knead for ten minutes.",
         // Where it came from: the Version's name, the bare Hand.
         "Less cheese, written",
@@ -37788,7 +39695,7 @@ async fn a_scaled_sheet_prints_the_written_line_and_the_scaled_amount_beneath_it
         "{text}"
     );
     assert!(
-        compact(&text).contains("125gmozzarellaabout250g"),
+        compact(&text).contains("125gmozzarella250gmozzarella"),
         "the written line, then the scaled amount beneath it: {text}"
     );
     assert!(
@@ -37821,7 +39728,10 @@ async fn a_sheet_prints_the_yield_the_recipe_page_is_scaled_to() {
         text.contains("Scaled to 4 pizzas — as written, makes 2"),
         "{text}"
     );
-    assert!(compact(&text).contains("125gmozzarellaabout250g"), "{text}");
+    assert!(
+        compact(&text).contains("125gmozzarella250gmozzarella"),
+        "{text}"
+    );
 
     // A multiplier says it is one, rather than "scaled to 3" of nothing.
     let (_result, _type, text) = a_sheet(
@@ -37831,7 +39741,10 @@ async fn a_sheet_prints_the_yield_the_recipe_page_is_scaled_to() {
         json!({ "branch_id": pizza, "wanted_yield": { "amount": "3", "noun": "" } }),
     );
     assert!(text.contains("Scaled ×3"), "{text}");
-    assert!(compact(&text).contains("125gmozzarellaabout375g"), "{text}");
+    assert!(
+        compact(&text).contains("125gmozzarella375gmozzarella"),
+        "{text}"
+    );
 }
 
 /// **A stranger holding a Share Link is offered a Sheet too** (ADR 0023): no
@@ -37861,7 +39774,7 @@ async fn a_stranger_with_a_share_link_gets_a_sheet_without_an_account() {
         "125 g mozzarella",
         "Neapolitan Pizza Dough",
         "½ of the recipe",
-        "about 300 g",
+        "300 g tipo 00 flour",
     ] {
         assert!(
             text.contains(on_the_page),
@@ -39323,6 +41236,7 @@ async fn a_deleted_recipe_keeps_every_cooking_it_was_ever_made_for() {
             "branch_id": Value::Null,
             "title": "Soba with walnut miso",
             "written_yield": Value::Null,
+            "yield_nouns": Value::Null,
         }),
         "the diary must keep the name the recipe was known by and offer no way \
          into a recipe that is not there: {kept}"
@@ -39373,6 +41287,7 @@ async fn a_deleted_recipe_stays_on_the_shopping_list_and_says_it_cannot_be_read(
             "gone": true,
             "shopping_yield": Value::Null,
             "written_yield": Value::Null,
+            "yield_nouns": Value::Null,
         })
     );
     assert_eq!(
@@ -47939,6 +49854,9 @@ async fn who_administers_and_whose_account_ended_is_in_every_operators_record() 
         json!({ "name": "Camille", "is_operator": false }),
     );
     call("disable_account", json!({ "name": "Camille" }));
+    call("enable_account", json!({ "name": "Camille" }));
+    // Enabling an account already enabled changes nothing, and notes nothing.
+    call("enable_account", json!({ "name": "Camille" }));
     call("delete_account", json!({ "name": "Marc" }));
 
     let (_, record) = app.post_op("list_instance_security_record", Some(&operator), "{}");
@@ -47967,6 +49885,7 @@ async fn who_administers_and_whose_account_ended_is_in_every_operators_record() 
         seen,
         vec![
             about("account_deleted", "Marc"),
+            about("account_enabled", "Camille"),
             about("account_disabled", "Camille"),
             about("operator_stood_down", "Camille"),
             about("operator_raised", "Camille"),
@@ -48695,7 +50614,9 @@ mod a_demos_sample_library {
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn a_demo_starts_with_its_sample_library_dated_before_today() {
         let dir = tempfile::tempdir().expect("temp dir");
-        let app = support::spawn_sample_demo_in(dir.path());
+        // Built at start, as the binary does; the other Demo tests pour from
+        // a copy of one build.
+        let app = support::spawn_sample_demo_built_at_start_in(dir.path());
         let visitor = arrive(&app);
         let person = op(&app, "get_person", &visitor, json!({}));
         assert_eq!(person["name"], json!(kamosu::core::DEMO_VISITOR));

@@ -1,0 +1,11 @@
+---
+// Starlight's theme set-up, replaced so every page is drawn light, whatever
+// the reader's system prefers: Kamosu has no dark mode (ADR 0045). Inline, so
+// it runs before the page is drawn. This is the override Starlight's
+// maintainers give for a site with one theme (withastro/starlight discussion
+// #949).
+---
+
+<script is:inline>
+	document.documentElement.dataset.theme = 'light';
+</script>

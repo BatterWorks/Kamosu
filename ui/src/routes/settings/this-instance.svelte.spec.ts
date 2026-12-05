@@ -11,7 +11,7 @@
  */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { screen, fireEvent, within } from '@testing-library/svelte';
+import { screen, fireEvent, within, waitFor } from '@testing-library/svelte';
 import People from './people/+page.svelte';
 import Backups from './backups/+page.svelte';
 import Runner from './runner/+page.svelte';
@@ -130,6 +130,14 @@ async function openPerson(name: string) {
 	return row;
 }
 
+/**
+ * Upkeep counts the Foods that look alike and folds them behind one button
+ * (#653): open them, as an Operator would.
+ */
+async function openPairs() {
+	await fireEvent.click(await screen.findByRole('button', { name: /^Look at the/ }));
+}
+
 describe("This instance's pages", () => {
 	it.each([
 		['People', People, 'list_kitchens'],
@@ -202,7 +210,8 @@ describe("This instance's pages", () => {
 			merge_food: { food: flour, ingredient_lines: 14, readings: 20 },
 		});
 
-		expect(await screen.findByText(/arrived as one recipe/i)).toBeInTheDocument();
+		await openPairs();
+		expect(screen.getByText(/arrived as one recipe/i)).toBeInTheDocument();
 		await fireEvent.click(await screen.findByRole('button', { name: 'Keep flour' }));
 
 		const sheet = await screen.findByRole('dialog');
@@ -248,6 +257,7 @@ describe("This instance's pages", () => {
 			},
 		});
 
+		await openPairs();
 		expect(await screen.findByRole('button', { name: 'Keep flour (en)' })).toBeInTheDocument();
 		expect(screen.getByRole('button', { name: 'Keep flour (fr)' })).toBeInTheDocument();
 		expect(screen.queryByRole('button', { name: 'Keep flour' })).not.toBeInTheDocument();
@@ -274,6 +284,7 @@ describe("This instance's pages", () => {
 			},
 		});
 
+		await openPairs();
 		const keeps = await screen.findAllByRole('button', { name: /^Keep flour/ });
 		expect(keeps).toHaveLength(2);
 		const labels = keeps.map((button) => button.textContent?.trim());
@@ -319,15 +330,60 @@ describe("This instance's pages", () => {
 	});
 
 	it('shows an Invite once, and says it works once', async () => {
-		renderScreen(People, { ...quiet, mint_invite: { link: '/invite/8f2c1a94e07b' } });
+		renderScreen(People, {
+			...quiet,
+			mint_invite: { id: 'al_1', link: '/invite/8f2c1a94e07b', url: null },
+		});
 
 		await fireEvent.click(await screen.findByRole('button', { name: 'Make the invite link' }));
-		// Whole, with the address it is read from in front of it: what is on the
-		// screen is what you send somebody, and `/invite/…` alone is a path.
+		// Whole, with the address it is read from in front of it, where the
+		// instance has no public address: what is on the screen is what you
+		// send somebody, and `/invite/…` alone is a path.
 		expect(
 			await screen.findByText(`${window.location.origin}/invite/8f2c1a94e07b`),
 		).toBeInTheDocument();
-		expect(screen.getByText(/It works once/i)).toBeInTheDocument();
+		expect(screen.getByRole('status', { name: 'Invite link for a new account' })).toHaveTextContent(
+			'Works once, for the first person who opens it, until you cancel it.',
+		);
+	});
+
+	it('hands over an Invite at the public address once one is set (#648)', async () => {
+		renderScreen(People, {
+			...quiet,
+			mint_invite: {
+				id: 'al_1',
+				link: '/invite/8f2c1a94e07b',
+				url: 'https://kamosu.example/invite/8f2c1a94e07b',
+			},
+		});
+		await fireEvent.click(await screen.findByRole('button', { name: 'Make the invite link' }));
+		expect(
+			await screen.findByText('https://kamosu.example/invite/8f2c1a94e07b'),
+		).toBeInTheDocument();
+	});
+
+	it('cancels the Invite just made once asked, as revoking it from the list does (#648)', async () => {
+		const { kamosu } = renderScreen(People, {
+			...quiet,
+			mint_invite: { id: 'al_1', link: '/invite/8f2c1a94e07b', url: null },
+			revoke_account_link: { revoked: true },
+		});
+		await fireEvent.click(await screen.findByRole('button', { name: 'Make the invite link' }));
+		await fireEvent.click(await screen.findByRole('button', { name: 'Cancel this invite…' }));
+		await fireEvent.click(
+			within(await screen.findByRole('dialog')).getByRole('button', { name: 'Cancel the invite' }),
+		);
+		await waitFor(() =>
+			expect(kamosu.calls).toContainEqual({
+				operation: 'revoke_account_link',
+				input: { id: 'al_1' },
+			}),
+		);
+		await waitFor(() =>
+			expect(
+				screen.queryByText(`${window.location.origin}/invite/8f2c1a94e07b`),
+			).not.toBeInTheDocument(),
+		);
 	});
 
 	it('keeps a Person\u2019s four acts in their own row, one row open at a time', async () => {
@@ -360,7 +416,10 @@ describe("This instance's pages", () => {
 				},
 			},
 		});
-		renderScreen(People, { ...quiet, mint_invite: { link: '/invite/8f2c1a94e07b' } });
+		renderScreen(People, {
+			...quiet,
+			mint_invite: { id: 'al_1', link: '/invite/8f2c1a94e07b', url: null },
+		});
 
 		await fireEvent.click(await screen.findByRole('button', { name: 'Make the invite link' }));
 		await fireEvent.click(await screen.findByRole('button', { name: 'Copy the link' }));
@@ -375,7 +434,7 @@ describe("This instance's pages", () => {
 	it('shows a recovery link under the Person it belongs to', async () => {
 		renderScreen(People, {
 			...quiet,
-			mint_recovery_link: { link: '/recover/3b71d0ae5c92' },
+			mint_recovery_link: { link: '/recover/3b71d0ae5c92', url: null },
 		});
 
 		const camille = await openPerson('Camille');
@@ -389,19 +448,75 @@ describe("This instance's pages", () => {
 		expect(within(camille).getByText(/recovery link for Camille/i)).toBeInTheDocument();
 	});
 
+	it('takes a recovery link off the screen once its Person is disabled (#824)', async () => {
+		renderScreen(People, {
+			...quiet,
+			mint_recovery_link: { link: '/recover/3b71d0ae5c92', url: null },
+			disable_account: { disabled: true },
+		});
+
+		const camille = await openPerson('Camille');
+		await fireEvent.click(within(camille).getByRole('button', { name: 'Recovery link' }));
+		await within(camille).findByText(/recovery link for Camille/i);
+
+		// Disabling ends the link, so offering it for copying offers a link
+		// that is always refused.
+		await fireEvent.click(within(camille).getByRole('button', { name: 'Disable' }));
+		const sheet = await screen.findByRole('dialog');
+		await fireEvent.click(within(sheet).getByRole('button', { name: 'Disable' }));
+		await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+		expect(screen.queryByText(/recovery link for Camille/i)).not.toBeInTheDocument();
+	});
+
+	it('shows a recovery link at the public address once one is set (#663)', async () => {
+		renderScreen(People, {
+			...quiet,
+			mint_recovery_link: {
+				link: '/recover/3b71d0ae5c92',
+				url: 'https://cuisine.example/recover/3b71d0ae5c92',
+			},
+		});
+
+		const camille = await openPerson('Camille');
+		await fireEvent.click(within(camille).getByRole('button', { name: 'Recovery link' }));
+
+		// Whoever forgot their password may be away from home when they open it.
+		expect(
+			await within(camille).findByText('https://cuisine.example/recover/3b71d0ae5c92'),
+		).toBeInTheDocument();
+	});
+
 	it('lists the Invites and recovery links not yet used, and says what each does (#535)', async () => {
 		renderScreen(People, {
 			...quiet,
 			list_account_links: { links: [operatorInvite, camillesRecovery] },
 		});
 
-		const section = (await screen.findByRole('heading', { name: 'Links not yet used' })).closest(
+		const section = (await screen.findByRole('heading', { name: 'Links not opened yet' })).closest(
 			'section',
 		) as HTMLElement;
 		expect(await within(section).findByText('Operator Invite')).toBeInTheDocument();
 		expect(within(section).getByText('Recovery link for Camille')).toBeInTheDocument();
 		expect(within(section).getAllByText(/^Made /)).toHaveLength(2);
 		expect(within(section).getAllByRole('button', { name: 'Revoke' })).toHaveLength(2);
+	});
+
+	it('shows the three newest links, and the rest behind one button (#653)', async () => {
+		const invites = Array.from({ length: 5 }, (_, index) => ({
+			...operatorInvite,
+			id: `l_${index}`,
+			operator: false,
+		}));
+		renderScreen(People, { ...quiet, list_account_links: { links: invites } });
+
+		const section = (await screen.findByRole('heading', { name: 'Links not opened yet' })).closest(
+			'section',
+		) as HTMLElement;
+		await within(section).findAllByText('Invite');
+		expect(within(section).getAllByRole('button', { name: 'Revoke' })).toHaveLength(3);
+		await fireEvent.click(within(section).getByRole('button', { name: 'Show the other 2' }));
+		expect(within(section).getAllByRole('button', { name: 'Revoke' })).toHaveLength(5);
+		expect(within(section).queryByRole('button', { name: /Show the other/ })).toBeNull();
 	});
 
 	it('says when no link is waiting', async () => {
@@ -470,7 +585,7 @@ describe("This instance's pages", () => {
 	it('lists an Invite as soon as it is made (#535)', async () => {
 		const { kamosu } = renderScreen(People, {
 			...quiet,
-			mint_invite: { link: '/invite/8f2c1a94e07b' },
+			mint_invite: { id: 'al_1', link: '/invite/8f2c1a94e07b', url: null },
 		});
 		await screen.findByText('No Invite or recovery link is waiting.');
 
@@ -480,9 +595,56 @@ describe("This instance's pages", () => {
 		await fireEvent.click(await screen.findByRole('button', { name: 'Make the invite link' }));
 
 		const section = screen
-			.getByRole('heading', { name: 'Links not yet used' })
+			.getByRole('heading', { name: 'Links not opened yet' })
 			.closest('section') as HTMLElement;
 		expect(await within(section).findByText('Invite')).toBeInTheDocument();
+	});
+
+	it('says how a disable is undone, and offers Enable on a disabled row (#805)', async () => {
+		const disabled: Answers = {
+			...quiet,
+			list_accounts: {
+				accounts: [
+					{
+						name: 'Stéphane',
+						is_operator: true,
+						disabled: false,
+						is_you: true,
+						created_at: '2026-01-04T10:00:00Z',
+					},
+					{
+						name: 'Camille',
+						is_operator: false,
+						disabled: true,
+						is_you: false,
+						created_at: '2026-09-21T10:00:00Z',
+					},
+				],
+			},
+			enable_account: { enabled: true },
+		};
+		const { kamosu } = renderScreen(People, disabled);
+
+		const camille = await openPerson('Camille');
+		expect(within(camille).queryByRole('button', { name: 'Disable' })).not.toBeInTheDocument();
+		// A recovery link for a disabled account is always refused, so the
+		// row does not offer one (#824).
+		expect(
+			within(camille).queryByRole('button', { name: 'Recovery link' }),
+		).not.toBeInTheDocument();
+		// Enabling loses nothing, so it acts at once with no panel first.
+		await fireEvent.click(within(camille).getByRole('button', { name: 'Enable' }));
+		expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+		expect(kamosu.calls.find((call) => call.operation === 'enable_account')?.input).toEqual({
+			name: 'Camille',
+		});
+
+		// The disable panel promises the undo the row now offers.
+		const you = await openPerson('Stéphane');
+		expect(within(you).queryByRole('button', { name: 'Enable' })).not.toBeInTheDocument();
+		await fireEvent.click(within(you).getByRole('button', { name: 'Disable' }));
+		const sheet = await screen.findByRole('dialog');
+		expect(within(sheet).getByText(/enable the account again/i)).toBeInTheDocument();
 	});
 
 	it('raises a Person to Operator and stands one down, by name', async () => {
@@ -506,11 +668,11 @@ describe("This instance's pages", () => {
 	it('mints an Invite that carries whether they arrive as an Operator', async () => {
 		const { kamosu } = renderScreen(People, {
 			...quiet,
-			mint_invite: { link: '/invite/8f2c1a94e07b' },
+			mint_invite: { id: 'al_1', link: '/invite/8f2c1a94e07b', url: null },
 		});
 
 		await fireEvent.click(
-			await screen.findByRole('checkbox', { name: 'They arrive as an Operator' }),
+			await screen.findByRole('checkbox', { name: 'They run this Kamosu too' }),
 		);
 		await fireEvent.click(screen.getByRole('button', { name: 'Make the invite link' }));
 		expect(kamosu.calls.find((call) => call.operation === 'mint_invite')?.input).toEqual({
@@ -523,11 +685,18 @@ describe("This instance's pages", () => {
 			...quiet,
 			list_kitchens: {
 				kitchens: [
-					{ id: 'k_home', name: 'Home', nickname: null, members: [], cookbooks: [] },
-					{ id: 'k_cabin', name: 'The cabin', nickname: null, members: [], cookbooks: [] },
+					{ id: 'k_home', name: 'Home', nickname: null, members: [], cookbooks: [], invites: [] },
+					{
+						id: 'k_cabin',
+						name: 'The cabin',
+						nickname: null,
+						members: [],
+						cookbooks: [],
+						invites: [],
+					},
 				],
 			},
-			mint_invite: { link: '/invite/8f2c1a94e07b' },
+			mint_invite: { id: 'al_1', link: '/invite/8f2c1a94e07b', url: null },
 		});
 
 		// The first of the Operator's own is chosen to start with.
@@ -555,6 +724,23 @@ describe("This instance's pages", () => {
 		expect(screen.queryByText(/They arrive in/)).not.toBeInTheDocument();
 	});
 
+	it('counts the Foods no line uses, and shows five at a time (#653)', async () => {
+		const unused = Array.from({ length: 23 }, (_, index) =>
+			food({ id: `f_${index}`, name: `leftover ${index}`, language: 'en' }),
+		);
+		renderScreen(Upkeep, { ...quiet, list_foods: { foods: [flour, ...unused] } });
+
+		expect(
+			await screen.findByText('23 foods that no ingredient line uses any more.'),
+		).toBeInTheDocument();
+		expect(screen.getAllByRole('button', { name: 'Delete' })).toHaveLength(5);
+		await fireEvent.click(screen.getByRole('button', { name: 'Show 15 more' }));
+		expect(screen.getAllByRole('button', { name: 'Delete' })).toHaveLength(20);
+		await fireEvent.click(screen.getByRole('button', { name: 'Show 3 more' }));
+		expect(screen.getAllByRole('button', { name: 'Delete' })).toHaveLength(23);
+		expect(screen.queryByRole('button', { name: /^Show \d+ more/ })).toBeNull();
+	});
+
 	it('asks before sweeping, because a swept Photograph does not come back', async () => {
 		const { kamosu } = renderScreen(Upkeep, {
 			...quiet,
@@ -567,13 +753,13 @@ describe("This instance's pages", () => {
 			},
 		});
 
-		await fireEvent.click(await screen.findByRole('button', { name: 'Sweep now' }));
+		await fireEvent.click(await screen.findByRole('button', { name: 'Clear them now' }));
 		const sheet = await screen.findByRole('dialog');
 		expect(within(sheet).getByText(/cannot be undone/i)).toBeInTheDocument();
 		expect(within(sheet).getByText(/A picture a recipe shows is kept/i)).toBeInTheDocument();
 		expect(kamosu.calls.map((call) => call.operation)).not.toContain('sweep_photographs');
 
-		await fireEvent.click(within(sheet).getByRole('button', { name: 'Sweep now' }));
+		await fireEvent.click(within(sheet).getByRole('button', { name: 'Clear them now' }));
 		expect(kamosu.calls.map((call) => call.operation)).toContain('sweep_photographs');
 		expect(await screen.findByText(/Swept 2\. 65 are still in use\./)).toBeInTheDocument();
 	});
@@ -687,7 +873,7 @@ describe("This instance's pages", () => {
 		renderScreen(People, {
 			...quiet,
 			list_accounts: { refuse: 'internal', message: 'the database is unreadable' },
-			mint_invite: { link: '/invite/8f2c1a94e07b' },
+			mint_invite: { id: 'al_1', link: '/invite/8f2c1a94e07b', url: null },
 		});
 
 		expect(await screen.findByText('the database is unreadable')).toBeInTheDocument();

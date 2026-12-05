@@ -95,7 +95,7 @@ impl Core {
         let key_name = required_text(key_name, "name")?.to_string();
         let secret = generate_secret();
         let hash = hash_secret(&secret);
-        let id = format!("ak_{}", hex::encode(random_bytes(8)));
+        let id = new_id("ak");
         self.db().with_conn(|conn| {
             let is_operator: Option<bool> = conn
                 .query_row("SELECT is_operator FROM people WHERE id = ?1", params![person_id], |r| r.get(0))
@@ -258,9 +258,9 @@ impl Core {
         }
         let password_hash =
             self.noting_a_crowd(self.passwords.work.hash(new_password(password)?))?;
-        let person_id = format!("p_{}", hex::encode(random_bytes(8)));
+        let person_id = new_id("p");
         let session = Session {
-            id: format!("s_{}", hex::encode(random_bytes(8))),
+            id: new_id("s"),
             secret: generate_secret(),
         };
 
@@ -548,7 +548,7 @@ impl Core {
         how: &str,
     ) -> Result<Session, OpError> {
         let secret = generate_secret();
-        let id = format!("s_{}", hex::encode(random_bytes(8)));
+        let id = new_id("s");
         self.db().with_conn(|conn| {
             conn.execute(
                 "INSERT INTO sessions (id, secret_hash, person_id, name) VALUES (?1, ?2, ?3, ?4)",
@@ -723,38 +723,52 @@ impl Core {
     }
 
     pub fn mint_invite(&self, is_operator: bool) -> Result<String, OpError> {
-        self.mint_invite_into(is_operator, None)
+        Ok(self.mint_invite_into(is_operator, None)?.1)
     }
 
-    /// An Invite that brings its newcomer into a Kitchen too (#469): one of
-    /// the Operator's own, since one they are not in is not theirs to fill.
-    pub fn mint_invite_into_kitchen(
+    /// An Invite with the id its revoking takes (#648), as `mint_invite` the
+    /// Operation answers it. It can bring its newcomer into a Kitchen too
+    /// (#469): one of the Operator's own, since one they are not in is not
+    /// theirs to fill.
+    pub fn mint_invite_with_id(
         &self,
         person_id: &str,
-        kitchen_id: &str,
+        kitchen_id: Option<&str>,
         is_operator: bool,
-    ) -> Result<String, OpError> {
+    ) -> Result<(String, String), OpError> {
+        match kitchen_id {
+            Some(kitchen_id) => {
+                self.ensure_own_kitchen(person_id, kitchen_id)?;
+                self.mint_invite_into(is_operator, Some(kitchen_id))
+            }
+            None => self.mint_invite_into(is_operator, None),
+        }
+    }
+
+    fn ensure_own_kitchen(&self, person_id: &str, kitchen_id: &str) -> Result<(), OpError> {
         let mine = self
             .db()
             .with_conn(|conn| super::kitchens::is_member(conn, kitchen_id, person_id))?;
         if !mine {
             return Err(OpError::not_found("no Kitchen of yours by that id"));
         }
-        self.mint_invite_into(is_operator, Some(kitchen_id))
+        Ok(())
     }
 
+    /// The Invite's id and its link's path.
     fn mint_invite_into(
         &self,
         is_operator: bool,
         kitchen_id: Option<&str>,
-    ) -> Result<String, OpError> {
+    ) -> Result<(String, String), OpError> {
         let secret = generate_secret();
+        let id = account_link_id();
         self.db().with_conn(|conn| {
-            conn.execute("INSERT INTO account_links (id, secret_hash, kind, is_operator, kitchen_id) VALUES (?1, ?2, 'invite', ?3, ?4)", params![account_link_id(), hash_secret(&secret), is_operator as i64, kitchen_id])
+            conn.execute("INSERT INTO account_links (id, secret_hash, kind, is_operator, kitchen_id) VALUES (?1, ?2, 'invite', ?3, ?4)", params![id, hash_secret(&secret), is_operator as i64, kitchen_id])
                 .map_err(|e| OpError::internal(format!("cannot mint Invite: {e}")))?;
             Ok(())
         })?;
-        Ok(format!("/invite/{secret}"))
+        Ok((id, format!("/invite/{secret}")))
     }
 
     pub fn redeem_invite(
@@ -780,9 +794,9 @@ impl Core {
         }
         let password_hash =
             self.noting_a_crowd(self.passwords.work.hash(new_password(password)?))?;
-        let person_id = format!("p_{}", hex::encode(random_bytes(8)));
+        let person_id = new_id("p");
         let session = Session {
-            id: format!("s_{}", hex::encode(random_bytes(8))),
+            id: new_id("s"),
             secret: generate_secret(),
         };
         let (operator, cookbook_id) = self.db().with_conn(|conn| {
@@ -945,7 +959,7 @@ impl Core {
         let password_hash =
             self.noting_a_crowd(self.passwords.work.hash(new_password(password)?))?;
         let session = Session {
-            id: format!("s_{}", hex::encode(random_bytes(8))),
+            id: new_id("s"),
             secret: generate_secret(),
         };
         let (person_id, ended) = self.db().with_conn(|conn| {
@@ -1129,6 +1143,10 @@ impl Core {
                 // Its Calendar Link ends with its keys, so enabling the
                 // account again brings none of them back (#491).
                 conn.execute("UPDATE calendar_links SET ended_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE person_id = ?1 AND ended_at IS NULL", params![person_id]).map_err(|e| OpError::internal(e.to_string()))?;
+                // So does any recovery link still unspent: hidden while the
+                // account is disabled, it would open it again once enabled,
+                // to whoever held it (#805).
+                end_recovery_links_of(conn, &person_id)?;
                 // A deleted account's passkeys are forgotten; a disabled one
                 // keeps them, and they sign in again once it is enabled (#370).
                 if deleted {
@@ -1167,12 +1185,38 @@ impl Core {
         Ok(())
     }
 
+    /// Enable a disabled account again (#805). Its password and the passkeys
+    /// the disable kept sign in once more; the Sessions, Access Keys and
+    /// Calendar Link it ended stay ended. An account already enabled is left
+    /// as it is, and nothing is noted.
+    pub fn enable_account(&self, by: &Caller, name: &str) -> Result<(), OpError> {
+        let name = required_text(name, "name")?;
+        let enabled = self.db().with_conn(|conn| {
+            let person_id = undeleted_person_named(conn, name)?;
+            let changed = conn
+                .execute(
+                    "UPDATE people SET disabled = 0 WHERE id = ?1 AND disabled = 1",
+                    params![person_id],
+                )
+                .map_err(|e| OpError::internal(format!("cannot enable account: {e}")))?;
+            Ok((changed > 0).then_some(person_id))
+        })?;
+        if let Some(person_id) = enabled {
+            self.note(
+                Event::instance("account_enabled", Some(by))
+                    .naming(self.named_credential(by))
+                    .about(&person_id),
+            );
+        }
+        Ok(())
+    }
+
     /// Create a Person with their own Cookbook. Test plumbing uses this;
     /// real account creation enters through `create_first_person` or an
     /// Invite. Every Person has exactly one Cookbook (ADR 0041), so this never
     /// leaves a Person without one.
     pub fn create_person(&self, name: &str) -> Result<String, OpError> {
-        let id = format!("p_{}", hex::encode(random_bytes(8)));
+        let id = new_id("p");
         self.db().with_conn(|conn| {
             conn.execute(
                 "INSERT INTO people (id, name) VALUES (?1, ?2)",
@@ -1405,7 +1449,7 @@ struct RecoveryEnded {
 /// A new id for an Invite or a recovery link, which an Operator names it by
 /// to revoke it (#535).
 fn account_link_id() -> String {
-    format!("al_{}", hex::encode(random_bytes(8)))
+    new_id("al")
 }
 
 /// Revoke every recovery link of this Person still unspent (#535).
@@ -1423,7 +1467,8 @@ pub fn hash_secret(secret: &str) -> String {
     hex::encode(Sha256::digest(secret.as_bytes()))
 }
 
-/// 256 bits of randomness — every Secret in Kamosu is this size (ADR 0031).
+/// 256 bits of randomness. Every Secret in Kamosu is this size (ADR 0031) save a
+/// Share Link's, which is named after its recipe and minted beside it (#682).
 pub fn generate_secret() -> String {
     hex::encode(random_bytes(32))
 }

@@ -1,7 +1,8 @@
 name: Audit
 
-# `just audit` checks both dependency trees against their advisory databases:
-# cargo-deny against RustSec, npm's against GitHub's. An advisory appears
+# `just audit` checks every dependency tree against its advisory database:
+# cargo-deny against RustSec, npm's against GitHub's for the interface and for
+# the docs site. An advisory appears
 # because the world changed, not because this repository did, so the audit
 # runs here on its own rather than when someone remembers to (#374).
 #
@@ -18,7 +19,8 @@ name: Audit
 #
 # A failure is read, not obeyed: npm's suggested remedy is routinely a
 # downgrade. What has been read and judged not to apply is recorded with its
-# reason, in deny.toml and ui/npm-audit-exceptions.json.
+# reason, in deny.toml, ui/npm-audit-exceptions.json and
+# site/npm-audit-exceptions.json.
 
 on:
   pull_request:
@@ -46,7 +48,7 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           # The Node the image builds the interface with (Dockerfile).
-          node-version: 24
+          node-version: 26
       - uses: taiki-e/install-action@v2
         with:
           tool: just,cargo-deny

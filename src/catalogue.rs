@@ -463,7 +463,7 @@ pub static OPERATIONS: LazyLock<Vec<Operation>> = LazyLock::new(|| {
             in_demo: InDemo::Refused,
             job_lane: JobLane::ByCaller,
             input_schema: json!({ "type": "object", "properties": { "is_operator": { "type": "boolean", "default": false }, "kitchen_id": { "type": "string", "description": "One of your own Kitchens, which the newcomer joins with their account. Omit for none." } }, "additionalProperties": false }),
-            output_schema: json!({ "type": "object", "properties": { "link": { "type": "string" } }, "required": ["link"], "additionalProperties": false }),
+            output_schema: json!({ "type": "object", "properties": { "id": { "type": "string", "description": "The Invite's id, which revoke_account_link takes." }, "link": { "type": "string", "description": "The link's path." }, "url": public_url_schema() }, "required": ["id", "link", "url"], "additionalProperties": false }),
             handler: crate::operations::mint_invite,
         },
         Operation {
@@ -480,6 +480,23 @@ pub static OPERATIONS: LazyLock<Vec<Operation>> = LazyLock::new(|| {
             input_schema: json!({ "type": "object", "properties": { "name": { "type": "string" } }, "required": ["name"], "additionalProperties": false }),
             output_schema: json!({ "type": "object", "properties": { "disabled": { "type": "boolean" } }, "required": ["disabled"], "additionalProperties": false }),
             handler: crate::operations::disable_account,
+        },
+        Operation {
+            name: "enable_account",
+            summary: "Enable a disabled account again. Its password and \
+                      passkeys sign in once more; the Sessions, Access Keys \
+                      and Calendar Link the disable ended stay ended.",
+            permission: Permission::Operator,
+            kind: Kind::Immediate,
+            write: true,
+            session_only: true,
+            job_key: JobKey::Never,
+            add_only_key: false,
+            in_demo: InDemo::Refused,
+            job_lane: JobLane::ByCaller,
+            input_schema: json!({ "type": "object", "properties": { "name": { "type": "string" } }, "required": ["name"], "additionalProperties": false }),
+            output_schema: json!({ "type": "object", "properties": { "enabled": { "type": "boolean" } }, "required": ["enabled"], "additionalProperties": false }),
+            handler: crate::operations::enable_account,
         },
         Operation {
             name: "delete_account",
@@ -516,7 +533,7 @@ pub static OPERATIONS: LazyLock<Vec<Operation>> = LazyLock::new(|| {
             in_demo: InDemo::Refused,
             job_lane: JobLane::ByCaller,
             input_schema: json!({ "type": "object", "properties": { "name": { "type": "string" } }, "required": ["name"], "additionalProperties": false }),
-            output_schema: json!({ "type": "object", "properties": { "link": { "type": "string"} }, "required": ["link"], "additionalProperties": false }),
+            output_schema: json!({ "type": "object", "properties": { "link": { "type": "string", "description": "The link's path." }, "url": public_url_schema() }, "required": ["link", "url"], "additionalProperties": false }),
             handler: crate::operations::mint_recovery_link,
         },
         Operation {
@@ -1520,7 +1537,7 @@ pub static OPERATIONS: LazyLock<Vec<Operation>> = LazyLock::new(|| {
             input_schema: empty_input(),
             output_schema: json!({
                 "type": "object",
-                "properties": { "kitchens": { "type": "array", "items": kitchen_schema() } },
+                "properties": { "kitchens": { "type": "array", "items": listed_kitchen_schema() } },
                 "required": ["kitchens"],
                 "additionalProperties": false,
             }),
@@ -1571,7 +1588,7 @@ pub static OPERATIONS: LazyLock<Vec<Operation>> = LazyLock::new(|| {
             in_demo: InDemo::Refused,
             job_lane: JobLane::ByCaller,
             input_schema: json!({ "type": "object", "properties": { "kitchen_id": { "type": "string" } }, "required": ["kitchen_id"], "additionalProperties": false }),
-            output_schema: json!({ "type": "object", "properties": { "invite_id": { "type": "string" }, "secret": { "type": "string" } }, "required": ["invite_id", "secret"], "additionalProperties": false }),
+            output_schema: json!({ "type": "object", "properties": { "invite_id": { "type": "string" }, "secret": { "type": "string" }, "url": public_url_schema() }, "required": ["invite_id", "secret", "url"], "additionalProperties": false }),
             handler: crate::operations::invite_to_kitchen,
         },
         Operation {
@@ -1794,7 +1811,7 @@ pub static OPERATIONS: LazyLock<Vec<Operation>> = LazyLock::new(|| {
             in_demo: InDemo::Refused,
             job_lane: JobLane::ByCaller,
             input_schema: empty_input(),
-            output_schema: json!({ "type": "object", "properties": { "invite_id": { "type": "string" }, "secret": { "type": "string" } }, "required": ["invite_id", "secret"], "additionalProperties": false }),
+            output_schema: json!({ "type": "object", "properties": { "invite_id": { "type": "string" }, "secret": { "type": "string" }, "url": public_url_schema() }, "required": ["invite_id", "secret", "url"], "additionalProperties": false }),
             handler: crate::operations::invite_to_cookbook,
         },
         Operation {
@@ -3645,7 +3662,10 @@ pub static OPERATIONS: LazyLock<Vec<Operation>> = LazyLock::new(|| {
                       the recipe as written), and otherwise to the Yield the \
                       caller's own In Progress Attempt is cooking to; \
                       `scaled_to` says which, or is null where the amounts are \
-                      as written. Nothing is stored.",
+                      as written. Scaled, each Ingredient Line's `measured` \
+                      slot is the whole line at the new amount (`1½ heads of \
+                      garlic`); as written, it is the conversion alone. \
+                      Nothing is stored.",
             permission: Permission::Person,
             kind: Kind::Immediate,
             write: false,
@@ -3676,8 +3696,9 @@ pub static OPERATIONS: LazyLock<Vec<Operation>> = LazyLock::new(|| {
                       As Cooked once that was kept as a Version, otherwise the \
                       Version it started from. Its person_name is who cooked, \
                       and mine says whether that is you. branch_id is only the \
-                      entry point — any Branch of the Lineage answers the same \
-                      Thread.",
+                      entry point: any Branch of the Lineage answers the same \
+                      Thread, and title is what the recipe is called on that \
+                      Branch.",
             permission: Permission::Person,
             kind: Kind::Immediate,
             write: false,
@@ -3703,8 +3724,8 @@ pub static OPERATIONS: LazyLock<Vec<Operation>> = LazyLock::new(|| {
         Operation {
             name: "share_recipe",
             summary: "Turn a Recipe's Share Link on, and answer the link. One \
-                      permanent, unguessable address per Recipe, never \
-                      expiring, freely passed on. Asking twice for a Recipe \
+                      permanent address per Recipe, named after it as it \
+                      is called now, never expiring, freely passed on. Asking twice for a Recipe \
                       already shared answers the link it already has rather \
                       than minting a second one, with its `url` again. The \
                       instance's public address is asked for at the first \
@@ -4022,7 +4043,9 @@ pub static OPERATIONS: LazyLock<Vec<Operation>> = LazyLock::new(|| {
                       or an Attempt photograph. Public, because holding the \
                       token is the whole of the permission — this is what the \
                       Share Link page consumes, and the page is not an \
-                      Operation, so Parity is untouched.",
+                      Operation, so Parity is untouched. With `measures`, \
+                      each version and Component carries `measured`, as \
+                      get_recipe answers it.",
             permission: Permission::Public,
             kind: Kind::Immediate,
             write: false,
@@ -4033,7 +4056,17 @@ pub static OPERATIONS: LazyLock<Vec<Operation>> = LazyLock::new(|| {
             job_lane: JobLane::ByCaller,
             input_schema: json!({
                 "type": "object",
-                "properties": { "token": { "type": "string" } },
+                "properties": {
+                    "token": { "type": "string" },
+                    "measures": {
+                        "type": "string",
+                        "enum": ["metric", "us"],
+                        "description": "The measures a reader picked on the page \
+                                         (#683): metric is grams and millilitres, \
+                                         us is cups and ounces. Left out, nothing \
+                                         is converted.",
+                    },
+                },
                 "required": ["token"],
                 "additionalProperties": false,
             }),
@@ -5319,10 +5352,11 @@ pub static OPERATIONS: LazyLock<Vec<Operation>> = LazyLock::new(|| {
                                 // The Yield the list now holds for it.
                                 "shopping_yield": wanted_yield_schema(),
                                 "written_yield": yield_schema(),
+                                "yield_nouns": yield_nouns_schema(),
                             },
                             "required": [
                                 "branch_id", "title", "added_factor", "raised", "planned_meals",
-                                "was_on_list", "shopping_yield", "written_yield"
+                                "was_on_list", "shopping_yield", "written_yield", "yield_nouns"
                             ],
                             "additionalProperties": false,
                         },
@@ -6128,6 +6162,38 @@ fn kitchen_schema() -> Value {
     })
 }
 
+/// A Kitchen as its own member lists it: the Kitchen, and the invites to it
+/// nobody has opened yet, oldest first, so one left behind can be seen and
+/// cancelled (#648). Only `list_kitchens` answers them; a Kitchen read
+/// through an invite does not.
+fn listed_kitchen_schema() -> Value {
+    let mut schema = kitchen_schema();
+    schema["properties"]["invites"] = json!({
+        "type": "array",
+        "items": {
+            "type": "object",
+            "properties": {
+                "invite_id": { "type": "string" },
+                "created_at": { "type": "string" },
+            },
+            "required": ["invite_id", "created_at"],
+            "additionalProperties": false,
+        },
+    });
+    schema["required"]
+        .as_array_mut()
+        .expect("required is a list")
+        .push(json!("invites"));
+    schema
+}
+
+/// An invite's or a recovery link's whole link at the instance's public
+/// address, or null while none is set, when a screen puts the path after the
+/// address it was read at (#648, #663).
+fn public_url_schema() -> Value {
+    json!({ "type": ["string", "null"], "description": "The whole link at this instance's public address, or null while none is set." })
+}
+
 /// A Cookbook as a screen labels a recipe by it (ADR 0041): its id, the name
 /// its Co-authors gave it — null until they give one, when a screen names it
 /// after `authors` in the reader's own Language — and who writes it.
@@ -6576,12 +6642,13 @@ fn recipe_schema() -> Value {
                         // The Yield `measured` and `components` were scaled
                         // to, or null where they are as written (#109).
                         "scaled_to": wanted_yield_schema(),
+                        "yield_nouns": yield_nouns_schema(),
                     },
                     "required": [
                         "sequence", "version_id", "parent_version_id", "hand_id",
                         "name", "change_note", "created_at", "content", "readings",
                         "measured", "cooking", "components", "translates_version_id", "language",
-                        "scaled_to"
+                        "scaled_to", "yield_nouns"
                     ],
                     "additionalProperties": false,
                 },
@@ -6820,11 +6887,13 @@ fn thread_schema() -> Value {
         "type": "object",
         "properties": {
             "lineage_id": { "type": "string" },
+            // The title of the Branch the Thread was entered from (#652).
+            "title": { "type": "string" },
             "branches": { "type": "array", "items": thread_branch_schema() },
             "versions": { "type": "array", "items": thread_version_schema() },
             "attempts": { "type": "array", "items": thread_attempt_schema() },
         },
-        "required": ["lineage_id", "branches", "versions", "attempts"],
+        "required": ["lineage_id", "title", "branches", "versions", "attempts"],
         "additionalProperties": false,
     })
 }
@@ -6850,6 +6919,20 @@ fn yield_schema() -> Value {
             "noun": { "type": "string" },
         },
         "required": ["amount", "noun"],
+        "additionalProperties": false,
+    })
+}
+
+/// The Yield's noun worded for one and for many in the recipe's Language, or
+/// null with no Yield, so a screen counting it says `1 serving` (#705, #709).
+fn yield_nouns_schema() -> Value {
+    json!({
+        "type": ["object", "null"],
+        "properties": {
+            "one": { "type": "string" },
+            "many": { "type": "string" },
+        },
+        "required": ["one", "many"],
         "additionalProperties": false,
     })
 }
@@ -8034,12 +8117,13 @@ fn share_link_schema() -> Value {
 }
 
 /// One Branch as a stranger holding a Share Link sees it: the words, the
-/// Readings, and the one subordinate line each produces.
+/// Readings, and, where the reader picked measures (#683), the one
+/// subordinate line each produces.
 ///
-/// There is no `measured` slot: Kamosu converts to the kitchen (ADR 0016) and
-/// a stranger holding a link has no kitchen, so there is no reader to convert
-/// for. The Reading still travels, as structure for an agent reading the same
-/// share at the MCP door.
+/// `measured` is present only then: Kamosu converts to the kitchen (ADR 0016)
+/// and a stranger holding a link has told it nothing until they pick Grams or
+/// Cups. The Reading always travels, as structure for an agent reading the
+/// same share at the MCP door.
 fn shared_version_schema() -> Value {
     shared_version_schema_of(json!("object"))
 }
@@ -8072,18 +8156,19 @@ fn shared_version_schema_of(type_: Value) -> Value {
             "language": { "type": "string" },
             "content": recipe_content_schema(),
             "readings": reading_list_schema(),
+            "measured": measured_schema(),
             // **The Passengers** (ADR 0008): every Component this recipe
             // composes, carried through the link because a recipe that cannot
             // tell you how to make its own dough is incomplete. The dough's own
             // Visibility is untouched by travelling — it gets no page and no
             // link of its own, and is read only through this one.
             //
-            // The same shape `get_recipe` answers, minus `measured`: a Share
-            // Link's rows carry no subordinate line at all, because Kamosu
-            // converts to a kitchen and a stranger holding a link has none.
+            // The same shape `get_recipe` answers. A Passenger's `measured` is
+            // null until the reader picks measures, and then converts the inner
+            // recipe as written, which is how the page draws it (#683).
             "components": {
                 "type": "array",
-                "items": passenger_schema(),
+                "items": component_schema(),
             },
         },
         "required": [
@@ -8092,19 +8177,6 @@ fn shared_version_schema_of(type_: Value) -> Value {
         ],
         "additionalProperties": false,
     })
-}
-
-/// One Passenger: a Component as a Share Link carries it — [`component_schema`]
-/// with its subordinate lines declared as the empty slot they are.
-///
-/// Declared `null` rather than removed, the way a Food's `nutrition` is
-/// (`get_food`): the shape a Passenger has is the shape a Component has, with
-/// one slot this page never fills. Removing the key would make two shapes where
-/// there is one, and a reader would have to know which of them they held.
-fn passenger_schema() -> Value {
-    let mut schema = component_schema();
-    schema["properties"]["measured"] = json!({ "type": "null" });
-    schema
 }
 
 /// The recipes a Bundle names, subjects or Passengers: one per Lineage.
@@ -8312,9 +8384,11 @@ fn reading_list_schema() -> Value {
 /// already in this reader's measures at the Yield as written, where a line
 /// would only repeat what is above it.
 ///
-/// Rendered rather than structured, in the reader's Reading Language and
-/// always saying *about*, so an agent asked *how much flour in grams* gets the
-/// answer a cook would read (ADR 0001). It is computed, never stored: Reading
+/// Rendered rather than structured, in the reader's Reading Language, saying
+/// *about* where Kamosu rounded or converted, so an agent asked *how much
+/// flour in grams* gets the answer a cook would read (ADR 0001). At another
+/// Yield an Ingredient Line's slot is the whole line at the new amount, a
+/// range scaled at both ends (ADR 0060). It is computed, never stored: Reading
 /// Measures is a preference and changing it makes no Version.
 fn measured_schema() -> Value {
     json!({
@@ -8620,8 +8694,26 @@ fn as_cooked_schema() -> Value {
                 "required": ["ingredients", "steps"],
                 "additionalProperties": false,
             },
+            // Each of the As Cooked's Ingredient Lines as Kamosu reads it, and
+            // its one subordinate line for this cook at the Yield being
+            // cooked, in the shapes a Version's `readings` and
+            // `measured.ingredients` have (#713). Worked out on every read and
+            // stored nowhere: a line the cook rewrote or added is scaled as
+            // the recipe's own lines are.
+            "readings": reading_list_schema(),
+            "measured": {
+                "type": "object",
+                "properties": {
+                    "ingredients": { "type": "array", "items": { "type": ["string", "null"] } },
+                    // The Yield these were scaled to, or null where they are
+                    // at the Yield as written, as a Version's `scaled_to`.
+                    "scaled_to": wanted_yield_schema(),
+                },
+                "required": ["ingredients", "scaled_to"],
+                "additionalProperties": false,
+            },
         },
-        "required": ["version_id", "content", "against", "promotion_declined"],
+        "required": ["version_id", "content", "against", "promotion_declined", "readings", "measured"],
         "additionalProperties": false,
     })
 }
@@ -8742,8 +8834,11 @@ fn diary_entry_schema() -> Value {
                 // What the Version cooked says it makes, so a cooking at another
                 // amount can say both (#109).
                 "written_yield": yield_schema(),
+                // Its noun for one and for many, in that Version's Language
+                // (#737).
+                "yield_nouns": yield_nouns_schema(),
             },
-            "required": ["branch_id", "title", "written_yield"],
+            "required": ["branch_id", "title", "written_yield", "yield_nouns"],
             "additionalProperties": false,
         }),
     )]);
@@ -8804,6 +8899,7 @@ fn planned_meal_schema() -> Value {
             "gone": { "type": "boolean" },
             "planned_yield": wanted_yield_schema(),
             "written_yield": yield_schema(),
+            "yield_nouns": yield_nouns_schema(),
             // The recipe's main Photograph, or null where it has none or can
             // no longer be read.
             "main_photo": { "type": ["string", "null"] },
@@ -8815,7 +8911,8 @@ fn planned_meal_schema() -> Value {
         },
         "required": [
             "planned_meal_id", "week", "day", "position", "branch_id", "words", "title",
-            "gone", "planned_yield", "written_yield", "main_photo", "sent_factor", "sent_at"
+            "gone", "planned_yield", "written_yield", "yield_nouns", "main_photo", "sent_factor",
+            "sent_at"
         ],
         "additionalProperties": false,
     })
@@ -8902,9 +8999,11 @@ fn shopping_list_schema() -> Value {
                         "gone": { "type": "boolean" },
                         "shopping_yield": wanted_yield_schema(),
                         "written_yield": yield_schema(),
+                        "yield_nouns": yield_nouns_schema(),
                     },
                     "required": [
-                        "branch_id", "title", "gone", "shopping_yield", "written_yield"
+                        "branch_id", "title", "gone", "shopping_yield", "written_yield",
+                        "yield_nouns"
                     ],
                     "additionalProperties": false,
                 },
@@ -9007,6 +9106,8 @@ fn shopping_basis_schema() -> Value {
             "branch_id": { "type": "string" },
             "title": { "type": "string" },
             "written_yield": yield_schema(),
+            // So a phone adding it with no network has the list's own shape.
+            "yield_nouns": yield_nouns_schema(),
             // The Ingredient Lines in the recipe's order, Sections left out:
             // a Section heads a list and is not a thing to buy. **Every line
             // of every recipe this one composes is here too**, unfolded to the
@@ -9093,7 +9194,7 @@ fn shopping_basis_schema() -> Value {
                 },
             },
         },
-        "required": ["branch_id", "title", "written_yield", "lines"],
+        "required": ["branch_id", "title", "written_yield", "yield_nouns", "lines"],
         "additionalProperties": false,
     })
 }

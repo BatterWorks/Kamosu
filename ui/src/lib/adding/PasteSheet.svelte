@@ -3,7 +3,7 @@
 	title in a field of its own, the split drawn by `PasteCheck`, and "Make
 	this recipe".
 
-	Three things raise it: text pasted into the + (`PasteForm`), a PDF chosen
+	Three things raise it: text pasted into the add sheet (`PasteForm`), a PDF chosen
 	from it (#176), which `read_recipe_pdf` answers in the very shape a paste
 	gets, and a link to a page with no recipe data on an instance with no
 	Runner (#301), read from the page's own text and carrying the page as its
@@ -80,22 +80,13 @@
 	{/if}
 	<PasteCheck {pasted} bind:boundary />
 	<p class="mt-4 text-read text-ink-2">{m.write_paste_fresh()}</p>
-	<button
-		type="button"
-		class="mt-3 block w-full bg-accent p-4 text-center font-display text-body text-on-accent disabled:opacity-60"
-		disabled={!makeable}
-		onclick={make}
-	>
+	<button type="button" class="mt-3 main-button w-full" disabled={!makeable} onclick={make}>
 		{m.plus_paste_make()}
 	</button>
 	{#if adding.failed}
 		<p class="mt-2 text-read text-support" role="alert"><Refusal words={adding.failed} /></p>
 	{/if}
-	<button
-		type="button"
-		class="mt-2 block w-full border border-rule p-4 text-center font-display text-body text-ink-2"
-		onclick={onback}
-	>
+	<button type="button" class="mt-2 second-button w-full" onclick={onback}>
 		{m.write_back()}
 	</button>
 </SheetFrame>

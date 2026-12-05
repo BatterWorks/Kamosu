@@ -14,7 +14,11 @@
 	(#535), each with Revoke. A link sent to the wrong place, or forgotten,
 	works until it is used or revoked (ADR 0031), so the Operator has to see
 	it to end it. A row says what the link does and when it was made, never
-	the link itself, which Kamosu keeps by its hash alone.
+	the link itself, which Kamosu keeps by its hash alone. The newest three
+	show, and the rest wait behind one button, so the page stays under two
+	screenfuls (#653, approved as drawn on 24 November 2026,
+	`.dev/prototypes/653-settings/people.html`). An Operator is said in the
+	words Settings' card uses: they run this Kamosu.
 -->
 <script lang="ts">
 	import Refusal from '#lib/Refusal.svelte';
@@ -31,6 +35,7 @@
 		ListAccountsOutput,
 		ListKitchensOutput,
 	} from '#lib/api/catalogue.js';
+	import InviteLink from '#lib/InviteLink.svelte';
 	import OperatorOnly from '../OperatorOnly.svelte';
 
 	const kamosu = useKamosu();
@@ -45,6 +50,9 @@
 	let unlisted = $state<string | undefined>(undefined);
 	let kitchens = $state<Kitchen[]>([]);
 	let links = $state<Link[]>([]);
+	/** How many unopened links show before *Show the other N*. */
+	const LINKS_SHOWN = 3;
+	let allLinks = $state(false);
 	/** Why the links could not be listed: never shown as none waiting. */
 	let linksUnlisted = $state<string | undefined>(undefined);
 
@@ -91,8 +99,10 @@
 	let inviteAsOperator = $state(false);
 	/** The Kitchen the newcomer arrives in: one of the Operator's own, or none. */
 	let inviteKitchen = $state('');
-	let invite = $state<{ link: string; kitchen: string | undefined } | undefined>(undefined);
-	let recovery = $state<{ who: string; link: string } | undefined>(undefined);
+	let invite = $state<{ id: string; url: string; kitchen: string | undefined } | undefined>(
+		undefined,
+	);
+	let recovery = $state<{ who: string; url: string } | undefined>(undefined);
 
 	/** Whose acts are open. One at a time. */
 	let opened = $state<string | undefined>(undefined);
@@ -101,16 +111,17 @@
 	let copied = $state<string | undefined>(undefined);
 
 	/**
-	 * A minted link as something you can send somebody. The Core mints a path,
-	 * since it knows no address, and a path pasted into a message is not a
-	 * link. The origin this page is read from is the one address the instance
-	 * is known to answer on, because the Operator reached it there a moment
-	 * ago. Deliberately not the public address: that one is for a Share Link
-	 * going to a stranger, and it can be set, wrong, or absent while the
-	 * instance is read perfectly well on the network it lives on.
+	 * A minted link as something you can send somebody. An Invite (#648) and a
+	 * recovery link (#663) come with their link at the public address once one
+	 * is set, since each goes to somebody who may be outside the home network.
+	 * Where none is, the path goes at the origin this page is read from, the
+	 * one address the instance is known to answer on.
 	 */
-	const reachable = (path: string) =>
-		typeof window === 'undefined' ? path : new URL(path, window.location.origin).toString();
+	const reachable = (minted: { link: string; url: string | null }) =>
+		minted.url ??
+		(typeof window === 'undefined'
+			? minted.link
+			: new URL(minted.link, window.location.origin).toString());
 
 	async function copy(link: string) {
 		await navigator.clipboard.writeText(link);
@@ -124,20 +135,31 @@
 				is_operator: inviteAsOperator,
 				...(kitchen ? { kitchen_id: kitchen.id } : {}),
 			});
-			invite = { link: minted.link, kitchen: kitchen ? kitchenName(kitchen) : undefined };
+			invite = {
+				id: minted.id,
+				url: reachable(minted),
+				kitchen: kitchen ? kitchenName(kitchen) : undefined,
+			};
 			inviteAsOperator = false;
 			copied = undefined;
 		}, loadLinks);
 
 	const mintRecovery = (who: string) =>
 		acting.act(async () => {
-			recovery = { who, link: (await kamosu.mintRecoveryLink({ name: who })).link };
+			const minted = await kamosu.mintRecoveryLink({ name: who });
+			recovery = { who, url: reachable(minted) };
 			copied = undefined;
 		}, loadLinks);
 
 	const setOperator = (who: string, is_operator: boolean) =>
 		acting.act(async () => {
 			await kamosu.setOperator({ name: who, is_operator });
+		}, loadAccounts);
+
+	// Enabling loses nothing, so it asks nothing first (#805).
+	const enableAccount = (who: string) =>
+		acting.act(async () => {
+			await kamosu.enableAccount({ name: who });
 		}, loadAccounts);
 
 	// ── Ending an account ─────────────────────────────────────────────────────
@@ -156,6 +178,9 @@
 			async () => {
 				if (deleted) await kamosu.deleteAccount({ name: who });
 				else await kamosu.disableAccount({ name: who });
+				// Its recovery link ended with it, so it is no longer offered
+				// for copying (#824).
+				if (recovery?.who === who) recovery = undefined;
 			},
 			async () => {
 				// A disabled or deleted Person's recovery link is no longer live.
@@ -200,33 +225,22 @@
 </script>
 
 <!--
-	A Secret Kamosu will never print again: an Invite, or a recovery link,
-	shown whole with the address it is read from in front of it, so what is on
-	the screen is what you send somebody. Copy is here because selecting forty
-	hex characters by dragging on a phone is the failure it prevents.
+	A recovery link, a Secret Kamosu will never print again, shown whole with
+	the public address in front of it, or the address it is read from while
+	none is set, so what is on the screen is what you send somebody. Copy is
+	here because selecting forty hex characters by dragging on a phone is the
+	failure it prevents. An Invite is drawn as every invite is (`InviteLink`,
+	#648).
 -->
-{#snippet shownOnce(said: string, link: string, dismiss: () => void, after?: string)}
-	{@const whole = reachable(link)}
+{#snippet shownOnce(said: string, whole: string, dismiss: () => void)}
 	<div class="mt-3 rounded-sm border border-accent bg-card p-3" role="alert">
 		<p class="text-body font-semibold text-ink">{said}</p>
 		<code class="mt-2 block rounded-sm bg-ground p-2 text-read break-all">{whole}</code>
-		{#if after}
-			<p class="mt-2 text-read text-ink-2">{after}</p>
-		{/if}
 		<div class="mt-3 flex gap-2">
-			<button
-				type="button"
-				onclick={() => copy(whole)}
-				class="min-h-12 flex-1 rounded-sm border border-accent bg-accent px-3 text-body font-medium
-				text-on-accent"
-			>
+			<button type="button" onclick={() => copy(whole)} class="main-button flex-1">
 				{copied === whole ? m.operator_copied() : m.operator_copy()}
 			</button>
-			<button
-				type="button"
-				onclick={dismiss}
-				class="min-h-12 flex-1 rounded-sm border border-accent px-3 text-body font-medium text-accent"
-			>
+			<button type="button" onclick={dismiss} class="second-button flex-1">
 				{m.operator_invite_done()}
 			</button>
 		</div>
@@ -244,12 +258,22 @@
 	<Section heading={m.operator_invite_heading()}>
 		{#if invite}
 			{@const minted = invite}
-			{@render shownOnce(
-				m.operator_invite_once(),
-				minted.link,
-				() => (invite = undefined),
-				minted.kitchen ? m.operator_invite_into({ kitchen: minted.kitchen }) : undefined,
-			)}
+			<InviteLink
+				class=""
+				title={m.operator_invite_link_title()}
+				url={minted.url}
+				after={minted.kitchen ? m.operator_invite_into({ kitchen: minted.kitchen }) : undefined}
+				cancel={async () => {
+					await kamosu.revokeAccountLink({ id: minted.id });
+					// The list read again first, so the Invite just ended never shows in it.
+					await loadLinks();
+					invite = undefined;
+				}}
+			/>
+			<!-- Back to the form, for another Invite: the link stays live. -->
+			<button type="button" class="mt-3 second-button w-full" onclick={() => (invite = undefined)}>
+				{m.operator_invite_done()}
+			</button>
 		{:else}
 			<div class="grid gap-3">
 				{#if kitchens.length > 0}
@@ -273,9 +297,9 @@
 				<button
 					type="button"
 					disabled={acting.working}
+					aria-busy={acting.working ? 'true' : undefined}
 					onclick={mintInvite}
-					class="min-h-12 w-full rounded-sm bg-accent px-4 font-semibold text-on-accent
-					disabled:opacity-60"
+					class="main-button w-full"
 				>
 					{m.operator_invite()}
 				</button>
@@ -284,13 +308,15 @@
 	</Section>
 
 	<Section heading={m.operator_links_heading()}>
-		<p class="mb-3 text-read text-ink-2">{m.operator_links_said()}</p>
 		{#if linksUnlisted}
 			<p class="mb-3 text-body text-support" role="alert"><Refusal words={linksUnlisted} /></p>
 		{/if}
-		<ul class="overflow-hidden rounded-sm border border-rule bg-card">
-			{#each links as link (link.id)}
-				<li class="flex items-center gap-3 border-b border-rule p-3 last:border-b-0">
+		{@const waiting = links.filter((each) => each.id !== invite?.id)}
+		{@const hidden = allLinks ? 0 : Math.max(0, waiting.length - LINKS_SHOWN)}
+		<ul class="border-t border-rule">
+			<!-- The Invite just made is on its card above, cancelled from there. -->
+			{#each allLinks ? waiting : waiting.slice(0, LINKS_SHOWN) as link (link.id)}
+				<li class="flex items-center gap-3 border-b border-rule py-2">
 					<span class="min-w-0 flex-1">
 						<span class="block text-body break-words text-ink">{said(link).what}</span>
 						<span class="block text-read text-ink-2">{said(link).made}</span>
@@ -299,18 +325,22 @@
 						type="button"
 						disabled={acting.working}
 						onclick={() => (asking = { kind: 'revoke', link })}
-						class="min-h-12 shrink-0 rounded-sm border border-support px-3 text-read
-						font-medium text-support disabled:opacity-60"
+						class="second-button shrink-0 loses"
 					>
 						{m.operator_links_revoke()}
 					</button>
 				</li>
 			{:else}
 				{#if !linksUnlisted}
-					<li class="p-3 text-body text-ink-2">{m.operator_links_empty()}</li>
+					<li class="py-3 text-body text-ink-2">{m.operator_links_empty()}</li>
 				{/if}
 			{/each}
 		</ul>
+		{#if hidden > 0}
+			<button type="button" class="mt-3 second-button" onclick={() => (allLinks = true)}>
+				{hidden === 1 ? m.operator_links_other_one() : m.operator_links_others({ count: hidden })}
+			</button>
+		{/if}
 	</Section>
 
 	<Section heading={m.operator_everyone_heading()}>
@@ -354,34 +384,42 @@
 					{#if open}
 						<div class="px-3 pb-3">
 							<!-- Two by two, so four acts of different weight are read as
-							     four. Delete takes the width when there is no Disable
-							     beside it, a disabled Person having been disabled. -->
+							     four. A disabled Person is offered Enable where the
+							     others are offered a recovery link and Disable
+							     (#805): the Core refuses a disabled Person a
+							     recovery link, so their row holds three (#824). -->
 							<div class="grid grid-cols-2 gap-2">
 								<button
 									type="button"
 									disabled={acting.working}
 									onclick={() => setOperator(account.name, !account.is_operator)}
-									class="min-h-12 rounded-sm border border-accent px-3 text-read font-medium
-									text-accent disabled:opacity-60"
+									class="second-button"
 								>
 									{account.is_operator ? m.operator_stand_down() : m.operator_make_operator()}
 								</button>
-								<button
-									type="button"
-									disabled={acting.working}
-									onclick={() => mintRecovery(account.name)}
-									class="min-h-12 rounded-sm border border-rule px-3 text-read font-medium
-									text-ink disabled:opacity-60"
-								>
-									{m.operator_recovery()}
-								</button>
-								{#if !account.disabled}
+								{#if account.disabled}
+									<button
+										type="button"
+										disabled={acting.working}
+										onclick={() => enableAccount(account.name)}
+										class="second-button"
+									>
+										{m.operator_enable()}
+									</button>
+								{:else}
+									<button
+										type="button"
+										disabled={acting.working}
+										onclick={() => mintRecovery(account.name)}
+										class="second-button"
+									>
+										{m.operator_recovery()}
+									</button>
 									<button
 										type="button"
 										disabled={acting.working}
 										onclick={() => (asking = { kind: 'disable', who: account.name })}
-										class="min-h-12 rounded-sm border border-rule px-3 text-read font-medium
-										text-ink disabled:opacity-60"
+										class="second-button"
 									>
 										{m.operator_disable()}
 									</button>
@@ -390,8 +428,7 @@
 									type="button"
 									disabled={acting.working}
 									onclick={() => (asking = { kind: 'delete', who: account.name })}
-									class="min-h-12 rounded-sm border border-support px-3 text-read font-medium
-									text-support disabled:opacity-60 {account.disabled ? 'col-span-2' : ''}"
+									class="second-button loses"
 								>
 									{m.operator_delete()}
 								</button>
@@ -402,7 +439,7 @@
 							{#if recovery && recovery.who === account.name}
 								{@render shownOnce(
 									m.operator_recovery_once({ who: recovery.who }),
-									recovery.link,
+									recovery.url,
 									() => (recovery = undefined),
 								)}
 							{/if}

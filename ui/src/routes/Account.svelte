@@ -18,6 +18,7 @@
 	import { useAuth } from '#lib/auth.js';
 	import { OperationError } from '#lib/api/client.js';
 	import Screen from '#lib/shell/Screen.svelte';
+	import Section from '#lib/shell/Section.svelte';
 	import { thisDeviceName } from '#lib/device-name.js';
 	import { passkeysWorkHere } from '#lib/passkeys.js';
 	import { heardWhetherSignedIn, signingIn } from '#lib/shell/signing-in.svelte.js';
@@ -41,15 +42,17 @@
 		/**
 		 * A login asked for by another page rather than by `/`: the page a Share
 		 * Link's *Import this recipe* opens (#170, choice 2). It
-		 * brings its own heading, its own words on the button, and what it
-		 * offers above and below the form. Worn only by a login: an instance
-		 * not yet set up asks for its first Person whoever sent you.
+		 * brings its own title, its own words on the button, what it offers
+		 * below the form and, where the form is one way of several, a section
+		 * heading over it. Worn only by a login: an instance not yet set up
+		 * asks for its first Person whoever sent you.
 		 */
 		framing?: {
 			title: string;
 			blurb: string;
 			submit: string;
-			before: Snippet;
+			/** The section heading over the form and the passkey's button. */
+			heading?: string;
 			after: Snippet;
 		};
 	}
@@ -298,13 +301,85 @@
 	}
 </script>
 
+{#snippet form()}
+	<form
+		class="grid gap-4"
+		onsubmit={(event) => {
+			event.preventDefault();
+			submit();
+		}}
+	>
+		{#if !recovery}
+			<label class="grid gap-1 text-body text-ink">
+				{m.account_name()}
+				<input
+					class="min-h-12 w-full rounded-sm border border-rule bg-card px-3"
+					bind:value={name}
+					required
+					autocomplete="username"
+				/>
+			</label>
+		{/if}
+		<div class="grid gap-1">
+			<label class="grid gap-1 text-body text-ink">
+				{m.account_password()}
+				<input
+					class="min-h-12 w-full rounded-sm border border-rule bg-card px-3"
+					type="password"
+					bind:value={password}
+					required
+					autocomplete={mode === 'login' ? 'current-password' : 'new-password'}
+					aria-describedby={settingAPassword ? 'password-minimum' : undefined}
+				/>
+			</label>
+			<!-- Said before anything is typed, where it is needed (#138, choice A). -->
+			{#if settingAPassword}
+				<p id="password-minimum" class="text-read text-ink-2">
+					{m.account_password_minimum({ count: passwordMinimum })}
+				</p>
+			{/if}
+		</div>
+		{#if settingAPassword}
+			<label class="grid gap-1 text-body text-ink">
+				{m.account_password_again()}
+				<input
+					class="min-h-12 w-full rounded-sm border border-rule bg-card px-3"
+					type="password"
+					bind:value={passwordAgain}
+					required
+					autocomplete="new-password"
+				/>
+			</label>
+		{/if}
+		{#if waiting > 0}
+			<p class="text-body text-accent" role="alert">{m.account_wait({ seconds: waiting })}</p>
+		{:else if failed}
+			<p class="text-body text-accent" role="alert"><Refusal words={failed} /></p>
+		{/if}
+		<button class="main-button" disabled={busy}>
+			{words.submit}
+		</button>
+	</form>
+	{#if offerPasskey}
+		<!-- Beside the password, never instead of it (#370, choice A). -->
+		<div class="mt-gutter mb-4 flex items-center gap-3 text-read text-ink-2">
+			<span class="flex-1 border-t border-rule"></span>
+			{m.account_passkey_or()}
+			<span class="flex-1 border-t border-rule"></span>
+		</div>
+		<button type="button" class="second-button w-full" disabled={busy} onclick={signInWithPasskey}>
+			{m.account_passkey_sign_in()}
+		</button>
+		<p class="mt-2 text-read text-ink-2">{m.account_passkey_hint()}</p>
+		{#if passkeyRefused}
+			<p class="mt-3 text-body text-support" role="alert"><Refusal words={passkeyRefused} /></p>
+		{/if}
+	{/if}
+{/snippet}
+
 {#if stalled}
 	<Screen title={m.instance_unreachable()}>
-		<button
-			type="button"
-			class="min-h-12 w-full rounded-sm bg-accent px-4 font-semibold text-on-accent"
-			onclick={() => learnInstanceState()}
-		>
+		<button type="button" class="main-button w-full" onclick={() => learnInstanceState()}>
 			{m.account_try_again()}
 		</button>
 	</Screen>
@@ -314,98 +389,17 @@
 	<Screen title={m.account_loading()}>
 		{#if arrivalRefused}
 			<p class="text-body text-accent" role="alert"><Refusal words={arrivalRefused} /></p>
-			<button
-				type="button"
-				class="min-h-12 w-full rounded-sm bg-accent px-4 font-semibold text-on-accent"
-				onclick={() => arrive(++latestAsk)}
-			>
+			<button type="button" class="main-button w-full" onclick={() => arrive(++latestAsk)}>
 				{m.account_try_again()}
 			</button>
 		{/if}
 	</Screen>
 {:else}
 	<Screen title={words.title} blurb={words.blurb}>
-		{@render framing?.before()}
-		<form
-			class="grid gap-4"
-			onsubmit={(event) => {
-				event.preventDefault();
-				submit();
-			}}
-		>
-			{#if !recovery}
-				<label class="grid gap-1 text-body text-ink">
-					{m.account_name()}
-					<input
-						class="min-h-12 w-full rounded-sm border border-rule bg-card px-3"
-						bind:value={name}
-						required
-						autocomplete="username"
-					/>
-				</label>
-			{/if}
-			<div class="grid gap-1">
-				<label class="grid gap-1 text-body text-ink">
-					{m.account_password()}
-					<input
-						class="min-h-12 w-full rounded-sm border border-rule bg-card px-3"
-						type="password"
-						bind:value={password}
-						required
-						autocomplete={mode === 'login' ? 'current-password' : 'new-password'}
-						aria-describedby={settingAPassword ? 'password-minimum' : undefined}
-					/>
-				</label>
-				<!-- Said before anything is typed, where it is needed (#138, choice A). -->
-				{#if settingAPassword}
-					<p id="password-minimum" class="text-read text-ink-2">
-						{m.account_password_minimum({ count: passwordMinimum })}
-					</p>
-				{/if}
-			</div>
-			{#if settingAPassword}
-				<label class="grid gap-1 text-body text-ink">
-					{m.account_password_again()}
-					<input
-						class="min-h-12 w-full rounded-sm border border-rule bg-card px-3"
-						type="password"
-						bind:value={passwordAgain}
-						required
-						autocomplete="new-password"
-					/>
-				</label>
-			{/if}
-			{#if waiting > 0}
-				<p class="text-body text-accent" role="alert">{m.account_wait({ seconds: waiting })}</p>
-			{:else if failed}
-				<p class="text-body text-accent" role="alert"><Refusal words={failed} /></p>
-			{/if}
-			<button
-				class="min-h-12 rounded-sm bg-accent px-4 font-semibold text-on-accent disabled:opacity-60"
-				disabled={busy}
-			>
-				{words.submit}
-			</button>
-		</form>
-		{#if offerPasskey}
-			<!-- Beside the password, never instead of it (#370, choice A). -->
-			<div class="mt-gutter mb-4 flex items-center gap-3 text-read text-ink-2">
-				<span class="flex-1 border-t border-rule"></span>
-				{m.account_passkey_or()}
-				<span class="flex-1 border-t border-rule"></span>
-			</div>
-			<button
-				type="button"
-				class="min-h-12 w-full rounded-sm border border-accent px-4 text-body font-medium text-accent disabled:opacity-60"
-				disabled={busy}
-				onclick={signInWithPasskey}
-			>
-				{m.account_passkey_sign_in()}
-			</button>
-			<p class="mt-2 text-read text-ink-2">{m.account_passkey_hint()}</p>
-			{#if passkeyRefused}
-				<p class="mt-3 text-body text-support" role="alert"><Refusal words={passkeyRefused} /></p>
-			{/if}
+		{#if framing?.heading}
+			<Section heading={framing.heading}>{@render form()}</Section>
+		{:else}
+			{@render form()}
 		{/if}
 		<!-- For somebody who reached the sign-in form without knowing what
 		     Kamosu is (#158): the story, at an address of its own. -->

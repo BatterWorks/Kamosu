@@ -14,12 +14,21 @@
  * do rather than shown four empty rows.
  */
 
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { screen, within, fireEvent } from '@testing-library/svelte';
 import Page from './+page.svelte';
 import { renderScreen } from '../testing/render';
+import { went } from '../testing/navigation';
 import { writtenByMe } from '../testing/recipes';
-import type { GetCookbookOutput, HomeShelvesOutput } from '#lib/api/catalogue.js';
+import type {
+	GetCookbookOutput,
+	HomeShelvesOutput,
+	ListKitchensOutput,
+} from '#lib/api/catalogue.js';
+import { standIn, type Answers } from '#lib/api/stand-in.js';
+import { Library } from '#lib/offline/library.svelte.js';
+import { canonical, KEPT_HEADER, readKey } from '#lib/offline/reads.js';
+import { OperationError } from '#lib/api/client.js';
 import { demo, INSTALL_KAMOSU, openWelcomeAgain } from '#lib/demo.svelte.js';
 import { m } from '#lib/paraglide/messages.js';
 
@@ -87,6 +96,30 @@ const joinOf = (over: Partial<Join> = {}): Join => ({
 	...over,
 });
 
+/** The reader, Tom, as `get_person` answers for them. */
+const TOM = { person_id: 'p_1', name: 'Tom', is_operator: false };
+
+/** Tom's Kitchen, which he cooks in with Camille (#650). */
+const WITH_CAMILLE: ListKitchensOutput = {
+	kitchens: [
+		{
+			id: 'k_1',
+			name: 'Dupont kitchen',
+			nickname: null,
+			members: [
+				{ person_id: 'p_1', name: 'Tom' },
+				{ person_id: 'p_2', name: 'Camille' },
+			],
+			cookbooks: [{ id: 'c_1', name: null, authors: [{ person_id: 'p_1', name: 'Tom' }] }],
+			invites: [],
+		},
+	],
+};
+
+/** Home, answering who the reader is and the Kitchen they cook in unless a test says otherwise. */
+const renderHome = (answers: Answers = {}) =>
+	renderScreen(Page, { get_person: TOM, list_kitchens: WITH_CAMILLE, ...answers });
+
 const home = (shelves: Shelf[], minutes = 30): HomeShelvesOutput => ({
 	quick_tonight_minutes: minutes,
 	shelves,
@@ -97,7 +130,7 @@ describe('a Cookbook join waiting on you (#135)', () => {
 
 	it('is asked above the shelves, and a yes answers it by the Operation', async () => {
 		let answered = false;
-		const { kamosu } = renderScreen(Page, {
+		const { kamosu } = renderHome({
 			home_shelves: shelves,
 			get_cookbook: () => (answered ? ALONE : { ...ALONE, joins: [joinOf()] }),
 			answer_cookbook_join: () => {
@@ -130,7 +163,7 @@ describe('a Cookbook join waiting on you (#135)', () => {
 	});
 
 	it('answers no by the Operation too', async () => {
-		const { kamosu } = renderScreen(Page, {
+		const { kamosu } = renderHome({
 			home_shelves: shelves,
 			get_cookbook: { ...ALONE, joins: [joinOf()] },
 			answer_cookbook_join: ALONE,
@@ -143,7 +176,7 @@ describe('a Cookbook join waiting on you (#135)', () => {
 	});
 
 	it('shows only the question among joins that also wait on others', async () => {
-		renderScreen(Page, {
+		renderHome({
 			home_shelves: shelves,
 			get_cookbook: {
 				...ALONE,
@@ -157,7 +190,7 @@ describe('a Cookbook join waiting on you (#135)', () => {
 	});
 
 	it('says nothing on Home about a join that is not waiting on you', async () => {
-		renderScreen(Page, {
+		renderHome({
 			home_shelves: shelves,
 			get_cookbook: { ...ALONE, joins: [joinOf({ you: 'answered' })] },
 		});
@@ -172,7 +205,7 @@ describe('Home', () => {
 	it('gives each shelf an earlier and a later button that a pointer sees and a finger does not (#223)', async () => {
 		const scrollBy = vi.fn();
 		Element.prototype.scrollBy = scrollBy;
-		renderScreen(Page, {
+		renderHome({
 			get_cookbook: ALONE,
 			home_shelves: home([{ name: 'cooked_most', recipes: [card({ title: 'Katsu Curry' })] }]),
 		});
@@ -194,7 +227,7 @@ describe('Home', () => {
 	});
 
 	it('shows each shelf the Core sent, under its own heading', async () => {
-		renderScreen(Page, {
+		renderHome({
 			get_cookbook: ALONE,
 			home_shelves: home([
 				{ name: 'cooked_most', recipes: [card({ title: 'Katsu Curry' })] },
@@ -212,7 +245,7 @@ describe('Home', () => {
 	});
 
 	it('leaves no heading behind for a shelf the Core did not send', async () => {
-		renderScreen(Page, {
+		renderHome({
 			get_cookbook: ALONE,
 			home_shelves: home([{ name: 'never_cooked', recipes: [card()] }]),
 		});
@@ -228,7 +261,7 @@ describe('Home', () => {
 	});
 
 	it('leads with what was recently added, newest first, in the order the Core sent', async () => {
-		renderScreen(Page, {
+		renderHome({
 			get_cookbook: ALONE,
 			home_shelves: home([
 				{
@@ -259,7 +292,7 @@ describe('Home', () => {
 	});
 
 	it('takes the line quick tonight is drawn at from the Core, never from its own words', async () => {
-		renderScreen(Page, {
+		renderHome({
 			get_cookbook: ALONE,
 			home_shelves: home([{ name: 'quick_tonight', recipes: [card()] }], 20),
 		});
@@ -270,8 +303,8 @@ describe('Home', () => {
 		expect(screen.queryByText('On the table inside 30 minutes')).not.toBeInTheDocument();
 	});
 
-	it('counts what is on the rail, and does not offer a filtered library that does not exist', async () => {
-		renderScreen(Page, {
+	it('puts no count beside a shelf, and offers no filtered library that does not exist (#650)', async () => {
+		renderHome({
 			get_cookbook: ALONE,
 			home_shelves: home([
 				{
@@ -283,44 +316,162 @@ describe('Home', () => {
 
 		const heading = await screen.findByRole('heading', { name: 'Cooked most' });
 		const section = heading.closest('section') as HTMLElement;
-		const cards = within(section).getAllByRole('listitem');
+		expect(within(section).getAllByRole('listitem')).toHaveLength(2);
+		// The bare number read as a link to all of them (H3), and is gone.
+		expect(within(section).queryByText('2')).not.toBeInTheDocument();
 
-		// The number beside the heading is the number of cards under it — not a
-		// total the Core never sent. The Core answers a shelf's worth, cut to
-		// length, so a figure claiming to be *all* of them would be wrong the
-		// moment a shelf was longer than one screenful.
-		expect(within(section).getByText(String(cards.length))).toBeInTheDocument();
-		expect(cards).toHaveLength(2);
-
-		// And it is not a link. Recipes filters by Kitchen and by *mine*, never
-		// by *cooked most*, so a link there would promise this shelf and deliver
-		// the whole library.
+		// Every link on the shelf opens a recipe. Recipes filters by Kitchen and
+		// by *mine*, never by *cooked most*, so a link there would promise this
+		// shelf and deliver the whole library.
 		const links = within(section).getAllByRole('link');
 		expect(links.every((link) => link.getAttribute('href')?.startsWith('/recipes/'))).toBe(true);
 	});
 
+	it('draws a shelf heading as every section heading is drawn (#650)', async () => {
+		renderHome({
+			get_cookbook: ALONE,
+			home_shelves: home([{ name: 'cooked_most', recipes: [card()] }]),
+		});
+		const heading = await screen.findByRole('heading', { name: 'Cooked most' });
+		expect(heading.className).toContain('text-accent');
+		expect(heading.closest('section')?.className).toContain('mt-8');
+	});
+
+	it('says no subtitle under its title (#650)', async () => {
+		renderHome({
+			get_cookbook: ALONE,
+			home_shelves: home([{ name: 'cooked_most', recipes: [card()] }]),
+		});
+		await screen.findByRole('heading', { name: 'Home', level: 1 });
+		expect(screen.queryByText(/Five ways in/)).not.toBeInTheDocument();
+	});
+
+	it('names who the reader cooks with and in which Kitchen, leading to that page (#650)', async () => {
+		renderHome({
+			get_cookbook: ALONE,
+			home_shelves: home([{ name: 'cooked_most', recipes: [card()] }]),
+		});
+		const line = await screen.findByRole('link', {
+			name: /You cook with Camille, in Dupont kitchen/,
+		});
+		expect(line).toHaveAttribute('href', '/settings/kitchens');
+	});
+
+	it('says the reader cooks alone where nobody else is in their Kitchen', async () => {
+		const [kitchen] = WITH_CAMILLE.kitchens;
+		renderHome({
+			get_cookbook: ALONE,
+			home_shelves: home([{ name: 'cooked_most', recipes: [card()] }]),
+			list_kitchens: {
+				kitchens: [{ ...kitchen!, nickname: 'Home', members: [kitchen!.members[0]!] }],
+			},
+		});
+		expect(await screen.findByRole('link', { name: /Home: just you/ })).toBeInTheDocument();
+	});
+
+	it('names three people at most, then how many more', async () => {
+		const [kitchen] = WITH_CAMILLE.kitchens;
+		const members = ['Tom', 'Camille', 'Marc', 'Inès', 'Paul', 'Zoé'].map((name, at) => ({
+			person_id: `p_${at + 1}`,
+			name,
+		}));
+		renderHome({
+			get_cookbook: ALONE,
+			home_shelves: home([{ name: 'cooked_most', recipes: [card()] }]),
+			list_kitchens: { kitchens: [{ ...kitchen!, members }] },
+		});
+		expect(
+			await screen.findByRole('link', {
+				name: /You cook with Camille, Marc, Inès and 2 more, in Dupont kitchen/,
+			}),
+		).toBeInTheDocument();
+	});
+
+	it('names every Kitchen the reader cooks in, where there are several', async () => {
+		const [kitchen] = WITH_CAMILLE.kitchens;
+		renderHome({
+			get_cookbook: ALONE,
+			home_shelves: home([{ name: 'cooked_most', recipes: [card()] }]),
+			list_kitchens: {
+				kitchens: [kitchen!, { ...kitchen!, id: 'k_2', name: 'Lyon', nickname: null }],
+			},
+		});
+		expect(
+			await screen.findByRole('link', { name: /You cook in Dupont kitchen and Lyon/ }),
+		).toBeInTheDocument();
+	});
+
+	it('leaves the shelves standing without the line when the Kitchens cannot be read', async () => {
+		renderHome({
+			get_cookbook: ALONE,
+			home_shelves: home([{ name: 'cooked_most', recipes: [card({ title: 'Katsu Curry' })] }]),
+			list_kitchens: { refuse: 'busy' },
+		});
+		expect(await screen.findByText('Katsu Curry')).toBeInTheDocument();
+		await vi.waitFor(() =>
+			expect(screen.queryByRole('link', { name: /You cook/ })).not.toBeInTheDocument(),
+		);
+	});
+
+	it('opens the add sheet from beside its title (#650)', async () => {
+		renderHome({
+			get_cookbook: ALONE,
+			home_shelves: home([{ name: 'cooked_most', recipes: [card()] }]),
+			runner_status: { has_runner: false, last_asked_at: null },
+		});
+		await fireEvent.click(await screen.findByRole('button', { name: 'Add a recipe' }));
+		const sheet = await screen.findByRole('dialog', { name: 'Add a recipe' });
+		expect(within(sheet).getByRole('button', { name: /From a web page/ })).toBeInTheDocument();
+		expect(within(sheet).getByRole('button', { name: 'Close' })).toBeInTheDocument();
+	});
+
+	it('takes the cook to Recipes when its search box is touched (#650)', async () => {
+		renderHome({
+			get_cookbook: ALONE,
+			home_shelves: home([{ name: 'cooked_most', recipes: [card()] }]),
+		});
+		const box = await screen.findByRole('searchbox', { name: 'Name, ingredient, step…' });
+		// Tabbed onto, it stays: only a tap or a key leaves Home.
+		await fireEvent.focus(box);
+		expect(went).not.toHaveBeenCalled();
+		await fireEvent.click(box);
+		expect(went).toHaveBeenCalledWith('/recipes');
+	});
+
 	it('tells a brand-new instance what to do instead of showing four empty rows', async () => {
-		renderScreen(Page, {
+		renderHome({
 			get_cookbook: ALONE,
 			home_shelves: home([]),
+			runner_status: { has_runner: false, last_asked_at: null },
 		});
 
-		expect(await screen.findByRole('heading', { name: 'Your shelf is empty' })).toBeInTheDocument();
-		// The two things that were going to happen next anyway — and both of
-		// them *do* the thing. A link to Recipes would land the first person who
-		// ever opened Kamosu on a second empty screen.
-		expect(screen.getByLabelText('What is it called?')).toBeInTheDocument();
-		expect(screen.getByRole('button', { name: 'Write a recipe' })).toBeInTheDocument();
-		expect(screen.getByRole('button', { name: 'Import from a link' })).toBeInTheDocument();
-		expect(screen.queryByRole('link', { name: 'Write a recipe' })).not.toBeInTheDocument();
-		// And not one heading for a shelf that is not there.
+		// Said the way every empty list says itself, by the empty-state piece,
+		// not a heading (#632's split, chosen on #671), with its button under it.
+		const said = await screen.findByText('No recipes yet');
+		expect(said.tagName).toBe('P');
+		expect(said).toHaveClass('border-dashed', 'bg-ground-2', 'text-ink-2');
+		expect(screen.queryByRole('heading', { name: 'No recipes yet' })).not.toBeInTheDocument();
+		// Under the box, not inside it: a button in the sentence would follow it too.
+		expect(said.querySelector('button')).toBeNull();
+		expect(
+			said.compareDocumentPosition(screen.getByRole('button', { name: 'Add a recipe' })) &
+				Node.DOCUMENT_POSITION_FOLLOWING,
+		).toBeTruthy();
+		// The one thing to do, which *does* it: the add sheet, not a link to a
+		// second empty screen.
+		// One Add a recipe, the main button: none stands beside the title too (#650).
+		expect(screen.getByRole('button', { name: 'Add a recipe' })).toHaveClass('main-button');
+		expect(screen.queryByRole('link', { name: 'Add a recipe' })).not.toBeInTheDocument();
+		// No search box over nothing to search, and no heading for a shelf that is not there.
+		expect(screen.queryByRole('searchbox')).not.toBeInTheDocument();
 		expect(screen.queryByRole('heading', { name: 'Never cooked' })).not.toBeInTheDocument();
 	});
 
 	it('writes the recipe from the empty state rather than pointing at a screen to write it on', async () => {
-		const { kamosu } = renderScreen(Page, {
+		const { kamosu } = renderHome({
 			get_cookbook: ALONE,
 			home_shelves: home([]),
+			runner_status: { has_runner: false, last_asked_at: null },
 			create_recipe: {
 				branch_id: 'b_new',
 				lineage_id: 'l_new',
@@ -342,6 +493,9 @@ describe('Home', () => {
 			},
 		});
 
+		await fireEvent.click(await screen.findByRole('button', { name: 'Add a recipe' }));
+		const sheet = await screen.findByRole('dialog', { name: 'Add a recipe' });
+		await fireEvent.click(within(sheet).getByRole('button', { name: /Write it yourself/ }));
 		const field = await screen.findByLabelText('What is it called?');
 		await fireEvent.input(field, { target: { value: 'Tarte Tatin' } });
 		await fireEvent.click(screen.getByRole('button', { name: 'Write a recipe' }));
@@ -357,7 +511,7 @@ describe('Home', () => {
 	it('stands the login form at / for anybody who is not a Person yet', async () => {
 		// Refused for want of a Credential is not a failure — it is the answer,
 		// and the answer is the form. There is no cookie read anywhere here.
-		renderScreen(Page, {
+		renderHome({
 			get_cookbook: ALONE,
 			home_shelves: { refuse: 'unauthorized' },
 			instance_status: {
@@ -378,7 +532,7 @@ describe('Home', () => {
 		// A refusal that is not about a Credential must never be answered with
 		// the login form: telling a signed-in cook to sign in again is the worst
 		// possible reading of a server that is simply down.
-		renderScreen(Page, {
+		renderHome({
 			get_cookbook: ALONE,
 			home_shelves: { refuse: 'internal', message: 'boom' },
 		});
@@ -405,7 +559,7 @@ describe("a Demo's welcome card", () => {
 
 	it('sits above the heading, saying what saves, when it cleans, and how an AI reads it', async () => {
 		Object.assign(demo, { is: true, key: 'a-published-key' });
-		renderScreen(Page, shelves());
+		renderHome(shelves());
 		const heading = await screen.findByRole('heading', { level: 1 });
 
 		const card = welcome()!;
@@ -422,7 +576,7 @@ describe("a Demo's welcome card", () => {
 
 	it('is put away on this device by Got it', async () => {
 		Object.assign(demo, { is: true, key: 'a-published-key' });
-		renderScreen(Page, shelves());
+		renderHome(shelves());
 		await screen.findByRole('heading', { level: 1 });
 
 		await fireEvent.click(within(welcome()!).getByRole('button', { name: m.demo_welcome_close() }));
@@ -434,7 +588,7 @@ describe("a Demo's welcome card", () => {
 	it('stands again at the top once the strip brought it back', async () => {
 		Object.assign(demo, { is: true, key: 'a-published-key' });
 		openWelcomeAgain();
-		renderScreen(Page, shelves());
+		renderHome(shelves());
 		await screen.findByRole('heading', { level: 1 });
 
 		expect(welcome()).not.toBeNull();
@@ -444,7 +598,7 @@ describe("a Demo's welcome card", () => {
 		Object.assign(demo, { is: true, key: 'a-published-key' });
 		const writeText = vi.fn().mockResolvedValue(undefined);
 		Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
-		renderScreen(Page, shelves());
+		renderHome(shelves());
 		await screen.findByRole('heading', { level: 1 });
 
 		await fireEvent.click(
@@ -462,9 +616,94 @@ describe("a Demo's welcome card", () => {
 	});
 
 	it('is not there on an instance that is no Demo', async () => {
-		renderScreen(Page, shelves());
+		renderHome(shelves());
 		await screen.findByRole('heading', { level: 1 });
 
 		expect(welcome()).toBeNull();
+	});
+});
+
+/**
+ * Home with Kamosu out of reach, after a first visit's library fill (#812).
+ * On a first visit Home asks for its shelves before the service worker takes
+ * the page, so that answer is never kept. The phone answers a read offline
+ * only from what it kept, under its input written out whole, so the stand-in
+ * here answers exactly the inputs the library fill asked with and fails every
+ * other ask as a phone with no network does.
+ */
+describe('Home offline, after a first visit filled the library', () => {
+	const shelves = home([{ name: 'cooked_most', recipes: [card({ title: 'Katsu Curry' })] }]);
+
+	beforeEach(() => {
+		localStorage.clear();
+		// A page a service worker controls, as on a phone.
+		vi.stubGlobal('isSecureContext', true);
+		Object.defineProperty(navigator, 'serviceWorker', {
+			value: { controller: {}, addEventListener() {}, removeEventListener() {} },
+			configurable: true,
+		});
+	});
+	afterEach(() => {
+		vi.unstubAllGlobals();
+		Reflect.deleteProperty(navigator, 'serviceWorker');
+		localStorage.clear();
+	});
+
+	/** The inputs of every `home_shelves` the library fill asked, as the phone keys them. */
+	async function keptByTheFill(answers: Answers = {}): Promise<Set<string>> {
+		const online = standIn({
+			search_recipes: { query: null, closest: false, recipes: [] },
+			get_person: TOM,
+			get_reading_preferences: { reading_language: 'en', reading_measures: 'metric' },
+			home_shelves: shelves,
+			...answers,
+		});
+		const library = new Library(online.client);
+		await library.start(false);
+		await library.fill();
+		return new Set(
+			online.calls
+				.filter((call) => call.operation === 'home_shelves')
+				.map((call) => canonical(call.input ?? {})),
+		);
+	}
+
+	const unreachable = (operation: string) => () => {
+		throw new OperationError(operation, 'internal', 'Kamosu could not be reached.', {
+			reached: false,
+		});
+	};
+
+	it('keeps the shelves even when the reading preferences were refused', async () => {
+		const kept = await keptByTheFill({ get_reading_preferences: { refuse: 'internal' } });
+		expect(kept).toEqual(new Set([canonical({})]));
+	});
+
+	it('leaves shelves the phone already keeps alone, so never cooked is not reshuffled', async () => {
+		// Home kept its own answer: asking again would refresh it behind and
+		// reorder never cooked under a cook looking at Home.
+		vi.stubGlobal('caches', {
+			match: async (key: string) =>
+				key === readKey(location.origin, 'home_shelves', {})
+					? new Response('{}', { headers: { [KEPT_HEADER]: String(Date.now()) } })
+					: undefined,
+		});
+		expect(await keptByTheFill()).toEqual(new Set());
+	});
+
+	it('shows the shelves the fill kept, Home never opened online', async () => {
+		const kept = await keptByTheFill();
+		renderHome({
+			get_person: unreachable('get_person'),
+			list_kitchens: unreachable('list_kitchens'),
+			get_cookbook: unreachable('get_cookbook'),
+			home_shelves: (input: unknown) =>
+				kept.has(canonical(input ?? {})) ? shelves : unreachable('home_shelves')(),
+		});
+
+		expect(await screen.findByText('Katsu Curry')).toBeInTheDocument();
+		expect(
+			screen.queryByText('Kamosu could not work out your shelves just now.'),
+		).not.toBeInTheDocument();
 	});
 });

@@ -28,22 +28,65 @@ export function anyDayName(monday: Day): string {
 	return m.plan_any_that_week();
 }
 
-/** What a button aims at: `Thursday 5 November`, or the week, `next week`. */
-export const whereTarget = (where: Where): string =>
-	'day' in where ? aPlannedDay(where.day) : weekInline(where.week);
-
 /** Where something went, in a sentence: `on Thursday 5 November`, `any day next week`. */
 export const whereSaid = (where: Where): string =>
 	'day' in where
 		? m.plan_on_day({ day: aPlannedDay(where.day) })
 		: m.plan_any_day_of({ week: weekInline(where.week) });
 
-/** Where a meal stands, bare, as a sheet heads it and a button is aimed: `Thursday 5 November`, `any day next week`. */
-export const whereName = (where: Where): string =>
-	'day' in where ? aPlannedDay(where.day) : m.plan_any_day_of({ week: weekInline(where.week) });
+/**
+ * A phrase that puts a preposition before where a meal goes is two phrases, one
+ * for a day and one for a week, so a Language can put its article before the
+ * day: `Mover al sábado`, `Mover a la semana que viene` (#717, #720).
+ */
+const dayOrWeek = (
+	where: Where,
+	onDay: (said: { day: string }) => string,
+	inWeek: (said: { week: string }) => string,
+): string =>
+	'day' in where
+		? onDay({ day: aPlannedDay(where.day) })
+		: inWeek({ week: weekInline(where.week) });
 
-/** Where a meal stands, as a sheet heads it: `Thursday 5 November`, `Any day the week of 9 November`. */
-export const whereHeading = (where: Where): string => capitalised(whereName(where));
+/**
+ * What the + on a day or a week does, and the title of the sheet it opens:
+ * `Add to Thursday 5 November`, `Add to any day next week` (#717).
+ */
+export const addTo = (where: Where): string =>
+	dayOrWeek(where, m.plan_add_to_day, m.plan_add_to_any);
+
+/** The button of that sheet: `Put it on Thursday 5 November`, `Put it on any day next week`. */
+export const putItOn = (where: Where): string =>
+	dayOrWeek(where, m.plan_put_it_on_day, m.plan_put_it_on_any);
+
+/** The button of "Plan this": `Plan it for Thursday 5 November`, `Plan it for next week`. */
+export const planItFor = (where: Where): string =>
+	dayOrWeek(where, m.plan_it_for_day, m.plan_it_for_week);
+
+/** The button of Move: `Move it to Thursday 5 November`, `Move it to next week`. */
+export const moveItTo = (where: Where): string =>
+	dayOrWeek(where, m.plan_move_it_to_day, m.plan_move_it_to_week);
+
+/** The button of Plan again: `Plan it again for Thursday 5 November`, `Plan it again for next week`. */
+export const planAgainFor = (where: Where): string =>
+	dayOrWeek(where, m.plan_again_for_day, m.plan_again_for_week);
+
+/** What a recipe says once planned: `Planned for Thursday 5 November, for 4 servings.` */
+export const plannedFor = (where: Where, amount: string | null): string =>
+	amount
+		? dayOrWeek(
+				where,
+				({ day }) => m.plan_planned_for_amount_day({ day, amount }),
+				({ week }) => m.plan_planned_for_amount_any({ week, amount }),
+			)
+		: dayOrWeek(where, m.plan_planned_for_day, m.plan_planned_for_any);
+
+/** What a recipe says once planning it is undone: `Taken off the plan for any day next week.` */
+export const takenOffFor = (where: Where): string =>
+	dayOrWeek(where, m.plan_undone_day, m.plan_undone_any);
+
+/** Where a meal stands, as a line under its sheet's title: `On Thursday 5 November`, `Any day next week` (#717). */
+export const whereStands = (where: Where): string => capitalised(whereSaid(where));
 
 /** What a meal is called on the plan: its recipe's title, or its words. */
 export const mealName = (meal: { words: string | null; title: string | null }): string =>
@@ -51,6 +94,3 @@ export const mealName = (meal: { words: string | null; title: string | null }): 
 
 const capitalised = (text: string): string =>
 	text.replace(/^\p{L}/u, (first) => first.toUpperCase());
-
-/** A week as a label starts it: `This week`, `The week of 9 November`. */
-export const weekLabel = (monday: Day): string => capitalised(weekInline(monday));

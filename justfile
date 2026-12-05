@@ -203,14 +203,38 @@ dev-logs:
     touch "{{log_file}}" "{{vite_log_file}}"
     tail -n 20 -f "{{log_file}}" "{{vite_log_file}}"
 
-# Reclaim the build cache by deleting the cargo target directory. The next build
-# is a full rebuild — everything recompiles from scratch.
+# Reclaim the build cache by deleting cargo's intermediate folders (deps, build,
+# incremental, .fingerprint, examples) in every profile folder of the target
+# directory, `debug/` and `release/` and a cross-compiled `<triple>/debug/` alike.
+# Cargo marks each profile folder with a `.cargo-lock`. The finished
+# programs at the top of each profile stay, and so does everything outside the
+# profiles, because several projects may share the target directory
+# (#565). The next build of every project sharing it starts from scratch.
 dev-clean:
     #!/usr/bin/env bash
     set -euo pipefail
     dir="${CARGO_TARGET_DIR:-target}"
-    rm -rf "${dir}"
-    echo "removed ${dir} — the next build is a full rebuild"
+    if [[ ! -d "${dir}" ]]; then
+        echo "nothing to clean: ${dir} does not exist"
+        exit 0
+    fi
+    removed=0
+    while IFS= read -r -d '' lock; do
+        profile="$(dirname "${lock}")"
+        for part in deps build incremental .fingerprint examples; do
+            if [[ -e "${profile}/${part}" ]]; then
+                rm -rf -- "${profile:?}/${part}"
+                echo "removed ${profile}/${part}"
+                removed=$((removed + 1))
+            fi
+        done
+    done < <(find "${dir}" -mindepth 2 -maxdepth 3 -name .cargo-lock -type f -print0)
+    if (( removed == 0 )); then
+        echo "nothing to clean in ${dir}"
+        exit 0
+    fi
+    echo "kept the finished programs and everything outside the profile folders."
+    echo "The next build of every project sharing ${dir} starts from scratch."
 
 # Internal: warn when the cache crosses the threshold set at the top.
 _warn-cache-size:
@@ -221,8 +245,10 @@ _warn-cache-size:
         human="$(numfmt --to=iec --suffix=B "${size}" 2>/dev/null || echo "${size} bytes")"
         limit_human="$(numfmt --to=iec --suffix=B {{build_cache_limit_bytes}} 2>/dev/null || echo '{{build_cache_limit_bytes}} bytes')"
         echo ""
-        echo "WARNING: build cache target/ is ${human}, at or above the ${limit_human} limit."
-        echo "         Reclaim it with 'just dev-clean' (the next build is a full rebuild)."
+        echo "WARNING: build cache {{target_dir}} is ${human}, at or above the ${limit_human} limit."
+        echo "         Reclaim it with 'just dev-clean', which deletes cargo's intermediate"
+        echo "         folders and keeps the finished programs. The next build of every"
+        echo "         project sharing the folder starts from scratch."
     fi
 
 # ── Looking at the dev instance ───────────────────────────────────────────────
@@ -294,6 +320,59 @@ proto-new name +$paths:
 proto-serve folder port:
     @node ui/tools/proto-serve.mjs "{{folder}}" "{{port}}"
 
+# Count what each screen holds at the UX audit's sizes and in every Language,
+# photograph it in English and French, and write measures.csv, details.json and
+# pictures/ into <folder> (#629). It never touches the dev instance: it copies
+# the dev library into a throwaway instance of the debug binary, starts a second
+# one empty, measures both on 127.0.0.1 and removes them. Like `just test`, it
+# builds ui/build first, which leaves a running vite answering 500 until the
+# next `just dev-start`. --everyday measures the everyday screens alone; screen
+# names (the `screen` column of measures.csv) measure only those (#684).
+ux-measure folder *flags:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    just _npm-deps
+    node ui/tools/ux-measure.mjs --binary "{{binary}}" --check-only "{{folder}}" {{flags}}
+    cargo build
+    just ui-build
+    node ui/tools/ux-measure.mjs --binary "{{binary}}" "{{folder}}" {{flags}}
+
+# Record each UX audit task's shortest path as pictures at phone-402 (#639):
+# one before every step and one at its finish line, panels and messages
+# included, into <folder>/<task>/, beside path.json, the Depth table
+# depth.csv, and handover/, the command and pictures an evaluator walks one at
+# a time. The tasks are in ui/tools/ux-tasks.mjs; naming some records only
+# those. It never touches the dev instance: each task walks a fresh copy of
+# the Sample Library, built here first, on a throwaway instance on 127.0.0.1.
+# Like `just ux-measure`, it builds ui/build, which leaves a running vite
+# answering 500 until the next `just dev-start`.
+ux-walk folder *tasks:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    just _npm-deps
+    cargo build
+    just ui-build
+    just sample-library
+    node ui/tools/ux-walk.mjs --binary "{{binary}}" "{{folder}}" {{tasks}}
+
+# Take every picture the docs show, or the named ones (readme/history...),
+# from the Sample Library, into the files the README and the docs read (#792).
+# The pictures are declared in ui/tools/docs-pictures.mjs. It never touches the
+# dev instance: it builds the Sample Library into a throwaway folder and takes
+# each picture on a throwaway instance on 127.0.0.1, every clock fixed at the
+# list's moment with libfaketime, so the same code gives the same files on any
+# day. It ends naming the files that differ from what is committed, and its
+# run time. Like `just ux-walk`, it builds ui/build, which leaves a running
+# vite answering 500 until the next `just dev-start`.
+docs-pictures *pictures:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    just _npm-deps
+    cargo build
+    trap 'echo "ui/build was rebuilt: a running vite answers 500 until the next \`just dev-start\`"' EXIT
+    just ui-build
+    node ui/tools/take-pictures.mjs --binary "{{binary}}" {{pictures}}
+
 # ── Cutting a release ─────────────────────────────────────────────────────────
 
 # A release is cut by these two commands and nothing else (ADR 0047). The
@@ -303,7 +382,8 @@ proto-serve folder port:
 # tag or replaces a published version.
 
 # Prepare a release. The first run cuts docs/release-v<version> from dev, sets
-# the version, dates the changelog, runs `just check` and `just test`, and
+# the version, dates the changelog, retakes the docs' pictures and commits the
+# ones that changed (#801), runs `just check` and `just test`, and
 # opens the version-bump pull request with the release checklist beside a draft
 # GitHub Release. Run again once the bump has merged, it opens Release
 # v<version> from dev into main. It merges nothing. <version> is bare, as in
@@ -312,8 +392,9 @@ release-prepare version:
     @node ui/tools/release-prepare.mjs '{{version}}'
 
 # Publish a release: merge the release pull request, tag the merge, have the
-# release hook build and push the images, and publish the GitHub Release as
-# latest. Run it only after the maintainer approved the release title and notes
+# release hook build and push the images, publish the GitHub Release as
+# latest, and have the hook move the docs site and the public demo to it
+# (ADR 0063). Run it only after the maintainer approved the release title and notes
 # in this session. KAMOSU_RELEASE_HOOK names the hook.
 release-publish version:
     @node ui/tools/release-publish.mjs '{{version}}'
@@ -335,12 +416,24 @@ sample-library:
 
 # ── Checking the code ─────────────────────────────────────────────────────────
 
-# Run everything: the behaviour suite, and the interface's screen-seam tests.
-# The interface is built first because the behaviour suite serves it — the tests
-# drive what is actually shipped, never a stand-in for it. The test-jobs feature
-# adds `probe_job`, a demonstration Job, so slow work is provable end-to-end
-# before real Jobs (Import, Sheets) arrive in later tickets.
-test: ui-build && ui-test
+# The first line of output names the mode (#616). In full mode it runs
+# `_test-full` below. On a branch that changed only documentation it runs only
+# the tests that read documentation, and on contents that already passed, with
+# a clean worktree, it reports that pass and runs nothing. ui/tools/gate.mjs
+# decides, and says what counts as documentation. `just release-prepare`
+# always runs it in full.
+#
+# Run the tests the branch needs: full, docs-only, or a remembered pass.
+test:
+    @node ui/tools/gate.mjs test
+
+# The whole of `just test`: the behaviour suite, the interface's screen-seam
+# tests, and the docs site's own (#793). The interface is built first because the behaviour suite
+# serves it: the tests drive what is actually shipped, never a stand-in for
+# it. The test-jobs feature adds `probe_job`, a demonstration Job, so slow work
+# is provable end-to-end before real Jobs (Import, Sheets) arrive in later
+# tickets.
+_test-full: ui-build && ui-test _site-test
     cargo test --features test-jobs
 
 # The interface's own tests: Svelte screens against a Catalogue-derived stand-in
@@ -353,11 +446,20 @@ ui-test:
     # The release commands' tests (#234). They drive the two scripts against
     # throwaway git repositories and stand-ins for `gh`, `just` and the release
     # hook, so they run under Node's own test runner, outside jsdom. The Docker
-    # Hub page's limits (#235) and `just audit`'s npm judgement (#374) run
-    # beside them.
+    # Hub page's limits (#235), `just audit`'s npm judgement (#374) and the
+    # gate that picks `just check` and `just test`'s mode (#616) run beside
+    # them.
     node --test tools/*.test.mjs
 
-# Check formatting and lints without changing anything. Also verifies the
+# Decides as `just test` does (#616). Docs-only mode runs nothing, since no
+# check below reads documentation. Its first line names the mode.
+#
+# Check formatting and lints the branch needs: full, docs-only, or a remembered pass.
+check:
+    @node ui/tools/gate.mjs check
+
+# The whole of `just check`: formatting and lints, without changing anything,
+# and the docs site's build with its link check (#793). Also verifies the
 # committed design-token stylesheet and icons are fresh against their sources:
 # the build fails if what is committed has drifted from ui/. And it keeps the
 # interface's copy short: no em dash in any message file, no English phrase over
@@ -377,13 +479,13 @@ ui-test:
 # pass stays all the same: it alone lints Kamosu as a release builds it, with
 # the feature off, and the `#[cfg(not(feature = "test-jobs"))]` code in the
 # tests.
-check: _check-tokens-fresh _check-client-fresh _check-cover-fresh _check-messages ui-format-check ui-lint ui-check
+_check-full: _check-tokens-fresh _check-client-fresh _check-cover-fresh _check-messages ui-format-check ui-lint ui-check _site-check
     cargo fmt --check && cargo clippy --all-targets -- -D warnings
     cargo clippy --features test-jobs --all-targets -- -D warnings
     cargo clippy --features test-jobs {{ CORPUS_TARGETS }} -- -D warnings
 
 # Every tests/*_corpus.rs and the release's library check, as clippy target
-# flags. One list, used by `check`.
+# flags. One list, used by `_check-full`.
 CORPUS_TARGETS := "--test cooking_corpus --test crouton_corpus --test home_corpus --test meaning_corpus --test paprika_corpus --test pasting_corpus --test photographs_corpus --test reading_corpus --test shelf_corpus --test shopping_corpus --test translations_corpus --test release_library"
 
 # svelte-check in strict mode, with Svelte's accessibility warnings treated as
@@ -438,8 +540,9 @@ format:
     just _npm-deps
     cd ui && npm run --silent format
 
-# Check both dependency trees for published vulnerabilities: cargo-deny against
-# the RustSec database, npm audit against GitHub's.
+# Check every dependency tree for published vulnerabilities: cargo-deny against
+# the RustSec database, npm audit against GitHub's for the interface and for the
+# docs site (#793).
 #
 # Deliberately NOT part of `just check`. Both halves fetch an advisory database
 # over the network, and `just check` has to stay fast and work offline. Run it
@@ -477,11 +580,98 @@ audit:
     ( cd ui && node tools/npm-audit.mjs ) || failed=1
 
     echo ""
+    echo "── The docs site (npm audit) ──────────────────────────────────────────"
+    just _site-deps
+    # The same judgement, with the site's own list of what it lives with.
+    ( cd site && node ../ui/tools/npm-audit.mjs ) || failed=1
+
+    echo ""
     if (( failed )); then
         echo "error: at least one dependency tree has something to answer for." >&2
         exit 1
     fi
-    echo "both dependency trees are clean at the levels this gate enforces."
+    echo "every dependency tree is clean at the levels this gate enforces."
+
+# ── The docs site ─────────────────────────────────────────────────────────────
+
+# The docs site (#793, ADR 0062) is Astro Starlight in site/, its pages plain
+# Markdown under site/src/content/docs/<language>/. It builds to static files
+# in site/dist and runs nothing on a server. The preview answers the LAN on
+# this port, which no other recipe uses.
+site_port := "5267"
+site_pid_file := dev_dir + "/site-preview.pid"
+site_log_file := dev_dir + "/site-preview.log"
+site_preview_dir := dev_dir + "/site-preview"
+
+# Internal: make sure the site's dependencies are there, as _npm-deps does for
+# the interface's.
+_site-deps:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    if [[ ! -d site/node_modules || site/package-lock.json -nt site/node_modules/.package-lock.json ]]; then
+        echo "installing the docs site's dependencies (npm ci)"
+        ( cd site && npm ci --no-audit --no-fund >/dev/null )
+    fi
+
+# Build the docs site into site/dist: static files only. A dead link between
+# pages fails it. The counter's two settings, KAMOSU_DOCS_UMAMI_SCRIPT and
+# KAMOSU_DOCS_UMAMI_WEBSITE_ID, are read from the environment; unset, the site
+# counts nothing. KAMOSU_DOCS_SITE is the address it is built for, the public
+# docs address unless set.
+site-build:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    just _site-deps
+    cd site && npm run --silent build
+
+# Build the site for this machine's LAN address and serve it there, for a
+# phone on the same network to read. Always safe to re-run. Stop it with
+# `just site-preview-stop`.
+#
+# Serve the docs site to the LAN on port 5267, built for that address.
+site-preview:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    just _free-port {{site_port}} {{site_pid_file}} "the docs preview"
+    lan_ip="$(ip -4 addr show scope global 2>/dev/null | grep -oP '(?<=inet\s)\d+(\.\d+){3}' | head -1)"
+    [[ -n "${lan_ip}" ]] || lan_ip="$(hostname -I | awk '{print $1}')"
+    # A preview counts nothing, whatever this shell holds.
+    env -u KAMOSU_DOCS_UMAMI_SCRIPT -u KAMOSU_DOCS_UMAMI_WEBSITE_ID \
+        KAMOSU_DOCS_SITE="http://${lan_ip}:{{site_port}}" just site-build
+    # Served from a copy of its own, so a later `just check`, which builds
+    # site/dist for the public address, leaves what the phone reads alone.
+    rm -rf "{{site_preview_dir}}"
+    mkdir -p "{{site_preview_dir}}"
+    cp -r site/dist/. "{{site_preview_dir}}"
+    setsid node site/serve.mjs "{{site_preview_dir}}" {{site_port}} >>"{{site_log_file}}" 2>&1 &
+    echo $! > "{{site_pid_file}}"
+    just _await-port {{site_port}} "{{site_log_file}}" "the docs preview"
+    echo "docs:    http://${lan_ip}:{{site_port}}/"
+
+# Stop the docs preview.
+site-preview-stop:
+    @just _stop-group "{{site_pid_file}}" "the docs preview"
+
+# Internal: what `just check` runs for the site. The build is the check: it
+# fails on a dead link, on a token the site wears that ui/src/app.css lost, and
+# on half the counter's settings. Then the built files are read for what a
+# build must hold: every page's plain-text copy, llms.txt, no dark theme, and
+# no counter when its settings are unset.
+_site-check:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    just _site-deps
+    cd site
+    env -u KAMOSU_DOCS_UMAMI_SCRIPT -u KAMOSU_DOCS_UMAMI_WEBSITE_ID -u KAMOSU_DOCS_SITE npm run --silent build
+    node check-build.mjs dist
+
+# Internal: what `just test` runs for the site: its own tests, under Node's
+# test runner.
+_site-test:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    just _site-deps
+    cd site && npm run --silent test
 
 # ── The interface ─────────────────────────────────────────────────────────────
 
@@ -633,9 +823,10 @@ relay_socket_volume := "kamosu-relay-socket"
 agent-image: podman-build
     podman build --format docker -t localhost/{{agent_container}} agent-image
 
-# Start both beside the dev instance, as docs/runner.md's compose file does.
+# Start both beside the dev instance, as the docs site's Runner page
+# (site/src/content/docs/en/run/runner.md) starts them with Compose.
 # The settings file stays outside the repository and holds KAMOSU_RUNNER_KEY
-# and the agent's settings, as docs/runner.md's tables name them: the Runner
+# and the agent's settings, as the Runner reference's tables name them: the Runner
 # is given its KAMOSU_RUNNER_ lines alone and the agent everything else. A
 # KAMOSU_RUNNER_MODEL_KEY there, with KAMOSU_RUNNER_MODEL_ADDRESS, has the
 # Runner relay the agent's model requests through a socket of its own (#372).
@@ -698,7 +889,7 @@ runner-start settings=(env_var("HOME") / ".config/kamosu-runner.env"): _check-ru
         agent_env=(--env-file "$dir/agent.env")
         runner_env=(--env-file "$dir/runner.env")
         # The agent's in-memory /tmp counts against its cap, as in
-        # docs/runner.md's compose file. --memory-swap equal to --memory
+        # the Runner page's Compose file. --memory-swap equal to --memory
         # allows no swap, which Podman would otherwise grant the same again.
         fence_limits=(--memory 128m --memory-swap 128m --cpus 0.25)
         agent_limits=(--memory 5g --memory-swap 5g --cpus 1)

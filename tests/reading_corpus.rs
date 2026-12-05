@@ -216,7 +216,7 @@ fn written_offers_a_choice(written: &str) -> bool {
         .any(|word| {
             matches!(
                 word.to_lowercase().as_str(),
-                "or" | "ou" | "o" | "and/or" | "et/ou" | "y/o"
+                "or" | "ou" | "o" | "u" | "and/or" | "et/ou" | "y/o"
             )
         })
 }

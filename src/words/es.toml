@@ -8,6 +8,18 @@ open_units = [
     "pizca", "pizcas", "trozo", "trozos", "bote", "botes", "ramita",
     "ramitas", "chorrito", "chorritos", "pastilla", "pastillas", "cubito",
     "cubitos", "botella", "botellas", "tableta", "tabletas",
+    # Every container below is counted the way a lata is: `1 tarro de miel`
+    # is one tarro of *miel* (#781).
+    "tarro", "tarros", "frasco", "frascos", "paquete", "paquetes", "bolsa",
+    "bolsas", "caja", "cajas", "brik", "briks", "tetrabrik", "cartón",
+    "cartones", "tarrina", "tarrinas",
+]
+# What a food is sold in, so a measure before one is its size (#708).
+containers = [
+    "lata", "latas", "bote", "botes", "tarro", "tarros", "frasco", "frascos",
+    "botella", "botellas", "paquete", "paquetes", "bolsa", "bolsas", "caja",
+    "cajas", "brik", "briks", "tetrabrik", "cartón", "cartones", "tarrina",
+    "tarrinas",
 ]
 sizes = [
     "grande", "grandes", "pequeno", "pequena", "pequenos", "pequenas",
@@ -76,13 +88,23 @@ made_here = [
     "salsa", "mezcla", "marinada", "aliño", "glaseado", "relleno",
 ]
 amount_ranges = [
-    "a", "o",
+    "a", "o", "u",
+]
+approximately = [
+    "aprox", "aproximadamente", "unos", "unas", "ca",
 ]
 choices = [
-    "o", "y/o",
+    "o", "u", "y/o",
+]
+choices_before_o = [
+    "u",
 ]
 food_ends = [
     "con", "sobre", "para", "y", "luego", "hasta",
+]
+not_in_a_long_name = [
+    "más", "si", "como", "por", "que", "cuando", "mientras", "según", "pero",
+    "cada", "es", "son", "en",
 ]
 
 # --- Timers and ovens in a Step's text ---
@@ -90,10 +112,20 @@ degrees = [
     "grados",
 ]
 timer_ranges = [
-    "a", "y", "o", "hasta",
+    "a", "y", "o", "u", "hasta",
 ]
 timer_more = [
     "mas", "otros", "otras",
+]
+past_wait_opens = [
+    "después", "tras",
+]
+past_wait_done = []
+past_wait_of = [
+    "de",
+]
+past_wait_names = [
+    "tiempo", "reposo", "levado", "levada", "fermentación",
 ]
 spoken_half = [
     "y medio", "y media",
@@ -103,7 +135,7 @@ spoken_quarter = [
 ]
 timer_joins = [
     "de", "a", "en", "del", "por", "cada", "al", "con", "sin", "hasta", "y",
-    "o", "luego", "para", "sobre",
+    "o", "u", "luego", "para", "sobre",
 ]
 half_words = [
     "media", "medio",
@@ -121,6 +153,13 @@ step_for = [
 ]
 step_stocks = [
     "caldo",
+]
+step_kinds = [
+    "tinto", "blanco", "blanca", "negro", "negra", "verde", "dulce", "seco",
+    "seca", "ahumado", "ahumada", "claro", "clara", "oscuro", "oscura",
+]
+step_left_in_the_pan = [
+    "grasa",
 ]
 step_of = [
     "de", "del",
@@ -140,6 +179,36 @@ step_next_actions = [
 ]
 step_and = [
     "y",
+]
+step_also = [
+    "también", "con", "todo", "toda", "todos", "todas",
+]
+step_set_aside = [
+    "reserva", "reservar",
+]
+step_except = [
+    "excepto", "salvo",
+]
+step_more = [
+    "más",
+]
+step_cooks = [
+    "cocina", "cocinar", "cuece", "cocer", "hierve", "hervir", "frie", "freir",
+    "sofrie", "sofreir", "dora", "dorar", "asa", "asar", "hornea", "hornear",
+    "saltea", "saltear", "sella", "sellar", "guisa", "guisar",
+]
+step_back = [
+    "devuelve", "devolver", "vuelve", "regresa",
+]
+step_portions = [
+    "resto", "restante", "restantes", "mitad", "otra", "otro", "parte", "poco",
+    "pizca", "chorrito", "punado", "algo",
+]
+step_each = [
+    "cada",
+]
+step_each_time = [
+    "vez", "veces",
 ]
 
 # --- Reading a paste ---

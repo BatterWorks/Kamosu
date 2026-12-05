@@ -108,6 +108,9 @@ const cooking = (): DeclinePromotionOutput => ({
 		content: CONTENT,
 		against: AGAINST,
 		promotion_declined: false,
+		// Not read here: what the cooking screen scales (#713).
+		readings: [],
+		measured: { ingredients: [], scaled_to: null },
 	},
 });
 
@@ -127,6 +130,7 @@ const version = (id: string): GetRecipeOutput['versions'][number] => ({
 	sequence: 1,
 	version_id: id,
 	scaled_to: null,
+	yield_nouns: null,
 	parent_version_id: null,
 	hand_id: 'h_1',
 	name: null,
@@ -251,6 +255,9 @@ describe('promotion, on the recipe', () => {
 						content: CONTENT,
 						against: AGAINST,
 						promotion_declined: true,
+						// Not read here: what the cooking screen scales (#713).
+						readings: [],
+						measured: { ingredients: [], scaled_to: null },
 					},
 				}),
 			],

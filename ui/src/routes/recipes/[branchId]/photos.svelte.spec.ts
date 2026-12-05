@@ -22,6 +22,7 @@ function show(over: Answers = {}) {
 		get_recipe: recipeAnswer(),
 		get_thread: {
 			lineage_id: 'l_1',
+			title: 'Tteokbokki',
 			branches: [threadBranch('b_1', { hand_id: 'h_1', head_version_id: 'v_1' })],
 			versions: [],
 			attempts: [],
@@ -38,7 +39,13 @@ function show(over: Answers = {}) {
 		list_kitchens: MY_KITCHENS,
 		// What the page asks for on the side and never waits on.
 		note_recipe_opened: { lineage_id: 'l_1', opened_at: '2026-09-22T00:00:00Z' },
-		shopping_basis: { branch_id: 'b_1', title: 'Miso Soup', written_yield: null, lines: [] },
+		shopping_basis: {
+			branch_id: 'b_1',
+			title: 'Miso Soup',
+			written_yield: null,
+			yield_nouns: null,
+			lines: [],
+		},
 		get_shopping_list: { chosen: [], rows: [] },
 		promote_attempt_photograph: PROMOTED,
 		...over,
@@ -66,7 +73,7 @@ describe('your cooking photographs on the recipe page', () => {
 		const shown = screen.getAllByAltText(/^Taken /).map((image) => image.getAttribute('src'));
 		expect(shown).toEqual(['/api/photographs/p_second/card', '/api/photographs/p_first/card']);
 
-		await fireEvent.click(screen.getByRole('button', { name: 'Use one on the recipe…' }));
+		await fireEvent.click(screen.getByRole('button', { name: 'Use one as the recipe’s photo…' }));
 		const on = within(
 			await screen.findByRole('dialog', { name: 'Use a cooking photo on the recipe' }),
 		);
@@ -102,7 +109,7 @@ describe('your cooking photographs on the recipe page', () => {
 			// A save still on its way until the test lets it land.
 			promote_attempt_photograph: () => PROMOTED,
 		});
-		const opener = await screen.findByRole('button', { name: 'Use one on the recipe…' });
+		const opener = await screen.findByRole('button', { name: 'Use one as the recipe’s photo…' });
 		opener.focus();
 		await fireEvent.click(opener);
 		const dialog = await screen.findByRole('dialog', { name: 'Use a cooking photo on the recipe' });
@@ -139,7 +146,7 @@ describe('your cooking photographs on the recipe page', () => {
 		);
 		expect(await screen.findByText('Miso Soup')).toBeInTheDocument();
 		expect(screen.queryByRole('heading', { name: 'Your photos from cooking this' })).toBeNull();
-		expect(screen.queryByRole('button', { name: 'Use one on the recipe…' })).toBeNull();
+		expect(screen.queryByRole('button', { name: 'Use one as the recipe’s photo…' })).toBeNull();
 	});
 });
 
@@ -151,7 +158,9 @@ describe('a cooking photo that makes a Copy (#111)', () => {
 			list_attempts: { attempts: [diaryEntry({ photographs: ['p_first'] })] },
 			promote_attempt_photograph: { ...PROMOTED, branch_id: 'b_copy', copied: true },
 		});
-		await fireEvent.click(await screen.findByRole('button', { name: 'Use one on the recipe…' }));
+		await fireEvent.click(
+			await screen.findByRole('button', { name: 'Use one as the recipe’s photo…' }),
+		);
 		const on = within(await screen.findByRole('dialog'));
 		await fireEvent.click(await on.findByRole('button', { name: /The recipe's photo/ }));
 		return { kamosu, on };

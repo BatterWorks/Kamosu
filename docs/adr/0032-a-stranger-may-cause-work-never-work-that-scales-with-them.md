@@ -1,5 +1,7 @@
 # A stranger may cause work, never work that scales with them
 
+_(Amended by [#682](https://github.com/BatterWorks/Kamosu/issues/682), 2026-12-01: a **Share Link**'s Secret is no longer 256 bits, so the size of it no longer rules out finding one by guessing. What that takes is in [ADR 0031](./0031-a-secret-is-spent-or-revoked-never-on-a-clock.md), and the lane is untouched.)_
+
 A **Share Link** is handed to people outside the house and freely passed on ([ADR 0026](./0026-a-recipe-is-seen-by-its-kitchen-or-by-anyone-with-the-link.md)), so the page it opens is served to anonymous strangers in unknown numbers — and that page offers a **Sheet** and a **Bundle**, both of which are **Jobs**. [ADR 0023](./0023-a-sheet-carries-the-recipe-not-the-library.md) saw this and parked it. The answer is not a rate limit:
 
 **Work asked for by someone holding no Credential runs in its own single lane** — one at a time, behind a short waiting line, and when the line is full the page says *busy, try in a moment* rather than the queue growing. Members have their own lane and never wait behind strangers.
@@ -21,7 +23,7 @@ A **Share Link** is handed to people outside the house and freely passed on ([AD
 - **Unlimited.** Rejected: ADR 0023 flagged it in its own words — "a 5 MB download generated on demand by strangers on a home server."
 - **Rate-limit the Share Link page.** Rejected: no trustworthy client identity exists behind a proxy, and the lane bounds the damage without needing one.
 - **No Sheet and no Bundle for strangers**, making the Share Link read-only. Rejected: it guts the feature to solve a problem already solved.
-- **Expire or throttle the Share Link token itself.** Rejected by [ADR 0031](./0031-a-secret-is-spent-or-revoked-never-on-a-clock.md): 256 bits cannot be enumerated, and a clock is refused.
+- **Expire or throttle the Share Link token itself.** Rejected by [ADR 0031](./0031-a-secret-is-spent-or-revoked-never-on-a-clock.md): a clock is refused, and a throttle has no client to count behind a proxy. Until #682 the reason was also that 256 bits cannot be enumerated; a Share Link's Secret now can be, slowly, and reads one recipe.
 
 ## Consequences
 

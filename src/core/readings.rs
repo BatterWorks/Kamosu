@@ -417,6 +417,7 @@ impl Core {
                 conn,
                 &head_version_id,
                 line_index,
+                line["text"].as_str(),
                 &Reader::of(conn, person_id)?,
                 cooking_scale(conn, &of_this_branch, person_id, &content)?,
             )?;
@@ -1670,6 +1671,22 @@ pub(super) fn measured_for_version(
         readings.iter().filter_map(|r| r.unit.as_deref()),
     );
 
+    // The sizes of can the lines name, which a Step naming the can keeps at
+    // any Yield as the line does (#708).
+    let container_sizes: Vec<(String, String)> = readings
+        .iter()
+        .filter_map(|reading| {
+            let line = ingredient_lines.get(usize::try_from(reading.line_index).ok()?)?;
+            let text = line["text"].as_str()?;
+            Some(units::container_sizes_in(
+                text,
+                &reading.written_in_language,
+                reading.unit.as_deref(),
+            ))
+        })
+        .flatten()
+        .collect();
+
     // A Step's truth is its text, so everything here is an addition beside it
     // and never written into it (GLOSSARY.md, ADR 0016): the oven in the other
     // system, and each amount the Step writes, converted and scaled exactly as
@@ -1698,20 +1715,82 @@ pub(super) fn measured_for_version(
             let amounts = crate::reading::amounts_in_step(text, written_in_language)
                 .into_iter()
                 .filter_map(|amount| {
-                    let cup_weight = amount
+                    let line = amount
                         .food
                         .as_deref()
-                        .and_then(|food| line_named_first(&readings, food))
-                        .and_then(|reading| reading.cup_weight);
-                    let measured = units::measured_line_in(
-                        written_in_language,
-                        Some(&amount.amount),
-                        Some(&amount.unit),
-                        scale,
-                        measures,
-                        language,
-                        cup_weight,
-                    )?;
+                        .and_then(|food| line_named_first(&readings, food));
+                    let cup_weight = line.and_then(|reading| reading.cup_weight);
+                    let a_cans_size =
+                        units::opens_with_a_container(&text[amount.end..], written_in_language)
+                            && container_sizes.iter().any(|(size, unit)| {
+                                units::same_measure(
+                                    written_in_language,
+                                    (&amount.amount, &amount.unit),
+                                    (size, unit),
+                                )
+                            });
+                    // As on its line, a can's volume stays one (#735).
+                    let cup_weight = cup_weight.filter(|_| !a_cans_size);
+                    // Where the Step restates the amount in the reader's own
+                    // system, that is the figure they are given (#698).
+                    let step_restates = amount
+                        .restated
+                        .as_ref()
+                        .filter(|restated| restated.is_readers_own(measures));
+                    // Where it names the very amount of the line it uses, and
+                    // the line restates that in the reader's own system, the
+                    // line's figure is the one given, so the list and the
+                    // Step agree (#705). As written, a Step restating it
+                    // keeps its own.
+                    let line_restates = line
+                        .filter(|_| !amount.each && (scale != 1.0 || step_restates.is_none()))
+                        .and_then(|reading| {
+                            line_restating(
+                                reading,
+                                &amount,
+                                ingredient_lines,
+                                written_in_language,
+                                measures,
+                            )
+                        });
+                    // One piece's share is as much at any Yield (#698), and so
+                    // is a can of a size the lines name (#708).
+                    let scale = if amount.each || a_cans_size {
+                        1.0
+                    } else {
+                        scale
+                    };
+                    let measured = match (&line_restates, step_restates) {
+                        // The line's measure is said even where it is already
+                        // the reader's own, since the Step's words do not say it.
+                        (Some(restated), _) => units::measured_said_in(
+                            written_in_language,
+                            &restated.amount,
+                            &restated.unit,
+                            scale,
+                            measures,
+                            language,
+                            cup_weight,
+                        ),
+                        (None, Some(restated)) => units::measured_line_in(
+                            written_in_language,
+                            Some(&restated.amount),
+                            Some(&restated.unit),
+                            scale,
+                            measures,
+                            language,
+                            cup_weight,
+                        ),
+                        (None, None) => units::measured_line_in(
+                            written_in_language,
+                            Some(&amount.amount),
+                            Some(&amount.unit),
+                            scale,
+                            measures,
+                            language,
+                            cup_weight,
+                        ),
+                    }?;
                     Some((amount.start, amount.written(text), measured))
                 });
             let mut conversions: Vec<_> = oven.into_iter().chain(amounts).collect();
@@ -1732,11 +1811,43 @@ pub(super) fn measured_for_version(
             .ok()
             .and_then(|index| ingredients.get_mut(index))
         {
-            *slot = reading.worded(reader, scale);
+            let text = ingredient_lines
+                .get(usize::try_from(reading.line_index).unwrap_or(usize::MAX))
+                .and_then(|line| line["text"].as_str());
+            *slot = reading.worded(reader, scale, text);
         }
     }
 
     Ok(json!({ "ingredients": ingredients, "steps": steps }))
+}
+
+/// **The measure a Step's amount is given from its line** (#705): where the
+/// Step names the very amount of the Ingredient Line it uses, `680g` of the
+/// line `680g (5 3/4c) All-purpose flour`, and the line restates it in the
+/// reader's own system, that restatement. Nothing otherwise.
+fn line_restating(
+    reading: &Measurable,
+    amount: &crate::reading::StepAmount,
+    ingredient_lines: &[Value],
+    written_in_language: &str,
+    measures: units::Measures,
+) -> Option<units::Restated> {
+    let (line_amount, line_unit) = (reading.amount.as_deref()?, reading.unit.as_deref()?);
+    if !units::same_measure(
+        written_in_language,
+        (&amount.amount, &amount.unit),
+        (line_amount, line_unit),
+    ) {
+        return None;
+    }
+    let text = ingredient_lines.get(usize::try_from(reading.line_index).ok()?)?["text"].as_str()?;
+    units::readers_own_in_line(
+        text,
+        &reading.written_in_language,
+        line_amount,
+        line_unit,
+        measures,
+    )
 }
 
 /// The Reading a Step's amount is an amount of: the one named soonest in the
@@ -1870,6 +1981,7 @@ pub(super) fn written_language(conn: &Connection, version_id: &str) -> Result<St
 
 /// One Reading that might carry a measurement, with the effective Cup Weight of
 /// the Food it points at.
+#[derive(Clone)]
 pub(super) struct Measurable {
     pub(super) line_index: i64,
     pub(super) amount: Option<String>,
@@ -1890,18 +2002,174 @@ pub(super) struct Measurable {
 
 impl Measurable {
     /// The one subordinate line this Reading produces for one reader, or null.
-    fn worded(&self, reader: &Reader, scale: f64) -> Value {
-        units::measured_line_in(
-            &self.written_in_language,
-            self.amount.as_deref(),
-            self.unit.as_deref(),
-            scale,
-            reader.measures,
-            &reader.language,
-            self.cup_weight,
-        )
+    ///
+    /// At another Yield it is the whole line at the new amount, `text` with
+    /// its figure scaled (#680), since the cooking screen leads with it. At the
+    /// Yield as written it is the short conversion that sits beside the line.
+    fn worded(&self, reader: &Reader, scale: f64, text: Option<&str>) -> Value {
+        match text {
+            // The same test `scaled_to` makes, so a screen told the amounts
+            // are scaled is always handed the whole line.
+            Some(text) if scale != 1.0 => units::scaled_line_in(
+                text,
+                &self.written_in_language,
+                self.amount.as_deref(),
+                self.unit.as_deref(),
+                self.target.as_deref(),
+                scale,
+                reader.measures,
+                &reader.language,
+                self.cup_weight,
+            ),
+            Some(text) => units::measured_line_of(
+                text,
+                &self.written_in_language,
+                self.amount.as_deref(),
+                self.unit.as_deref(),
+                scale,
+                reader.measures,
+                &reader.language,
+                self.cup_weight,
+            ),
+            None => units::measured_line_in(
+                &self.written_in_language,
+                self.amount.as_deref(),
+                self.unit.as_deref(),
+                scale,
+                reader.measures,
+                &reader.language,
+                self.cup_weight,
+            ),
+        }
         .map_or(Value::Null, Value::from)
     }
+}
+
+/// **A cooking's own Ingredient Lines, read and measured for its cook** (#713):
+/// one slot per line of the As Cooked, in the shapes a Version's `readings`
+/// and `measured.ingredients` have, and the Yield they were scaled to.
+///
+/// The cooking screen's editor holds the recipe's own amounts, so a line the
+/// cook rewrote or added is scaled to the Yield being cooked exactly as the
+/// recipe's lines are, and converted to the cook's measures with them.
+///
+/// **Nothing is stored.** An As Cooked has no Readings of its own (they arrive
+/// at Promotion, see `set_as_cooked`), so each line is read here, on every
+/// read, as `measured` itself is worked out. A line left word for word as the
+/// Version cooked has it takes that line's stored Reading, or none where it
+/// has none, so a Reading a person corrected or cleared stays so. Any other
+/// line is read afresh; it takes
+/// the Cup Weight of the Version's line naming the same Food, else the one
+/// Kamosu ships. A line Kamosu cannot read has a null in both slots and stays
+/// as written, as any line does.
+pub(super) fn as_cooked_measured(
+    conn: &Connection,
+    cooked_from_version_id: &str,
+    as_cooked: &Value,
+    reader: &Reader,
+    cooking_yield: &Value,
+) -> Result<AsCookedMeasured, OpError> {
+    let cooked_from: Value = conn
+        .query_row(
+            "SELECT content FROM versions WHERE id = ?1",
+            params![cooked_from_version_id],
+            |row| row.get::<_, String>(0),
+        )
+        .optional()
+        .map_err(|e| OpError::internal(format!("cannot read the Version cooked: {e}")))?
+        .and_then(|text| serde_json::from_str(&text).ok())
+        .unwrap_or(Value::Null);
+    let no_lines = Vec::new();
+    let recipe_lines = cooked_from["ingredients"].as_array().unwrap_or(&no_lines);
+    let stored = readings_to_measure(conn, cooked_from_version_id)?;
+    let stored_slots = readings_for_version(conn, cooked_from_version_id, recipe_lines.len())?;
+    let written_in_language = written_language(conn, cooked_from_version_id)?;
+    // Scaled against the Yield the Version cooked was written for, as its own
+    // lines are in `get_recipe`.
+    let scale = yield_scale(cooking_yield, &cooked_from["yield"]);
+
+    let mut readings = Vec::new();
+    let mut measured = Vec::new();
+    for line in as_cooked["ingredients"].as_array().unwrap_or(&no_lines) {
+        let text = line["text"]
+            .as_str()
+            .filter(|_| line["kind"] == "ingredient");
+        let Some(text) = text else {
+            readings.push(Value::Null);
+            measured.push(Value::Null);
+            continue;
+        };
+        let as_the_recipe_has_it = recipe_lines.iter().position(|recipe_line| {
+            recipe_line["kind"] == "ingredient"
+                && recipe_line["text"].as_str().map(str::trim) == Some(text.trim())
+        });
+        let (reading, measurable) = match as_the_recipe_has_it {
+            Some(index) => {
+                let kept = stored
+                    .iter()
+                    .find(|reading| usize::try_from(reading.line_index) == Ok(index));
+                let Some(kept) = kept else {
+                    readings.push(Value::Null);
+                    measured.push(Value::Null);
+                    continue;
+                };
+                (stored_slots[index].clone(), kept.clone())
+            }
+            None => {
+                let Some(read) = crate::reading::read_line(text, &written_in_language) else {
+                    readings.push(Value::Null);
+                    measured.push(Value::Null);
+                    continue;
+                };
+                let same_food = |reading: &&Measurable| {
+                    reading.target.as_deref().map(str::to_lowercase)
+                        == read.target.as_deref().map(str::to_lowercase)
+                };
+                let cup_weight = stored
+                    .iter()
+                    .find(|reading| read.target.is_some() && same_food(reading))
+                    .and_then(|reading| reading.cup_weight)
+                    .or_else(|| units::shipped_cup_weight(read.target.as_deref()));
+                (
+                    json!({
+                        "amount": read.amount,
+                        "unit": read.unit,
+                        "target": read.target,
+                        "lineage_id": Value::Null,
+                    }),
+                    Measurable {
+                        line_index: -1,
+                        amount: read.amount,
+                        unit: read.unit,
+                        target: read.target,
+                        cup_weight,
+                        written_in_language: written_in_language.clone(),
+                        food_id: None,
+                    },
+                )
+            }
+        };
+        measured.push(measurable.worded(reader, scale, Some(text)));
+        readings.push(reading);
+    }
+    Ok(AsCookedMeasured {
+        readings,
+        ingredients: measured,
+        // Said as a Version's `scaled_to` is, so a screen holding a Yield the
+        // Core has not measured for yet can tell (#77).
+        scaled_to: if scale == 1.0 {
+            Value::Null
+        } else {
+            cooking_yield.clone()
+        },
+    })
+}
+
+/// What [`as_cooked_measured`] answers.
+pub(super) struct AsCookedMeasured {
+    pub(super) readings: Vec<Value>,
+    pub(super) ingredients: Vec<Value>,
+    pub(super) scaled_to: Value,
 }
 
 /// **How far the Yield being cooked is from the Yield as written**, or 1.0.
@@ -1997,13 +2265,14 @@ fn measured_for_line(
     conn: &Connection,
     version_id: &str,
     line_index: i64,
+    text: Option<&str>,
     reader: &Reader,
     scale: f64,
 ) -> Result<Value, OpError> {
     Ok(readings_to_measure(conn, version_id)?
         .iter()
         .find(|reading| reading.line_index == line_index)
-        .map_or(Value::Null, |reading| reading.worded(reader, scale)))
+        .map_or(Value::Null, |reading| reading.worded(reader, scale, text)))
 }
 
 /// How this Person measures, as stored on their account. The default is
@@ -2305,7 +2574,7 @@ fn busiest_food(
 /// Mint a brand-new Food carrying exactly the given names — the "created
 /// automatically from whatever word a Reading found" half of #47.
 fn create_food(conn: &Connection, names: &[(&str, &str)]) -> Result<String, OpError> {
-    let food_id = format!("f_{}", hex::encode(random_bytes(8)));
+    let food_id = new_id("f");
     conn.execute("INSERT INTO foods (id) VALUES (?1)", params![food_id])
         .map_err(|e| OpError::internal(format!("cannot create Food: {e}")))?;
     for (language, word) in names {

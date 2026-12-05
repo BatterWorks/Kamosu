@@ -107,6 +107,7 @@
 	import type { Attachment } from 'svelte/attachments';
 	import { m } from '#lib/paraglide/messages.js';
 	import SheetFrame from '#lib/SheetFrame.svelte';
+	import Section from '#lib/shell/Section.svelte';
 	import { useKamosu } from '#lib/kamosu.js';
 	import { OperationError } from '#lib/api/client.js';
 	import { usePhotograph } from '#lib/api/upload.js';
@@ -1346,7 +1347,8 @@
 	/** A time's hours or minutes box: SMALL, narrower inside, since two share half a phone. */
 	const TIME_BOX =
 		'min-h-12 w-full min-w-0 rounded-sm border border-rule bg-card px-2 text-body text-ink';
-	const QUIET = 'rounded-sm border border-rule px-2 py-1 text-read text-ink-2';
+	/** A small word beside something; the caller gives its ink. Two side by side stand `gap-3` apart (U10). */
+	const QUIET = 'quiet-button';
 	/**
 	 * A tool beside a line or a Step, as a mark and no word (#225): twenty lines
 	 * carried forty words of button. The word is the accessible name, and the
@@ -1360,7 +1362,7 @@
 	 * at a recipe everywhere else (#50). `Correcting.svelte` wears the same one
 	 * on the same act, which is what "one control on both screens" means (#83).
 	 */
-	const MATCHA = 'rounded-sm border border-support-2 px-2 py-1 text-read text-support-2';
+	const MATCHA = 'second-button matcha';
 </script>
 
 <div class="mx-auto recipe-page pb-tabbar">
@@ -1444,11 +1446,7 @@
 		<div class="mx-gutter mt-3 rounded-sm border border-accent bg-card p-4">
 			<h2 class="font-display text-body font-semibold text-ink">{m.write_paste_card_title()}</h2>
 			<p class="mt-1 text-read text-ink-2">{m.write_paste_card_body()}</p>
-			<button
-				type="button"
-				class="mt-3 block w-full rounded-sm bg-accent p-4 text-center font-display text-body text-on-accent"
-				onclick={openPaste}
-			>
+			<button type="button" class="mt-3 main-button w-full" onclick={openPaste}>
 				{m.write_paste_offer()}
 			</button>
 		</div>
@@ -1489,7 +1487,7 @@
 			/>
 		{/if}
 	</div>
-	<div class="flex flex-wrap items-center gap-2 border-b border-rule px-gutter py-2">
+	<div class="flex flex-wrap items-center gap-3 border-b border-rule px-gutter py-2">
 		<label class="{QUIET} cursor-pointer text-accent">
 			{mainPhoto ? m.write_photo_change() : m.write_photo_add()}
 			<input
@@ -1576,63 +1574,89 @@
 	<div class="recipe-columns">
 		<div>
 			<div class="stays-in-view" bind:this={linesStayEl}>
-				<!-- Ingredients. -->
-				<h2 class="mx-gutter mt-8 mb-2 font-display text-label font-semibold text-accent uppercase">
-					{m.recipe_ingredients()}
-				</h2>
-				<ul bind:this={linesEl}>
-					{#each lines as row, index (row.id)}
-						<li
-							data-row
-							class="flex items-start gap-2 border-b border-rule px-gutter py-2 {dragging?.list ===
-								'lines' && dragging.index === index
-								? 'bg-card'
-								: ''}"
-						>
-							{@render handle('lines', index)}
-							{#if row.kind === 'ingredient'}
-								<span class="ingredient-marker shrink-0 bg-accent" aria-hidden="true"></span>
-							{/if}
-							<div class="min-w-0 flex-1">
-								<textarea
-									bind:value={row.text}
-									rows="1"
-									{@attach grows(row.text)}
-									aria-label={row.kind === 'section'
-										? m.write_heading_aria()
-										: m.write_line_aria({ number: lineNumbers[index] ?? 0 })}
-									class={row.kind === 'section' ? HEADING_FIELD : FIELD}
-									onfocus={() => (cursor = { list: 'lines', index })}
-									onkeydown={(event) => onKey(event, 'lines', index)}></textarea>
-								<div class="flex flex-wrap items-center gap-4 pt-1">
-									<!--
-							THE ONE PART OF THE READING THAT IS EDITED HERE (#87):
-							whether this line names a Recipe rather than a Food.
-							Matcha, which is the colour of a Reading that points at a
-							recipe everywhere else (#50), and small, because most lines
-							are not recipes and this must not shout on all of them.
-
-							A heading carries no Reading at all, so it carries no
-							control: `set_reading` refuses one on a section, and a
-							button that always fails is worse than no button.
-						-->
+				<!-- Ingredients. The rows reach the column's edges and carry the gutter themselves. -->
+				<Section heading={m.recipe_ingredients()} class="px-gutter">
+					<div class="-mx-gutter">
+						<ul bind:this={linesEl}>
+							{#each lines as row, index (row.id)}
+								<li
+									data-row
+									class="flex items-start gap-2 border-b border-rule px-gutter py-2 {dragging?.list ===
+										'lines' && dragging.index === index
+										? 'bg-card'
+										: ''}"
+								>
+									{@render handle('lines', index)}
 									{#if row.kind === 'ingredient'}
-										{#if row.namedRecipe}
-											<button type="button" class={MATCHA} onclick={() => (picking = row.id)}>
-												{m.write_line_names({
-													title: row.namedRecipe.title ?? m.write_line_recipe(),
-												})}
-											</button>
-											<button type="button" class={QUIET} onclick={() => (row.namedRecipe = null)}>
-												{m.write_line_not_recipe()}
-											</button>
-										{:else}
+										<span class="ingredient-marker shrink-0 bg-accent" aria-hidden="true"></span>
+									{/if}
+									<div class="min-w-0 flex-1">
+										<textarea
+											bind:value={row.text}
+											rows="1"
+											{@attach grows(row.text)}
+											aria-label={row.kind === 'section'
+												? m.write_heading_aria()
+												: m.write_line_aria({ number: lineNumbers[index] ?? 0 })}
+											class={row.kind === 'section' ? HEADING_FIELD : FIELD}
+											onfocus={() => (cursor = { list: 'lines', index })}
+											onkeydown={(event) => onKey(event, 'lines', index)}></textarea>
+										<div class="flex flex-wrap items-center gap-4 pt-1">
+											<!--
+									THE ONE PART OF THE READING THAT IS EDITED HERE (#87):
+									whether this line names a Recipe rather than a Food.
+									Matcha, which is the colour of a Reading that points at a
+									recipe everywhere else (#50), and small, because most lines
+									are not recipes and this must not shout on all of them.
+
+									A heading carries no Reading at all, so it carries no
+									control: `set_reading` refuses one on a section, and a
+									button that always fails is worse than no button.
+								-->
+											{#if row.kind === 'ingredient'}
+												{#if row.namedRecipe}
+													<button type="button" class={MATCHA} onclick={() => (picking = row.id)}>
+														{m.write_line_names({
+															title: row.namedRecipe.title ?? m.write_line_recipe(),
+														})}
+													</button>
+													<button
+														type="button"
+														class="{QUIET} text-ink-2"
+														onclick={() => (row.namedRecipe = null)}
+													>
+														{m.write_line_not_recipe()}
+													</button>
+												{:else}
+													<button
+														type="button"
+														class="{TOOL} border-support-2 text-support-2"
+														aria-label={m.write_line_recipe()}
+														title={m.write_line_recipe()}
+														onclick={() => (picking = row.id)}
+													>
+														<svg
+															viewBox="0 0 24 24"
+															aria-hidden="true"
+															class="h-4 w-4"
+															fill="none"
+															stroke="currentColor"
+															stroke-width="1.5"
+															stroke-linecap="round"
+															stroke-linejoin="round"
+															><path
+																d="M10 13a5 5 0 0 0 7 0l2-2a5 5 0 0 0-7-7l-1 1M14 11a5 5 0 0 0-7 0l-2 2a5 5 0 0 0 7 7l1-1"
+															/></svg
+														>
+													</button>
+												{/if}
+											{/if}
 											<button
 												type="button"
-												class="{TOOL} border-support-2 text-support-2"
-												aria-label={m.write_line_recipe()}
-												title={m.write_line_recipe()}
-												onclick={() => (picking = row.id)}
+												class="{TOOL} border-rule text-support"
+												aria-label={m.write_remove()}
+												title={m.write_remove()}
+												onclick={() => remove('lines', index)}
 											>
 												<svg
 													viewBox="0 0 24 24"
@@ -1640,58 +1664,37 @@
 													class="h-4 w-4"
 													fill="none"
 													stroke="currentColor"
-													stroke-width="1.5"
-													stroke-linecap="round"
-													stroke-linejoin="round"
-													><path
-														d="M10 13a5 5 0 0 0 7 0l2-2a5 5 0 0 0-7-7l-1 1M14 11a5 5 0 0 0-7 0l-2 2a5 5 0 0 0 7 7l1-1"
-													/></svg
+													stroke-width="1.75"
+													stroke-linecap="round"><path d="M6 6l12 12M18 6 6 18" /></svg
 												>
 											</button>
-										{/if}
-									{/if}
-									<button
-										type="button"
-										class="{TOOL} border-rule text-support"
-										aria-label={m.write_remove()}
-										title={m.write_remove()}
-										onclick={() => remove('lines', index)}
-									>
-										<svg
-											viewBox="0 0 24 24"
-											aria-hidden="true"
-											class="h-4 w-4"
-											fill="none"
-											stroke="currentColor"
-											stroke-width="1.75"
-											stroke-linecap="round"><path d="M6 6l12 12M18 6 6 18" /></svg
-										>
-									</button>
-								</div>
-							</div>
-						</li>
-					{/each}
-				</ul>
-				{#if lines.length === 0}
-					<p class="px-gutter py-2 text-read text-ink-2">{m.write_empty_ingredients()}</p>
-				{/if}
-				<div class="flex gap-2 px-gutter pt-2">
-					<button
-						type="button"
-						class="{QUIET} flex-1 text-accent"
-						onclick={() => addLine('ingredient')}
-					>
-						{m.write_add_line()}
-					</button>
-					<button
-						type="button"
-						class="{QUIET} flex-1 text-accent"
-						onclick={() => addLine('section')}
-					>
-						{m.write_add_heading()}
-					</button>
-				</div>
-				<p class="px-gutter pt-2 text-read text-ink-2">{m.write_add_where()}</p>
+										</div>
+									</div>
+								</li>
+							{/each}
+						</ul>
+						{#if lines.length === 0}
+							<p class="px-gutter py-2 text-read text-ink-2">{m.write_empty_ingredients()}</p>
+						{/if}
+						<div class="flex gap-3 px-gutter pt-2">
+							<button
+								type="button"
+								class="{QUIET} flex-1 whitespace-normal text-accent"
+								onclick={() => addLine('ingredient')}
+							>
+								{m.write_add_line()}
+							</button>
+							<button
+								type="button"
+								class="{QUIET} flex-1 whitespace-normal text-accent"
+								onclick={() => addLine('section')}
+							>
+								{m.write_add_heading()}
+							</button>
+						</div>
+						<p class="px-gutter pt-2 text-read text-ink-2">{m.write_add_where()}</p>
+					</div>
+				</Section>
 
 				<!--
 		The Nutrition figure, typed where it is read (#84): at the foot of the
@@ -1729,104 +1732,122 @@
 			</div>
 		</div>
 		<div>
-			<!-- The Method: underneath the Ingredients, or beside them where the window is roomy. -->
-			<h2 class="mx-gutter mt-8 mb-2 font-display text-label font-semibold text-accent uppercase">
-				{m.recipe_method()}
-			</h2>
-			<ol bind:this={stepsEl}>
-				{#each steps as row, index (row.id)}
-					{@const place = row.kind === 'step' ? stepPlace(row.id) : null}
-					<li
-						data-row
-						class="relative flex items-start gap-2 border-b border-rule px-gutter py-2 {dragging?.list ===
-							'steps' && dragging.index === index
-							? 'bg-card'
-							: ''}"
-						{@attach place?.listen}
-					>
-						{#if place?.held}
-							<DropHere part="frame" held={place.held} />
-						{/if}
-						{@render handle('steps', index)}
-						{#if row.kind === 'step'}
-							<span class="w-6 shrink-0 pt-1 font-display text-line font-semibold text-accent">
-								{stepNumbers[index]}
-							</span>
-						{/if}
-						<div class="min-w-0 flex-1">
-							<textarea
-								bind:value={row.text}
-								rows="1"
-								{@attach grows(row.text)}
-								aria-label={row.kind === 'section'
-									? m.write_heading_aria()
-									: m.write_step_aria({ number: stepNumbers[index] ?? 0 })}
-								class={row.kind === 'section' ? HEADING_FIELD : FIELD}
-								onfocus={() => (cursor = { list: 'steps', index })}
-								onkeydown={(event) => onKey(event, 'steps', index)}></textarea>
-							<div class="flex flex-wrap items-center gap-4 pt-1">
-								{#if row.kind === 'step' && readAtOpening && !translating}
-									<!--
-										Which lines the Step uses (#456), opened in a sheet.
-										Greyed where the save will read the Step again.
-									-->
-									<button
-										type="button"
-										class="tap-out flex h-8 shrink-0 items-center rounded-sm border border-rule px-[10px] text-read text-accent disabled:text-ink-2"
-										disabled={!correctable(row)}
-										onclick={() => (choosingFor = row.id)}
-									>
-										{usesLabel(row)}
-									</button>
+			<!-- The Method: underneath the Ingredients, or beside them where the window is roomy. Its rows reach the column's edges too. -->
+			<Section heading={m.recipe_method()} class="px-gutter">
+				<div class="-mx-gutter">
+					<ol bind:this={stepsEl}>
+						{#each steps as row, index (row.id)}
+							{@const place = row.kind === 'step' ? stepPlace(row.id) : null}
+							<li
+								data-row
+								class="relative flex items-start gap-2 border-b border-rule px-gutter py-2 {dragging?.list ===
+									'steps' && dragging.index === index
+									? 'bg-card'
+									: ''}"
+								{@attach place?.listen}
+							>
+								{#if place?.held}
+									<DropHere part="frame" held={place.held} />
 								{/if}
+								{@render handle('steps', index)}
 								{#if row.kind === 'step'}
-									<label
-										class="{TOOL} relative cursor-pointer border-rule text-accent"
-										title={row.photo ? m.write_photo_change() : m.write_step_photo()}
-									>
-										{#if place?.held}
-											{@const number = stepNumbers[index] ?? 0}
-											<DropHere
-												part="words"
-												held={place.held}
-												icon={DRAWN.picture}
-												edged
-												says={{
-													ok: m.drop_photo_step({ number }),
-													unsure: m.drop_photo_step_unsure({ number }),
-													no: m.drop_photo_step_only(),
-												}}
-											/>
+									<span class="w-6 shrink-0 pt-1 font-display text-line font-semibold text-accent">
+										{stepNumbers[index]}
+									</span>
+								{/if}
+								<div class="min-w-0 flex-1">
+									<textarea
+										bind:value={row.text}
+										rows="1"
+										{@attach grows(row.text)}
+										aria-label={row.kind === 'section'
+											? m.write_heading_aria()
+											: m.write_step_aria({ number: stepNumbers[index] ?? 0 })}
+										class={row.kind === 'section' ? HEADING_FIELD : FIELD}
+										onfocus={() => (cursor = { list: 'steps', index })}
+										onkeydown={(event) => onKey(event, 'steps', index)}></textarea>
+									<div class="flex flex-wrap items-center gap-4 pt-1">
+										{#if row.kind === 'step' && readAtOpening && !translating}
+											<!--
+												Which lines the Step uses (#456), opened in a sheet.
+												Greyed where the save will read the Step again.
+											-->
+											<button
+												type="button"
+												class="tap-out flex h-8 shrink-0 items-center rounded-sm border border-rule px-[10px] text-read text-accent disabled:text-ink-2"
+												disabled={!correctable(row)}
+												onclick={() => (choosingFor = row.id)}
+											>
+												{usesLabel(row)}
+											</button>
 										{/if}
-										<svg
-											viewBox="0 0 24 24"
-											aria-hidden="true"
-											class="h-4 w-4"
-											fill="none"
-											stroke="currentColor"
-											stroke-width="1.5"
-											stroke-linecap="round"
-											stroke-linejoin="round"
-										>
-											<path d="M4 7h3l2-2h6l2 2h3v12H4zM12 17a4 4 0 1 0 0-8 4 4 0 0 0 0 8" />
-										</svg>
-										<span class="sr-only"
-											>{row.photo ? m.write_photo_change() : m.write_step_photo()}</span
-										>
-										<input
-											type="file"
-											accept="image/*"
-											class="hidden"
-											onchange={(event) => pick(event, (name) => (row.photo = name))}
-										/>
-									</label>
-									{#if row.photo}
+										{#if row.kind === 'step'}
+											<label
+												class="{TOOL} relative cursor-pointer border-rule text-accent"
+												title={row.photo ? m.write_photo_change() : m.write_step_photo()}
+											>
+												{#if place?.held}
+													{@const number = stepNumbers[index] ?? 0}
+													<DropHere
+														part="words"
+														held={place.held}
+														icon={DRAWN.picture}
+														edged
+														says={{
+															ok: m.drop_photo_step({ number }),
+															unsure: m.drop_photo_step_unsure({ number }),
+															no: m.drop_photo_step_only(),
+														}}
+													/>
+												{/if}
+												<svg
+													viewBox="0 0 24 24"
+													aria-hidden="true"
+													class="h-4 w-4"
+													fill="none"
+													stroke="currentColor"
+													stroke-width="1.5"
+													stroke-linecap="round"
+													stroke-linejoin="round"
+												>
+													<path d="M4 7h3l2-2h6l2 2h3v12H4zM12 17a4 4 0 1 0 0-8 4 4 0 0 0 0 8" />
+												</svg>
+												<span class="sr-only"
+													>{row.photo ? m.write_photo_change() : m.write_step_photo()}</span
+												>
+												<input
+													type="file"
+													accept="image/*"
+													class="hidden"
+													onchange={(event) => pick(event, (name) => (row.photo = name))}
+												/>
+											</label>
+											{#if row.photo}
+												<button
+													type="button"
+													class="{TOOL} border-rule text-support"
+													aria-label={m.write_step_photo_remove()}
+													title={m.write_step_photo_remove()}
+													onclick={() => (row.photo = null)}
+												>
+													<svg
+														viewBox="0 0 24 24"
+														aria-hidden="true"
+														class="h-4 w-4"
+														fill="none"
+														stroke="currentColor"
+														stroke-width="1.75"
+														stroke-linecap="round"><path d="M6 6l12 12M18 6 6 18" /></svg
+													>
+												</button>
+											{/if}
+										{/if}
 										<button
 											type="button"
 											class="{TOOL} border-rule text-support"
-											aria-label={m.write_step_photo_remove()}
-											title={m.write_step_photo_remove()}
-											onclick={() => (row.photo = null)}
+											aria-label={m.write_remove()}
+											title={m.write_remove()}
+											onclick={() => remove('steps', index)}
 										>
 											<svg
 												viewBox="0 0 24 24"
@@ -1838,47 +1859,38 @@
 												stroke-linecap="round"><path d="M6 6l12 12M18 6 6 18" /></svg
 											>
 										</button>
+									</div>
+									{#if place?.refused}
+										<p class="pt-1 text-read text-support" role="alert">
+											{m.drop_photo_step_refused()}
+										</p>
 									{/if}
-								{/if}
-								<button
-									type="button"
-									class="{TOOL} border-rule text-support"
-									aria-label={m.write_remove()}
-									title={m.write_remove()}
-									onclick={() => remove('steps', index)}
-								>
-									<svg
-										viewBox="0 0 24 24"
-										aria-hidden="true"
-										class="h-4 w-4"
-										fill="none"
-										stroke="currentColor"
-										stroke-width="1.75"
-										stroke-linecap="round"><path d="M6 6l12 12M18 6 6 18" /></svg
-									>
-								</button>
-							</div>
-							{#if place?.refused}
-								<p class="pt-1 text-read text-support" role="alert">
-									{m.drop_photo_step_refused()}
-								</p>
-							{/if}
-						</div>
-					</li>
-				{/each}
-			</ol>
-			{#if steps.length === 0}
-				<p class="px-gutter py-2 text-read text-ink-2">{m.write_empty_steps()}</p>
-			{/if}
-			<div class="flex gap-2 px-gutter pt-2">
-				<button type="button" class="{QUIET} flex-1 text-accent" onclick={() => addStep('step')}>
-					{m.write_add_step()}
-				</button>
-				<button type="button" class="{QUIET} flex-1 text-accent" onclick={() => addStep('section')}>
-					{m.write_add_heading()}
-				</button>
-			</div>
-			<p class="px-gutter pt-2 text-read text-ink-2">{m.write_step_rule()}</p>
+								</div>
+							</li>
+						{/each}
+					</ol>
+					{#if steps.length === 0}
+						<p class="px-gutter py-2 text-read text-ink-2">{m.write_empty_steps()}</p>
+					{/if}
+					<div class="flex gap-3 px-gutter pt-2">
+						<button
+							type="button"
+							class="{QUIET} flex-1 whitespace-normal text-accent"
+							onclick={() => addStep('step')}
+						>
+							{m.write_add_step()}
+						</button>
+						<button
+							type="button"
+							class="{QUIET} flex-1 whitespace-normal text-accent"
+							onclick={() => addStep('section')}
+						>
+							{m.write_add_heading()}
+						</button>
+					</div>
+					<p class="px-gutter pt-2 text-read text-ink-2">{m.write_step_rule()}</p>
+				</div>
+			</Section>
 		</div>
 	</div>
 
@@ -1912,11 +1924,7 @@
 			{/if}
 			<button
 				type="button"
-				class="block w-full p-4 text-center font-display text-body {!wrong
-					? act.grave
-						? 'bg-support text-on-accent'
-						: 'bg-accent text-on-accent'
-					: 'border border-rule text-ink-2'}"
+				class="w-full {act.grave && !wrong ? 'second-button loses' : 'main-button'}"
 				disabled={saving || Boolean(wrong)}
 				onclick={openSheet}
 			>
@@ -1995,11 +2003,8 @@
 <!--
 	THE SHEET THAT SAYS WHAT KAMOSU MADE OF A PASTE, BEFORE IT LANDS (#94).
 
-	It is the whole reason the parser is allowed to guess at all. The boundary
-	is found exactly on 77.5% of the real 86-recipe export and within one line
-	on 95%, so the ordinary correction is one line — hence the two buttons —
-	and the occasional one is a long way, hence every line being able to take
-	the split itself.
+	It is the whole reason the parser is allowed to guess at all: `PasteCheck`
+	says how often the guess is right, and how it is moved.
 
 	Moving it re-splits an answer this screen already holds. No line is read a
 	second time and no request is made.
@@ -2026,8 +2031,9 @@
 			{/if}
 			<button
 				type="button"
-				class="mt-3 block w-full bg-accent p-4 text-center font-display text-body text-on-accent"
+				class="mt-3 main-button w-full"
 				disabled={reading}
+				aria-busy={reading ? 'true' : undefined}
 				onclick={readPaste}
 			>
 				{reading ? m.write_paste_reading() : m.write_paste_read()}
@@ -2057,20 +2063,15 @@
 			</p>
 			<button
 				type="button"
-				class="mt-3 block w-full p-4 text-center font-display text-body text-on-accent {holdsSomething ||
-				replacesTitle
-					? 'bg-support'
-					: 'bg-accent'}"
+				class="mt-3 w-full {holdsSomething || replacesTitle
+					? 'second-button loses'
+					: 'main-button'}"
 				onclick={usePaste}
 			>
 				{m.write_paste_use()}
 			</button>
 		{/if}
-		<button
-			type="button"
-			class="mt-2 block w-full border border-rule p-4 text-center font-display text-body text-ink-2"
-			onclick={() => (pasteOpen = false)}
-		>
+		<button type="button" class="mt-2 second-button w-full" onclick={() => (pasteOpen = false)}>
 			{m.write_back()}
 		</button>
 	</SheetFrame>
@@ -2083,9 +2084,14 @@
 	/** The line beneath the strip that says what goes in this time, if one does. */
 	hint?: string,
 )}
-	<div class="min-w-0 flex-1 border-l border-rule p-2 first:border-l-0">
+	<!--
+		A label that takes two lines, *Temps de préparation* at 360 px (#767),
+		pushes only its own boxes down: the boxes stand at the foot, so the two
+		times' boxes stay in one line whatever their labels do.
+	-->
+	<div class="flex min-w-0 flex-1 flex-col border-l border-rule p-2 first:border-l-0">
 		<span id="{uid}-{key}" class="block text-label text-ink-2 uppercase">{label}</span>
-		<div class="mt-1 flex items-center gap-1">
+		<div class="mt-auto flex items-center gap-1 pt-1">
 			<input
 				bind:value={value.hours}
 				inputmode="numeric"
@@ -2199,19 +2205,13 @@
 		<p class="mt-1 text-read text-ink-2">{m.write_changed_now()}</p>
 		<button
 			type="button"
-			class="mt-4 block w-full p-4 text-center font-display text-body text-on-accent disabled:opacity-60 {act.grave
-				? 'bg-support'
-				: 'bg-accent'}"
+			class="mt-4 w-full {act.grave ? 'second-button loses' : 'main-button'}"
 			disabled={saving || (beside && variationName.trim() === '')}
 			onclick={save}
 		>
 			{act.does}
 		</button>
-		<button
-			type="button"
-			class="mt-2 block w-full border border-rule p-4 text-center font-display text-body text-ink-2"
-			onclick={() => (asking = false)}
-		>
+		<button type="button" class="mt-2 second-button w-full" onclick={() => (asking = false)}>
 			{m.write_back()}
 		</button>
 	</SheetFrame>

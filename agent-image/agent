@@ -116,7 +116,7 @@ while not fence_is_up():
         refuse(
             "The agent's network is not fenced: no fence has said its rules are in",
             "place. Start the fence first and the agent in its network, as",
-            "docs/runner.md's Compose file does, and read the fence's log.",
+            "the Compose file of https://docs-kamosu.battercloud.cc/en/run/runner/ does, and read the fence's log.",
         )
     time.sleep(1)
 
@@ -130,7 +130,7 @@ model = os.environ.get("KAMOSU_AGENT_MODEL", "").strip()
 if not model:
     refuse(
         "Set KAMOSU_AGENT_MODEL to the model the agent uses, as provider/model.",
-        "Its key goes to the Runner, in KAMOSU_RUNNER_MODEL_KEY. See docs/runner.md.",
+        "Its key goes to the Runner, in KAMOSU_RUNNER_MODEL_KEY. See https://docs-kamosu.battercloud.cc/en/run/runner-reference/#the-model-relay",
     )
 provider, _, model_id = model.partition("/")
 effort = os.environ.get("KAMOSU_AGENT_EFFORT", "").strip()
@@ -142,7 +142,7 @@ try:
 except OSError as e:
     refuse(
         f"The agent's container has no writable {tempfile.gettempdir()}: {e}.",
-        "Give it one in memory, as docs/runner.md's compose file does.",
+        "Give it one in memory, as the Compose file of https://docs-kamosu.battercloud.cc/en/run/runner/ does.",
     )
 
 # The socket's folder is shared with the Runner and outlives this container,
@@ -166,7 +166,7 @@ def clear_out(folder):
             else:
                 os.unlink(path)
     except OSError as e:
-        refuse(f"The agent cannot clear {folder}, where it listens: {e}. See docs/runner.md.")
+        refuse(f"The agent cannot clear {folder}, where it listens: {e}. See https://docs-kamosu.battercloud.cc/en/run/runner-reference/#every-message")
 
 
 clear_out(SOCKET_FOLDER)
@@ -187,7 +187,7 @@ listener = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
 try:
     listener.bind(SOCKET)
 except OSError as e:
-    refuse(f"The agent cannot listen at {SOCKET}: {e}. See docs/runner.md.")
+    refuse(f"The agent cannot listen at {SOCKET}: {e}. See https://docs-kamosu.battercloud.cc/en/run/runner-reference/#every-message")
 # The Runner runs as another user in another container. The socket is in a
 # volume only the two share.
 os.chmod(SOCKET, 0o666)
@@ -392,7 +392,7 @@ else:
         say(
             "The agent holds its model provider's key itself, where a page that tricks "
             "it can have it sent away. Move it to the Runner, in KAMOSU_RUNNER_MODEL_KEY "
-            "with KAMOSU_RUNNER_MODEL_ADDRESS: see docs/runner.md."
+            "with KAMOSU_RUNNER_MODEL_ADDRESS: see https://docs-kamosu.battercloud.cc/en/run/runner-reference/#the-model-relay"
         )
     if os.environ.get("KAMOSU_AGENT_API_KEY", "").strip():
         settings["apiKey"] = "{env:KAMOSU_AGENT_API_KEY}"

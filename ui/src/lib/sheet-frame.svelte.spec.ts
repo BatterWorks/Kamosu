@@ -5,7 +5,8 @@
  * in a wide one; a photograph covers the screen in both; the page behind is
  * dimmed, except under the cooking screen's sheets on the phone; the caret
  * goes in when it opens and back when it closes, to the control that now
- * stands where the opener was if the opener is gone; Escape closes; Enter
+ * stands where the opener was if the opener is gone; Escape and a tap on the
+ * dimmed page close it; Enter
  * confirms only where the sheet says it has one thing to confirm, and never
  * from a control that uses Enter itself.
  *
@@ -99,6 +100,21 @@ describe('the caret', () => {
 				screen.getByRole('button', { name: 'Names Pizza Dough' }),
 			),
 		);
+	});
+});
+
+describe('a tap outside', () => {
+	it.each<Room>(['phone', 'wide'])('on the dimmed page closes it (%s)', async (room) => {
+		const { opener } = await opened({ room });
+		await fireEvent.click(dimming()!);
+		expect(screen.queryByRole('dialog')).toBeNull();
+		await waitFor(() => expect(document.activeElement).toBe(opener));
+	});
+
+	it('inside the sheet leaves it open', async () => {
+		const { sheet } = await opened();
+		await fireEvent.click(sheet);
+		expect(screen.getByRole('dialog', { name: 'A sheet' })).toBeInTheDocument();
 	});
 });
 
@@ -209,6 +225,10 @@ describe('every sheet in Kamosu', () => {
 			.filter((name) => !name.includes('TestHarness'))
 			.sort();
 		expect(framed).toEqual([
+			// Settings › Kitchens: starting another Kitchen (#648).
+			'+page.svelte',
+			// Every way of adding a recipe, on Recipes and Home (#650).
+			'AddRecipe.svelte',
 			'Carrying.svelte',
 			'ChangePassword.svelte',
 			'ChangeSheet.svelte',
@@ -218,6 +238,8 @@ describe('every sheet in Kamosu', () => {
 			'FilterList.svelte',
 			'HouseNotes.svelte',
 			'LanguageSheet.svelte',
+			// The rarer acts on a recipe, behind More (#649).
+			'MoreSheet.svelte',
 			'MoveSheet.svelte',
 			'Passkeys.svelte',
 			'PasteSheet.svelte',
@@ -229,10 +251,14 @@ describe('every sheet in Kamosu', () => {
 			'RunnerKeySecret.svelte',
 			'SendSheet.svelte',
 			'SendToShopping.svelte',
+			// The panel that says what a link carries before it is made (#648).
+			'Share.svelte',
 			'SignOut.svelte',
 			'StepPhoto.svelte',
 			'StepUsesSheet.svelte',
 			'TagSheet.svelte',
+			// Settings › Tags: one tag's name, recipes, merging and deleting (#653).
+			'Tags.svelte',
 			'Thread.svelte',
 			'UseVersion.svelte',
 			'WhichHousehold.svelte',

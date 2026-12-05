@@ -11,7 +11,7 @@
 # image carries nobody else's licence, and installs with no network at all.
 #
 # Every image name is written in full (docker.io/library/…): Podman refuses or
-# prompts on a short name like `rust:1.99-slim`, where Docker silently assumes
+# prompts on a short name like `rust:1.100-slim`, where Docker silently assumes
 # Docker Hub. Build with Podman as `podman build --format docker`, or the
 # HEALTHCHECK below is dropped. The OCI image format has no field for it.
 
@@ -19,7 +19,7 @@
 # beside it. Node exists in this stage and nowhere else: the artefact is the
 # version, so a half-upgraded install — new binary, last month's assets — is not
 # something an operator can arrive at.
-FROM docker.io/library/node:24-slim AS ui
+FROM docker.io/library/node:26-slim AS ui
 WORKDIR /ui
 COPY ui/package.json ui/package-lock.json ./
 RUN npm ci --no-audit --no-fund
@@ -29,7 +29,7 @@ RUN npm run build
 # The Rust version is rust-toolchain.toml's; this tag only saves rustup a
 # download. Its Debian release must match the runtime's below (both 13): a
 # binary linked against a newer glibc than the one it runs on does not start.
-FROM docker.io/library/rust:1.99-slim AS chef
+FROM docker.io/library/rust:1.100-slim AS chef
 # ONNX Runtime is C++, so linking it needs libstdc++, which the slim image
 # leaves out. The runtime image below already carries the shared library.
 RUN apt-get update && apt-get install -y --no-install-recommends g++ \
@@ -97,7 +97,7 @@ RUN printf '%s\n%s\n' "$VERSION" "$GIT_SHA" > /stamp
 # digest deliberately, the way a dependency is upgraded. `nonroot` runs Kamosu
 # as uid 65532 rather than root, so an escape from the process lands in an
 # account that owns nothing but /data.
-FROM gcr.io/distroless/cc-debian13:nonroot@sha256:3ee00291cf386ec52a552e6a858d555debd74776eb4bfa53fa3df2cd6677515e
+FROM gcr.io/distroless/cc-debian13:nonroot@sha256:29ee70762214fe8190cea04ef1c0a84a8365879e047ce8f911ae5a5ab2355fa2
 # Keep Microsoft ONNX Runtime telemetry disabled if a future runtime includes it.
 ENV ORT_DISABLE_TELEMETRY=1
 COPY --from=build /kamosu /app/kamosu

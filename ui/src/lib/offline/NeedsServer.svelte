@@ -12,6 +12,7 @@
 	`offline_waits_edit` and `offline_waits_copy`.
 -->
 <script lang="ts">
+	import type { Snippet } from 'svelte';
 	import { Online } from './device.svelte';
 
 	interface Props {
@@ -20,6 +21,8 @@
 		waiting: string;
 		onclick: () => void;
 		disabled?: boolean;
+		/** Pressed and waiting: a `main-button` or `second-button` turns its spinner (#632). */
+		busy?: boolean;
 		/** Size and place, kept in both states. */
 		shapeClass: string;
 		/** Colour online. */
@@ -29,6 +32,8 @@
 		 * where grey ink would not read.
 		 */
 		idleClass?: string;
+		/** Drawn before the words online, as a recipe's act draws its icon (#649). */
+		before?: Snippet;
 	}
 
 	let {
@@ -36,16 +41,24 @@
 		waiting,
 		onclick,
 		disabled = false,
+		busy = false,
 		shapeClass,
 		lookClass,
 		idleClass = 'border border-rule text-ink-2 opacity-55',
+		before,
 	}: Props = $props();
 
 	const online = new Online();
 </script>
 
 {#if online.current}
-	<button type="button" {disabled} {onclick} class="{shapeClass} {lookClass}">{label}</button>
+	<button
+		type="button"
+		disabled={disabled || busy}
+		aria-busy={busy ? 'true' : undefined}
+		{onclick}
+		class="{shapeClass} {lookClass}">{@render before?.()}{label}</button
+	>
 {:else}
 	<button type="button" disabled class="{shapeClass} {idleClass}">
 		{waiting}

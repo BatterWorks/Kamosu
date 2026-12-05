@@ -1,6 +1,6 @@
 services:
   kamosu:
-    # Pin a release (battermanz/kamosu:0.5.0) to choose when you upgrade. An
+    # Pin a release (battermanz/kamosu:0.7.0) to choose when you upgrade. An
     # upgrade migrates the database forward only, after taking a Snapshot of it.
     image: battermanz/kamosu:latest
     container_name: kamosu
@@ -19,9 +19,9 @@ services:
     # KAMOSU_DEMO_PUBLIC_ADDRESS, KAMOSU_DEMO_UMAMI_SCRIPT and
     # KAMOSU_DEMO_UMAMI_WEBSITE_ID.
     restart: unless-stopped
-    # Declared here as well as in the image, because Podman on amd64 reads no
-    # HEALTHCHECK from the published image. The distroless runtime has no
-    # shell or curl, so the binary checks its own health.
+    # The image carries this check too. It is repeated here so this file shows
+    # it. The distroless runtime has no shell or curl, so the binary checks
+    # its own health.
     healthcheck:
       test: ["CMD", "/app/kamosu", "health-check"]
       interval: 30s

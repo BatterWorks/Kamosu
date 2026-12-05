@@ -7,9 +7,10 @@
 //! whose account ended, Runner Keys, Backups fetched, Invites and recovery
 //! links revoked, and a crowd at the sign-in.
 //!
-//! Each event is also one line on standard output, in the fixed format
-//! `docs/security-record.md` describes. Kamosu sends it nowhere: what to do
-//! with the lines is the host's business. A line names Sessions and keys,
+//! Each event is also one line on standard output, in the fixed format the
+//! docs site's Security page describes, under "Its log lines"
+//! (`site/src/content/docs/en/run/security.md`). Kamosu sends it nowhere:
+//! what to do with the lines is the host's business. A line names Sessions and keys,
 //! never an address, since Kamosu trusts no proxy header (ADR 0033), and
 //! never a Secret, a password or a name somebody typed at the door.
 //!
@@ -55,6 +56,7 @@ pub const SECURITY_EVENTS: &[&str] = &[
     "operator_raised",
     "operator_stood_down",
     "account_disabled",
+    "account_enabled",
     "account_deleted",
     "operator_key_minted",
     "sign_in_crowd",
@@ -514,7 +516,8 @@ fn read(conn: &Connection, readers: Readers, account_id: Option<&str>) -> Result
 }
 
 /// The line an event writes on standard output. The format is fixed and
-/// documented in `docs/security-record.md`: every field, always, in this
+/// documented on the docs site's Security page
+/// (`site/src/content/docs/en/run/security.md`): every field, always, in this
 /// order, `-` where it has nothing. A name is written as a JSON string, so
 /// a name holding a space, a quote or a line break stays one field of one
 /// line.

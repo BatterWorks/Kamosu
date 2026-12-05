@@ -10,6 +10,9 @@
 	nothing more to send, and written words and a recipe that can no longer be
 	read saying they stay. Days already gone are faded and can still be ticked.
 	The button counts the recipes that would go.
+
+	Its question is its title, in full ink, with no faint "SEND TO SHOPPING"
+	above it (option A of #717's prototype, 27 November 2026).
 -->
 <script lang="ts">
 	import { m } from '#lib/paraglide/messages.js';
@@ -155,7 +158,9 @@
 		if (sent.kind === 'more')
 			return {
 				text: title,
-				more: m.plan_send_more({ amount: amountOf(meal.written_yield, sent.more) }),
+				more: m.plan_send_more({
+					amount: amountOf(meal.written_yield, sent.more, meal.yield_nouns),
+				}),
 				quiet: false,
 				sent: false,
 			};
@@ -163,7 +168,7 @@
 			return { text: title, more: m.plan_send_was_sent(), quiet: true, sent: true };
 		return {
 			text: title,
-			more: amountOf(meal.written_yield, factorOf(meal)),
+			more: amountOf(meal.written_yield, factorOf(meal), meal.yield_nouns),
 			quiet: false,
 			sent: false,
 		};
@@ -193,8 +198,7 @@
 
 <SheetFrame labelledby="{uid}-title" tall={88} class="flex flex-col bg-ground" onclose={onClose}>
 	<div class="min-h-0 flex-1 overflow-y-auto px-gutter pt-4 pb-4">
-		<p class="text-label text-support-2 uppercase">{m.plan_send()}</p>
-		<h3 id="{uid}-title" class="mt-1 font-display text-line font-semibold">
+		<h3 id="{uid}-title" class="font-display text-title font-semibold">
 			{m.plan_send_title()}
 		</h3>
 		<p class="mt-2 text-read text-ink-2">{m.plan_send_blurb()}</p>
@@ -267,7 +271,7 @@
 	<div class="grid gap-2 border-t border-rule px-gutter py-3">
 		<button
 			type="button"
-			class="min-h-12 rounded-sm bg-accent px-4 font-display font-semibold text-on-accent disabled:opacity-40"
+			class="main-button w-full"
 			disabled={chosen.length === 0 || working}
 			onclick={() => void send()}
 		>
@@ -279,7 +283,7 @@
 				{m.plan_send()}
 			{/if}
 		</button>
-		<button type="button" class="min-h-12 text-read text-accent underline" onclick={onClose}>
+		<button type="button" class="second-button w-full" onclick={onClose}>
 			{m.plan_cancel()}
 		</button>
 	</div>

@@ -19,7 +19,7 @@ import { went } from '../testing/navigation';
 import { forgetSlash } from '#lib/shell/slash.js';
 import type { Room } from '#lib/room.svelte.js';
 
-function shell(pathname: string, room: Room, holds?: 'account' | 'story' | 'shelf') {
+function shell(pathname: string, room: Room, holds?: 'account' | 'story' | 'shelf' | 'photo') {
 	render(ShellTestHarness, { props: { pathname, room, holds } });
 }
 
@@ -218,28 +218,38 @@ describe('the tab', () => {
 });
 
 describe('on the phone layout', () => {
-	it('keeps the header and the four tabs, and lists no Settings among them', () => {
+	it('keeps the header and the five tabs, and lists no Settings among them', () => {
 		shell('/', 'phone');
 
 		expect(places()).toEqual(TABS);
 		expect(screen.getByRole('banner')).toHaveTextContent(m.app_name());
 	});
 
-	it('reaches Settings by a gear in the header, named for a reader who cannot see it (#218)', () => {
+	it.each([['/settings'], ['/settings/language'], ['/foods/f_flour'], ['/imports']])(
+		'fills that button at %s, a page its menu opens (#655)',
+		(pathname) => {
+			shell(pathname, 'phone');
+
+			expect(
+				within(screen.getByRole('banner')).getByRole('link', { name: m.open_settings() }),
+			).toHaveAttribute('aria-current', 'page');
+		},
+	);
+
+	it('reaches Settings by a button in the header that says so (#655)', () => {
 		shell('/', 'phone');
 
-		const gear = within(screen.getByRole('banner')).getByRole('link', { name: m.open_settings() });
-		expect(gear).toHaveAttribute('href', '/settings');
+		const way = within(screen.getByRole('banner')).getByRole('link', { name: m.open_settings() });
+		expect(way).toHaveAttribute('href', '/settings');
 	});
 
-	it("draws the bar in the rail's look, the current place lit (#218)", () => {
+	it("draws the bar in the rail's look, the current place marked along its top (#218)", () => {
 		shell('/recipes', 'phone');
 
 		const nav = navigation();
 		expect(nav?.className).toContain('bg-accent');
 		const current = within(nav!).getByRole('link', { current: 'page' });
 		expect(current).toHaveAttribute('href', '/recipes');
-		expect(current.className).toContain('bg-cook-ground');
 		expect(current.className).toContain('border-t-3');
 	});
 
@@ -250,7 +260,7 @@ describe('on the phone layout', () => {
 		['/recover/abc', 'account' as const],
 		['/cookbook-invite/abc', 'account' as const],
 	])(
-		'draws no tabs and no gear at %s for somebody not yet in the app, only the name (#218)',
+		'draws no tabs and no way into Settings at %s for somebody not yet in the app, only the name (#218)',
 		async (pathname, holds) => {
 			heardWhetherSignedIn(false);
 			shell(pathname, 'phone', holds);
@@ -262,17 +272,17 @@ describe('on the phone layout', () => {
 		},
 	);
 
-	it('keeps the tabs and the gear on a Cookbook Invite for a Person who is signed in (#214)', () => {
+	it('keeps the tabs and the way into Settings on a Cookbook Invite for a Person who is signed in (#214)', () => {
 		shell('/cookbook-invite/abc', 'phone');
 
 		expect(places()).toEqual(TABS);
 		expect(within(navigation()!).queryByRole('link', { current: 'page' })).toBeNull();
-		const gear = within(screen.getByRole('banner')).getByRole('link', { name: m.open_settings() });
-		expect(gear).not.toHaveAttribute('aria-current');
+		const way = within(screen.getByRole('banner')).getByRole('link', { name: m.open_settings() });
+		expect(way).not.toHaveAttribute('aria-current');
 	});
 
 	it.each([['/invite/abc'], ['/recover/abc']])(
-		'draws no tabs and no gear at %s even for a Person who is signed in (#214)',
+		'draws no tabs and no way into Settings at %s even for a Person who is signed in (#214)',
 		(pathname) => {
 			shell(pathname, 'phone');
 
@@ -296,7 +306,7 @@ describe('on the phone layout', () => {
 	);
 
 	it.each([['/'], ['/import'], ['/cookbook-invite/abc']])(
-		'brings the tabs and the gear back at %s once the account form has signed somebody in (#214)',
+		'brings the tabs and the way into Settings back at %s once the account form has signed somebody in (#214)',
 		async (pathname) => {
 			heardWhetherSignedIn(false);
 			const { rerender } = render(ShellTestHarness, {
@@ -324,7 +334,7 @@ describe('on the phone layout', () => {
 		expect(within(screen.getByRole('banner')).queryByRole('link')).toBeNull();
 	});
 
-	it('brings the tabs and the gear back once the form is gone', async () => {
+	it('brings the tabs and the way into Settings back once the form is gone', async () => {
 		const { rerender } = render(ShellTestHarness, {
 			props: { pathname: '/import', room: 'phone', holds: 'account' },
 		});
@@ -439,8 +449,38 @@ describe('the back arrow', () => {
 		},
 	);
 
-	it.each([['/'], ['/recipes'], ['/plan'], ['/shopping'], ['/cooked'], ['/settings']])(
-		"is not on %s on the phone either, one of the bar's places or the gear's",
+	it('is on Settings on the phone, which no tab leads to, and goes Home with nothing behind it (#655)', async () => {
+		shell('/settings', 'phone');
+
+		expect(arrow()).toHaveAttribute('href', '/');
+		expect(arrow()?.className).toContain('back-arrow-phone');
+		expect(await tapTakenOver()).toBe(false);
+	});
+
+	it("takes its page's place in the history where it goes to the parent, so two arrows never lead to each other (#655)", () => {
+		shell('/settings/signing-in', 'phone');
+
+		expect(arrow()).toHaveAttribute('data-sveltekit-replacestate');
+	});
+
+	it('is drawn on the photograph on the phone where a recipe carries one there, and only there (#649)', () => {
+		shell('/recipes/b_soba', 'phone', 'photo');
+
+		expect(screen.getAllByRole('link', { name: m.shell_back() })).toHaveLength(1);
+		expect(arrow()).toHaveAttribute('href', '/recipes');
+		expect(arrow()?.className).toContain('back-arrow-photo');
+	});
+
+	it('stays the shell’s own on the wide layout, where a photograph carries none (#649)', () => {
+		shell('/recipes/b_soba', 'wide', 'photo');
+
+		expect(screen.getAllByRole('link', { name: m.shell_back() })).toHaveLength(1);
+		expect(arrow()?.className).toContain('back-arrow-wide');
+		expect(arrow()?.className).not.toContain('back-arrow-photo');
+	});
+
+	it.each([['/'], ['/recipes'], ['/plan'], ['/shopping'], ['/cooked']])(
+		"is not on %s on the phone either, one of the bar's places",
 		(pathname) => {
 			shell(pathname, 'phone');
 

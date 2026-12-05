@@ -1469,6 +1469,15 @@ mod tests {
             "the page that names its sharer is the link's own, whichever Translation was pasted"
         );
         assert_eq!(
+            share_link("https://recipes.example/s/oeufs-a-la-creme-k7m2xq/in/en"),
+            Some(ShareLink {
+                token: "oeufs-a-la-creme-k7m2xq".to_string(),
+                page_url: "https://recipes.example/s/oeufs-a-la-creme-k7m2xq".to_string(),
+                bundle_url: "https://recipes.example/s/oeufs-a-la-creme-k7m2xq/bundle".to_string(),
+            }),
+            "a link named after its recipe is one Secret, name and all (#682)"
+        );
+        assert_eq!(
             on("https://recipes.example/s/4b8c6f26/").as_deref(),
             Some("https://recipes.example/s/4b8c6f26/bundle"),
             "a trailing slash is the same link"

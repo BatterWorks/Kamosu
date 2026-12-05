@@ -1,5 +1,7 @@
 # A release is cut by two commands, and only the maintainer approves its notes
 
+_(Changed by [ADR 0063](./0063-a-release-moves-the-docs-site-and-the-demo.md), 2026-12-04: a release now has the hook move the docs site and the public demo, `<hook> deploy <version>`, once the GitHub Release is public, and `release-prepare` retakes the docs' pictures before the gates. Every instance people keep recipes in still follows its own schedule. "A release deploys nothing" and "No deploy step" below hold for those alone.)_
+
 `just release-prepare <version>` and `just release-publish <version>` cut a release of Kamosu, and nothing else does. Settled on 2026-10-11 on [#234](https://github.com/BatterWorks/Kamosu/issues/234). Until then v0.1.0 had been cut by hand and its steps were not kept, so `dev` ran 39 commits ahead of the only published image and nobody could cut the second release without working the first one out again.
 
 ## What was decided
@@ -28,7 +30,7 @@
 - **No What's new page, no docs-freshness check, no roadmap.** Kamosu has none of the three, so their checks and refusals are left out.
 - **The changelog keeps an empty `## Unreleased`.** `release-prepare` dates the section and leaves a new, empty one above it, because a ticket adds its line under that heading in the same commit as its change.
 - **Two gates in place of one.** Kamosu has no `just check-full`. The bump must pass `just check` and then `just test`.
-- **Five checklist items of Kamosu's own**: the glossary, the previous release's library, `just audit`, `THIRD_PARTY_NOTICES.md` and the Docker Hub overview. The last came with [#235](https://github.com/BatterWorks/Kamosu/issues/235), when the hook took on publishing that page.
+- **Checklist items of Kamosu's own**: the glossary, the previous release's library, `just audit`, `THIRD_PARTY_NOTICES.md`, the Docker Hub overview, the Demo's Sample Library, the agent image's Alpine fixes, and the newest base images for Kamosu's image. The Docker Hub overview came with [#235](https://github.com/BatterWorks/Kamosu/issues/235), when the hook took on publishing that page. The base images came after v2.10.0 of Hatchdoor shipped on an old runtime digest: a pinned base never moves by itself.
 
 ## Considered options
 

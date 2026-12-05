@@ -57,16 +57,17 @@ Chasing a major release mid-build is a rewrite, not an upgrade; upgrade
 deliberately, as its own piece of work.
 
 **Holding a version is not the same as ignoring an advisory.** `just audit`
-checks both trees — cargo-deny against RustSec, `npm audit` against GitHub's
-database — and it is the one reason to move a version outside a deliberate
-upgrade. A published vulnerability or a yanked release is a fact about the
+checks every tree: cargo-deny against RustSec, and `npm audit` against
+GitHub's database for the interface and for the docs site. It is the one
+reason to move a version outside a deliberate upgrade. A published vulnerability or a yanked release is a fact about the
 world, not a new feature you are chasing. This is why no Dependabot or Renovate
 runs here: automated version-bump pull requests would fight the paragraph above
 every week, and `just audit` gives the security half without the churn. Read
 what it reports rather than obeying it — `npm audit`'s suggested remedy is
 routinely a downgrade that breaks more than it fixes. Advisories judged not to
-apply are recorded, with the reasoning, in `deny.toml` for the Rust tree and
-`ui/npm-audit-exceptions.json` for the interface's.
+apply are recorded, with the reasoning, in `deny.toml` for the Rust tree,
+`ui/npm-audit-exceptions.json` for the interface's and
+`site/npm-audit-exceptions.json` for the docs site's.
 
 **`just audit` runs without anyone remembering to**, in
 `.github/workflows/audit.yml`: on every pull request into `dev`, and weekly
@@ -109,7 +110,10 @@ not rebase-merge, and never force-push `dev` or `main`.
 
 **Whoever built a pull request merges it.** GitHub asks for nobody's approval,
 so the gate is the work's own: `just check` and `just test` pass, the review's findings are
-settled, and live acceptance has passed on the code being merged. Then merge
+settled, and live acceptance has passed on the code being merged. Run the two
+once on the finished, reviewed code, and not again before the commit or the
+merge: a run on contents that already passed only reports that pass (see
+Building, testing and running). Then merge
 with a merge commit, as `gh pr merge <number> --merge` does, and confirm the
 merge commit is on `dev`. A host that keeps a second copy of the repository
 says in its `AGENTS.local.md` what to do after a merge; do that before moving on.
@@ -146,6 +150,16 @@ to these instructions.
   issue names its pull request the same way.
 - **The changelog is public.** It names no instance, no host and no person.
 
+**A ticket that changes what a person sees or does also updates its page on
+the docs site, in the same commit**, as it adds its changelog line (#800). A
+page names the code it describes as `describes:` in its frontmatter, and
+`just check` ends by naming each page that describes code the branch
+changed. Read each one it names, and change what it says that is no longer
+true. It prints and never fails: a change that leaves the page true leaves it
+alone. Three tables are held to the code by tests in `site/tests/`: the
+settings page's variables against `src/config.rs`, and the Runner reference's
+against `src/runner.rs`, `src/model_relay.rs` and `agent-image/`.
+
 ## Releasing
 
 A release is cut by two commands and nothing else (ADR 0047). **Read
@@ -153,8 +167,8 @@ A release is cut by two commands and nothing else (ADR 0047). **Read
 checklist, the release hook's contract and every refusal.
 
 ```sh
-just release-prepare <version>   # the bump pull request, its checklist and a draft release; run again after the bump merges, the pull request into main
-just release-publish <version>   # merge, tag, have the hook build the images, publish
+just release-prepare <version>   # retake the pictures, the bump pull request, its checklist and a draft release; run again after the bump merges, the pull request into main
+just release-publish <version>   # merge, tag, have the hook build the images, publish, have the hook move the docs site and the demo
 just release-library <folder>    # the checklist's library check: a copy of a real library through every migration
 just sample-library              # the checklist's Demo check: build the Sample Library from sample-library/story.json
 ```
@@ -183,7 +197,7 @@ Everything runs through `just` at the repo root — never a hand-rolled
 just check      # fmt + clippy + prettier + eslint + svelte-check + the freshness gates (below) + the copy guard
 just test       # the behaviour suite (real Operations, real SQLite) + the screen tests
 just format     # apply Prettier to ui/ — the Svelte half of `cargo fmt`
-just audit      # both dependency trees against their advisory databases (needs network)
+just audit      # every dependency tree against its advisory database (needs network)
 just css        # regenerate assets/app.css and the icon PNGs from ui/ (their source)
 just client     # regenerate the typed client from the Catalogue (see The interface)
 just ui-build   # build the Svelte app into ui/build, which the binary embeds
@@ -197,7 +211,55 @@ just runner-start   # both beside the dev instance, settings from ~/.config/kamo
 just runner-logs    # follow the Runner and its agent
 just runner-stop    # stop both; a Job the Runner held waits again once the hold lapses
 KAMOSU_RUNNER_AS=<user> just runner-start   # the same three in that user's rootless Podman, capped (#381)
+just site-build     # the docs site into site/dist, static files only; a dead link fails it (#793)
+just site-preview   # build the docs site for this machine's LAN address and serve it there on 5267
+just site-preview-stop   # stop the docs preview
 ```
+
+**`just check` and `just test` run only what the branch needs, and their first
+line says which mode** (#616). `ui/tools/gate.mjs` decides:
+
+- **Full mode** is everything listed above, exactly as strong as before. It runs
+  whenever the branch changed anything but documentation since its merge base
+  with `dev`, committed or not, and on every run `just release-prepare` makes.
+  Production's nightly has no test step, so this run is the last full check
+  before production.
+- **Site mode** runs when every changed path is documentation or the docs
+  site's (#793): anything under `site/` but `site/describes.mjs`, which the
+  gate itself runs and so counts as code (#800), and `CHANGELOG.md`, which the
+  site's changelog page reads, as `isSite` in the gate decides. `check` builds the
+  site, which fails on a dead link, a token the site wears that
+  `ui/src/app.css` lost, or half the counter's settings, then reads what it
+  built (`site/check-build.mjs`). `test` runs the site's own tests and the
+  tests that read documentation. Nothing else is built. Full mode runs the
+  site's two as well, as the last steps of `_check-full` and `_test-full`, so
+  a change to the tokens, the fonts or the mark builds the site too.
+- **Docs-only mode** runs when every changed path is documentation the site
+  does not read: anything
+  under `docs/`, and every Markdown file at the repository root but the ones a
+  test reads, as `isDocumentation` in the gate decides (#658). A new root
+  Markdown file is documentation from the start. `SECURITY.md` is the one
+  exception today, because `tests/defences.rs` reads it, so changing it runs
+  in full mode. Markdown anywhere else, such as `agent-image/instructions.md`,
+  counts as code. Docs-only mode builds nothing.
+  `check` runs no step, since none of its checks reads documentation, and
+  `test` runs the tests that do, today the Docker Hub page test and the quick
+  start test, which holds the README's to the install page's (#798). A new
+  test under `ui/tools/` that reads a document under `docs/` or a root
+  Markdown file goes into `DOCS_READING_TESTS` in the gate, since docs-only
+  mode runs that list. Any other test that reads a root Markdown file, such
+  as a Rust one, puts that file on the gate's exception list beside
+  `SECURITY.md` instead, so changing it runs in full mode.
+- **A remembered pass.** After a pass, each recipe writes a record under the
+  Cargo target folder (`kamosu-passes/`, never in Git) naming the hash of the
+  files as they stood and the mode. Run again on the same contents with a clean
+  worktree, it reports that pass and exits at once. Any edit, or any
+  uncommitted or untracked file, runs it again. A pass before a commit counts
+  after it, because the record is of the contents, not the commit. A wider
+  pass answers a narrower run: full answers site and docs-only, site answers
+  docs-only. A narrower pass never answers a wider one.
+
+`KAMOSU_CHECK_MODE=full just check` forces full mode and ignores the record.
 
 **Looking at the dev instance has recipes of its own** (#216), so no ticket
 writes a browser script by hand. The scripts are in `ui/tools/`, and Playwright
@@ -210,8 +272,68 @@ just screens <folder> <path>…     # a whole-page picture of each path at every
 just screens-same <before> <after>   # names the pictures that differ, and fails if any do
 just proto-new <issue>-<slug> <path>…   # .dev/prototypes/<issue>-<slug>/: the real screens as static pages
 just proto-serve <name> <port>    # serve .dev/prototypes/<name>/ to the LAN, caching off
+just ux-measure <folder> [--everyday | <screen>…]   # the UX audit's counts and pictures of every screen, or of the named ones, on throwaway instances
+just ux-walk <folder> [task…]     # each audit task's path as pictures, its Depth, and the evaluators' hand-over command
+just docs-pictures [picture…]     # every picture the docs show, or the named ones, retaken from the Sample Library into docs/
 ```
 
+- **`just ux-measure` never measures the dev instance** (#629). Opening the
+  cooking screen starts a cooking and the share screen makes a Share Link, so
+  it copies the dev library into a throwaway instance on a spare port, starts a
+  second one empty for the empty screens and the pages a secret link opens, and
+  removes both. It counts the measures of
+  `docs/research/ux-reading-crowding-and-finding.md`, section 3, all but Depth,
+  which `just ux-walk` counts. The table and pictures stay in `.dev/`.
+- **A UX fix measures its own screens, against the audit's numbers** (#684).
+  A full run takes about 25 minutes (19 November 2026), so a fix names its
+  screens, the `screen` column of `measures.csv`: `just ux-measure .dev/after
+  plan shopping` measures those alone, at every size and Language a full run
+  gives them. An unknown name fails at once and lists every name.
+  - **Before** is the audit's rows for those screens, committed in
+    `docs/design/2026-11-19-ux-audit-measures.csv`, with no run. A screen whose
+    code changed since 19 November 2026 (`git log --since=2026-11-19` on its
+    route and the components it draws) is measured, named, before the fix
+    changes it, and that run is its before.
+  - **After** is one named run of the ticket's screens, again after each fix
+    that moves them.
+  - **Compare the interface's columns**: its words, explanations, controls,
+    tapped areas, overlaps, room and the rest. The `content_words_*` columns
+    count the recipes', and each run copies the dev library as it stands now,
+    so they move with no screen changing: read them as approximate.
+  - **Say how long a run will take before starting it.** Each run prints its
+    `run time` last; take the figure from the last run of that size, or the
+    25 minutes of a full one.
+- **`just ux-walk` records each task of the UX audit as pictures** (#639), one
+  before every step of its shortest path and one at its finish line, panels and
+  messages caught open, at `phone-402` in English. The tasks and their paths
+  are declared once, in `ui/tools/ux-tasks.mjs`, each step named by the words
+  a person sees, so a changed or missing control fails the run with the task,
+  the step and a picture of where it stopped. Each task walks a fresh copy of
+  the Sample Library, which the recipe builds first, on a throwaway instance
+  signed in through `kamosu recover`, never the dev instance, since the tasks
+  write. The link task fetches one real public recipe page. Beside the
+  pictures it writes `depth.csv`, the Depth table, and `handover/`, which an
+  evaluator's empty folder takes whole: `node walk.mjs` there hands the
+  pictures over one at a time and keeps each guess in `guesses.jsonl`. All of
+  it stays in `.dev/`.
+- **`just docs-pictures` takes every picture the docs show** (#792), the
+  README's six among them, each declared once in `ui/tools/docs-pictures.mjs`:
+  its file under `docs/`, the cook who looks, its size, its Language, and its
+  path, each step named by the words a person sees as `just ux-walk`'s are. It
+  builds the Sample Library into a throwaway folder and takes each picture on
+  a throwaway instance of it, never the dev instance. It fixes all three
+  clocks at the list's `CLOCK`: the Sample Library's build and the instance
+  run under libfaketime (the `libfaketime` package), the browser on
+  Playwright's clock, so the same code writes the same files on any day. It
+  ends naming the files that differ from what is committed, and its run time.
+  A picture that needs something the Sample Library lacks gets it in the
+  story, never staged by hand. Like `just ux-walk`, it builds `ui/build`, which
+  leaves a running vite answering 500: run `just dev-start` after it, as it
+  says when it ends. A failed picture leaves where it stopped, and its
+  instance's log, in `.dev/docs-pictures/`. `just release-prepare` retakes
+  them all and commits the ones that changed on the bump branch, and
+  `.github/workflows/pictures.yml` takes them weekly on `dev`, opening an
+  issue when a picture's steps broke (#801, ADR 0063).
 - **The sizes are written once**, in `ui/tools/sizes.mjs`. A script that needs a
   screen size imports it from there.
 - **"Is the phone unchanged?" is two sets of pictures.** Run `just screens` into
@@ -237,6 +359,14 @@ just proto-serve <name> <port>    # serve .dev/prototypes/<name>/ to the LAN, ca
   dev instance's address, reached over HTTPS because a Session cookie is Secure.
   `KAMOSU_DEV_ADMIN_NAME` and `KAMOSU_DEV_ADMIN_PASSWORD` are the account. The
   browser is the Chrome on the path unless `KAMOSU_DEV_BROWSER` names another.
+- **Where no recipe fits, a one-off browser script opens its browser with
+  `openBrowser`** from `ui/tools/dev.mjs` (#685), then uses `signedInContext` and
+  `openSettled` from there as it needs, with `readSecret` for the cookie file.
+  It never calls `chromium.launch()` or another Playwright launcher itself:
+  Playwright's own Chromium is not installed, so the call fails. Safari's engine
+  is `openBrowser({ webkit: true })`. Only a run `openBrowser` cannot make, with
+  a window or a kept profile, calls a launcher, and gives it
+  `executablePath: chromePath(devEnv())` from the same file.
 - **A path with `?` in it is quoted** at the prompt, as in
   `just screens .dev/after '/recipes?q=tart'`, or the shell reads it as a pattern.
 - **`just proto-serve` serves a prototype by name and nothing else.** The whole
@@ -259,13 +389,22 @@ does not.
 program as a Runner, and its agent command there is a short Python stand-in
 that writes a recipe with the Job Key it was handed (#274).
 
+**And `openssl`.** The dev tools' test that their Chrome speaks HTTP/1.1 to a
+server offering HTTP/2 makes a throwaway certificate with it, since Chrome
+speaks HTTP/2 over TLS alone (#640).
+
 **And a Chrome**, the one the dev tools drive (`KAMOSU_DEV_BROWSER` in `.env`,
 or the first on the path). jsdom lays nothing out, so the screen test that a
 long word breaks inside its box hands the drawn page to it to be measured
 (#385).
 
-`dev-clean` deletes `target/` to reclaim build cache; the next build is a full
-rebuild. Dev state lives in gitignored `.dev/`.
+`dev-clean` reclaims build cache by deleting cargo's intermediate folders
+(`deps`, `build`, `incremental`, `.fingerprint`, `examples`) in each profile
+folder of the target directory, `CARGO_TARGET_DIR` or `target/`. It keeps the
+finished programs at the top of each profile and everything outside the
+profiles, so it is safe on a target directory several projects share (#565).
+The next build of every project sharing it starts from scratch. Dev state lives
+in gitignored `.dev/`.
 
 **Layout is settled by a formatter in both languages** — `cargo fmt` for Rust,
 Prettier for `ui/` — and `just check` fails on either. Never argue with them and
@@ -281,6 +420,44 @@ deliberately narrow, because svelte-check and a strict `tsconfig` already catch
 most of what it would: what is left is the part a type checker cannot see.
 `ui/eslint.config.js` explains the two Svelte rules Kamosu turns off and what
 each was guarding — read the reasoning before turning either back on.
+
+## The docs site
+
+The docs site (#791, #793, [ADR 0062](docs/adr/0062-the-docs-site-is-one-markdown-folder-built-by-starlight.md))
+is Astro Starlight in `site/`, a project of its own beside `ui/`, built to
+static files. It shows the latest release only.
+
+- **Its pages are plain Markdown** in `site/src/content/docs/<language>/`,
+  English in `en/`: frontmatter and CommonMark, GitHub's `> [!NOTE]` notes and
+  tables, no MDX and no tabs. A link to another page is written from the root,
+  `/en/run/install/`; a page's pictures sit beside it, in
+  `<language>/pictures/<page>/`.
+- **A page names the code it describes** as `describes:` in its frontmatter
+  (#800), which `just check` reads, and `site/describes.mjs` explains.
+- **Read `site/src/content/docs/_rules.md` before writing or changing a page.**
+  It holds the rules for a page (voice, shape, pictures, words), drawn from
+  the maintainer's choices on #793. A page uses the words the interface uses,
+  as `GLOSSARY.md` and `ui/messages/en.json` hold them, and names roles, never
+  a person.
+- **A page's pictures are declared in `ui/tools/docs-pictures.mjs`** and taken
+  by `just docs-pictures`, from the Sample Library, never staged by hand.
+- **Every page is checked by an agent before it is done**, by the method for
+  its reader: `site/src/content/docs/_checking-a-cook-page.md` (a cold reader
+  on a throwaway Sample Library) or
+  `site/src/content/docs/_checking-an-operator-page.md` (an agent on a clean
+  machine, with Docker and with rootless Podman).
+- **The look is Kamosu's, read at every build**: `site/kamosu-look.mjs` takes
+  the colours and typefaces from `ui/src/app.css`, the fonts from
+  `assets/fonts/`, the mark from `assets/img/`. Never write a colour in the
+  site's stylesheet; a test fails on one.
+- **Every page has a plain-text copy** at its address with `.md` for the
+  closing slash, and `llms.txt` lists them.
+- **The visit counter is two settings of the build**,
+  `KAMOSU_DOCS_UMAMI_SCRIPT` and `KAMOSU_DOCS_UMAMI_WEBSITE_ID`, both or
+  neither. `KAMOSU_DOCS_SITE` is the address it is built for. No host but the
+  public docs address is named in the repository.
+- **Starlight is held at the version it was added at.** Moving it is its own
+  piece of work, as any dependency upgrade is.
 
 ## Design tokens
 
@@ -326,6 +503,10 @@ holds markup (the Rust-rendered Share Link page will), add an `@source` line for
 it rather than removing the scoping.
 
 ## The interface
+
+**Read `docs/ux-rules.md` before writing or changing a screen**, as you read
+`docs/svelte/llms-small.txt` before writing Svelte. It holds Kamosu's own
+interface rules, drawn from the UX audit, each with its source.
 
 The frontend is **Svelte 5 + SvelteKit on `adapter-static` + TypeScript +
 Tailwind 4 + Paraglide**, and it is **compiled into the binary** (ADR 0028) —
@@ -471,8 +652,8 @@ src/core/           the Core, one file per area, all adding to one `Core`:
   security_record.rs
                     the Security Record: sign-ins, wrong passwords, keys
                     and changes to the instance, kept 90 days, each also
-                    one `kamosu-security` log line (#371,
-                    docs/security-record.md)
+                    one `kamosu-security` log line (#371, the
+                    docs site's /en/run/security/)
   keeping_backups.rs
                     taking and listing Backups
   shared.rs         the few helpers several areas call and none owns
@@ -562,6 +743,12 @@ src/step_uses.rs    which Ingredient Lines a Step uses, by the short names
                     Branch's Language puts it (#212). A line is taken from
                     the section the Step works in, and the food itself
                     before what is made from it (#439)
+src/units.rs        Units, scaling and conversion: the closed set of Units,
+                    reading a quantity, Cup Weight, a Component's share, and
+                    the one subordinate line beside an Ingredient Line,
+                    rounded and worded (ADR 0016)
+  durations.rs      the timer a Step offers, read out of its text (#157)
+  temperatures.rs   the oven a Step offers in the other system (#150)
 src/video_link.rs   a link to an Instagram, YouTube or TikTok post told
                     apart from the code each share adds: what two links are
                     matched by, also as `link_identity` in SQL, and what a
@@ -633,6 +820,9 @@ ui/                 the Svelte app; ui/src/app.css is the design tokens' source
 ui/tools/           the dev tools `just` runs against the dev instance: sign in,
                     photograph screens, capture and serve a prototype (#216).
                     The two release commands live here too (ADR 0047)
+site/               the docs site: Astro Starlight, its pages plain Markdown
+                    under src/content/docs/<language>/, built to static
+                    files in site/dist (#793, ADR 0062)
 sample-library/     the story a Demo's Sample Library is built from, and
                     the photographs it names, embedded in the binary.
                     Its README says how the story is written (#404)
@@ -643,12 +833,8 @@ agent-image/        the agent beside a Runner, in an Alpine image of its own,
                     follows, the program that takes one Job from the
                     Runner through a socket and ends, and the fence that
                     keeps it off the host's network (#315, #317, #345,
-                    #372, docs/runner.md)
+                    #372, the docs site's /en/run/runner/)
 docs/releasing.md   the release runbook
-docs/sharing-from-an-iphone.md
-                    the iPhone Shortcut, built from these steps on an iPhone
-                    and published as an iCloud link, and its setup code
-                    (#452)
 docs/docker-hub/    the Docker Hub page of the image: its overview and its one-line
                     description, published by a release and never edited on
                     Docker Hub (#235)

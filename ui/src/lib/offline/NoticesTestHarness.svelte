@@ -3,6 +3,7 @@
 	device of the test's choosing.
 -->
 <script lang="ts">
+	import type { Component } from 'svelte';
 	import type { KamosuClient } from '#lib/api/catalogue.js';
 	import Kamosu from '#lib/shell/Kamosu.svelte';
 	import Notices from './Notices.svelte';
@@ -13,11 +14,14 @@
 		client: KamosuClient;
 		device: Device;
 		room?: Room;
+		/** A screen drawn under the cards, reading the same library. */
+		below?: Component<Record<string, never>>;
 	}
 
-	let { client, device, room = 'phone' }: Props = $props();
+	let { client, device, room = 'phone', below: Below }: Props = $props();
 </script>
 
 <Kamosu {client} {room}>
 	<Notices {device} />
+	{#if Below}<Below />{/if}
 </Kamosu>

@@ -23,7 +23,7 @@ impl Core {
         let person_id = caller.person_id.as_str();
         let language = supported_language(language)?;
         let name = required_text(name, "name")?.to_string();
-        let tag_id = format!("t_{}", hex::encode(random_bytes(8)));
+        let tag_id = new_id("t");
         self.db().with_conn(|conn| {
             let cookbook_id = lands_in(conn, caller, into)?;
             if let Some(existing) = tag_id_for_word(conn, &cookbook_id, language, &name)? {
@@ -376,7 +376,7 @@ pub(super) fn arriving_tag(
     if names.is_empty() {
         return Ok(None);
     }
-    let tag_id = format!("t_{}", hex::encode(random_bytes(8)));
+    let tag_id = new_id("t");
     conn.execute(
         "INSERT INTO tags (id, cookbook_id) VALUES (?1, ?2)",
         params![tag_id, cookbook_id],

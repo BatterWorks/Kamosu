@@ -240,6 +240,21 @@ word_lists! {
     /// spelling covers them.
     open_units: List,
 
+    /// What a shop sells a food in: a can, a jar, a packet. A measure straight
+    /// before one is the container's size, `28oz can crushed tomatoes`, and a
+    /// scaled line counts the containers (#708). The Food is what comes after
+    /// the container's word, *crushed tomatoes* (#735). Every container is
+    /// one of the same file's [`open_units`](Self::open_units) too, so a
+    /// count of them reads it as the Unit, `1 tub ricotta` (#781): a word
+    /// added here goes there as well, and a test fails until it does. Not
+    /// every open Unit is a container: nobody buys a clove of a size.
+    containers: List,
+
+    /// Foods whose name opens with a word of
+    /// [`containers`](Self::containers) and that come in no container:
+    /// `2 lb pot roast`.
+    container_foods: Phrases,
+
     /// Words that stand exactly where a Unit stands and are not one: they
     /// describe the thing rather than measure it. Dropped so `1 large onion`
     /// and `2 onions` point at one Food rather than two.
@@ -464,13 +479,25 @@ word_lists! {
 
     /// The words that join the two ends of a range written out, in each
     /// Language: `2 to 3`, `2 ou 3`, `2 o 3`, and `2 a 3`, which the fold
-    /// makes French `2 à 3` too. `or`, `ou` and `o` are
-    /// [`choices`](Self::choices) as well: between two numbers they join a
-    /// range, and anywhere else they offer a choice.
+    /// makes French `2 à 3` too. `or`, `ou`, `o` and
+    /// `u` are [`choices`](Self::choices) as well: between two numbers they
+    /// join a range, and anywhere else they offer a choice, `u` only before an
+    /// *o* sound.
     amount_ranges: List,
+
+    /// The words that say a figure is only about right, `about` and `approx.`,
+    /// which may open a bracketed measure that restates a line's amount,
+    /// `(about 1½ cups)`. A scaled line leaves such a measure out (#680).
+    approximately: List,
 
     /// The word that offers the cook a choice.
     choices: List,
+
+    /// The [`choices`](Self::choices) words that offer a choice between two
+    /// foods only before an *o* sound: Spanish writes *u* for *o* there,
+    /// *albahaca u orégano* (#725). A timer's joining words
+    /// follow the same rule, *7 u 8 minutos* (#744).
+    choices_before_o: List,
 
     /// The words after a French `c.` that say it is a *cuillère* and not the
     /// cup of an American card (#326): `à`, a spoon's name written without
@@ -486,12 +513,21 @@ word_lists! {
     /// marinara sauce* is one Food.
     food_ends: List,
 
+    /// The words, beside those that only join, that no Food's name of more
+    /// than six words holds: they open an aside with no comma before it, as in
+    /// *all-purpose flour plus more as needed* (#700). *Without* is not one,
+    /// in any Language: it sits inside names, as in *sans gluten*.
+    not_in_a_long_name: List,
+
     /// What a degree is called, between a number and its `C` or `F`.
     degrees: Exact,
 
     /// The words that join the two ends of a timer's range, beside a dash and
     /// a slash. `a` is here for the Spanish *de 5 a 7 minutos* and takes the
-    /// French *à* with it, since the fold drops the accent.
+    /// French *à* with it, since the fold drops the accent. The Spanish *u*
+    /// joins only before an *o* sound
+    /// ([`choices_before_o`](Self::choices_before_o)), here and in
+    /// [`timer_joins`](Self::timer_joins).
     timer_ranges: Loose,
 
     /// The one word a cook is allowed to slip between the number and its unit:
@@ -500,6 +536,25 @@ word_lists! {
     /// list is that one habit written in the other Languages rather than a
     /// guess at what else might appear.
     timer_more: Loose,
+
+    /// The words that open a clause about a wait already over, when what
+    /// follows says so (#698): *after*, *once*, *when*. See
+    /// `units::durations::waited_already`.
+    past_wait_opens: Loose,
+
+    /// The words that say a wait is done, anywhere after one of
+    /// [`past_wait_opens`](Self::past_wait_opens): *once it **has** rested
+    /// for 2 hours*.
+    past_wait_done: Loose,
+
+    /// The word that joins a wait named as a thing to its number, right
+    /// before it: *after the total fermentation time **of** 90 minutes*.
+    past_wait_of: Loose,
+
+    /// The names of a wait as a thing, right before
+    /// [`past_wait_of`](Self::past_wait_of): *time*, *rest*, *rise*. *After a
+    /// total of 10 minutes* names none and keeps its timer.
+    past_wait_names: Loose,
 
     /// The half a cook says rather than writes as a number: *2 heures et
     /// demie*, *2 minutos y medio*. A phrase counts only directly against its
@@ -576,6 +631,17 @@ word_lists! {
     /// stock*, *bouillon de poulet*, *caldo de pollo* (#439).
     step_stocks: Loose,
 
+    /// The words for what a food leaves in the pan, which holds none of the
+    /// food named before it: *cook the onions in the beef fat* adds no beef
+    /// (#704).
+    step_left_in_the_pan: Loose,
+
+    /// The words that tell one kind of a food from another, its colour or
+    /// its taste: *a sweet wine* is no *red wine* (#704). Never a warmth or
+    /// a cut, since *the hot stock* is the chicken stock and *the chopped
+    /// onions* the sliced ones.
+    step_kinds: Loose,
+
     /// What joins a French or Spanish thing to the food that describes it, as
     /// *de* does in *le mélange de tomates*.
     step_of: Loose,
@@ -606,6 +672,97 @@ word_lists! {
     /// What joins the condition to one of the
     /// [`step_next_actions`](Self::step_next_actions).
     step_and: Loose,
+
+    /// The words that join one more food, or one more verb, to what came
+    /// before, or say it is all of the food, and are no verb themselves:
+    /// *fry the onions and also the garlic* and *fry the onions, with the
+    /// garlic* fry the garlic (#780).
+    step_also: Loose,
+
+    /// The words that take a food out of what a later cooking word in the
+    /// same sentence cooks: *chop the parsley and set aside, then simmer*
+    /// leaves the parsley to go in later (#780). Never a word with another
+    /// sense there, as French *côté* in *côté peau* or Spanish *aparte* in
+    /// *una sartén aparte*.
+    step_set_aside: Loose,
+
+    /// The words that leave a food out, as *until* does: *all the baked
+    /// ingredients, besides the thyme* adds no thyme (#697).
+    step_except: Loose,
+
+    /// The word for an amount beyond the one written, as in *serve with more
+    /// chili oil*: a line an earlier Step already used, named after it, is
+    /// not going in again (#697).
+    step_more: Loose,
+
+    /// The words of a Step that cooks what it uses: a line it used is the
+    /// cooked thing from then on, so *combine the noodles* after *boil
+    /// noodles* lists no noodles again (#704). Never a word that only cuts or
+    /// mixes, since *add the garlic* after *mince the garlic* adds it.
+    step_cooks: Loose,
+
+    /// The words that cook with a [`step_cooks`](Self::step_cooks) word
+    /// straight after them: *faites revenir les oignons* (#733).
+    step_make: Loose,
+
+    /// The [`step_cooks`](Self::step_cooks) words that soften, which cook
+    /// nothing where they soften one of the
+    /// [`step_softened_foods`](Self::step_softened_foods) (#733). A word here
+    /// is in both lists.
+    step_softens: Loose,
+
+    /// The foods a softening leaves still to cook or go in: *soften the
+    /// butter* makes no finished part, as *melt the butter* makes none, and
+    /// *attendrir la viande* only beats it (#733).
+    step_softened_foods: Loose,
+
+    /// The [`step_cooks`](Self::step_cooks) words that also name salting a
+    /// food to draw its water out, which cooks nothing where only
+    /// [`step_salt`](Self::step_salt) stands beside the food: *sweat the
+    /// aubergines with the salt*, where *sweat the onions in the oil* cooks
+    /// them (#750). A word here is in both lists.
+    step_sweats: Loose,
+
+    /// The words for salt, beside which a
+    /// [`step_sweats`](Self::step_sweats) word cooks nothing (#750).
+    step_salt: Loose,
+
+    /// The words that put back what an earlier Step took out, anywhere in
+    /// the sentence: *put the meat, speck and onions back* adds none of the
+    /// three again (#704).
+    step_back: Loose,
+
+    /// The words for a part of a line's amount, before its food in a clause:
+    /// *the green portion of scallions*, *the rest of the butter*. A line an
+    /// earlier Step used, named after one, is going in again (#704).
+    step_portions: Loose,
+
+    /// The [`step_portions`](Self::step_portions) words for all that is left,
+    /// which before *the vegetables* means the lines no earlier Step used
+    /// rather than more of each: *the rest of the vegetables* (#706).
+    step_rest: Loose,
+
+    /// The words of a name that make it something else than the food a
+    /// [`step_other_names`](Self::step_other_names) word stands for: *onion
+    /// powder* and *celery seeds* are no vegetables (#706).
+    step_other_forms: Loose,
+
+    /// The words that make an amount in a Step one piece's share, *divide
+    /// into four pieces, **each** weighing about 280g*: more pizzas are more
+    /// pieces of the same weight, so the amount converts and never scales
+    /// (#698). Read before the amount in its clause, or straight after it,
+    /// *280g each*.
+    step_each: Loose,
+
+    /// What after a [`step_each`](Self::step_each) word makes it a time
+    /// rather than a piece: *add 120 ml each **time***, *cada **vez***.
+    step_each_time: Loose,
+
+    /// What a Step may call a food by that its name never holds, each with
+    /// the names it stands for: *the mince* is the *ground pork* (#697). Beside
+    /// a stock in a choice, a food named here is what the stock is of (#725).
+    /// Folded as [`List`] folds.
+    step_other_names: HashMap<String, Vec<String>>,
 
     /// The heading a recipe puts over its list of ingredients. It is a Section
     /// like [`paste_sections`](Self::paste_sections), and above it a page says
@@ -639,8 +796,10 @@ word_lists! {
     /// *aardappel* is no *appel* ([`crate::dutch`]).
     not_compounds: List,
 
-    /// The Dutch plurals no rule reaches, folded, each with its singular:
-    /// *eieren*, *ei*.
+    /// The plurals no rule reaches, folded, each with its singular: Dutch
+    /// *eieren*, *ei*, read by [`crate::dutch`], and English *leaves*, *leaf*,
+    /// read where a scaled line counts anew (#680). Both also word a Yield's
+    /// noun for one and for many, `units::yield_nouns` (#705).
     irregular: HashMap<String, String>,
 
     /// Each Unit of the closed set's spellings, by the Unit's id. Written the
@@ -820,6 +979,33 @@ mod tests {
         assert!(of("en").unit("g").is_some());
         assert!(of("nl").unit("g").is_some());
         assert!(!CUP_WEIGHTS.is_empty());
+    }
+
+    /// Containers that are no Unit a count measures, each with why. None yet:
+    /// a word goes here only on purpose (#781).
+    const CONTAINERS_COUNTED_BY_NOTHING: &[&str] = &[];
+
+    /// A count of containers is read with the container as its Unit, `1 tub
+    /// ricotta`, so every container a file lists is one of its open Units too
+    /// (#781). The check is per file: a word another Language happens to list
+    /// does not cover a Dutch recipe, which is read with its own file alone.
+    #[test]
+    fn every_container_is_an_open_unit_of_its_own_file() {
+        for (file, text) in [EN, FR, ES, NL] {
+            let words: Words = toml::from_str(text).expect(file);
+            let mut missing: Vec<&String> = words
+                .containers
+                .0
+                .iter()
+                .filter(|word| !words.open_units.has(word))
+                .filter(|word| !CONTAINERS_COUNTED_BY_NOTHING.contains(&word.as_str()))
+                .collect();
+            missing.sort();
+            assert!(
+                missing.is_empty(),
+                "{file} lists containers that are no open Unit: {missing:?}"
+            );
+        }
     }
 
     #[test]

@@ -1,7 +1,7 @@
 /**
  * What the shell knows about whether somebody is in the app, which is what
  * decides whether the shell may draw its navigation: the sidebar on the wide
- * layout (ADR 0044, #194), the tab bar and the gear on the phone (#214). The
+ * layout (ADR 0044, #194), the tab bar and the way into Settings on the phone (#214). The
  * pages a stranger reads (setup, login, an Invite, a recovery link) get none,
  * so that nothing suggests somebody is in the app before they are.
  *

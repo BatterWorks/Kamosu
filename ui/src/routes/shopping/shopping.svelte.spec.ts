@@ -20,6 +20,7 @@ import { screen, within, fireEvent } from '@testing-library/svelte';
 import Page from './+page.svelte';
 import { renderScreen } from '../../testing/render';
 import type { GetShoppingListOutput } from '#lib/api/catalogue.js';
+import type { Answers } from '#lib/api/stand-in.js';
 
 type Row = GetShoppingListOutput['rows'][number];
 type Chosen = GetShoppingListOutput['chosen'][number];
@@ -30,6 +31,7 @@ const chosen = (over: Partial<Chosen> = {}): Chosen => ({
 	gone: false,
 	shopping_yield: null,
 	written_yield: { amount: '4', noun: 'servings' },
+	yield_nouns: { one: 'serving', many: 'servings' },
 	...over,
 });
 
@@ -105,6 +107,21 @@ const list = (over: Partial<GetShoppingListOutput> = {}): GetShoppingListOutput 
 });
 
 /** The `<li>` one row is drawn in, found by the name it carries. */
+/**
+ * The screen as the app renders it. It asks how its Person reads only so the
+ * phone keeps the answer (#746), so every test answers that the same way.
+ */
+const show = (answers: Answers, room?: 'wide') =>
+	renderScreen(
+		Page,
+		{
+			get_reading_preferences: { reading_language: 'fr', reading_measures: 'metric' },
+			...answers,
+		},
+		undefined,
+		room,
+	);
+
 const rowFor = (name: string): HTMLElement => {
 	const said = screen.getByText(name);
 	const row = said.closest('li');
@@ -114,7 +131,7 @@ const rowFor = (name: string): HTMLElement => {
 
 describe('Shopping', () => {
 	it('gives a chosen recipe its title on a row of its own, with the amount and TAKE OFF under it (#226)', async () => {
-		renderScreen(Page, { get_shopping_list: list() });
+		show({ get_shopping_list: list() });
 		const title = await screen.findByRole('link', { name: 'Korean Fried Chicken' });
 
 		const row = title.closest('li') as HTMLElement;
@@ -125,13 +142,34 @@ describe('Shopping', () => {
 		expect(under.className).toContain('justify-between');
 	});
 
+	it('says one serving in the singular, and another noun as it was typed (#709)', async () => {
+		show({
+			get_shopping_list: list({
+				chosen: [
+					chosen({ shopping_yield: { amount: '1', noun: 'servings' } }),
+					chosen({
+						branch_id: 'b_coq',
+						title: 'Coq au Vin',
+						shopping_yield: { amount: '1', noun: 'big pot' },
+					}),
+				],
+			}),
+		});
+		expect(
+			(await screen.findByRole('button', { name: /How much of Korean/ })).textContent?.trim(),
+		).toBe('shopping for 1 serving');
+		expect(screen.getByRole('button', { name: /How much of Coq/ }).textContent?.trim()).toBe(
+			'shopping for 1 big pot',
+		);
+	});
+
 	it('says what the list is for when there is nothing on it', async () => {
-		renderScreen(Page, { get_shopping_list: { chosen: [], rows: [] } });
+		show({ get_shopping_list: { chosen: [], rows: [] } });
 		expect(await screen.findByText(/Choose the recipes you'll cook/)).toBeInTheDocument();
 	});
 
 	it('says a multiplier from the recipe page as one (#109)', async () => {
-		renderScreen(Page, {
+		show({
 			get_shopping_list: list({
 				chosen: [chosen({ shopping_yield: { amount: '2', noun: '' }, written_yield: null })],
 			}),
@@ -140,13 +178,13 @@ describe('Shopping', () => {
 	});
 
 	it('draws a row that added on one line, with its amount', async () => {
-		renderScreen(Page, { get_shopping_list: list() });
+		show({ get_shopping_list: list() });
 		await screen.findByText('soy sauce');
 		expect(within(rowFor('soy sauce')).getByText('about 45 ml')).toBeInTheDocument();
 	});
 
 	it('breaks a row the arithmetic could not close open into the recipes that fed it', async () => {
-		renderScreen(Page, { get_shopping_list: list() });
+		show({ get_shopping_list: list() });
 		await screen.findByText('minced garlic');
 		const row = within(rowFor('minced garlic'));
 
@@ -160,13 +198,13 @@ describe('Shopping', () => {
 	});
 
 	it('says some where nobody wrote an amount, in the slot every amount uses', async () => {
-		renderScreen(Page, { get_shopping_list: list() });
+		show({ get_shopping_list: list() });
 		await screen.findByText('olive oil');
 		expect(within(rowFor('olive oil')).getByText('some')).toBeInTheDocument();
 	});
 
 	it('shows a Loose Item with no amount at all', async () => {
-		renderScreen(Page, { get_shopping_list: list() });
+		show({ get_shopping_list: list() });
 		await screen.findByText('bin bags');
 		// Nothing beside it: it was typed, never read, and merges with nothing.
 		expect(rowFor('bin bags').textContent?.trim()).toBe('bin bags');
@@ -176,7 +214,7 @@ describe('Shopping', () => {
 		// Without the sentence this row reads exactly like a line Kamosu could
 		// not interpret, and nothing on the list tells the shopper that the
 		// dough's flour and water are their own problem (ADR 0008, #86).
-		renderScreen(Page, { get_shopping_list: list({ rows: [unopened(), added()] }) });
+		show({ get_shopping_list: list({ rows: [unopened(), added()] }) });
 		await screen.findByText('Dough for 2 pizzas');
 		const row = rowFor('Dough for 2 pizzas');
 		expect(within(row).getByText('Kamosu does not have this recipe.')).toBeInTheDocument();
@@ -185,7 +223,7 @@ describe('Shopping', () => {
 	});
 
 	it('puts the written lines one tap away, whole and under their own recipes', async () => {
-		renderScreen(Page, { get_shopping_list: list() });
+		show({ get_shopping_list: list() });
 		await screen.findByText('minced garlic');
 
 		// Nothing is shown until it is asked for.
@@ -205,7 +243,7 @@ describe('Shopping', () => {
 	});
 
 	it('keeps a recipe that has gone away, with the name it was known by and why', async () => {
-		renderScreen(Page, {
+		show({
 			get_shopping_list: list({
 				chosen: [
 					chosen(),
@@ -228,7 +266,7 @@ describe('Shopping', () => {
 	});
 
 	it('takes a recipe off the list and redraws from the one answer that came back', async () => {
-		const { kamosu } = renderScreen(Page, {
+		const { kamosu } = show({
 			get_shopping_list: list(),
 			remove_from_shopping_list: { chosen: [], rows: [loose()] },
 		});
@@ -246,7 +284,7 @@ describe('Shopping', () => {
 	});
 
 	it('types a Loose Item exactly as typed', async () => {
-		const { kamosu } = renderScreen(Page, {
+		const { kamosu } = show({
 			get_shopping_list: list({ chosen: [], rows: [] }),
 			add_loose_item: list({ chosen: [], rows: [loose()] }),
 		});
@@ -267,7 +305,7 @@ describe('Shopping', () => {
 	});
 
 	it('offers nothing to tick', async () => {
-		renderScreen(Page, { get_shopping_list: list() });
+		show({ get_shopping_list: list() });
 		await screen.findByText('soy sauce');
 		// ADR 0024: a computed row has no name to staple a tick to. The list
 		// leaves as text and something else carries it round the shop.
@@ -286,7 +324,7 @@ describe('Shopping', () => {
 				},
 			},
 		});
-		const { kamosu } = renderScreen(Page, {
+		const { kamosu } = show({
 			get_shopping_list: list(),
 			shopping_list_as_text: {
 				text: '2026-09-01 · Korean Fried Chicken\nsoy sauce — about 45 ml\n',
@@ -310,7 +348,7 @@ describe('Shopping', () => {
 
 	it('empties the list only when the offer is taken, and never on the way out', async () => {
 		Object.assign(navigator, { clipboard: { writeText: () => Promise.resolve() } });
-		const { kamosu } = renderScreen(Page, {
+		const { kamosu } = show({
 			get_shopping_list: list(),
 			shopping_list_as_text: { text: 'a list' },
 			empty_shopping_list: { chosen: [], rows: [] },
@@ -332,7 +370,7 @@ describe('Shopping', () => {
 	});
 
 	it('says how much of a recipe is being shopped for, and lets it be changed', async () => {
-		const { kamosu } = renderScreen(Page, {
+		const { kamosu } = show({
 			get_shopping_list: list(),
 			set_shopping_yield: list({
 				chosen: [chosen({ shopping_yield: { amount: '8', noun: 'servings' } })],
@@ -355,7 +393,7 @@ describe('Shopping', () => {
 	});
 
 	it('takes an emptied amount as the recipe as written, never as zero', async () => {
-		const { kamosu } = renderScreen(Page, {
+		const { kamosu } = show({
 			get_shopping_list: list({
 				chosen: [chosen({ shopping_yield: { amount: '8', noun: 'servings' } })],
 			}),
@@ -377,19 +415,25 @@ describe('Shopping', () => {
 		});
 	});
 
+	it('reads how its Person reads, so the phone adds the list up the same with no network (#746)', async () => {
+		const { kamosu } = show({ get_shopping_list: list() });
+		await screen.findByText('bin bags');
+		expect(kamosu.calls.map((call) => call.operation)).toContain('get_reading_preferences');
+	});
+
 	it('says so when the list cannot be read', async () => {
-		renderScreen(Page, { get_shopping_list: { refuse: 'internal' } });
+		show({ get_shopping_list: { refuse: 'internal' } });
 		expect(await screen.findByRole('alert')).toHaveTextContent(/Couldn't load your list/i);
 	});
 
 	it('has no recipes side on the phone until a recipe is chosen', async () => {
-		renderScreen(Page, { get_shopping_list: { chosen: [], rows: [loose()] } });
+		show({ get_shopping_list: { chosen: [], rows: [loose()] } });
 		await screen.findByText('bin bags');
 		expect(screen.queryByRole('heading', { name: 'Chosen' })).not.toBeInTheDocument();
 	});
 
 	it('draws no − and + on the phone', async () => {
-		renderScreen(Page, { get_shopping_list: list() });
+		show({ get_shopping_list: list() });
 		await screen.findByText('soy sauce');
 		expect(screen.queryByRole('button', { name: /One more of/ })).not.toBeInTheDocument();
 		expect(screen.getByRole('button', { name: /How much of Korean/ })).toHaveTextContent(
@@ -407,8 +451,7 @@ describe('Shopping', () => {
  * checked live; what each side holds and does is checked here.
  */
 describe('Shopping, on the wide layout', () => {
-	const wide = (answers: Parameters<typeof renderScreen>[1]) =>
-		renderScreen(Page, answers, undefined, 'wide');
+	const wide = (answers: Answers) => show(answers, 'wide');
 
 	/** The side one heading stands over. */
 	const side = (heading: string): HTMLElement => {
@@ -514,6 +557,18 @@ describe('Shopping, on the wide layout', () => {
 		});
 		await screen.findByText('4 servings');
 		expect(screen.queryByText(/the recipe is written for/)).not.toBeInTheDocument();
+	});
+
+	it('says one serving in the singular (#709)', async () => {
+		wide({
+			get_shopping_list: list({
+				chosen: [chosen({ shopping_yield: { amount: '1', noun: 'servings' } })],
+			}),
+		});
+		await screen.findByText('soy sauce');
+		expect(screen.getByRole('button', { name: /How much of Korean/ }).textContent?.trim()).toBe(
+			'1 serving',
+		);
 	});
 
 	it('will not step below one', async () => {

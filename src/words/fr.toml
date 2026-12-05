@@ -17,6 +17,20 @@ open_units = [
     # a drizzle, and `2 filets de saumon` is two fillets of salmon.
     "bloc", "blocs", "bouteille", "bouteilles", "barquette", "barquettes",
     "brique", "briques", "tablette", "tablettes",
+    # Every container below is counted the way a boîte is: `1 bocal de
+    # cornichons` is one bocal of *cornichons* (#781).
+    "bocal", "bocaux", "briquette", "briquettes", "flacon", "flacons",
+    "sachet", "sachets", "tube", "tubes",
+]
+# What a food is sold in, so a measure before one is its size (#708).
+containers = [
+    "boîte", "boîtes", "pot", "pots", "bocal", "bocaux", "bouteille",
+    "bouteilles", "paquet", "paquets", "sachet", "sachets", "brique",
+    "briques", "briquette", "briquettes", "barquette", "barquettes", "tube",
+    "tubes", "flacon", "flacons",
+]
+container_foods = [
+    "pot au feu",
 ]
 sizes = [
     "gros", "grosse", "grosses", "petit", "petite", "petits", "petites",
@@ -99,6 +113,8 @@ cuts_and_parts = [
 made_from = [
     "poudre", "extrait", "zeste", "jus", "fond", "farine", "huile", "beurre",
     "lait", "crème", "sirop", "vinaigre", "concentré", "confiture", "eau",
+    # *500 g de mélange carottes et oignons* n'est pas les oignons (#704).
+    "mélange",
 ]
 made_here = [
     "mélange", "marinade", "vinaigrette", "glaçage", "garniture", "farce",
@@ -106,6 +122,9 @@ made_here = [
 ]
 amount_ranges = [
     "a", "ou",
+]
+approximately = [
+    "environ", "env", "approx", "approximativement", "ca",
 ]
 choices = [
     "ou", "et/ou",
@@ -117,6 +136,10 @@ food_ends = [
     "dans", "sur", "avec", "pour", "et", "puis", "jusqu'à", "a", "au", "aux",
     "en",
 ]
+not_in_a_long_name = [
+    "plus", "si", "comme", "par", "que", "qui", "quand", "lorsque", "selon",
+    "environ", "mais", "chaque", "est", "sont",
+]
 
 # --- Timers and ovens in a Step's text ---
 degrees = [
@@ -127,6 +150,16 @@ timer_ranges = [
 ]
 timer_more = [
     "autres",
+]
+past_wait_opens = [
+    "après",
+]
+past_wait_done = []
+past_wait_of = [
+    "de", "d",
+]
+past_wait_names = [
+    "temps", "repos", "pousse", "levée", "fermentation", "pointage",
 ]
 spoken_half = [
     "et demie", "et demi",
@@ -153,6 +186,15 @@ step_when = [
 step_stocks = [
     "bouillon", "fond",
 ]
+step_kinds = [
+    "rouge", "rouges", "blanc", "blanche", "blancs", "blanches", "noir",
+    "noire", "noirs", "noires", "vert", "verte", "verts", "vertes", "doux",
+    "douce", "sec", "seche", "fume", "fumee", "sale", "salee", "clair",
+    "claire", "fonce", "foncee",
+]
+step_left_in_the_pan = [
+    "graisse", "gras",
+]
 step_of = [
     "de", "d", "du", "des",
 ]
@@ -171,6 +213,59 @@ step_next_actions = [
 ]
 step_and = [
     "et",
+]
+step_also = [
+    "aussi", "avec", "tout", "toute", "tous", "toutes",
+]
+step_set_aside = [
+    "réservez", "réserver",
+]
+step_except = [
+    "sauf", "excepté",
+]
+# Not *plus*, which says as often *no longer* or *later* (*plus tard*).
+step_more = [
+    "davantage",
+]
+step_cooks = [
+    "cuire", "cuisez", "revenir", "rissoler", "rissolez", "dorer", "dorez",
+    "rotir", "rotissez", "frire", "mijoter", "mijotez", "bouillir", "saisir",
+    "saisissez", "griller", "grillez", "braiser", "braisez", "pocher",
+    "pochez", "blanchir", "blanchissez", "poeler", "poelez", "colorer",
+    "colorez", "attendrir", "attendrissez", "suer",
+]
+step_make = [
+    "faites", "faire", "fais",
+]
+step_softens = [
+    "attendrir", "attendrissez",
+]
+step_softened_foods = [
+    "beurre", "margarine", "fromage", "gelatine", "levure",
+    # *Attendrir* beats a meat or marinates it.
+    "viande", "viandes", "boeuf", "bœuf", "veau", "porc", "agneau", "poulet", "dinde",
+    "canard", "escalope", "escalopes", "steak", "steaks", "poulpe",
+]
+step_back = [
+    "remettez", "remettre", "remets", "remettant",
+]
+step_portions = [
+    "reste", "restant", "restante", "restants", "restantes", "moitie", "autre",
+    "autres",
+    "partie", "peu", "pincee", "filet", "poignee", "quelques",
+]
+step_rest = [
+    "reste", "restant", "restante", "restants", "restantes", "autre", "autres",
+]
+step_other_forms = [
+    "poudre", "extrait", "graine", "graines", "flocon", "flocons", "granulé",
+    "granulés", "semoule",
+]
+step_each = [
+    "chacun", "chacune", "chacuns", "chacunes",
+]
+step_each_time = [
+    "fois",
 ]
 
 # --- Reading a paste ---
@@ -285,4 +380,29 @@ minute = [
 ]
 hour = [
     "heure", "heures", "h",
+]
+
+# --- What a Step calls a food by that its name never holds, and the names it stands for ---
+
+[step_other_names]
+# *Coupez la viande* is the beef, though no stock cube of beef is (#704).
+"viande" = [
+    "bœuf", "porc", "agneau", "veau", "mouton", "chevreuil", "lapin", "poulet",
+    "canard", "dinde", "paleron", "jarret", "queue de bœuf",
+]
+"herbes" = [
+    "sauge", "thym", "romarin", "persil", "basilic", "origan", "marjolaine",
+    "estragon", "aneth", "ciboulette", "menthe", "cerfeuil",
+    "laurier", "sarriette",
+]
+# Les légumes qu'une recette cuit ensemble : ni tomates, ni pommes de terre,
+# ni ail, ni piments, souvent ajoutés à part. *Pois* seul est aussi le pois
+# chiche, et *fenouil* sa graine (#706).
+"légumes" = [
+    "artichaut", "asperge", "aubergine", "betterave", "blette", "brocoli",
+    "bulbe de fenouil", "carotte", "céleri", "champignon", "chou", "choux",
+    "concombre", "courge", "courgette", "échalote", "endive", "épinard",
+    "gombo", "haricot vert", "haricots verts", "navet", "oignon", "panais",
+    "petit pois", "petits pois", "poireau", "poireaux", "pois gourmands",
+    "poivron", "potimarron", "potiron", "radis", "rutabaga",
 ]

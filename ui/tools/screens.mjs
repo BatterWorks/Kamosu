@@ -22,10 +22,13 @@
  * movement is switched off and the caret is hidden, each screen is taken only
  * once it has stopped changing, the page is not told of the resize Chrome
  * takes a full-page picture with nor of code the dev server changed, Chrome
- * paints whole tiles, and what the tools themselves do is kept off the
- * screens (`openSettled`, `holdWindowStill`, `holdCodeStill`, `openBrowser`
- * and `leaveNoTrace` in `dev.mjs`, #529). A screen that never stops changing
- * is a fault.
+ * paints whole tiles and speaks HTTP/1.1, so the dev instance's proxy never
+ * drops a font or a read mid-page (#640), and what the tools themselves do is
+ * kept off the screens (`openSettled`, `holdWindowStill`, `holdCodeStill`,
+ * `openBrowser` and `leaveNoTrace` in `dev.mjs`, #529). So are the test
+ * browser's own cards, such as "Keep Kamosu on your phone", which stand at the
+ * top of a screen or not by how far the library and the sign-in had got
+ * (`hideBrowserCards`, #660). A screen that never stops changing is a fault.
  */
 
 import fs from 'node:fs';
@@ -35,6 +38,7 @@ import {
 	ToolError,
 	atEverySize,
 	fromRoot,
+	hideBrowserCards,
 	openBrowser,
 	openSettled,
 	run,
@@ -128,7 +132,7 @@ function measure(page) {
  * @param {string} size
  * @returns {Promise<{ files: string[], height: number }>}
  */
-async function photograph(page, out, route, size) {
+export async function photograph(page, out, route, size) {
 	const { width, height, ratio } = await measure(page);
 	// A clip is given in CSS pixels, the limit in the screen's.
 	const limit = Math.floor(PICTURE_LIMIT / ratio);
@@ -157,6 +161,48 @@ async function photograph(page, out, route, size) {
 	const after = (await measure(page)).height;
 	if (after > height) throw new Error(`grew from ${height}px to ${after}px while photographed`);
 	return { files, height };
+}
+
+/**
+ * Open one path, settled and with the test browser's own cards hidden, and
+ * photograph it at one size: what `just screens` does for each path. It names
+ * each file it wrote and returns the faults it found, the screen still
+ * photographed when it is unsettled or scrolls sideways.
+ * @param {import('playwright').Page} page
+ * @param {string} origin
+ * @param {string} route
+ * @param {string} out
+ * @param {string} size
+ * @param {string} [locale] the Language the screens are drawn in, so its cards are found
+ * @returns {Promise<string[]>}
+ */
+export async function takeScreen(page, origin, route, out, size, locale = 'en') {
+	/** @type {string[]} */
+	const faults = [];
+	try {
+		// Before anything can fail, so a failed run leaves no earlier run's
+		// pictures to be compared as if they were this one's.
+		clearPictures(out, route, size);
+		// A screen still changing would differ from one run to the next, so it
+		// is a fault, though it is still photographed.
+		const unsettled = await openSettled(page, origin + route);
+		if (unsettled) faults.push(`${route} at ${size}: ${unsettled}`);
+		await hideBrowserCards(page, locale);
+		const spill = await page.evaluate(
+			() => document.documentElement.scrollWidth - document.documentElement.clientWidth,
+		);
+		if (spill > 0) faults.push(`${route} at ${size}: scrolls sideways by ${spill}px`);
+		const { files, height } = await photograph(page, out, route, size);
+		if (files.length > 1) {
+			console.log(
+				`${route} at ${size} is ${height}px tall, too tall for one picture: ${files.length} pieces`,
+			);
+		}
+		for (const file of files) console.log(path.relative(ROOT, file));
+	} catch (error) {
+		faults.push(`${route} at ${size}: not photographed: ${String(error).split('\n')[0]}`);
+	}
+	return faults;
 }
 
 async function main() {
@@ -192,28 +238,7 @@ async function main() {
 				});
 				page.on('pageerror', (error) => faults.push(`${where()}: ${error}`));
 				for (const route of routes) {
-					try {
-						// Before anything can fail, so a failed run leaves no earlier
-						// run's pictures to be compared as if they were this one's.
-						clearPictures(out, route, size);
-						// A screen still changing would differ from one run to the next,
-						// so it is a fault, though it is still photographed.
-						const unsettled = await openSettled(page, origin + route);
-						if (unsettled) faults.push(`${route} at ${size}: ${unsettled}`);
-						const spill = await page.evaluate(
-							() => document.documentElement.scrollWidth - document.documentElement.clientWidth,
-						);
-						if (spill > 0) faults.push(`${route} at ${size}: scrolls sideways by ${spill}px`);
-						const { files, height } = await photograph(page, out, route, size);
-						if (files.length > 1) {
-							console.log(
-								`${route} at ${size} is ${height}px tall, too tall for one picture: ${files.length} pieces`,
-							);
-						}
-						for (const file of files) console.log(path.relative(ROOT, file));
-					} catch (error) {
-						faults.push(`${route} at ${size}: not photographed: ${String(error).split('\n')[0]}`);
-					}
+					faults.push(...(await takeScreen(page, origin, route, out, size, locale)));
 				}
 			},
 			locale,

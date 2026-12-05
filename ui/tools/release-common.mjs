@@ -276,6 +276,8 @@ export const CHECKLIST_ITEMS = [
 	"A Demo's Sample Library builds on this release: `just sample-library` prints what it holds.",
 	'`just audit` is clean, or each advisory it reports is recorded in `deny.toml` with its reasoning.',
 	"The agent image has Alpine's security fixes: if the Alpine release it is built on has published fixes for a package in it since it was last built, the bump branch edits the rebuild line in `agent-image/Dockerfile`.",
+	"Kamosu's image is built on the newest base images: the distroless runtime digest, Rust in the Dockerfile and `rust-toolchain.toml`, and the Node major.",
+	'Every step under `### After upgrading` that a Demo needs is made on the public demo before the release moves it.',
 	'`THIRD_PARTY_NOTICES.md` matches the dependencies that ship.',
 	'The release title and notes are drafted.',
 ];
@@ -321,4 +323,28 @@ export function parseChecklist(body) {
 		})),
 		missing: CHECKLIST_ITEMS.filter((item) => !found.has(item)),
 	};
+}
+
+// ---------------------------------------------------------------------------
+// The pictures a release retook (#801)
+
+function pictureList(pictures) {
+	return pictures.map((file) => `- \`${file}\``).join('\n');
+}
+
+// The section of the version-bump pull request that names every picture the
+// bump branch changed when it opened, for the maintainer to see before
+// approving the release. The Files tab shows each one before and after.
+export function picturesSection(version, pictures) {
+	const heading = '## Pictures this release retook';
+	if (pictures.length === 0) {
+		return `${heading}\n\n\`just release-prepare ${version}\` took every picture the docs show again from this release's Sample Library, and each came out as it is committed.`;
+	}
+	return `${heading}\n\n\`just release-prepare ${version}\` took every picture the docs show again from this release's Sample Library, and these changed. The Files tab shows each one before and after. The maintainer sees them before approving the release.\n\n${pictureList(pictures)}`;
+}
+
+// A comment for a later push to the bump branch that changes pictures the
+// body does not name, retaken by a later run or changed by a review fix.
+export function picturesComment(version, pictures) {
+	return `This push to the bump branch changes these pictures, which the maintainer sees before approving v${version}. The Files tab shows each one before and after.\n\n${pictureList(pictures)}\n`;
 }

@@ -7,8 +7,15 @@
  * (`yieldScale`). The mark, the meal's sheet and the answer to a send are
  * all said from those two numbers, so they never disagree.
  */
-import { plainNumber, yieldScale } from '#lib/offline/shopping.js';
-import { writtenCount, type Wanted, type Written } from '#lib/how-much.js';
+import { plainNumberIn, yieldScale } from '#lib/offline/shopping.js';
+import {
+	nounFor,
+	writtenCount,
+	type Wanted,
+	type Written,
+	type YieldNouns,
+} from '#lib/how-much.js';
+import { getLocale } from '#lib/paraglide/runtime.js';
 
 /** The tick a sent meal is marked with, as an SVG path. */
 export const TICK = 'M5 12.5l4.2 4.2L19 7';
@@ -28,21 +35,23 @@ interface Planned {
 export const factorOf = (meal: Planned): number =>
 	yieldScale(meal.planned_yield, meal.written_yield);
 
+const figure = (quantity: number): string => plainNumberIn(quantity, getLocale());
+
 /**
  * A factor of a recipe in its own words: `6 servings` where its Yield counts,
- * and `×2` where it does not or where it states none.
+ * its noun worded for the count with `nouns`, and `×2` where it does not or where it states none.
  */
-export function amountOf(written: Written, factor: number): string {
+export function amountOf(written: Written, factor: number, nouns?: YieldNouns): string {
 	const count = writtenCount(written);
-	return written && count !== null
-		? `${plainNumber(factor * count)} ${written.noun}`
-		: `×${plainNumber(factor)}`;
+	if (!written || count === null) return `×${figure(factor)}`;
+	const amount = figure(factor * count);
+	return `${amount} ${nounFor(amount, written, nouns)}`;
 }
 
 /** A factor as the mark counts it, with no noun: `4`, or `×2`. */
 export function countOf(written: Written, factor: number): string {
 	const count = writtenCount(written);
-	return count !== null ? plainNumber(factor * count) : `×${plainNumber(factor)}`;
+	return count !== null ? figure(factor * count) : `×${figure(factor)}`;
 }
 
 /**

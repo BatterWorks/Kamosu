@@ -84,6 +84,44 @@ export function devOrigin(env = devEnv()) {
 }
 
 /**
+ * The titles of the cards that belong to the browser a tool drives and not
+ * to the screen: "your library isn't on this phone yet" and its kin, in one
+ * Language. They are found by their titles, read from the message file so a
+ * reworded card is still found. `just proto-new` strips them from a capture,
+ * `just ux-measure` hides them before it counts (#629), and `just screens`
+ * before it photographs (#660).
+ * @param {string} [locale]
+ */
+export function browserCardTitles(locale = 'en') {
+	const messages = JSON.parse(
+		fs.readFileSync(path.join(ROOT, 'ui', 'messages', `${locale}.json`), 'utf8'),
+	);
+	return Object.entries(messages)
+		.filter(([key]) => /^offline_(\w+_)?title(_\w+)?$/.test(key))
+		.map(([, text]) => String(text));
+}
+
+/**
+ * Hide the test browser's own cards (`browserCardTitles`) on the page, before
+ * it is counted or photographed: `just ux-measure` (#629), `just ux-walk`
+ * (#639) and `just screens` (#660). It is a style rule, not a change to the
+ * cards standing now, so a card drawn afterwards is hidden too: one the
+ * browser's install offer or a worker's message puts up between the hiding
+ * and the picture. It lasts until the page loads again.
+ * @param {import('playwright').Page} page
+ * @param {string} [locale]
+ */
+export async function hideBrowserCards(page, locale = 'en') {
+	await page.evaluate((titles) => {
+		const rule = document.createElement('style');
+		rule.textContent = titles
+			.map((title) => `section[aria-label="${CSS.escape(title)}"] { display: none !important; }`)
+			.join('\n');
+		document.head.append(rule);
+	}, browserCardTitles(locale));
+}
+
+/**
  * The cookie file of the Session a label names.
  * @param {string} label
  */
@@ -243,20 +281,36 @@ export function chromePath(env, searchPath = process.env.PATH ?? '') {
 }
 
 /**
- * Start the browser. `webkit` is Safari's engine, which Playwright downloads
- * itself; anything else is the Chrome already on this machine.
- * @param {{ webkit?: boolean }} [options]
+ * What the tools start Chrome with, beyond Playwright's own.
  */
-export async function openBrowser({ webkit = false } = {}) {
+export const CHROME_ARGS = [
+	// Chrome paints part of a tile again where it can, and the edges it
+	// smooths came out a shade apart from one run to the next: 117 pixels
+	// at the corners of buttons on Settings (#529). Painting whole tiles
+	// gave the same picture 8 times in 8 where three versions came before.
+	'--disable-partial-raster',
+	// The proxy in front of the dev instance closes an HTTP/2 connection
+	// after its 1000th request, and vite serves every module on its own, so
+	// a run reaches 1000 a few pages in (#640). A request Chrome had just put
+	// on that connection failed with net::ERR_FAILED and was not sent again:
+	// a page lost its fonts, its logo or its first reads, at a different size
+	// each run. Over HTTP/1.1 the proxy says on the last answer that the
+	// connection ends, so nothing is ever sent on it.
+	'--disable-http2',
+];
+
+/**
+ * Start the browser. `webkit` is Safari's engine, which Playwright downloads
+ * itself; anything else is the Chrome already on this machine, the one `env`
+ * names, read from `.env` unless a test hands it another.
+ * @param {{ webkit?: boolean, env?: Record<string, string> }} [options]
+ */
+export async function openBrowser({ webkit = false, env } = {}) {
 	const playwright = await import('playwright');
 	if (!webkit) {
 		return playwright.chromium.launch({
-			executablePath: chromePath(devEnv()),
-			// Chrome paints part of a tile again where it can, and the edges it
-			// smooths came out a shade apart from one run to the next: 117 pixels
-			// at the corners of buttons on Settings (#529). Painting whole tiles
-			// gave the same picture 8 times in 8 where three versions came before.
-			args: ['--disable-partial-raster'],
+			executablePath: chromePath(env ?? devEnv()),
+			args: CHROME_ARGS,
 		});
 	}
 	try {
@@ -280,29 +334,70 @@ export async function openBrowser({ webkit = false } = {}) {
  * @param {string} secret
  * @param {number[]} size
  * @param {string} [locale]
+ * @param {{ touch?: boolean, timezone?: string }} [options] a touch screen and a time zone, as `toolContext` takes them
  */
-export async function signedInContext(browser, origin, secret, [width, height], locale = 'en') {
-	const context = await browser.newContext({
-		viewport: { width, height },
-		serviceWorkers: 'block',
-		reducedMotion: 'reduce',
-	});
-	await context.addInitScript((chosen) => localStorage.setItem('PARAGLIDE_LOCALE', chosen), locale);
-	await holdWindowStill(context);
-	await holdCodeStill(context);
-	await leaveNoTrace(context);
+export async function signedInContext(browser, origin, secret, size, locale = 'en', options = {}) {
+	const context = await toolContext(browser, size, locale, options);
 	await context.addCookies([
 		{
 			// `__Host-` takes a cookie for this host alone, with no Domain, so it
 			// is given by its address rather than by a domain and a path (#368).
+			// Chrome refuses a Secure cookie given for http://localhost, but
+			// sends one given for its https form there, since it holds localhost
+			// safe: so `just ux-measure` signs in to an instance on plain HTTP.
 			name: '__Host-kamosu_session',
 			value: secret,
-			url: `${new URL(origin).origin}/`,
+			url: `${new URL(origin).origin.replace(/^http:\/\/localhost\b/, 'https://localhost')}/`,
 			httpOnly: true,
 			secure: true,
 			sameSite: 'Lax',
 		},
 	]);
+	return context;
+}
+
+/**
+ * A browser context of one size as every tool opens one, signed in to
+ * nothing: its interface in `locale`, the service worker kept out, and what
+ * the tools do held off the screen (`holdWindowStill`, `holdCodeStill`,
+ * `leaveNoTrace`). `just ux-measure` opens the pages a secret link leads to
+ * in one, as the stranger holding the link does (#629).
+ *
+ * With `touch`, the window is a touch screen with no mouse, as a phone or an
+ * iPad is, so a screen draws what it draws there: the `(hover: hover)` gate
+ * hides what only a pointer sees (#223).
+ *
+ * With `timezone`, the window's clock reads in that zone rather than this
+ * machine's, so `just docs-pictures` draws the same dates anywhere (#792).
+ *
+ * With `worker`, the service worker is let in, so Kamosu can keep its copy of
+ * the library on the device, as the docs' pictures of it need (#799).
+ * @param {import('playwright').Browser} browser
+ * @param {number[]} size
+ * @param {string} [locale]
+ * @param {{ touch?: boolean, timezone?: string, worker?: boolean }} [options]
+ */
+export async function toolContext(
+	browser,
+	[width, height],
+	locale = 'en',
+	{ touch = false, timezone, worker = false } = {},
+) {
+	const context = await browser.newContext({
+		viewport: { width, height },
+		...(touch ? { hasTouch: true, isMobile: true } : {}),
+		...(timezone ? { timezoneId: timezone } : {}),
+		serviceWorkers: worker ? 'allow' : 'block',
+		reducedMotion: 'reduce',
+	});
+	// Only into a browser that has chosen none yet: a screen that changes the
+	// Language and loads itself again keeps what it chose (#639).
+	await context.addInitScript((chosen) => {
+		if (!localStorage.getItem('PARAGLIDE_LOCALE')) localStorage.setItem('PARAGLIDE_LOCALE', chosen);
+	}, locale);
+	await holdWindowStill(context);
+	await holdCodeStill(context);
+	await leaveNoTrace(context);
 	return context;
 }
 
@@ -379,6 +474,12 @@ export async function holdCodeStill(context) {
  *   reorders Home for the next run. The tools' browser does not tell it:
  *   the shelf follows only what a person opened. A person opening a recipe
  *   between two runs is a real change, and the pictures say so.
+ * - **Home's "never cooked".** The instance shuffles every recipe its reader
+ *   has not cooked and keeps the first twelve, afresh on each read (#151), so
+ *   no two runs drew that shelf alike (#643). The tools' browser gets the
+ *   same recipes the library's own "never cooked" filter finds, by name, cut
+ *   to the length the instance cut its shelf to. A cook's browser still
+ *   shuffles.
  *
  * The routes see every request because `signedInContext` keeps the service
  * worker out: a worker's own requests would pass them by.
@@ -392,6 +493,37 @@ export async function leaveNoTrace(context) {
 		for (const session of answer.result.sessions) {
 			if (session.current) session.last_used_at = session.created_at;
 		}
+		await route.fulfill({ response, json: answer });
+	});
+	await context.route('**/api/op/home_shelves', async (route) => {
+		const response = await route.fetch();
+		const answer = await response.json().catch(() => undefined);
+		const shelf = answer?.ok
+			? answer.result.shelves.find(
+					(/** @type {{ name: string }} */ each) => each.name === 'never_cooked',
+				)
+			: undefined;
+		if (!shelf) return route.fulfill({ response });
+		// The same request, cookie and all, asked of the library's filter.
+		const searchResponse = await route.fetch({
+			url: new URL('/api/op/search_recipes', route.request().url()).href,
+			postData: JSON.stringify({ cooking: ['never_cooked'], mine: true }),
+		});
+		const searched = await searchResponse.json().catch(() => undefined);
+		if (!searched?.ok) {
+			console.warn(
+				`Home's "never cooked" is shown shuffled: the search for it answered ${searchResponse.status()}`,
+			);
+			return route.fulfill({ response });
+		}
+		const byName = new Intl.Collator('en', { sensitivity: 'base' });
+		shelf.recipes = searched.result.recipes
+			.sort(
+				(/** @type {{ title: string, lineage_id: string }} */ a, /** @type {typeof a} */ b) =>
+					byName.compare(a.title, b.title) || (a.lineage_id < b.lineage_id ? -1 : 1),
+			)
+			.slice(0, shelf.recipes.length)
+			.map((/** @type {Record<string, unknown>} */ recipe) => ({ ...recipe, matched: null }));
 		await route.fulfill({ response, json: answer });
 	});
 	await context.route('**/api/op/note_recipe_opened', (route) =>
@@ -458,10 +590,12 @@ const watching = new WeakSet();
  * depending on which was quicker that time.
  * @param {import('playwright').Page} page
  * @param {string} url
- * @param {{ limit?: number }} [options] how long to wait, in ms; a test waits less
+ * @param {{ limit?: number, quiet?: number }} [options] how long to wait, in ms, a test
+ *   waiting less; and how long the screen must be still, `just ux-measure` asking for
+ *   the research note's two seconds (#629)
  * @returns {Promise<string | undefined>} what was still changing, or nothing once settled
  */
-export async function openSettled(page, url, { limit = SETTLE_LIMIT_MS } = {}) {
+export async function openSettled(page, url, { limit = SETTLE_LIMIT_MS, quiet = QUIET_MS } = {}) {
 	if (!watching.has(page)) {
 		watching.add(page);
 		// Before the page's own scripts, so the first change they make counts.
@@ -480,13 +614,37 @@ export async function openSettled(page, url, { limit = SETTLE_LIMIT_MS } = {}) {
 	}
 	const open = new Set();
 	let lastRequest = Date.now();
+	/**
+	 * Where the page on its way to replace the one shown is, without its
+	 * fragment, or nothing when none is.
+	 */
+	let coming = '';
+	/** @param {string} url */
+	const unfragmented = (url) => url.split('#')[0];
 	/** @param {import('playwright').Request} request */
 	const began = (request) => {
 		// Playwright never says how a request the page left behind ended:
-		// once the page loads anew, what the old one asked for is forgotten.
-		if (request.isNavigationRequest() && request.frame() === page.mainFrame()) open.clear();
+		// once the page loads anew, what the old one asked for is forgotten,
+		// here and again in `replaced`.
+		if (request.isNavigationRequest() && request.frame() === page.mainFrame()) {
+			open.clear();
+			coming = unfragmented(request.url());
+		}
 		open.add(request);
 		lastRequest = Date.now();
+	};
+	// The page shown goes on running until the next one replaces it, and
+	// what it asks for in that time is forgotten too: the recipe list
+	// preloaded a recipe's code as the cooking screen came in, and the wait
+	// held on to it for the whole limit (#635). The new page asks for
+	// nothing before it is in, so whatever is open then is the old one's.
+	// Only the page that was asked for replaces it: a screen changing its own
+	// address keeps its requests, after a load that never came in too.
+	/** @param {import('playwright').Frame} frame */
+	const replaced = (frame) => {
+		if (frame !== page.mainFrame() || !coming || unfragmented(frame.url()) !== coming) return;
+		coming = '';
+		open.clear();
 	};
 	/** @param {import('playwright').Request} request */
 	const ended = (request) => {
@@ -496,6 +654,7 @@ export async function openSettled(page, url, { limit = SETTLE_LIMIT_MS } = {}) {
 	page.on('request', began);
 	page.on('requestfinished', ended);
 	page.on('requestfailed', ended);
+	page.on('framenavigated', replaced);
 	try {
 		const deadline = Date.now() + limit;
 		const { origin } = new URL(url);
@@ -553,8 +712,8 @@ export async function openSettled(page, url, { limit = SETTLE_LIMIT_MS } = {}) {
 			const reasons = [
 				open.size > 0 &&
 					`waiting on ${[...new Set([...open].map((request) => request.url().slice(origin.length)))].join(', ')}`,
-				open.size === 0 && sinceRequest < QUIET_MS && 'a request just ended',
-				look.sinceChange < QUIET_MS && 'the page just changed',
+				open.size === 0 && sinceRequest < quiet && 'a request just ended',
+				look.sinceChange < quiet && 'the page just changed',
 				look.fonts !== 'loaded' && 'a font is loading',
 				!look.drawn && 'a picture is loading',
 			].filter(Boolean);
@@ -566,6 +725,7 @@ export async function openSettled(page, url, { limit = SETTLE_LIMIT_MS } = {}) {
 		page.off('request', began);
 		page.off('requestfinished', ended);
 		page.off('requestfailed', ended);
+		page.off('framenavigated', replaced);
 	}
 }
 

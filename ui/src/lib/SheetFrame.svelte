@@ -11,7 +11,7 @@
 	The frame owns what thirteen sheets each repeated, or forgot:
 
 	- the dimmed page behind;
-	- Escape, which closes it;
+	- Escape, which closes it, and a tap on the dimmed page, which does too;
 	- the caret, which moves in when it opens and goes back to what opened it
 	  when it closes, so a keyboard user never loses their place on the page;
 	- Enter, which confirms where the sheet says it has one clear confirm.
@@ -31,8 +31,8 @@
 
 	type Props = Named & {
 		/**
-		 * Escape. A sheet that must not close just now (a save on its way)
-		 * says so by doing nothing here.
+		 * Escape, or a tap on the dimmed page. A sheet that must not close just
+		 * now (a save on its way) says so by doing nothing here.
 		 */
 		onclose: () => void;
 		/**
@@ -155,8 +155,18 @@
 
 <svelte:window onkeydown={onKey} />
 
+<!-- A tap on the dimmed page closes the sheet, as Escape does: a phone has no
+     Escape, and a sheet with no Close of its own left a cook with no way out.
+     Hidden from a screen reader, which closes it with Escape or the sheet's
+     own button. -->
 {#if dimmed}
-	<div class="fixed inset-0 z-40 {DIM[dimWith]}" data-sheet-dimming></div>
+	<div
+		class="fixed inset-0 z-40 {DIM[dimWith]}"
+		data-sheet-dimming
+		aria-hidden="true"
+		role="presentation"
+		onclick={onclose}
+	></div>
 {/if}
 <div
 	bind:this={dialog}

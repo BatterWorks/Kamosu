@@ -167,6 +167,7 @@ const READ_BACK = {
 				created_at: '2026-09-21T00:00:00Z',
 				translates_version_id: null,
 				scaled_to: null,
+				yield_nouns: null,
 				language: 'en',
 				components: [],
 				content: content(),
@@ -593,8 +594,13 @@ describe('writing a recipe', () => {
 
 		expect(await screen.findByText('No ingredients yet.')).toBeInTheDocument();
 		expect(screen.getByText('No method yet.')).toBeInTheDocument();
-		for (const name of ['Add a line', 'Add a step']) {
-			expect(screen.getByRole('button', { name })).toBeInTheDocument();
+		// Each list stands in the `Section` its heading is drawn by (#762).
+		for (const [heading, name] of [
+			['Ingredients', 'Add a line'],
+			['Method', 'Add a step'],
+		]) {
+			const section = screen.getByRole('heading', { level: 2, name: heading }).closest('section');
+			expect(section).toContainElement(screen.getByRole('button', { name }));
 		}
 		expect(screen.getAllByRole('button', { name: 'Add a heading' })).toHaveLength(2);
 
@@ -1417,7 +1423,7 @@ async function pasteIn(
  */
 function pasteSides(): [number, number] {
 	const headings = screen.getAllByRole('heading', { level: 3 });
-	const rows = screen.getAllByRole('button', { name: 'Start the method at this line' });
+	const rows = within(screen.getByRole('dialog')).getAllByRole('listitem');
 	const method = headings[1] as HTMLElement;
 	const below = rows.filter(
 		(row) => method.compareDocumentPosition(row) & Node.DOCUMENT_POSITION_FOLLOWING,
@@ -1515,22 +1521,26 @@ describe('pasting a whole recipe', () => {
 		// an ingredient nor a step, so a count-only assertion here witnesses
 		// nothing at all.
 		expect(pasteSides()).toEqual([3, 2]);
-		await fireEvent.click(screen.getByRole('button', { name: 'A line later' }));
+		await fireEvent.click(screen.getByRole('button', { name: /^A line later/ }));
 		expect(pasteSides()).toEqual([4, 1]);
 
 		// All the way to the end: the method empties, and says so in its own
 		// words rather than in the ingredients'.
-		await fireEvent.click(screen.getByRole('button', { name: 'A line later' }));
+		await fireEvent.click(screen.getByRole('button', { name: /^A line later/ }));
 		expect(pasteSides()).toEqual([5, 0]);
 		// Scoped to the sheet: the page underneath is an empty recipe, so it is
 		// saying the same thing for its own reasons.
 		expect(within(screen.getByRole('dialog')).getByText('No method yet.')).toBeInTheDocument();
 
-		// And a long way, in one tap, by naming the line the method starts at:
+		// And a long way, by choosing the line the method starts at:
 		// back from four to two, which a screen offering only the two buttons
 		// would have taken two taps to do.
-		const rows = screen.getAllByRole('button', { name: 'Start the method at this line' });
-		await fireEvent.click(rows[2] as HTMLElement);
+		await fireEvent.click(screen.getByRole('button', { name: 'Choose the line' }));
+		await fireEvent.click(
+			screen.getByRole('button', {
+				name: 'Start the method at: chilli oil, to taste',
+			}),
+		);
 		expect(pasteSides()).toEqual([2, 3]);
 		await fireEvent.click(screen.getByRole('button', { name: 'Use it' }));
 

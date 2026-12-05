@@ -324,7 +324,7 @@ impl Core {
             .map_err(|e| OpError::bad_request(format!("the device's passkey was refused: {e}")))?;
         let stored = serde_json::to_string(&passkey)
             .map_err(|e| OpError::internal(format!("cannot keep the passkey: {e}")))?;
-        let id = format!("pk_{}", hex::encode(random_bytes(8)));
+        let id = new_id("pk");
         let created_at: String = self.db().with_conn(|conn| {
             conn.query_row(
                 "INSERT INTO passkeys (id, person_id, name, rp_id, credential_id, passkey) \

@@ -293,9 +293,11 @@ mod tests {
         // order it shows them (ui/src/lib/tokens.ts), and a second hand-kept
         // list here would be one more thing to fall behind the stylesheet.
         let colours = vars.keys().filter(|k| k.starts_with("--color-")).count();
-        // Seventeen from #36, the indigo under the pointer from #203, and the
-        // History's fourth and fifth line colours from #250.
-        assert_eq!(colours, 20, "the whole palette is present");
+        // Seventeen from #36, the indigo under the pointer from #203, the
+        // History's fourth and fifth line colours from #250, and the cooking
+        // room's softer words, button outline, beni and kinari under the
+        // pointer from #651.
+        assert_eq!(colours, 24, "the whole palette is present");
         let steps = vars
             .keys()
             .filter(|k| {
@@ -305,11 +307,14 @@ mod tests {
             })
             .count();
         assert_eq!(
-            steps, 20,
+            steps, 26,
             "step, title, line, list-title, shelf-heading, tile-title, panel-figure, body, \
-             step-reading, read, label; and the cooking screen read from the counter (#197): \
+             step-reading, read, label; the letters down Recipes' edge, on the phone and wide \
+             (#650): letter, letter-wide; the cooking screen read from the counter (#197): \
              step-far, step-reading-far, panel-figure-far, body-far, line-far, read-far, label-far, \
-             foot-far, next-step"
+             foot-far, next-step; a busy step's middle figure, on the phone and from the \
+             counter (#681): panel-figure-mid, panel-figure-mid-far; and the shell (#655): name, \
+             place"
         );
     }
 }

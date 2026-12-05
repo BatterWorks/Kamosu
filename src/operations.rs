@@ -157,14 +157,21 @@ pub fn mint_invite(core: &Core, invocation: &Invocation, input: Value) -> Result
             ));
         }
     };
-    let link = match input.get("kitchen_id").and_then(Value::as_str) {
-        Some(kitchen_id) => {
-            let caller = caller_of(invocation)?;
-            core.mint_invite_into_kitchen(&caller.person_id, kitchen_id, is_operator)?
-        }
-        None => core.mint_invite(is_operator)?,
-    };
-    Ok(json!({ "link": link }))
+    let caller = caller_of(invocation)?;
+    let kitchen_id = input.get("kitchen_id").and_then(Value::as_str);
+    let (id, link) = core.mint_invite_with_id(&caller.person_id, kitchen_id, is_operator)?;
+    Ok(json!({ "id": id, "url": at_public_address(core, &link), "link": link }))
+}
+
+/// A link's path at the instance's public address, or `null` while none is
+/// set (#648): an invite or a recovery link goes to someone who may be
+/// outside, as a Share Link does, so it carries the address the Operator gave
+/// rather than the browser's of whoever minted it (#663).
+fn at_public_address(core: &Core, path: &str) -> Value {
+    match core.public_address() {
+        Some(address) => json!(format!("{address}{path}")),
+        None => Value::Null,
+    }
 }
 
 pub fn disable_account(
@@ -178,6 +185,19 @@ pub fn disable_account(
         .ok_or_else(|| OpError::bad_request("disable_account takes { name }"))?;
     core.end_account(caller_of(invocation)?, name, false)?;
     Ok(json!({ "disabled": true }))
+}
+
+pub fn enable_account(
+    core: &Core,
+    invocation: &Invocation,
+    input: Value,
+) -> Result<Value, OpError> {
+    let name = input
+        .get("name")
+        .and_then(Value::as_str)
+        .ok_or_else(|| OpError::bad_request("enable_account takes { name }"))?;
+    core.enable_account(caller_of(invocation)?, name)?;
+    Ok(json!({ "enabled": true }))
 }
 
 pub fn delete_account(
@@ -202,7 +222,8 @@ pub fn mint_recovery_link(
         .get("name")
         .and_then(Value::as_str)
         .ok_or_else(|| OpError::bad_request("mint_recovery_link takes { name }"))?;
-    Ok(json!({ "link": core.mint_recovery_link(name)? }))
+    let link = core.mint_recovery_link(name)?;
+    Ok(json!({ "url": at_public_address(core, &link), "link": link }))
 }
 
 pub fn list_account_links(
@@ -684,7 +705,8 @@ pub fn invite_to_kitchen(
         .ok_or_else(|| OpError::bad_request("invite_to_kitchen takes { kitchen_id }"))?;
     let caller = caller_of(invocation)?;
     let (id, secret) = core.invite_to_kitchen(&caller.person_id, kitchen_id)?;
-    Ok(json!({ "invite_id": id, "secret": secret }))
+    let url = at_public_address(core, &format!("/kitchen-invite/{secret}"));
+    Ok(json!({ "invite_id": id, "secret": secret, "url": url }))
 }
 
 pub fn accept_kitchen_invite(
@@ -815,7 +837,8 @@ pub fn invite_to_cookbook(
 ) -> Result<Value, OpError> {
     let caller = caller_of(invocation)?;
     let (id, secret) = core.invite_to_cookbook(&caller.person_id)?;
-    Ok(json!({ "invite_id": id, "secret": secret }))
+    let url = at_public_address(core, &format!("/cookbook-invite/{secret}"));
+    Ok(json!({ "invite_id": id, "secret": secret, "url": url }))
 }
 
 pub fn cancel_cookbook_invite(
@@ -1621,8 +1644,9 @@ pub fn import(core: &Core, invocation: &Invocation, input: Value) -> Result<Valu
 /// One that hands over nothing is refused in its own page's words.
 ///
 /// A link this instance minted is answered here, with no fetch at all. Its
-/// Secret is long enough that finding it here settles whose it is, whatever
-/// host the pasted address names; and the guarded client refuses a
+/// Secret found here is taken as settling whose it is, whatever host the
+/// pasted address names: two instances minting one Secret is a chance in
+/// hundreds of millions for each two links of one name (#682). And the guarded client refuses a
 /// home-network address (ADR 0033), which is where most instances live.
 pub fn import_web_link(
     core: &Core,
@@ -1819,7 +1843,7 @@ pub fn preview_shared_recipe(
         progress.report(0, None, "asking for the recipe file".to_string());
     }
     let bytes = shared_recipe_file(core, &link)?.ok_or_else(not_shared)?;
-    let shared_by = match core.read_shared_recipe(&link.token) {
+    let shared_by = match core.read_shared_recipe(&link.token, None) {
         Ok(shared) => shared["shared_by"].as_str().map(str::to_string),
         Err(_) => crate::web_import::fetch_shared_by(&link.page_url),
     };
@@ -1834,7 +1858,7 @@ fn shared_recipe_file(
     core: &Core,
     link: &crate::web_import::ShareLink,
 ) -> Result<Option<Vec<u8>>, OpError> {
-    match core.read_shared_recipe(&link.token) {
+    match core.read_shared_recipe(&link.token, None) {
         Ok(_) => {
             return core
                 .shared_bundle_here(&link.token)
@@ -2336,8 +2360,13 @@ pub fn read_shared_recipe(
     let token = input
         .get("token")
         .and_then(Value::as_str)
-        .ok_or_else(|| OpError::bad_request("read_shared_recipe takes { token }"))?;
-    core.read_shared_recipe(token)
+        .ok_or_else(|| OpError::bad_request("read_shared_recipe takes { token, measures? }"))?;
+    // The Catalogue's schema already holds `measures` to `metric` or `us`.
+    let measures = input
+        .get("measures")
+        .and_then(Value::as_str)
+        .and_then(crate::units::Measures::picked);
+    core.read_shared_recipe(token, measures)
 }
 
 pub fn branch_point(core: &Core, invocation: &Invocation, input: Value) -> Result<Value, OpError> {

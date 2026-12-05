@@ -18,6 +18,7 @@
 	import { useKamosu } from '#lib/kamosu.js';
 	import { OperationError } from '#lib/api/client.js';
 	import { joinedNames } from '#lib/cookbook.js';
+	import Section from '#lib/shell/Section.svelte';
 	import type { GetCookbookOutput } from '#lib/api/catalogue.js';
 
 	type Join = GetCookbookOutput['joins'][number];
@@ -90,8 +91,7 @@
 					type="button"
 					onclick={() => answer(join, true)}
 					disabled={busy === join.join_id}
-					class="min-h-12 rounded-sm bg-accent px-4 text-body font-semibold text-on-accent
-					disabled:opacity-60"
+					class="second-button"
 				>
 					{m.cookbook_invite_accept()}
 				</button>
@@ -99,27 +99,26 @@
 					type="button"
 					onclick={() => answer(join, false)}
 					disabled={busy === join.join_id}
-					class="min-h-12 rounded-sm border border-rule px-4 text-body font-medium text-ink-2
-					disabled:opacity-60"
+					class="second-button"
 				>
 					{m.cookbook_join_no()}
 				</button>
 			</div>
 		{:else}
-			<h2 class="text-label font-medium text-accent uppercase">
-				{m.cookbook_join_waiting_title({ names: others(join) })}
-			</h2>
-			<p class="mt-2 text-body text-ink">
-				{m.cookbook_join_waiting_on({ names: names(join.waiting_on) })}
-			</p>
-			<button
-				type="button"
-				class="mt-2 text-label text-support underline disabled:opacity-60"
-				disabled={busy === join.join_id}
-				onclick={() => answer(join, false)}
-			>
-				{join.you === 'accepted' ? m.cookbook_join_take_back() : m.cookbook_join_call_off()}
-			</button>
+			<!-- The heading opens the card, so nothing stands above it. -->
+			<Section heading={m.cookbook_join_waiting_title({ names: others(join) })} class="mt-0!">
+				<p class="text-body text-ink">
+					{m.cookbook_join_waiting_on({ names: names(join.waiting_on) })}
+				</p>
+				<button
+					type="button"
+					class="mt-2 text-label text-support underline disabled:opacity-60"
+					disabled={busy === join.join_id}
+					onclick={() => answer(join, false)}
+				>
+					{join.you === 'accepted' ? m.cookbook_join_take_back() : m.cookbook_join_call_off()}
+				</button>
+			</Section>
 		{/if}
 	</div>
 {/each}

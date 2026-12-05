@@ -1,0 +1,51 @@
+---
+// Starlight's footer, with two lines of Kamosu's own (#793): a way to report
+// a problem with this page on GitHub, and, when the build counts visits, a
+// line saying they are counted without cookies. A build without the counter's
+// settings loads no counter and says nothing about one.
+import Pagination from 'virtual:starlight/components/Pagination';
+import { counterFrom } from '../../settings.mjs';
+
+const ISSUES = 'https://github.com/BatterWorks/Kamosu/issues/new';
+
+const { entry } = Astro.locals.starlightRoute;
+const page = new URL(Astro.url.pathname, Astro.site ?? Astro.url).href;
+const report = new URL(ISSUES);
+report.searchParams.set('title', `Docs: ${entry.data.title}`);
+report.searchParams.set('body', `Page: ${page}\n\nWhat is wrong or missing:\n`);
+
+const counted = counterFrom(process.env) !== null;
+---
+
+<footer class="sl-flex">
+	<Pagination />
+	<div class="kamosu-footer">
+		<a href={report.href}>Report a problem with this page</a>
+		{counted && <p>Visits to this site are counted without cookies.</p>}
+	</div>
+</footer>
+
+<style>
+	footer {
+		flex-direction: column;
+		gap: 1.5rem;
+	}
+	.kamosu-footer {
+		margin-top: 2rem;
+		padding-top: 1rem;
+		border-top: 1px solid var(--sl-color-hairline);
+		font-size: var(--sl-text-sm);
+		color: var(--sl-color-gray-3);
+		display: flex;
+		flex-wrap: wrap;
+		gap: 0.5rem 2rem;
+		justify-content: space-between;
+	}
+	.kamosu-footer a {
+		color: var(--sl-color-text-accent);
+		text-underline-offset: 0.2em;
+	}
+	.kamosu-footer p {
+		margin: 0;
+	}
+</style>

@@ -24,6 +24,7 @@
 	import { longest } from '#lib/longest.js';
 	import type { ListAttemptsOutput, PromoteAsCookedOutput } from '#lib/api/catalogue.js';
 	import Screen from '#lib/shell/Screen.svelte';
+	import Section from '#lib/shell/Section.svelte';
 	import Empty from '#lib/shell/Empty.svelte';
 	import { rereads } from '#lib/offline/device.svelte.js';
 	import { useKeeping } from '#lib/offline/outbox.js';
@@ -32,7 +33,7 @@
 	import { DRAWN } from '#lib/drop-drawings.js';
 	import DropHere from '#lib/DropHere.svelte';
 	import AttemptPhoto from '#lib/offline/AttemptPhoto.svelte';
-	import { said } from '#lib/how-much.js';
+	import { said, saidOf } from '#lib/how-much.js';
 	import { cookingDay } from '#lib/cooking-day.js';
 	import { onlyOnThisPhone } from '#lib/offline/outbox.js';
 	import PhotoToRecipe from '#lib/PhotoToRecipe.svelte';
@@ -254,16 +255,18 @@
 	 * case wears nothing here, as a finished cooking wears no mark.
 	 *
 	 * `?? null` because a diary the phone kept before #109 has no
-	 * `written_yield` on it.
+	 * `written_yield` on it. One kept before #737 has no `yield_nouns`, and
+	 * says the noun as the recipe wrote it.
 	 */
 	function howMuchCooked(entry: ListAttemptsOutput['attempts'][number]): string | null {
-		const cooked = said(entry.cooking_yield);
 		const written = entry.recipe.written_yield ?? null;
+		const nouns = entry.recipe.yield_nouns;
+		const cooked = entry.cooking_yield && saidOf(entry.cooking_yield, written, nouns);
 		// A multiplier on a recipe that says what it makes still says both —
 		// `×½ · the recipe makes 3 servings` (#109: `×2` alone only where the
 		// recipe says nothing).
 		if (!cooked || !written) return cooked;
-		return m.cooked_how_much({ amount: cooked, made: said(written) ?? '' });
+		return m.cooked_how_much({ amount: cooked, made: said(written, nouns) ?? '' });
 	}
 </script>
 
@@ -280,10 +283,7 @@
 		</p>
 
 		{#each months as month (month.key)}
-			<section class="mt-6 first:mt-0">
-				<h2 class="mb-2 border-b border-rule pb-2 text-label font-medium text-accent uppercase">
-					{month.heading}
-				</h2>
+			<Section heading={month.heading} class="mt-6!">
 				<!--
 					On the wide layout a month is a grid of cards (#201), and a
 					cooking opens inside its own card. A card is as tall as the
@@ -382,9 +382,7 @@
 														type="button"
 														aria-pressed={draftRating === verdict}
 														onclick={() => (draftRating = verdict)}
-														class="min-h-8 rounded-sm border px-3 text-read {draftRating === verdict
-															? 'border-accent bg-accent text-on-accent'
-															: 'border-rule text-ink-2'}"
+														class="second-button"
 													>
 														{verdict === null ? m.cooked_rating_none() : ratingLabel(verdict)}
 													</button>
@@ -505,7 +503,7 @@
 											type="button"
 											onclick={() => save(entry)}
 											disabled={saving || deleting}
-											class="min-h-12 rounded-sm bg-accent px-4 py-3 font-display text-body text-on-accent disabled:opacity-60"
+											class="main-button"
 										>
 											{saving ? m.cooked_saving() : m.cooked_save()}
 										</button>
@@ -518,14 +516,14 @@
 													type="button"
 													onclick={() => remove(entry)}
 													disabled={deleting}
-													class="min-h-12 flex-1 rounded-sm border border-support px-4 py-3 text-body text-support disabled:opacity-60"
+													class="second-button flex-1 loses"
 												>
 													{m.cooked_delete_yes()}
 												</button>
 												<button
 													type="button"
 													onclick={() => (confirming = false)}
-													class="min-h-12 flex-1 rounded-sm border border-rule px-4 py-3 text-body text-ink-2"
+													class="second-button flex-1"
 												>
 													{m.cooked_delete_no()}
 												</button>
@@ -534,7 +532,7 @@
 											<button
 												type="button"
 												onclick={() => (confirming = true)}
-												class="min-h-12 rounded-sm border border-rule px-4 py-3 text-body text-support"
+												class="second-button loses"
 											>
 												{m.cooked_delete()}
 											</button>
@@ -552,7 +550,7 @@
 						</li>
 					{/each}
 				</ul>
-			</section>
+			</Section>
 		{/each}
 	{/if}
 

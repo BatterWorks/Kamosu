@@ -15,7 +15,9 @@
 
 	It is a link to the page's parent, which is where it goes when nothing of
 	Kamosu is behind the page. When something is, it goes back instead, exactly
-	as the device's own back would.
+	as the device's own back would. Going to the parent takes this page's place
+	in the history rather than adding to it: added, the parent's own arrow would
+	come back here, and the two would lead to each other for ever (#655).
 -->
 <script lang="ts">
 	import { m } from '#lib/paraglide/messages.js';
@@ -24,8 +26,11 @@
 	interface Props {
 		/** The page's parent: where the arrow goes with nothing behind the page. */
 		parent: string;
-		/** Fixed beside the rail on the wide layout; sticky in the page's flow on the phone. */
-		layout: 'wide' | 'phone';
+		/**
+		 * Fixed beside the rail on the wide layout; sticky in the page's flow on
+		 * the phone; on a recipe's photograph, scrolling away with it (#649).
+		 */
+		layout: 'wide' | 'phone' | 'photo';
 	}
 
 	let { parent, layout }: Props = $props();
@@ -40,9 +45,14 @@
 <a
 	href={parent}
 	onclick={back}
+	data-sveltekit-replacestate
 	aria-label={m.shell_back()}
-	class="z-10 flex h-12 w-12 items-center justify-center border border-rule bg-card text-accent
-	{layout === 'wide' ? 'fixed back-arrow' : 'back-arrow-phone'}"
+	class="z-10 back-arrow text-accent
+	{layout === 'wide'
+		? 'fixed back-arrow-wide'
+		: layout === 'photo'
+			? 'back-arrow-photo'
+			: 'back-arrow-phone'}"
 >
 	<svg
 		viewBox="0 0 24 24"

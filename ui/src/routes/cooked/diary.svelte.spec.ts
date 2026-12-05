@@ -51,7 +51,7 @@ const attempt = (over: Record<string, unknown> = {}) => ({
 /** One line of the diary: that same Attempt, and the recipe it was cooked from. */
 const entry = (over: Record<string, unknown> = {}) => ({
 	...attempt(),
-	recipe: { branch_id: 'b_1', title: 'Miso Soup', written_yield: null },
+	recipe: { branch_id: 'b_1', title: 'Miso Soup', written_yield: null, yield_nouns: null },
 	unkept: null,
 	...over,
 });
@@ -65,7 +65,12 @@ describe('the cooking diary', () => {
 					entry({
 						id: 'at_1',
 						created_at: '2026-07-03T18:00:00.000Z',
-						recipe: { branch_id: 'b_2', title: 'Katsu Curry', written_yield: null },
+						recipe: {
+							branch_id: 'b_2',
+							title: 'Katsu Curry',
+							written_yield: null,
+							yield_nouns: null,
+						},
 					}),
 				],
 			},
@@ -79,6 +84,10 @@ describe('the cooking diary', () => {
 		// not the shelf with a different sort on it.
 		const headings = screen.getAllByRole('heading', { level: 2 }).map((h) => h.textContent);
 		expect(headings).toEqual(['August 2026', 'July 2026']);
+		// Each month is drawn by `Section` (#762).
+		for (const heading of screen.getAllByRole('heading', { level: 2 })) {
+			expect(heading.closest('section')).toHaveClass('mt-8');
+		}
 	});
 
 	it('says how much was cooked, where it was not the recipe as written (#109)', async () => {
@@ -92,12 +101,13 @@ describe('the cooking diary', () => {
 							branch_id: 'b_3',
 							title: 'Cookies',
 							written_yield: { amount: '12', noun: 'servings' },
+							yield_nouns: { one: 'serving', many: 'servings' },
 						},
 					}),
 					entry({
 						id: 'at_2',
 						cooking_yield: { amount: '2', noun: '' },
-						recipe: { branch_id: 'b_2', title: 'Pain', written_yield: null },
+						recipe: { branch_id: 'b_2', title: 'Pain', written_yield: null, yield_nouns: null },
 					}),
 					entry({
 						id: 'at_0',
@@ -106,6 +116,7 @@ describe('the cooking diary', () => {
 							branch_id: 'b_4',
 							title: 'Soupe',
 							written_yield: { amount: '3', noun: 'servings' },
+							yield_nouns: { one: 'serving', many: 'servings' },
 						},
 					}),
 					entry({ id: 'at_1' }),
@@ -124,25 +135,66 @@ describe('the cooking diary', () => {
 		expect(miso?.textContent).not.toMatch(/servings|×/);
 	});
 
+	it('words the noun for its count, on both sides (#737)', async () => {
+		const nouns = { one: 'serving', many: 'servings' };
+		const four = {
+			branch_id: 'b_3',
+			title: 'Soup',
+			written_yield: { amount: '4', noun: 'servings' },
+			yield_nouns: nouns,
+		};
+		renderScreen(Cooked, {
+			list_attempts: {
+				attempts: [
+					entry({ id: 'at_3', cooking_yield: { amount: '1', noun: 'servings' }, recipe: four }),
+					entry({
+						id: 'at_2',
+						cooking_yield: { amount: '2', noun: 'servings' },
+						recipe: { ...four, written_yield: { amount: '1', noun: 'servings' } },
+					}),
+					// Not the recipe's own noun, so it scaled nothing and stays as typed.
+					entry({ id: 'at_1', cooking_yield: { amount: '1', noun: 'trays' }, recipe: four }),
+					// As written: nothing is said.
+					entry({ id: 'at_0', recipe: { ...four, title: 'Plain soup' } }),
+				],
+			},
+		});
+		expect(await screen.findByText('1 serving · the recipe makes 4 servings')).toBeInTheDocument();
+		expect(screen.getByText('2 servings · the recipe makes 1 serving')).toBeInTheDocument();
+		expect(screen.getByText('1 trays · the recipe makes 4 servings')).toBeInTheDocument();
+		const plain = screen.getByText('Plain soup').closest('button');
+		expect(plain?.textContent).not.toMatch(/serving/);
+	});
+
 	it('marks a cooking nobody finished, however long ago it was started', async () => {
 		renderScreen(Cooked, {
 			list_attempts: {
 				attempts: [
 					entry({
 						id: 'at_now',
-						recipe: { branch_id: 'b_1', title: 'Pain', written_yield: null },
+						recipe: { branch_id: 'b_1', title: 'Pain', written_yield: null, yield_nouns: null },
 						finished_at: null,
 						resumable: true,
 					}),
 					entry({
 						id: 'at_gone_cold',
-						recipe: { branch_id: 'b_2', title: 'Katsu Curry', written_yield: null },
+						recipe: {
+							branch_id: 'b_2',
+							title: 'Katsu Curry',
+							written_yield: null,
+							yield_nouns: null,
+						},
 						finished_at: null,
 						resumable: false,
 					}),
 					entry({
 						id: 'at_done',
-						recipe: { branch_id: 'b_3', title: 'Miso Soup', written_yield: null },
+						recipe: {
+							branch_id: 'b_3',
+							title: 'Miso Soup',
+							written_yield: null,
+							yield_nouns: null,
+						},
 					}),
 				],
 			},
@@ -173,7 +225,7 @@ describe('the cooking diary', () => {
 						id: 'at_2',
 						rating: null,
 						created_at: '2026-08-14T18:00:00.000Z',
-						recipe: { branch_id: 'b_2', title: 'Pain', written_yield: null },
+						recipe: { branch_id: 'b_2', title: 'Pain', written_yield: null, yield_nouns: null },
 					}),
 				],
 			},
@@ -195,7 +247,11 @@ describe('the cooking diary', () => {
 	it('still names a recipe that has left the shelf, and offers nothing to tap', async () => {
 		renderScreen(Cooked, {
 			list_attempts: {
-				attempts: [entry({ recipe: { branch_id: null, title: 'Miso Soup', written_yield: null } })],
+				attempts: [
+					entry({
+						recipe: { branch_id: null, title: 'Miso Soup', written_yield: null, yield_nouns: null },
+					}),
+				],
 			},
 		});
 
@@ -209,7 +265,14 @@ describe('the cooking diary', () => {
 		renderScreen(Cooked, {
 			list_attempts: {
 				attempts: [
-					entry({ recipe: { branch_id: 'b_1', title: 'Miso Soup', written_yield: null } }),
+					entry({
+						recipe: {
+							branch_id: 'b_1',
+							title: 'Miso Soup',
+							written_yield: null,
+							yield_nouns: null,
+						},
+					}),
 				],
 			},
 		});
@@ -296,11 +359,21 @@ describe('the cooking diary', () => {
 				attempts: [
 					entry({
 						id: 'at_1',
-						recipe: { branch_id: 'b_1', title: 'Miso Soup', written_yield: null },
+						recipe: {
+							branch_id: 'b_1',
+							title: 'Miso Soup',
+							written_yield: null,
+							yield_nouns: null,
+						},
 					}),
 					entry({
 						id: 'at_2',
-						recipe: { branch_id: 'b_2', title: 'Katsu Curry', written_yield: null },
+						recipe: {
+							branch_id: 'b_2',
+							title: 'Katsu Curry',
+							written_yield: null,
+							yield_nouns: null,
+						},
 					}),
 				],
 			},
@@ -507,7 +580,7 @@ describe('putting a cooking’s picture on the recipe', () => {
 					entry({
 						id: 'at_2',
 						photographs: ['p_plate'],
-						recipe: { branch_id: null, title: 'Gone Soup', written_yield: null },
+						recipe: { branch_id: null, title: 'Gone Soup', written_yield: null, yield_nouns: null },
 					}),
 				],
 			},
@@ -652,6 +725,9 @@ describe('keeping a tweaked cooking as a Version, from the diary (#210)', () => 
 			],
 		},
 		promotion_declined: false,
+		// Not read here: what the cooking screen scales (#713).
+		readings: [],
+		measured: { ingredients: [], scaled_to: null },
 	};
 
 	/** Where the Core says the changes would be kept: the cook's own recipe. */
@@ -666,7 +742,12 @@ describe('keeping a tweaked cooking as a Version, from the diary (#210)', () => 
 
 	const tweaked = (over: Record<string, unknown> = {}) =>
 		entry({
-			recipe: { branch_id: 'b_1', title: 'Chicken Katsu Curry', written_yield: null },
+			recipe: {
+				branch_id: 'b_1',
+				title: 'Chicken Katsu Curry',
+				written_yield: null,
+				yield_nouns: null,
+			},
 			as_cooked: AS_COOKED,
 			unkept: UNKEPT,
 			...over,
@@ -726,7 +807,12 @@ describe('keeping a tweaked cooking as a Version, from the diary (#210)', () => 
 					tweaked({ id: 'at_2', created_at: '2026-08-21T18:00:00.000Z' }),
 					tweaked({
 						id: 'at_1',
-						recipe: { branch_id: 'b_1', title: 'Miso Soup', written_yield: null },
+						recipe: {
+							branch_id: 'b_1',
+							title: 'Miso Soup',
+							written_yield: null,
+							yield_nouns: null,
+						},
 					}),
 				],
 			},
@@ -801,7 +887,12 @@ describe('keeping a tweaked cooking as a Version, from the diary (#210)', () => 
 				attempts: [
 					entry({
 						id: 'at_2',
-						recipe: { branch_id: 'b_2', title: 'Miso Soup', written_yield: null },
+						recipe: {
+							branch_id: 'b_2',
+							title: 'Miso Soup',
+							written_yield: null,
+							yield_nouns: null,
+						},
 					}),
 					// Changed and already a Version: the Core answers nothing unkept.
 					tweaked({ unkept: null }),

@@ -8,14 +8,15 @@
 	  its own ticket widens it.
 	  A page the sidebar does not list carries a back arrow (#195), since a
 	  tablet's installed app has no browser button to go back with. The phone
-	  carries the same arrow on the same pages since #219.
+	  carries the same arrow on the same pages since #219, and on Settings,
+	  which no tab leads to, since #655.
 	- **Bare:** nothing, on any layout. The cooking screen (ADR 0011) is one Step
 	  filling the window, used with wet hands, and a way to Shopping one stray
 	  touch from the Step is the one thing it may not cost. The story (#158)
 	  covers the whole window with corners of its own, so navigation drawn under
 	  it would still be read out and tabbed through behind a page that hides it.
 	- **Signing in, an Invite, a recovery link:** no sidebar on the wide layout
-	  and no tab bar or gear on the phone, so nothing suggests somebody is in
+	  and no tab bar or way into Settings on the phone, so nothing suggests somebody is in
 	  the app before they are (#214). The mark and the name stand on the page
 	  all the same: centred above it on the wide layout, in the header's place
 	  on the phone. One answer, `outside`, decides it for both layouts.
@@ -46,6 +47,7 @@
 	import { useRoom } from '#lib/room.svelte.js';
 	import { story } from '#lib/story/showing.svelte.js';
 	import BackArrow from './BackArrow.svelte';
+	import { arrowOnPhoto } from './back-on-photo.svelte.js';
 	import DemoStrip from './DemoStrip.svelte';
 	import Header from './Header.svelte';
 	import Masthead from './Masthead.svelte';
@@ -54,7 +56,7 @@
 	import { signingIn } from './signing-in.svelte';
 	import { slashToSearch } from './slash';
 	import { parentOf } from './way-back';
-	import { isCurrent, settings } from './places';
+	import { inSettings, isCurrent, settings } from './places';
 
 	interface Props {
 		/** The address on screen. */
@@ -147,7 +149,7 @@
 <svelte:window onkeydown={onKey} />
 
 {#if header}
-	<Header onSettings={pathname.startsWith('/settings')} bare={outside} />
+	<Header onSettings={inSettings(pathname)} bare={outside} />
 {:else if sidebar}
 	<Sidebar {pathname} />
 {:else if masthead}
@@ -155,7 +157,8 @@
 {/if}
 
 <div class={[sidebar && 'beside-rail', backTo && 'clears-back-arrow']}>
-	{#if backTo}
+	<!-- On the phone a recipe draws the arrow on its photograph instead (#649). -->
+	{#if backTo && (sidebar || arrowOnPhoto.held === 0)}
 		<BackArrow parent={backTo} layout={sidebar ? 'wide' : 'phone'} />
 	{/if}
 	{@render screen(bare)}

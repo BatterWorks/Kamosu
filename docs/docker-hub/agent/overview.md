@@ -5,7 +5,7 @@
 You do not need this image to run Kamosu. Kamosu reads a recipe page's own data, a pasted recipe and a recipe PDF on its own, and without a Runner it reads a page with no recipe data from the page's text. This image is for the rest, reads those better, and needs a model from a provider of your choosing.
 
 - **Source:** https://github.com/BatterWorks/Kamosu/tree/main/agent-image
-- **Setup guide:** https://github.com/BatterWorks/Kamosu/blob/main/docs/runner.md
+- **Setup guide:** https://docs-kamosu.battercloud.cc/en/run/runner/
 
 ## What is in it
 

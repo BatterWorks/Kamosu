@@ -16,6 +16,11 @@
 
 	Under "how much", what it sent to the Shopping List and when, and what the
 	next send would do now (#488).
+
+	Its title is the meal's name in full ink, with where it stands under it,
+	"On Saturday 28 November", where a faint line of capitals naming the day
+	stood above a smaller name (option A of #717's prototype, 27 November
+	2026).
 -->
 <script lang="ts">
 	import { m } from '#lib/paraglide/messages.js';
@@ -26,9 +31,9 @@
 	import { OperationError } from '#lib/api/client.js';
 	import type { GetMealPlanOutput } from '#lib/api/catalogue.js';
 	import { aPlannedDay } from '#lib/dates.js';
-	import { said, type Wanted } from '#lib/how-much.js';
-	import { mealName, weekLabel } from '#lib/plan-where.js';
-	import { today } from '#lib/plan-days.js';
+	import { saidOf, type Wanted } from '#lib/how-much.js';
+	import { mealName, whereStands } from '#lib/plan-where.js';
+	import { today, whereOf } from '#lib/plan-days.js';
 	import { TICK, amountOf, sentOf } from '#lib/plan-sent.js';
 
 	type Meal = GetMealPlanOutput['planned_meals'][number];
@@ -115,21 +120,17 @@
 		onClose();
 	}
 
-	const amount = $derived(said(meal.planned_yield ?? meal.written_yield));
+	const amount = $derived(saidOf(meal.planned_yield, meal.written_yield, meal.yield_nouns));
 	const sent = $derived(sentOf(meal));
-	const heading = $derived(
-		meal.day ? aPlannedDay(meal.day) : m.plan_any_day_label({ week: weekLabel(meal.week) }),
-	);
-	const framed =
-		'flex min-h-12 items-center justify-center rounded-sm border border-accent bg-card px-3 font-semibold text-accent disabled:opacity-40';
+	const stands = $derived(whereStands(whereOf(meal)));
 </script>
 
 <SheetFrame labelledby="{uid}-title" tall={85} class="flex flex-col bg-ground" onclose={onClose}>
 	<div class="min-h-0 flex-1 overflow-y-auto px-gutter pt-4 pb-4">
-		<p class="text-label text-support-2 uppercase">{heading}</p>
-		<h3 id="{uid}-title" class="mt-1 font-display text-line font-semibold">
+		<h3 id="{uid}-title" class="font-display text-title font-semibold">
 			{mealName(meal)}
 		</h3>
+		<p class="mt-1 text-read text-ink-2">{stands}</p>
 		{#if meal.words !== null}
 			<label class="mt-4 block text-label text-ink-2 uppercase" for="{uid}-words"
 				>{m.plan_words_label()}</label
@@ -148,6 +149,7 @@
 				<HowMuch
 					written={meal.written_yield}
 					wanted={meal.planned_yield}
+					nouns={meal.yield_nouns}
 					room="page"
 					onchoose={(wanted) => void choose(wanted)}
 				/>
@@ -166,11 +168,13 @@
 					>
 					<span>
 						{m.plan_sent_on({
-							amount: amountOf(meal.written_yield, meal.sent_factor),
+							amount: amountOf(meal.written_yield, meal.sent_factor, meal.yield_nouns),
 							day: aPlannedDay(today(new Date(meal.sent_at))),
 						})}
 						{#if sent.kind === 'more'}
-							{m.plan_sent_raised({ amount: amountOf(meal.written_yield, sent.more) })}
+							{m.plan_sent_raised({
+								amount: amountOf(meal.written_yield, sent.more, meal.yield_nouns),
+							})}
 						{:else if sent.kind === 'fewer'}
 							{m.plan_sent_lowered()}
 						{/if}
@@ -186,25 +190,21 @@
 	</div>
 	<div class="grid gap-2 border-t border-rule px-gutter py-3">
 		{#if meal.words === null && !meal.gone}
-			<a
-				href={opens}
-				class="flex min-h-12 items-center justify-center rounded-sm bg-accent px-4 font-display font-semibold text-on-accent"
-				data-sheet-focus
-			>
+			<a href={opens} class="main-button w-full" data-sheet-focus>
 				{amount ? m.plan_open_for({ amount }) : m.plan_open()}
 			</a>
 		{/if}
 		<div class="grid grid-cols-2 gap-2">
-			<button type="button" class={framed} onclick={onMove}>{m.plan_move()}</button>
+			<button type="button" class="second-button" onclick={onMove}>{m.plan_move()}</button>
 			{#if !meal.gone}
-				<button type="button" class={framed} onclick={onAgain}>{m.plan_again()}</button>
+				<button type="button" class="second-button" onclick={onAgain}>{m.plan_again()}</button>
 			{/if}
 		</div>
 		{#if count > 1}
 			<div class="grid grid-cols-2 gap-2">
 				<button
 					type="button"
-					class={framed}
+					class="second-button"
 					disabled={place === 0}
 					onclick={() => void order(place - 1)}
 				>
@@ -212,7 +212,7 @@
 				</button>
 				<button
 					type="button"
-					class={framed}
+					class="second-button"
 					disabled={place === count - 1}
 					onclick={() => void order(place + 1)}
 				>

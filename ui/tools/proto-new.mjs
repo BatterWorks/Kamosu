@@ -25,6 +25,7 @@ import {
 	ROOT,
 	ToolError,
 	atEverySize,
+	browserCardTitles,
 	openBrowser,
 	openSettled,
 	run,
@@ -32,19 +33,6 @@ import {
 	slugOf,
 } from './dev.mjs';
 import { SIZES } from './sizes.mjs';
-
-/**
- * The cards that belong to the browser doing the capture and not to the
- * screen: "your library isn't on this phone yet" and its kin. They are found
- * by their titles, read from the message file so a reworded card is still
- * found.
- */
-function browserCardTitles() {
-	const messages = JSON.parse(fs.readFileSync(path.join(ROOT, 'ui/messages/en.json'), 'utf8'));
-	return Object.entries(messages)
-		.filter(([key]) => /^offline_(\w+_)?title(_\w+)?$/.test(key))
-		.map(([, text]) => String(text));
-}
 
 /**
  * The file a photograph is kept in: its address, made safe for a file name.
@@ -159,6 +147,16 @@ function capture(cardTitles) {
 	return { title: document.title, attributes, styles, body: body.outerHTML, photos };
 }
 
+/**
+ * The screen a page is showing, without the test browser's own cards, whose
+ * titles are written in the Language the page is drawn in (#759).
+ * @param {import('playwright').Page} page
+ * @param {string} locale
+ */
+export function captureScreen(page, locale) {
+	return page.evaluate(capture, browserCardTitles(locale));
+}
+
 /** A photograph's address as `capture` left it in the markup. */
 const PHOTO_MARK = /kamosu-photo:([A-Za-z0-9%._~!*'()-]+)/g;
 
@@ -174,7 +172,6 @@ async function main() {
 	fs.mkdirSync(photos, { recursive: true });
 	fs.cpSync(path.join(ROOT, 'assets'), path.join(folder, 'assets'), { recursive: true });
 
-	const cardTitles = browserCardTitles();
 	const browser = await openBrowser();
 	/** @type {string[]} */
 	const errors = [];
@@ -188,7 +185,7 @@ async function main() {
 				for (const route of routes) {
 					const unsettled = await openSettled(page, origin + route);
 					if (unsettled) console.warn(`${route} at ${size}: captured while ${unsettled}`);
-					const got = await page.evaluate(capture, cardTitles);
+					const got = await captureScreen(page, locale);
 					for (const src of got.photos) {
 						const file = path.join(photos, photoName(src));
 						if (fs.existsSync(file)) continue;

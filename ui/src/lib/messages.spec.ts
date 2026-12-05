@@ -40,6 +40,17 @@ describe('every message file', () => {
 	});
 });
 
+describe('the prep time (#767)', () => {
+	// French and Spanish once labelled it *Préparation* and *Preparación*,
+	// the very word over the steps, so a box for minutes read as the method.
+	it.each(locales)('%s names it apart from the heading over the steps', (locale) => {
+		const file = read(locale);
+		for (const key of ['write_prep_time', 'older_what_prep']) {
+			expect(file[key], key).not.toBe(file.recipe_method);
+		}
+	});
+});
+
 describe('a browser set to Dutch (#496)', () => {
 	afterEach(() => vi.unstubAllGlobals());
 

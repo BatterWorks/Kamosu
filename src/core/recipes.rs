@@ -27,8 +27,8 @@ impl Core {
             content["source"]["link"] = json!(crate::video_link::without_tracking(link));
         }
         let (version_id, content_text) = stored_version(&content);
-        let lineage_id = format!("l_{}", hex::encode(random_bytes(8)));
-        let branch_id = format!("b_{}", hex::encode(random_bytes(8)));
+        let lineage_id = new_id("l");
+        let branch_id = new_id("b");
 
         let foods_created = self.db().with_conn(|conn| {
             let cookbook_id = lands_in(conn, caller, into)?;
@@ -1019,6 +1019,10 @@ impl Core {
                     &reader,
                     scale,
                 )?;
+                // The Yield's noun for one and for many, so a screen counting
+                // it says `1 serving` (#705).
+                version["yield_nouns"] =
+                    yield_nouns_of(&version["content"]["yield"], &written_in_language);
                 // And what the cooking screen reads out of each Step, from the
                 // Readings just laid alongside (ADR 0011). Derived here, on
                 // every read, so both Doors say the same thing, and stored
@@ -1236,8 +1240,13 @@ impl Core {
                 versions.extend(rows);
             }
 
+            // What the recipe is called on the Branch the History was opened
+            // from, which the page names it by (#652).
+            let title = branch_title(conn, &branch_head(conn, branch_id)?.head_version_id)?;
+
             Ok(json!({
                 "lineage_id": lineage_id,
+                "title": title,
                 "branches": branches,
                 "versions": versions,
                 "attempts": attempts_for_lineage(conn, &lineage_id, person_id, &visible_version_ids)?,
@@ -1764,11 +1773,15 @@ pub(super) enum Unfolds<'a> {
     /// sentence is in the recipe's own Language, which is the rule the whole of
     /// that page follows.
     ///
-    /// It carries no subordinate line, because that page carries none at all:
-    /// Kamosu converts to a kitchen and a stranger has none.
+    /// It carries a subordinate line only where the stranger picked measures
+    /// on the page (#683), and then of the inner recipe **as written**: the
+    /// page draws a Passenger's lines unscaled, with how much of it is wanted
+    /// said once above them, so a converted line at the share would contradict
+    /// the line it sits under.
     AsPassenger {
         cookbook_id: &'a str,
         language: &'a str,
+        reader: Option<&'a Reader>,
     },
     /// **A Passenger printed on a stranger's Sheet** (ADR 0023). Resolved as a
     /// Share Link resolves one, against the sharing Cookbook — but a Sheet
@@ -1836,7 +1849,13 @@ impl Unfolds<'_> {
                     scale,
                 )
             }
-            Unfolds::AsPassenger { .. } | Unfolds::ForShopping { .. } => Ok(Value::Null),
+            Unfolds::AsPassenger {
+                reader: Some(reader),
+                ..
+            } => measured_for_version(conn, content, version_id, written_in_language, reader, 1.0),
+            Unfolds::AsPassenger { reader: None, .. } | Unfolds::ForShopping { .. } => {
+                Ok(Value::Null)
+            }
         }
     }
 }
@@ -2126,9 +2145,11 @@ fn held_from(
 /// **Nobody has to type a link.** A Step points at no Ingredient Line and an
 /// Ingredient Line has no name of its own (ADR 0019); what joins them is the
 /// Reading's target, which is a word, or a part of it the Step shortens it to
-/// (`crate::step_uses`, #184). So this is worked out here, on every read,
-/// from the two things already written — and a Step on a recipe nothing has
-/// been read on simply uses nothing, which is the panel degrading to prose
+/// (`crate::step_uses`, #184), and for a line offering a choice, which names
+/// no Food, each option the line offers (#697). So this is worked out here,
+/// on every read, from the two things already written — and a Step on a
+/// recipe nothing has been read on uses at most its choice lines, which is
+/// the panel degrading to prose
 /// rather than failing. Where a person corrected a Step, `by_hand` holds the
 /// lines they gave, and those stand instead (ADR 0054), with what was read
 /// beside them as `as_read` (#456).
@@ -2600,8 +2621,7 @@ fn attempts_for_lineage(
             names.insert(person_id.to_string(), person_name(conn, person_id)?);
         }
     }
-    Ok(rows
-        .into_iter()
+    rows.into_iter()
         .filter_map(|mut attempt| {
             let on_the_thread = |id: &Value| {
                 id.as_str()
@@ -2623,7 +2643,11 @@ fn attempts_for_lineage(
             }
             Some(attempt)
         })
-        .collect())
+        .map(|mut attempt| {
+            measure_as_cooked(conn, &mut attempt)?;
+            Ok(attempt)
+        })
+        .collect()
 }
 
 /// How a Lineage has been cooked, as a recipe shows it (#59): how many times,
@@ -3000,6 +3024,46 @@ pub(super) fn branch_head(conn: &Connection, branch_id: &str) -> Result<BranchHe
     .ok_or_else(no_such_branch)
 }
 
+/// A written Yield's noun for one and for many, as every answer carries it
+/// (#705), or null where the recipe never said what it makes.
+pub(super) fn yield_nouns_of(written_yield: &Value, language: &str) -> Value {
+    match (
+        written_yield["amount"].as_str(),
+        written_yield["noun"].as_str(),
+    ) {
+        (Some(amount), Some(noun)) => {
+            let nouns = units::yield_nouns(amount, noun, language);
+            json!({ "one": nouns.one, "many": nouns.many })
+        }
+        _ => Value::Null,
+    }
+}
+
+/// The nouns of a Branch's newest Version, `content` (#709): what
+/// `get_recipe` answers for it, for the Meal Plan and the Shopping List. The
+/// Language is the one that Version stood in, and the Branch's where an older
+/// one recorded none.
+pub(super) fn head_yield_nouns(
+    conn: &Connection,
+    head: &BranchHead,
+    content: &Value,
+) -> Result<Value, OpError> {
+    let stood_in: Option<String> = conn
+        .query_row(
+            "SELECT language FROM branch_versions WHERE branch_id = ?1 \
+              ORDER BY sequence DESC LIMIT 1",
+            params![head.branch_id],
+            |row| row.get(0),
+        )
+        .optional()
+        .map_err(|e| OpError::internal(format!("cannot read a Version's Language: {e}")))?
+        .flatten();
+    Ok(yield_nouns_of(
+        &content["yield"],
+        stood_in.as_deref().unwrap_or(&head.language),
+    ))
+}
+
 /// A Version's stored content in the shape the Catalogue declares, filling in
 /// any field that did not exist when it was written.
 ///
@@ -3284,7 +3348,7 @@ pub(super) fn start_copy(
     language: &str,
     head_version_id: &str,
 ) -> Result<String, OpError> {
-    let new_branch_id = format!("b_{}", hex::encode(random_bytes(8)));
+    let new_branch_id = new_id("b");
     let hand_id = cookbook_hand(conn, cookbook_id)?;
     let name = name_on_arrival(
         conn,

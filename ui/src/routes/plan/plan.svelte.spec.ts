@@ -14,7 +14,7 @@
  */
 
 import { describe, expect, it, vi } from 'vitest';
-import { fireEvent, screen, within } from '@testing-library/svelte';
+import { fireEvent, screen, waitFor, within } from '@testing-library/svelte';
 import Page from './+page.svelte';
 import { renderScreen } from '../../testing/render';
 import type {
@@ -25,6 +25,9 @@ import type {
 import { landedSend } from '#lib/offline/device.svelte.js';
 import { addDays, mondayOf, today } from '#lib/plan-days.js';
 import { aPlannedDay, timeZoneHere } from '#lib/dates.js';
+import { moveItTo } from '#lib/plan-where.js';
+import { m } from '#lib/paraglide/messages.js';
+import { setLocale } from '#lib/paraglide/runtime.js';
 
 type Meal = GetMealPlanOutput['planned_meals'][number];
 
@@ -41,6 +44,7 @@ const meal = (over: Partial<Meal> = {}): Meal => ({
 	gone: false,
 	planned_yield: { amount: '6', noun: 'servings' },
 	written_yield: { amount: '4', noun: 'servings' },
+	yield_nouns: { one: 'serving', many: 'servings' },
 	main_photo: null,
 	sent_factor: null,
 	sent_at: null,
@@ -103,22 +107,48 @@ describe('the Plan', () => {
 		).toEqual(['/recipes/b_katsu', '/recipes/b_ceviche']);
 		// The week's list with no day, then its seven days.
 		expect(document.querySelectorAll('section')).toHaveLength(8);
-		expect(screen.getAllByText('Nothing planned')).toHaveLength(5);
+		// An empty day says nothing: its date and its + are enough (#654).
+		expect(screen.queryByText(/^Nothing/)).toBeNull();
 		expect(kamosu.calls).toContainEqual({
 			operation: 'get_meal_plan',
 			input: { from: monday, to: addDays(monday, 6), time_zone: timeZoneHere() },
 		});
 	});
 
+	it('says one serving in the singular, on its day and in its change panel (#709)', async () => {
+		renderScreen(Page, {
+			get_meal_plan: weekOf([
+				meal({
+					planned_yield: { amount: '1', noun: 'servings' },
+					sent_factor: 0.25,
+					sent_at: '2026-10-24T09:00:00.000Z',
+				}),
+			]),
+		});
+
+		const katsu = await screen.findByRole('link', { name: /Katsu Curry/ });
+		expect(katsu).toHaveTextContent('For 1 serving');
+		expect(katsu).not.toHaveTextContent('servings');
+
+		await fireEvent.click(screen.getByRole('button', { name: 'Change' }));
+		const sheet = await screen.findByRole('dialog', { name: 'Katsu Curry' });
+		// The count between − and +, the button that opens it, and what it sent.
+		expect(sheet).toHaveTextContent(/1 serving(?!s)/);
+		expect(within(sheet).getByRole('link', { name: 'Open it for 1 serving' })).toBeVisible();
+		expect(sheet).toHaveTextContent('Sent to your Shopping List for 1 serving on');
+		expect(sheet).not.toHaveTextContent('1 servings');
+		expect(sheet).toHaveTextContent('2 servings');
+	});
+
 	it('says how to plan something in a week with nothing planned', async () => {
 		renderScreen(Page, { get_meal_plan: { planned_meals: [] } });
 
-		expect(await screen.findByText('Nothing planned for this week.')).toBeInTheDocument();
-		expect(screen.getByText(/press Plan this to put it on a day/)).toBeInTheDocument();
-		expect(screen.getByRole('link', { name: 'Choose a recipe' })).toHaveAttribute(
-			'href',
-			'/recipes',
-		);
+		expect(await screen.findByText('Nothing planned this week.')).toBeInTheDocument();
+		// One sentence, naming the button a recipe has now (#649, #654).
+		expect(screen.getByText('Press Plan on a recipe, or + on a day.')).toBeInTheDocument();
+		const choose = screen.getByRole('link', { name: 'Choose a recipe' });
+		expect(choose).toHaveAttribute('href', '/recipes');
+		expect(choose).toHaveClass('second-button');
 	});
 
 	it('moves a week at a time, and back to this one', async () => {
@@ -127,7 +157,7 @@ describe('the Plan', () => {
 
 		await fireEvent.click(screen.getByRole('button', { name: 'The week after' }));
 		expect(await screen.findByText('Next week')).toBeInTheDocument();
-		expect(await screen.findByText('Nothing planned for this week.')).toBeInTheDocument();
+		expect(await screen.findByText('Nothing planned this week.')).toBeInTheDocument();
 		expect(kamosu.calls.at(-1)?.input).toEqual({
 			from: addDays(monday, 7),
 			to: addDays(monday, 13),
@@ -149,7 +179,18 @@ describe('the Plan', () => {
 		await screen.findByRole('link', { name: /Katsu Curry/ });
 
 		await fireEvent.click(screen.getByRole('button', { name: 'Change' }));
-		const sheet = await screen.findByRole('dialog');
+		const sheet = await screen.findByRole('dialog', { name: 'Katsu Curry' });
+		expect(within(sheet).getByText(`On ${aPlannedDay(addDays(monday, 3))}`)).toBeInTheDocument();
+		// The four choices, as how much is asked everywhere (#651); six servings
+		// is none of them, so − and + stand open under them.
+		const choices = within(sheet).getAllByRole('radio');
+		expect(choices.map((each) => each.textContent?.replace(/\s+/g, ' ').trim())).toEqual([
+			'Half 2 servings',
+			'As written 4 servings',
+			'Double 8 servings',
+			'Triple 12 servings',
+		]);
+		expect(choices.every((each) => each.getAttribute('aria-checked') === 'false')).toBe(true);
 		await fireEvent.click(within(sheet).getByRole('button', { name: 'One more' }));
 
 		expect(kamosu.calls.at(-1)).toEqual({
@@ -186,7 +227,7 @@ describe('the Plan', () => {
 			operation: 'remove_planned_meal',
 			input: { planned_meal_id: 'pm_0000000000000001' },
 		});
-		expect(await screen.findByText('Nothing planned for this week.')).toBeInTheDocument();
+		expect(await screen.findByText('Nothing planned this week.')).toBeInTheDocument();
 	});
 
 	it('says a recipe planned as written that names no Yield is as written', async () => {
@@ -208,7 +249,7 @@ describe('the Plan', () => {
 
 		await fireEvent.click(screen.getByRole('button', { name: 'The week after' }));
 		expect(await screen.findByRole('alert')).toHaveTextContent('The plan could not be read');
-		expect(screen.queryByText('Nothing planned')).toBeNull();
+		expect(screen.queryByText('Nothing planned this week.')).toBeNull();
 
 		// Back to a week that reads, the failure is gone with the week it was.
 		await fireEvent.click(screen.getByRole('button', { name: 'Back to this week' }));
@@ -221,7 +262,9 @@ describe('the Plan', () => {
 
 		const katsu = await screen.findByRole('link', { name: /Katsu Curry/ });
 		expect(katsu.closest('.grid-cols-7')).not.toBeNull();
-		expect(screen.getAllByText('Nothing')).toHaveLength(6);
+		// Each empty day is a box to drag a meal into, with no word in it (#654).
+		expect(screen.queryByText('Nothing')).toBeNull();
+		expect(document.querySelectorAll('[data-empty-day]')).toHaveLength(6);
 	});
 });
 
@@ -262,11 +305,7 @@ describe('the Plan, a week with no day and written words (#487)', () => {
 		expect(sections[0]).toHaveTextContent('Any day');
 
 		await fireEvent.click(screen.getByRole('button', { name: 'The week after' }));
-		expect(
-			await screen.findByText(
-				'Nothing yet. A recipe planned for the week, with no day, waits here.',
-			),
-		).toBeInTheDocument();
+		expect(await screen.findByText('No day chosen yet')).toBeInTheDocument();
 	});
 
 	it('draws written words with no photo and nothing to open, and changes them on Done', async () => {
@@ -307,8 +346,12 @@ describe('the Plan, a week with no day and written words (#487)', () => {
 
 		const plus = screen.getAllByRole('button', { name: /^Add to / });
 		expect(plus).toHaveLength(8);
+		// The shared quiet button, tapped at 48 where it stood 40 × 33 (#654).
+		for (const each of plus) expect(each).toHaveClass('quiet-button');
 		await fireEvent.click(plus[5]);
-		const sheet = await screen.findByRole('dialog');
+		const sheet = await screen.findByRole('dialog', {
+			name: `Add to ${aPlannedDay(addDays(monday, 4))}`,
+		});
 		const put = within(sheet).getByRole('button', { name: /^Put it on / });
 		expect(put).toBeDisabled();
 		expect(within(sheet).getByRole('link', { name: 'Choose a recipe to plan' })).toHaveAttribute(
@@ -326,7 +369,7 @@ describe('the Plan, a week with no day and written words (#487)', () => {
 		expect(screen.queryByRole('dialog')).toBeNull();
 
 		await fireEvent.click(screen.getByRole('button', { name: 'Add to any day this week' }));
-		const again = await screen.findByRole('dialog');
+		const again = await screen.findByRole('dialog', { name: 'Add to any day this week' });
 		await fireEvent.input(within(again).getByLabelText('Write something'), {
 			target: { value: 'Soup' },
 		});
@@ -350,7 +393,7 @@ describe('the Plan, a week with no day and written words (#487)', () => {
 		await fireEvent.click(
 			within(await screen.findByRole('dialog')).getByRole('button', { name: 'Move' }),
 		);
-		const sheet = await screen.findByRole('dialog');
+		const sheet = await screen.findByRole('dialog', { name: 'Move Katsu Curry' });
 		expect(within(sheet).getByText(/^Now on /)).toBeInTheDocument();
 		await fireEvent.click(within(sheet).getByRole('radio', { name: /^Any day next week/ }));
 		await fireEvent.click(within(sheet).getByRole('button', { name: 'Move it to next week' }));
@@ -365,6 +408,74 @@ describe('the Plan, a week with no day and written words (#487)', () => {
 		expect(await screen.findByText('Next week')).toBeInTheDocument();
 	});
 
+	it.each([
+		[
+			'es',
+			[
+				'Cualquier día de la semana pasada',
+				'Cualquier día de esta semana',
+				'Cualquier día de la semana que viene',
+			],
+			/^Movido: Katsu Curry, cualquier día de la semana que viene\./,
+			/^Movido: Katsu Curry, cualquier día de la semana del \d+ de \p{L}+\./u,
+		],
+		[
+			'fr',
+			[
+				"N'importe quel jour de la semaine dernière",
+				"N'importe quel jour de cette semaine",
+				"N'importe quel jour de la semaine prochaine",
+			],
+			/^Déplacé : Katsu Curry, n'importe quel jour de la semaine prochaine\./,
+			/^Déplacé : Katsu Curry, n'importe quel jour de la semaine du \d+(er)? \p{L}+\./u,
+		],
+	] as const)(
+		'says de before the week of any day in %s (#740)',
+		async (locale, [last, current, next], movedNext, movedLater) => {
+			setLocale(locale, { reload: false });
+			try {
+				renderScreen(
+					Page,
+					{
+						get_meal_plan: weekOf([anyDay({ title: 'Katsu Curry' })]),
+						move_planned_meal: answered,
+					},
+					undefined,
+					'wide',
+				);
+				await screen.findByRole('link', { name: /Katsu Curry/ });
+				expect(screen.getByRole('heading', { name: current })).toBeInTheDocument();
+
+				for (const [row, weeks, said] of [
+					[next, 1, movedNext],
+					[m.plan_any_that_week(), 2, movedLater],
+				] as const) {
+					await fireEvent.click(screen.getByRole('button', { name: m.plan_change() }));
+					const change = await screen.findByRole('dialog', { name: 'Katsu Curry' });
+					expect(within(change).getByText(current)).toBeInTheDocument();
+					await fireEvent.click(within(change).getByRole('button', { name: m.plan_move() }));
+					const sheet = await screen.findByRole('dialog', {
+						name: m.plan_move_title({ title: 'Katsu Curry' }),
+					});
+					await fireEvent.click(
+						within(sheet).getAllByRole('radio', { name: new RegExp(`^${row}`) })[0],
+					);
+					await fireEvent.click(
+						within(sheet).getByRole('button', {
+							name: moveItTo({ week: addDays(monday, 7 * weeks) }),
+						}),
+					);
+					await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent(said));
+				}
+
+				await fireEvent.click(screen.getByRole('button', { name: m.plan_week_before() }));
+				expect(await screen.findByRole('heading', { name: last })).toBeInTheDocument();
+			} finally {
+				setLocale('en', { reload: false });
+			}
+		},
+	);
+
 	it('plans a recipe again at its amount and leaves the first where it is', async () => {
 		const { kamosu } = renderScreen(Page, {
 			get_meal_plan: weekOf([meal()]),
@@ -376,7 +487,7 @@ describe('the Plan, a week with no day and written words (#487)', () => {
 		await fireEvent.click(
 			within(await screen.findByRole('dialog')).getByRole('button', { name: 'Plan again' }),
 		);
-		const sheet = await screen.findByRole('dialog');
+		const sheet = await screen.findByRole('dialog', { name: 'Plan Katsu Curry again' });
 		expect(
 			within(sheet).getByText(/^Stays on .* too, and keeps 6 servings\.$/),
 		).toBeInTheDocument();
@@ -400,6 +511,70 @@ describe('the Plan, a week with no day and written words (#487)', () => {
 		expect(await screen.findByRole('status')).toHaveTextContent(/^Planned again: Katsu Curry, /);
 	});
 
+	it.each([
+		[
+			'es',
+			/^Mover al \p{L}+, \d+ de \p{L}+$/u,
+			/^Mover a la semana que viene$/,
+			/^Planificar de nuevo para el \p{L}+, \d+ de \p{L}+$/u,
+			/^Planificar de nuevo para la semana que viene$/,
+			[/^Añadir al \p{L}+, \d+ de \p{L}+$/u, /^Añadir al \p{L}+, \d+ de \p{L}+$/u],
+			[/^Añadir a cualquier día de esta semana$/, /^Añadir a cualquier día de esta semana$/],
+		],
+		[
+			'fr',
+			/^Déplacer au \p{L}+ \d+(er)? \p{L}+$/u,
+			/^Déplacer vers la semaine prochaine$/,
+			/^Planifier à nouveau pour le \p{L}+ \d+(er)? \p{L}+$/u,
+			/^Planifier à nouveau pour la semaine prochaine$/,
+			[/^Ajouter au \p{L}+ \d+(er)? \p{L}+$/u, /^Ajouter pour le \p{L}+ \d+(er)? \p{L}+$/u],
+			[
+				/^Ajouter à n'importe quel jour de cette semaine$/,
+				/^Ajouter pour n'importe quel jour de cette semaine$/,
+			],
+		],
+	] as const)(
+		'puts the article before a day on its buttons in %s (#720)',
+		async (locale, moveDay, moveWeek, againDay, againWeek, writeDay, writeWeek) => {
+			setLocale(locale, { reload: false });
+			try {
+				renderScreen(Page, { get_meal_plan: weekOf([meal()]) });
+				await screen.findByRole('link', { name: /Katsu Curry/ });
+
+				for (const [act, day, week] of [
+					[m.plan_move(), moveDay, moveWeek],
+					[m.plan_again(), againDay, againWeek],
+				] as const) {
+					await fireEvent.click(screen.getByRole('button', { name: m.plan_change() }));
+					await fireEvent.click(
+						within(await screen.findByRole('dialog')).getByRole('button', { name: act }),
+					);
+					const sheet = await screen.findByRole('dialog', { name: /Katsu Curry/ });
+					await fireEvent.click(
+						within(sheet).getByRole('radio', {
+							name: new RegExp(`^${aPlannedDay(addDays(monday, 10))}`),
+						}),
+					);
+					expect(within(sheet).getByRole('button', { name: day })).toBeInTheDocument();
+					await fireEvent.click(
+						within(sheet).getByRole('radio', { name: new RegExp(`^${m.plan_any_next_week()}`) }),
+					);
+					expect(within(sheet).getByRole('button', { name: week })).toBeInTheDocument();
+					await fireEvent.click(within(sheet).getByRole('button', { name: m.plan_cancel() }));
+				}
+
+				for (const [title, button] of [writeDay, writeWeek]) {
+					await fireEvent.click(screen.getAllByRole('button', { name: title })[0]);
+					const sheet = await screen.findByRole('dialog', { name: title });
+					expect(within(sheet).getByRole('button', { name: button })).toBeInTheDocument();
+					await fireEvent.click(within(sheet).getByRole('button', { name: m.plan_cancel() }));
+				}
+			} finally {
+				setLocale('en', { reload: false });
+			}
+		},
+	);
+
 	it('plans written words again with the same words', async () => {
 		const { kamosu } = renderScreen(Page, {
 			get_meal_plan: weekOf([words()]),
@@ -411,7 +586,7 @@ describe('the Plan, a week with no day and written words (#487)', () => {
 		await fireEvent.click(
 			within(await screen.findByRole('dialog')).getByRole('button', { name: 'Plan again' }),
 		);
-		const sheet = await screen.findByRole('dialog');
+		const sheet = await screen.findByRole('dialog', { name: 'Plan Leftovers again' });
 		await fireEvent.click(within(sheet).getByRole('radio', { name: /^Any day next week/ }));
 		await fireEvent.click(
 			within(sheet).getByRole('button', { name: 'Plan it again for next week' }),
@@ -444,6 +619,46 @@ describe('the Plan, a week with no day and written words (#487)', () => {
 		});
 	});
 
+	it('titles every sheet in one line, with no faint capitals above it (#717)', async () => {
+		renderScreen(Page, { get_meal_plan: weekOf([meal()]) });
+		await screen.findByRole('link', { name: /Katsu Curry/ });
+		// No faint capitals anywhere, and the line that names the sheet at the title's size.
+		const faint = (sheet: HTMLElement) => {
+			const title = document.getElementById(sheet.getAttribute('aria-labelledby') ?? '');
+			expect(title).toHaveClass('font-display', 'text-title');
+			return sheet.querySelector('.text-support-2.uppercase');
+		};
+		const press = async (sheet: HTMLElement, name: string) => {
+			await fireEvent.click(within(sheet).getByRole('button', { name }));
+		};
+
+		await fireEvent.click(screen.getByRole('button', { name: 'Change' }));
+		const change = await screen.findByRole('dialog', { name: 'Katsu Curry' });
+		expect(faint(change)).toBeNull();
+		await press(change, 'Move');
+		const move = await screen.findByRole('dialog', { name: 'Move Katsu Curry' });
+		expect(faint(move)).toBeNull();
+		// Cancelling the move goes back to the meal's own sheet.
+		await press(move, 'Cancel');
+		await press(await screen.findByRole('dialog', { name: 'Katsu Curry' }), 'Plan again');
+		const again = await screen.findByRole('dialog', { name: 'Plan Katsu Curry again' });
+		expect(faint(again)).toBeNull();
+		await press(again, 'Cancel');
+		await press(await screen.findByRole('dialog', { name: 'Katsu Curry' }), 'Done');
+		expect(screen.queryByRole('dialog')).toBeNull();
+
+		await fireEvent.click(screen.getByRole('button', { name: 'Add to any day this week' }));
+		const write = await screen.findByRole('dialog', { name: 'Add to any day this week' });
+		expect(faint(write)).toBeNull();
+		await press(write, 'Cancel');
+		expect(screen.queryByRole('dialog')).toBeNull();
+
+		await fireEvent.click(screen.getByRole('button', { name: 'Send to shopping' }));
+		expect(
+			faint(await screen.findByRole('dialog', { name: 'What are you shopping for?' })),
+		).toBeNull();
+	});
+
 	it('offers no Earlier and Later for the only meal on its day', async () => {
 		renderScreen(Page, { get_meal_plan: weekOf([meal()]) });
 		await screen.findByRole('link', { name: /Katsu Curry/ });
@@ -458,10 +673,10 @@ describe('the Plan, a week with no day and written words (#487)', () => {
 		});
 		await screen.findByText('Shakshuka');
 		await fireEvent.click(screen.getByRole('button', { name: 'Remove' }));
-		const sheet = await screen.findByRole('dialog');
+		const sheet = await screen.findByRole('dialog', { name: 'Shakshuka' });
 		expect(within(sheet).getByRole('button', { name: 'Move' })).toBeInTheDocument();
 		expect(within(sheet).queryByRole('button', { name: 'Plan again' })).toBeNull();
-		expect(within(sheet).getByText(/^Any day · This week$/)).toBeInTheDocument();
+		expect(within(sheet).getByText(/^Any day this week$/)).toBeInTheDocument();
 	});
 
 	it('draws the week with no day as a band on the wide layout, and a meal dragged onto a day moves there', async () => {
@@ -483,8 +698,8 @@ describe('the Plan, a week with no day and written words (#487)', () => {
 		await fireEvent.dragOver(saturday);
 		// An empty day keeps its box under the pointer, lit, rather than
 		// shrinking to a line and losing the drop (found live).
-		const nothing = within(saturday).getByText('Nothing');
-		expect(nothing).toHaveClass('border-accent');
+		const box = saturday.querySelector('[data-empty-day]');
+		expect(box).toHaveClass('border-accent');
 		await fireEvent.drop(saturday);
 
 		expect(kamosu.calls).toContainEqual({
@@ -498,7 +713,7 @@ describe('the Plan when something goes wrong or nothing is there (#487)', () => 
 	it('keeps a + on every day of an empty week, as its sentence says', async () => {
 		renderScreen(Page, { get_meal_plan: { planned_meals: [] } });
 
-		expect(await screen.findByText(/or press \+ on a day to write something/)).toBeInTheDocument();
+		expect(await screen.findByText(/or \+ on a day\.$/)).toBeInTheDocument();
 		expect(screen.getAllByRole('button', { name: /^Add to / })).toHaveLength(8);
 	});
 
@@ -572,7 +787,8 @@ describe('the Plan when something goes wrong or nothing is there (#487)', () => 
 		);
 		const katsu = await screen.findByRole('link', { name: /Katsu Curry/ });
 		const band = screen.getByRole('region', { name: 'Any day this week' });
-		const empty = within(band).getByText(/^Nothing on .any day. for this week\.$/);
+		// The phone's words on the wide band too: one explanation on the screen at most (U3, #654).
+		const empty = within(band).getByText('No day chosen yet');
 
 		await fireEvent.dragStart(katsu.closest('li') as HTMLElement);
 		await fireEvent.dragOver(band);
@@ -635,6 +851,7 @@ describe('sending the plan to the Shopping List (#488)', () => {
 						was_on_list: true,
 						shopping_yield: { amount: '10', noun: 'servings' },
 						written_yield: { amount: '4', noun: 'servings' },
+						yield_nouns: { one: 'serving', many: 'servings' },
 					},
 				],
 				already_sent: [
@@ -658,8 +875,7 @@ describe('sending the plan to the Shopping List (#488)', () => {
 		await screen.findByRole('link', { name: /Katsu Curry/ });
 
 		await fireEvent.click(screen.getByRole('button', { name: 'Send to shopping' }));
-		const sheet = await screen.findByRole('dialog');
-		expect(await within(sheet).findByText(/What are you shopping for/)).toBeInTheDocument();
+		const sheet = await screen.findByRole('dialog', { name: 'What are you shopping for?' });
 		const go = within(sheet).getByRole('button', { name: 'Choose what to send' });
 		expect(go).toBeDisabled();
 		// What each day would send: a recipe at its amount, one sent, and words that stay.
@@ -736,6 +952,7 @@ describe('sending the plan to the Shopping List (#488)', () => {
 						was_on_list: false,
 						shopping_yield: { amount: '2', noun: 'servings' },
 						written_yield: { amount: '4', noun: 'servings' },
+						yield_nouns: { one: 'serving', many: 'servings' },
 					},
 				],
 				already_sent: [

@@ -42,7 +42,7 @@
 	import { landedSend, rereads } from '#lib/offline/device.svelte.js';
 	import { useRoom } from '#lib/room.svelte.js';
 	import { aPlannedDay, aPlannedWeek, aPlannedWeekday, timeZoneHere } from '#lib/dates.js';
-	import { isMultiplier, said, toSearch } from '#lib/how-much.js';
+	import { isMultiplier, saidOf, toSearch } from '#lib/how-much.js';
 	import {
 		addDays,
 		isDay,
@@ -56,7 +56,7 @@
 		type Day,
 		type Where,
 	} from '#lib/plan-days.js';
-	import { anyDayName, mealName, weekInline, whereName, whereSaid } from '#lib/plan-where.js';
+	import { addTo, anyDayName, mealName, weekInline, whereSaid } from '#lib/plan-where.js';
 	import { TICK, amountOf, countOf, sentOf } from '#lib/plan-sent.js';
 	import { COOKED_BOWL } from '#lib/shell/places.js';
 	import { yieldScale } from '#lib/offline/shopping.js';
@@ -134,7 +134,7 @@
 	 * the list`, or `Katsu Curry, 2 servings more` for one planned for more.
 	 */
 	function wentLine(went: Went): string {
-		const amount = amountOf(went.written_yield, went.added_factor);
+		const amount = amountOf(went.written_yield, went.added_factor, went.yield_nouns);
 		let line: string = went.raised
 			? m.plan_sent_line_more({ title: went.title, amount })
 			: m.plan_sent_line({ title: went.title, amount });
@@ -142,7 +142,11 @@
 			line += m.plan_sent_days({ count: went.planned_meals.length });
 		if (went.was_on_list)
 			line += m.plan_sent_now({
-				amount: amountOf(went.written_yield, yieldScale(went.shopping_yield, went.written_yield)),
+				amount: amountOf(
+					went.written_yield,
+					yieldScale(went.shopping_yield, went.written_yield),
+					went.yield_nouns,
+				),
 			});
 		return line;
 	}
@@ -219,9 +223,8 @@
 		if (meal.gone) return m.plan_gone();
 		const wanted = meal.planned_yield ?? meal.written_yield;
 		if (!wanted) return m.plan_as_written();
-		return isMultiplier(wanted)
-			? m.plan_times({ amount: said(wanted) ?? '' })
-			: m.plan_for({ amount: said(wanted) ?? '' });
+		const amount = saidOf(meal.planned_yield, meal.written_yield, meal.yield_nouns) ?? '';
+		return isMultiplier(wanted) ? m.plan_times({ amount }) : m.plan_for({ amount });
 	}
 
 	/**
@@ -365,9 +368,7 @@
 		{#each [true, false] as back (back)}
 			<button
 				type="button"
-				class="flex h-12 w-12 shrink-0 items-center justify-center rounded-sm border border-rule bg-card text-accent {back
-					? 'order-first'
-					: 'order-last'}"
+				class="second-button w-12 shrink-0 px-0! {back ? 'order-first' : 'order-last'}"
 				aria-label={back ? m.plan_week_before() : m.plan_week_after()}
 				onclick={() => {
 					monday = addDays(monday, back ? -7 : 7);
@@ -410,11 +411,7 @@
 		</p>
 	{/if}
 	<div class="mt-2 flex justify-end">
-		<button
-			type="button"
-			class="inline-flex min-h-12 items-center gap-2 rounded-sm border border-accent bg-card px-4 text-read font-medium text-accent"
-			onclick={() => (sending = true)}
-		>
+		<button type="button" class="second-button" onclick={() => (sending = true)}>
 			<svg
 				viewBox="0 0 24 24"
 				class="h-[18px] w-[18px]"
@@ -572,7 +569,7 @@
 				{:else}
 					{m.plan_sent_for_more({
 						amount: countOf(meal.written_yield, state.sent),
-						more: amountOf(meal.written_yield, state.more),
+						more: amountOf(meal.written_yield, state.more, meal.yield_nouns),
 					})}
 				{/if}
 			</span>
@@ -744,9 +741,9 @@
 	<button
 		type="button"
 		class={wide
-			? 'mt-2 min-h-[36px] w-full rounded-sm border border-dashed border-accent text-read text-accent'
-			: 'mt-2 flex h-[32px] w-[40px] items-center justify-center rounded-sm border border-dashed border-accent bg-card text-line text-accent'}
-		aria-label={m.plan_add_to({ where: whereName(where) })}
+			? 'quiet-button mt-2 w-full text-accent'
+			: 'quiet-button mt-2 w-[40px] px-0! text-line! text-accent'}
+		aria-label={addTo(where)}
 		onclick={() => (writing = where)}
 	>
 		<span aria-hidden="true">+{wide ? ` ${m.plan_add()}` : ''}</span>
@@ -763,16 +760,13 @@
 			<!-- Above the week rather than in its place, so each day keeps the +
 			     the sentence names (#487). -->
 			<div
-				class="mt-6 max-w-2xl rounded-sm border border-dashed border-rule bg-ground-2 p-6 text-body text-ink-2"
+				class="mt-6 max-w-2xl rounded-sm border border-dashed border-rule bg-ground-2 p-6 text-body text-ink"
 			>
 				<p>{m.plan_empty()}</p>
-				<p class="mt-2">{m.plan_empty_how_write()}</p>
-				<a
-					href="/recipes"
-					class="mt-4 inline-flex min-h-12 items-center rounded-sm border border-accent px-4 font-medium text-accent"
-				>
-					{m.plan_empty_choose()}
-				</a>
+				<p class="mt-1 text-read text-ink-2">
+					{room.wide ? m.plan_empty_how_write_wide() : m.plan_empty_how_write()}
+				</p>
+				<a href="/recipes" class="mt-4 second-button">{m.plan_empty_choose()}</a>
 			</div>
 		{/if}
 		{#if room.wide}
@@ -793,7 +787,7 @@
 					{@render cards(anyDay, list, 'mt-2 grid grid-cols-7 gap-2')}
 				{:else}
 					<p class="mt-2 text-read {overIt(anyDay) ? 'text-accent' : 'text-ink-2'}">
-						{m.plan_any_empty_short()}
+						{m.plan_any_empty()}
 					</p>
 				{/if}
 				<div class="w-[160px]">{@render plus(anyDay, true)}</div>
@@ -831,15 +825,14 @@
 						{#if list.length > 0}
 							{@render cards({ day }, list, 'mt-2 grid gap-2')}
 						{:else}
-							<p
-								class="mt-2 rounded-sm border border-dashed p-4 text-center text-read {overIt({
-									day,
-								})
-									? 'border-accent text-accent'
-									: 'border-rule text-ink-2'}"
-							>
-								{m.plan_nothing_short()}
-							</p>
+							<!-- An empty day is the box a meal is dragged into, with no word in
+							     it (#654): its date says which day, and + Add is under it. -->
+							<div
+								data-empty-day
+								class="mt-2 min-h-[52px] rounded-sm border border-dashed {overIt({ day })
+									? 'border-accent'
+									: 'border-rule'}"
+							></div>
 						{/if}
 						{@render plus({ day }, true)}
 					</section>
@@ -848,28 +841,34 @@
 		{:else}
 			{@const list = listOf(anyDay)}
 			<div class="mt-2">
-				<section class="my-2 flex gap-3 rounded-sm bg-ground-2 py-2 pr-2">
-					<div class="flex w-[52px] shrink-0 flex-col items-center">
-						<h2
-							class="pt-2 text-center text-label leading-[1.2] font-semibold text-accent uppercase {away <
-							0
-								? 'opacity-60'
-								: ''}"
-						>
-							{m.plan_any_day()}
-							<span class="sr-only">{anyDayName(monday)}</span>
-						</h2>
-						{@render plus(anyDay, false)}
+				<section class="my-2 rounded-sm bg-ground-2 py-2 pr-2">
+					<!-- A line of its own across the box, not the days' 52px column:
+					     "CUALQUIER" and "N'IMPORTE" are wider than that column and ran
+					     out of it (#756). The + stays in the column below, and the
+					     heading starts where it does, 6px in. -->
+					<h2
+						class="pt-1 pl-[6px] text-label leading-[1.2] font-semibold text-accent uppercase {away <
+						0
+							? 'opacity-60'
+							: ''}"
+					>
+						{m.plan_any_day()}
+						<span class="sr-only">{anyDayName(monday)}</span>
+					</h2>
+					<div class="flex gap-3">
+						<div class="flex w-[52px] shrink-0 flex-col items-center">
+							{@render plus(anyDay, false)}
+						</div>
+						{#if list.length > 0}
+							<ul class="min-w-0 flex-1 divide-y divide-rule">
+								{#each list as meal (meal.planned_meal_id)}
+									{@render row(meal)}
+								{/each}
+							</ul>
+						{:else}
+							<p class="flex-1 py-3 text-read text-ink-2">{m.plan_any_empty()}</p>
+						{/if}
 					</div>
-					{#if list.length > 0}
-						<ul class="min-w-0 flex-1 divide-y divide-rule">
-							{#each list as meal (meal.planned_meal_id)}
-								{@render row(meal)}
-							{/each}
-						</ul>
-					{:else}
-						<p class="flex-1 py-3 text-read text-ink-2">{m.plan_any_empty()}</p>
-					{/if}
 				</section>
 				{#each days as day (day)}
 					{@const list = listOf({ day })}
@@ -900,7 +899,7 @@
 								{/each}
 							</ul>
 						{:else}
-							<p class="flex-1 py-3 text-read text-ink-2">{m.plan_nothing()}</p>
+							<span class="min-w-0 flex-1"></span>
 						{/if}
 					</section>
 				{/each}

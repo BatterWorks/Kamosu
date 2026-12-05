@@ -45,7 +45,7 @@
 use std::sync::Arc;
 
 use axum::Router;
-use axum::extract::Path;
+use axum::extract::{Path, RawQuery};
 use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
@@ -54,6 +54,7 @@ use serde_json::Value;
 use crate::core::{Core, OpError, SheetState};
 use crate::cover::cover_for;
 use crate::photographs::DisplaySize;
+use crate::units::Measures;
 
 /// The routes the Share Link page owns. Merged beside the Doors at startup;
 /// none of them is an Operation and none enters the Catalogue.
@@ -69,10 +70,12 @@ pub fn router(core: Arc<Core>) -> Router {
     Router::new()
         .route(
             "/s/{token}",
-            get(move |Path(token): Path<String>| {
-                let core = page_core.clone();
-                async move { page(&core, &token) }
-            }),
+            get(
+                move |Path(token): Path<String>, RawQuery(query): RawQuery| {
+                    let core = page_core.clone();
+                    async move { page(&core, &token, None, query.as_deref()) }
+                },
+            ),
         )
         // The photograph, reachable with the token and nothing else. A stranger
         // has no Credential, so the ordinary `/api/photographs/…` route cannot
@@ -92,10 +95,13 @@ pub fn router(core: Arc<Core>) -> Router {
         // second link to end.
         .route(
             "/s/{token}/in/{language}",
-            get(move |Path((token, language)): Path<(String, String)>| {
-                let core = translation_core.clone();
-                async move { translated(&core, &token, &language) }
-            }),
+            get(
+                move |Path((token, language)): Path<(String, String)>,
+                      RawQuery(query): RawQuery| {
+                    let core = translation_core.clone();
+                    async move { page(&core, &token, Some(&language), query.as_deref()) }
+                },
+            ),
         )
         // The Sheet (#75, ADR 0023). A stranger's page runs no script, so
         // asking for one is a link: it starts the Job and sends the browser to
@@ -195,7 +201,7 @@ struct Words {
     ended_title: &'static str,
     ended_body: &'static str,
     /// The labels under a time in the strip. The figure carries its own
-    /// unit, `1 h 30`, so the label is only which time it is (#175, #521).
+    /// unit, `1 h 30 min`, so the label is only which time it is (#175, #521).
     prep: &'static str,
     cook: &'static str,
     /// The name a Step's photograph square is read out by (#110, #521).
@@ -220,6 +226,12 @@ struct Words {
     component_method: &'static str,
     /// "Its method is at the foot of the page ↓" — the row's link to the annexe.
     component_method_below: &'static str,
+    /// The measures switch (#683), in the words Settings uses for the same
+    /// choice: its name, read out, and its three parts.
+    measures: &'static str,
+    as_written: &'static str,
+    metric: &'static str,
+    us: &'static str,
 }
 
 const EN: Words = Words {
@@ -255,6 +267,10 @@ const EN: Words = Words {
     kcal_100g: "{n} kcal per 100 g",
     component_method: "its own method",
     component_method_below: "Its method is at the foot of the page ↓",
+    measures: "Measures",
+    as_written: "As written",
+    metric: "Grams",
+    us: "Cups",
 };
 
 const FR: Words = Words {
@@ -290,6 +306,10 @@ const FR: Words = Words {
     kcal_100g: "{n} kcal pour 100 g",
     component_method: "sa propre préparation",
     component_method_below: "Sa préparation est en bas de page ↓",
+    measures: "Mesures",
+    as_written: "Tel quel",
+    metric: "Grammes",
+    us: "Tasses",
 };
 
 const ES: Words = Words {
@@ -325,6 +345,10 @@ const ES: Words = Words {
     kcal_100g: "{n} kcal por 100 g",
     component_method: "su propia preparación",
     component_method_below: "Su preparación está al pie de la página ↓",
+    measures: "Medidas",
+    as_written: "Tal cual",
+    metric: "Gramos",
+    us: "Tazas",
 };
 
 const NL: Words = Words {
@@ -360,6 +384,10 @@ const NL: Words = Words {
     kcal_100g: "{n} kcal per 100 g",
     component_method: "de eigen bereiding",
     component_method_below: "De bereiding staat onder aan de pagina ↓",
+    measures: "Maten",
+    as_written: "Ongewijzigd",
+    metric: "Gram",
+    us: "Kopjes",
 };
 
 /// Every Language the page is written in, with its words. `words()` reads
@@ -387,9 +415,31 @@ fn language_name(language: &str) -> &'static str {
 
 // ── Handlers ─────────────────────────────────────────────────────────────────
 
-fn page(core: &Core, token: &str) -> Response {
-    match core.read_shared_recipe(token) {
-        Ok(shared) => html(StatusCode::OK, render(token, &shared, None)),
+/// The page, or one of its Translations (`showing`), in the measures the
+/// reader picked in the address, if any (#683).
+///
+/// The share is read once in each system, whatever was picked: the page offers
+/// only the measures that change something on the version being read, and the
+/// Core is what knows that. Two reads a page, the same for every reader, which
+/// is the bound ADR 0032 asks of a stranger's work.
+fn page(core: &Core, token: &str, showing: Option<&str>, query: Option<&str>) -> Response {
+    let read = core
+        .read_shared_recipe(token, Some(Measures::Metric))
+        .and_then(|in_metric| {
+            Ok((
+                in_metric,
+                core.read_shared_recipe(token, Some(Measures::Us))?,
+            ))
+        });
+    match read {
+        Ok((in_metric, in_us)) => {
+            let answers = Answers {
+                in_metric: &in_metric,
+                in_us: &in_us,
+                picked: picked_in(query),
+            };
+            html(StatusCode::OK, render(token, &answers, showing))
+        }
         // A token nobody minted gets the page's own not-found rather than a
         // bare status line: somebody mistyped a link a friend sent them, and
         // the thing to say is that this address opens nothing.
@@ -397,10 +447,41 @@ fn page(core: &Core, token: &str) -> Response {
     }
 }
 
-fn translated(core: &Core, token: &str, language: &str) -> Response {
-    match core.read_shared_recipe(token) {
-        Ok(shared) => html(StatusCode::OK, render(token, &shared, Some(language))),
-        Err(err) => html(status_for(&err), render_missing(&err)),
+/// The measures named in a page's address, `?measures=metric` or `us` (#683).
+/// Anything else, a value or a query this page does not know, is no choice.
+fn picked_in(query: Option<&str>) -> Option<Measures> {
+    query?
+        .split('&')
+        .find_map(|pair| pair.strip_prefix("measures="))
+        .and_then(Measures::picked)
+}
+
+/// What the page is drawn from: the share read in each system, and the
+/// system the reader picked, if any (#683). Neither read's `measured` is drawn
+/// until a pick names it.
+struct Answers<'a> {
+    in_metric: &'a Value,
+    in_us: &'a Value,
+    picked: Option<Measures>,
+}
+
+impl<'a> Answers<'a> {
+    /// A page with no pick, drawn from one answer: for the tests, which hand
+    /// the page an answer of their own.
+    #[cfg(test)]
+    fn as_written(shared: &'a Value) -> Self {
+        Self {
+            in_metric: shared,
+            in_us: shared,
+            picked: None,
+        }
+    }
+
+    fn read_in(&self, measures: Measures) -> &'a Value {
+        match measures {
+            Measures::Us => self.in_us,
+            Measures::Metric | Measures::AsWritten => self.in_metric,
+        }
     }
 }
 
@@ -496,7 +577,7 @@ fn sheet(core: &Core, token: &str, job_id: &str) -> Response {
 /// The Language a Share Link's own pages speak: its recipe's, or English when
 /// there is no recipe to read one from.
 fn language_of_share(core: &Core, token: &str) -> String {
-    core.read_shared_recipe(token)
+    core.read_shared_recipe(token, None)
         .ok()
         .and_then(|shared| text_at(&shared["recipe"], "language").map(str::to_string))
         .unwrap_or_else(|| "en".to_string())
@@ -649,25 +730,43 @@ fn render_missing(err: &OpError) -> String {
     }
 }
 
-/// The whole page.
+/// The version a page reads out of one answer: the shared Branch, or the
+/// Translation `showing` names.
 ///
-/// `showing` names one of the shared Branch's Translations to read instead of
-/// the Branch itself. Every Translation is carried whole by the Operation, so
-/// this chooses between renderings rather than fetching anything more.
-fn render(token: &str, shared: &Value, showing: Option<&str>) -> String {
-    let ended = shared["ended"].as_bool().unwrap_or(false);
-    let shared_recipe = &shared["recipe"];
-    // A Language nobody wrote this recipe in falls back to the recipe itself
-    // rather than to an error: a hand-edited URL is a mistyped one, not an
-    // attack, and the recipe is what the reader came for.
-    let recipe = showing
+/// A Language nobody wrote this recipe in falls back to the recipe itself
+/// rather than to an error: a hand-edited URL is a mistyped one, not an
+/// attack, and the recipe is what the reader came for.
+fn being_read<'a>(shared: &'a Value, showing: Option<&str>) -> &'a Value {
+    showing
         .and_then(|language| {
             shared["translations"]
                 .as_array()?
                 .iter()
                 .find(|t| text_at(t, "language") == Some(language))
         })
-        .unwrap_or(shared_recipe);
+        .unwrap_or(&shared["recipe"])
+}
+
+/// The whole page.
+///
+/// `showing` names one of the shared Branch's Translations to read instead of
+/// the Branch itself. Every Translation is carried whole by the Operation, so
+/// this chooses between renderings rather than fetching anything more.
+fn render(token: &str, answers: &Answers, showing: Option<&str>) -> String {
+    // Which measures would change this version, read in each system (#683).
+    // A pick that changes nothing is no pick: its page is the page as written,
+    // and its links carry nothing.
+    let changes_in = |measures| changes_something(being_read(answers.read_in(measures), showing));
+    let offered: Vec<Measures> = [Measures::Metric, Measures::Us]
+        .into_iter()
+        .filter(|&measures| changes_in(measures))
+        .collect();
+    let picked = answers.picked.filter(|measures| offered.contains(measures));
+
+    let shared = answers.read_in(picked.unwrap_or(Measures::Metric));
+    let ended = shared["ended"].as_bool().unwrap_or(false);
+    let shared_recipe = &shared["recipe"];
+    let recipe = being_read(shared, showing);
     if ended || recipe.is_null() {
         // An ended link carries no recipe, so there is no Language to read off
         // one. It says so in English, which is the same bind `render_missing`
@@ -678,6 +777,15 @@ fn render(token: &str, shared: &Value, showing: Option<&str>) -> String {
     // A Translation is on screen only when the Language asked for is one this
     // share carries; the Sheet then prints that one, as the page shows it.
     let reading_a_translation = !std::ptr::eq(recipe, shared_recipe);
+    // This page's own address, as written: where "As written" goes, what a
+    // pick is added to, and what the Sheet hangs off, which prints the recipe
+    // as written whatever was picked (ADR 0023), so its link carries no pick.
+    let here = match showing.filter(|_| reading_a_translation) {
+        Some(language) => format!("/s/{}/in/{}", escape(token), escape(language)),
+        None => format!("/s/{}", escape(token)),
+    };
+    let measured =
+        |version: &'_ Value| -> Option<Value> { picked.map(|_| version["measured"].clone()) };
     let language = text_at(recipe, "language").unwrap_or("en");
     let words = words(language);
     let content = &recipe["content"];
@@ -701,7 +809,9 @@ fn render(token: &str, shared: &Value, showing: Option<&str>) -> String {
         open_graph(token, shared, title, sharer, language),
         escape(sharer)
     );
-    let translations = translations_of(shared, token, language, words);
+    // A pick goes on to every Translation, and back, even from a version it
+    // changes nothing on: the next one may be written in other measures.
+    let translations = translations_of(shared, token, language, words, answers.picked);
     let thread = thread_of(shared, words);
 
     let body = format!(
@@ -717,6 +827,7 @@ fn render(token: &str, shared: &Value, showing: Option<&str>) -> String {
       {source_on_paper}
       {meta}
       <h2 class="mt-8 mb-2 font-display text-label font-semibold text-accent uppercase">{ingredients_heading}</h2>
+      {measures_switch}
       <ul>{ingredients}</ul>
       {nutrition}
       <h2 class="mt-8 mb-2 font-display text-label font-semibold text-accent uppercase">{method_heading}</h2>
@@ -743,7 +854,7 @@ fn render(token: &str, shared: &Value, showing: Option<&str>) -> String {
         never asks who is looking (choices 2 and 3).
       -->
       <div class="mt-8 border-t border-rule pt-4">
-        <a href="{sheet_href}" class="block rounded-sm bg-accent p-3 text-center font-display text-read text-on-accent">{sheet}</a>
+        <a href="{here}/sheet" class="block rounded-sm bg-accent p-3 text-center font-display text-read text-on-accent">{sheet}</a>
         <a href="/s/{bundle_token}/bundle" class="mt-2 block rounded-sm border border-rule p-3 text-center font-display text-read text-accent">{bundle}</a>
         <p class="mt-2 text-read text-ink-2">{file_note}</p>
         <a href="/import?link=%2Fs%2F{bundle_token}" class="mt-4 block rounded-sm bg-accent p-3 text-center font-display text-read text-on-accent">{import}</a>
@@ -757,13 +868,14 @@ fn render(token: &str, shared: &Value, showing: Option<&str>) -> String {
         hero = hero(token, recipe, content, words),
         branch_name = branch_name(recipe),
         source_on_paper = source_on_paper(content, words),
-        meta = meta(content, words),
+        meta = meta(content, words, language),
         ingredients_heading = escape(words.ingredients),
-        ingredients = ingredients(content, carried, words),
+        measures_switch = measures_switch(&here, &offered, picked, words),
+        ingredients = ingredients(content, measured(recipe).as_ref(), carried, words),
         nutrition = nutrition(content, words),
         method_heading = escape(words.method),
-        steps = steps(content, token, words),
-        annexes = annexes(carried, token, words),
+        steps = steps(content, measured(recipe).as_ref(), token, words),
+        annexes = annexes(carried, picked, token, words),
         note = note(content),
         translations = translations,
         import = escape(words.import),
@@ -771,10 +883,6 @@ fn render(token: &str, shared: &Value, showing: Option<&str>) -> String {
         bundle_token = escape(token),
         file_note = escape(words.file_note),
         sheet = escape(words.sheet),
-        sheet_href = match showing.filter(|_| reading_a_translation) {
-            Some(language) => format!("/s/{}/in/{}/sheet", escape(token), escape(language)),
-            None => format!("/s/{}/sheet", escape(token)),
-        },
         thread = thread,
         standing = escape(words.standing),
     );
@@ -809,7 +917,7 @@ fn open_graph(token: &str, shared: &Value, title: &str, sharer: &str, language: 
         .unwrap_or(0)
         .saturating_add(content["cook_time_minutes"].as_i64().unwrap_or(0));
     if minutes > 0 {
-        facts.push(crate::sheet::duration(minutes));
+        facts.push(crate::sheet::duration(minutes, language));
     }
     if let Some(source) = content["source"].as_object()
         && let Some(text) = source.get("text").and_then(Value::as_str)
@@ -945,7 +1053,7 @@ fn web_link(link: &str) -> Option<&str> {
 }
 
 /// The meta: one strip of up to three cells, hairlines between.
-fn meta(content: &Value, words: &Words) -> String {
+fn meta(content: &Value, words: &Words, language: &str) -> String {
     let mut cells: Vec<String> = Vec::new();
     let mut cell = |figure: String, label: String| {
         cells.push(format!(
@@ -956,10 +1064,10 @@ fn meta(content: &Value, words: &Words) -> String {
         ));
     };
     if let Some(minutes) = content["prep_time_minutes"].as_i64() {
-        cell(time_figure(minutes), escape(words.prep));
+        cell(time_figure(minutes, language), escape(words.prep));
     }
     if let Some(minutes) = content["cook_time_minutes"].as_i64() {
-        cell(time_figure(minutes), escape(words.cook));
+        cell(time_figure(minutes, language), escape(words.cook));
     }
     if let Some(y) = content["yield"].as_object() {
         cell(
@@ -977,16 +1085,15 @@ fn meta(content: &Value, words: &Words) -> String {
 }
 
 /// A time in the strip with its unit in the figure, set smaller as the app
-/// sets it: `15 min`, `1 h 30`, `9 h` (#175, #521). The rule is the Sheet's,
-/// so the two server pages and the app write a time the same way.
-fn time_figure(minutes: i64) -> String {
-    crate::sheet::duration_parts(minutes)
+/// sets it: `15 min`, `1 h 30 min`, `9 h`, and `1 u 30 min` in Dutch (#175,
+/// #521, #649, #667). The rule and the units are the Sheet's, so the two
+/// server pages and the app write a time the same way.
+fn time_figure(minutes: i64, language: &str) -> String {
+    crate::sheet::duration_parts(minutes, language)
         .into_iter()
         .enumerate()
         .map(|(index, (figure, unit))| {
-            let unit = unit.map_or(String::new(), |unit| {
-                format!(r#"<small class="ms-1 text-read font-normal">{unit}</small>"#)
-            });
+            let unit = format!(r#"<small class="ms-1 text-read font-normal">{unit}</small>"#);
             let gap = if index > 0 { r#" class="ms-1""# } else { "" };
             format!("<span{gap}>{figure}{unit}</span>")
         })
@@ -1034,20 +1141,21 @@ fn nutrition(content: &Value, words: &Words) -> String {
 /// One Ingredient Line: the written line at full size, led by a small indigo
 /// square — and no mark anywhere saying whether Kamosu read it (ADR 0002).
 ///
-/// **No subordinate line here, and that is not an omission.** In the app that
-/// slot holds the amount converted for the reader, falling back to the echo of
-/// what Kamosu read where there is nothing to convert (#49, ADR 0016). Kamosu
-/// converts to the *kitchen*, and a stranger holding a link has no kitchen —
-/// so there is never a conversion to make, and what is left is the echo, which
-/// on a page like this restates the line directly above it. Live acceptance
-/// showed exactly that: every row wearing a grey copy of itself.
-///
-/// So the written line is all a stranger is shown, which is also what ADR 0002
-/// says it is: the truth. The Reading still travels in `read_shared_recipe`
-/// for an agent reading the same share at the MCP door, where it is structure
-/// rather than noise.
-fn ingredients(content: &Value, carried: &[Value], words: &Words) -> String {
-    lines(content, &[], carried, words)
+/// **A line beneath it only once the reader picks Grams or Cups** (#683). In
+/// the app that slot holds the amount converted for the reader (#49, ADR
+/// 0016). Kamosu converts to the *kitchen*, and a stranger holding a link has
+/// told it nothing about theirs until they pick, so before that the written
+/// line is all they are shown, which is what ADR 0002 says it is: the truth.
+/// After it, a line the converter has nothing for still gains nothing: the
+/// echo of what Kamosu read would restate the line directly above it, as live
+/// acceptance once showed, every row wearing a grey copy of itself.
+fn ingredients(
+    content: &Value,
+    measured: Option<&Value>,
+    carried: &[Value],
+    words: &Words,
+) -> String {
+    lines(content, measured, &[], carried, words)
 }
 
 /// The Ingredients list, with any **Component** on it unfolded in place (#50,
@@ -1060,7 +1168,18 @@ fn ingredients(content: &Value, carried: &[Value], words: &Words) -> String {
 /// itself, `[0]` inside the Component on its first line. `carried` is every
 /// Passenger of the whole page, flat, each carrying its own path — so finding
 /// this list's Components is a matter of matching the prefix.
-fn lines(content: &Value, here: &[i64], carried: &[Value], words: &Words) -> String {
+///
+/// `measured` is the list's subordinate lines where the reader picked
+/// measures (#683), each drawn beneath its line as the app draws it; nothing
+/// where they did not, or where a line has nothing to say. A Component's own
+/// lines are converted where the list holding it is.
+fn lines(
+    content: &Value,
+    measured: Option<&Value>,
+    here: &[i64],
+    carried: &[Value],
+    words: &Words,
+) -> String {
     let empty = Vec::new();
     content["ingredients"]
         .as_array()
@@ -1072,16 +1191,30 @@ fn lines(content: &Value, here: &[i64], carried: &[Value], words: &Words) -> Str
             if text_at(item, "kind") == Some("section") {
                 return section_row(text);
             }
-            match component_at(carried, here, index as i64) {
-                Some(component) => component_row(component, text, carried, words),
+            if let Some(component) = component_at(carried, here, index as i64) {
+                let within = measured.map(|_| &component["measured"]);
+                return component_row(component, text, within, carried, words);
+            }
+            let line = match measured.and_then(|measured| measured["ingredients"][index].as_str()) {
                 None => format!(
-                    r#"<li class="flex gap-3 border-b border-rule py-3">
-  <span class="ingredient-marker shrink-0 bg-accent" aria-hidden="true"></span>
-  <span class="min-w-0 flex-1 text-line">{}</span>
-</li>"#,
+                    r#"<span class="min-w-0 flex-1 text-line">{}</span>"#,
                     escape(text)
                 ),
-            }
+                Some(beneath) => format!(
+                    r#"<div class="min-w-0 flex-1">
+    <span class="block text-line">{}</span>
+    <span class="block text-read text-ink-2">{}</span>
+  </div>"#,
+                    escape(text),
+                    escape(beneath)
+                ),
+            };
+            format!(
+                r#"<li class="flex gap-3 border-b border-rule py-3">
+  <span class="ingredient-marker shrink-0 bg-accent" aria-hidden="true"></span>
+  {line}
+</li>"#
+            )
         })
         .collect()
 }
@@ -1111,7 +1244,13 @@ fn component_at<'a>(carried: &'a [Value], here: &[i64], index: i64) -> Option<&'
 /// what makes all three failures survivable: a Component whose recipe is
 /// missing, one whose Yield gave no factor, and one that would loop each leave
 /// a sentence where the unfolding would have been.
-fn component_row(component: &Value, written: &str, carried: &[Value], words: &Words) -> String {
+fn component_row(
+    component: &Value,
+    written: &str,
+    measured: Option<&Value>,
+    carried: &[Value],
+    words: &Words,
+) -> String {
     let said = escape(text_at(component, "said").unwrap_or(""));
 
     // **Closed by default** (ADR 0008), and with no script: `<details>` is the
@@ -1170,7 +1309,7 @@ fn component_row(component: &Value, written: &str, carried: &[Value], words: &Wo
 </li>"#,
         written = escape(written),
         said = said,
-        within = lines(&component["content"], &here, carried, words),
+        within = lines(&component["content"], measured, &here, carried, words),
         to_the_foot = to_the_foot,
     )
 }
@@ -1194,22 +1333,23 @@ fn section_row(text: &str) -> String {
 
 /// A Step: a number in a narrow column, in indigo, and the step at body size.
 ///
-/// No subordinate line here either, and for the same reason as an Ingredient
-/// Line: the app's slot holds the oven temperature in *this reader's* measures
-/// (ADR 0016), and a stranger has none to convert to.
+/// Where the reader picked measures (#683), each amount and the oven are
+/// followed by what they come to, in brackets, as the app draws them (#150):
+/// the Step's words are never rewritten.
 ///
 /// A Step with a photograph ends in the app's small square (#110, R2, #521).
 /// The page runs no script, so the square is a link to the picture at page
 /// size under the token, which the Core lets through for a Step of the shared
 /// recipe or of a Component it carries.
-fn steps(content: &Value, token: &str, words: &Words) -> String {
+fn steps(content: &Value, measured: Option<&Value>, token: &str, words: &Words) -> String {
     let empty = Vec::new();
     let mut number = 0;
     content["steps"]
         .as_array()
         .unwrap_or(&empty)
         .iter()
-        .map(|item| {
+        .enumerate()
+        .map(|(index, item)| {
             let text = text_at(item, "text").unwrap_or("");
             if text_at(item, "kind") == Some("section") {
                 return section_row(text);
@@ -1221,7 +1361,10 @@ fn steps(content: &Value, token: &str, words: &Words) -> String {
   <p class="min-w-0 flex-1 text-body">{text}</p>{photo}
 </li>"#,
                 number = number,
-                text = escape(text),
+                text = step_words(
+                    text,
+                    measured.map_or(&Value::Null, |measured| &measured["steps"][index])
+                ),
                 photo = text_at(item, "photo")
                     .map_or(String::new(), |hash| step_photo(token, hash, number, words)),
             )
@@ -1255,7 +1398,7 @@ fn step_photo(token: &str, hash: &str, number: usize, words: &Words) -> String {
 ///
 /// A Component with no Steps, one this instance does not hold, and one that
 /// stopped at a repeat all contribute nothing here — there is no method to set.
-fn annexes(carried: &[Value], token: &str, words: &Words) -> String {
+fn annexes(carried: &[Value], picked: Option<Measures>, token: &str, words: &Words) -> String {
     carried
         .iter()
         .filter(|component| {
@@ -1284,7 +1427,12 @@ fn annexes(carried: &[Value], token: &str, words: &Words) -> String {
                 // annexe is a long way from the row that named it, and the
                 // screen says it here too.
                 said = escape(text_at(component, "said").unwrap_or("")),
-                steps = steps(&component["content"], token, words),
+                steps = steps(
+                    &component["content"],
+                    picked.map(|_| &component["measured"]),
+                    token,
+                    words,
+                ),
             )
         })
         .collect()
@@ -1299,19 +1447,143 @@ fn note(content: &Value) -> String {
     })
 }
 
+/// A Step's words with each conversion straight after what it converts,
+/// "350°F (about 180 °C)", exactly as the app's `stepPieces` cuts them (#150):
+/// found searching forward from the last, and one not found left out. Joining
+/// the written pieces gives the Step back unchanged.
+fn step_words(text: &str, conversions: &Value) -> String {
+    let mut drawn = String::new();
+    let mut from = 0;
+    for conversion in conversions.as_array().into_iter().flatten() {
+        let (Some(written), Some(measured)) = (
+            text_at(conversion, "written"),
+            text_at(conversion, "measured"),
+        ) else {
+            continue;
+        };
+        let Some(at) = text[from..].find(written).map(|at| at + from) else {
+            continue;
+        };
+        drawn.push_str(&escape(&text[from..at]));
+        drawn.push_str(&format!(
+            r#"<span class="whitespace-nowrap">{}&nbsp;<span class="text-read text-ink-2">({})</span></span>"#,
+            escape(written),
+            escape(measured)
+        ));
+        from = at + written.len();
+    }
+    drawn.push_str(&escape(&text[from..]));
+    drawn
+}
+
+/// How a pick is written in an address.
+fn query_value(measures: Measures) -> &'static str {
+    match measures {
+        Measures::Us => "us",
+        Measures::Metric | Measures::AsWritten => "metric",
+    }
+}
+
+/// Whether reading one version in some measures adds anything to the page:
+/// a line beneath an Ingredient Line, or a conversion in a Step, its own or a
+/// Component's (#683). A Component's own row shows how much of it is wanted
+/// rather than a conversion, so a slot on that row counts for nothing.
+fn changes_something(version: &Value) -> bool {
+    let empty = Vec::new();
+    let carried = version["components"].as_array().unwrap_or(&empty);
+    let adds = |measured: &Value, here: &[i64]| {
+        let lines = measured["ingredients"]
+            .as_array()
+            .unwrap_or(&empty)
+            .iter()
+            .enumerate()
+            .any(|(index, line)| {
+                !line.is_null() && component_at(carried, here, index as i64).is_none()
+            });
+        let steps = measured["steps"]
+            .as_array()
+            .unwrap_or(&empty)
+            .iter()
+            .any(|step| step.as_array().is_some_and(|step| !step.is_empty()));
+        lines || steps
+    };
+    adds(&version["measured"], &[])
+        || carried.iter().any(|component| {
+            let here: Vec<i64> = component["path"].as_array().map_or(Vec::new(), |path| {
+                path.iter().filter_map(Value::as_i64).collect()
+            });
+            adds(&component["measured"], &here)
+        })
+}
+
+/// **The measures switch** (#683): As written, Grams and Cups as one row of
+/// links under the Ingredients heading, the row Settings draws for the same
+/// choice. Option A, chosen on 3 December 2026. A link, because this page runs
+/// no script: each is this address with the pick in it, and "As written" is
+/// the address without one. Only the measures that change this version are
+/// offered; with none, there is no row.
+fn measures_switch(
+    here: &str,
+    offered: &[Measures],
+    picked: Option<Measures>,
+    words: &Words,
+) -> String {
+    if offered.is_empty() {
+        return String::new();
+    }
+    // The part in force is words, not a link: a link to the page you are on
+    // says nothing, as in the list of Translations.
+    let part = |href: String, label: &str, current: bool| {
+        let label = escape(label);
+        if current {
+            format!(r#"<span aria-current="page">{label}</span>"#)
+        } else {
+            format!(r#"<a href="{href}">{label}</a>"#)
+        }
+    };
+    let mut parts = vec![part(here.to_string(), words.as_written, picked.is_none())];
+    for &measures in offered {
+        parts.push(part(
+            format!("{here}?measures={}", query_value(measures)),
+            match measures {
+                Measures::Us => words.us,
+                Measures::Metric | Measures::AsWritten => words.metric,
+            },
+            picked == Some(measures),
+        ));
+    }
+    format!(
+        r#"<nav class="segmented mb-2" aria-label="{}">{}</nav>"#,
+        escape(words.measures),
+        parts.join("")
+    )
+}
+
 /// Its Translations (ADR 0006, ADR 0018) — **readable**, not merely named.
 ///
 /// Every Language this share carries, each a link to its own page under the
 /// same token. The one being read is set as plain text: a link to the page you
 /// are on says nothing, and the list is how a reader sees at a glance that the
 /// recipe exists in their language at all.
-fn translations_of(shared: &Value, token: &str, reading: &str, words: &Words) -> String {
+///
+/// A pick of measures goes with each link (#683), so a reader who chose Grams
+/// keeps them in every Language.
+fn translations_of(
+    shared: &Value,
+    token: &str,
+    reading: &str,
+    words: &Words,
+    picked: Option<Measures>,
+) -> String {
     let empty = Vec::new();
     let others = shared["translations"].as_array().unwrap_or(&empty);
     if others.is_empty() {
         return String::new();
     }
     let original = text_at(&shared["recipe"], "language").unwrap_or("en");
+    let pick = picked.map_or(String::new(), |measures| {
+        format!("?measures={}", query_value(measures))
+    });
     let mut languages: Vec<&str> = vec![original];
     languages.extend(others.iter().filter_map(|t| text_at(t, "language")));
 
@@ -1323,12 +1595,12 @@ fn translations_of(shared: &Value, token: &str, reading: &str, words: &Words) ->
                 format!(r#"<span class="text-ink">{name}</span>"#)
             } else if *language == original {
                 format!(
-                    r#"<a class="text-accent" href="/s/{}">{name}</a>"#,
+                    r#"<a class="text-accent" href="/s/{}{pick}">{name}</a>"#,
                     escape(token)
                 )
             } else {
                 format!(
-                    r#"<a class="text-accent" href="/s/{}/in/{}">{name}</a>"#,
+                    r#"<a class="text-accent" href="/s/{}/in/{}{pick}">{name}</a>"#,
                     escape(token),
                     escape(language)
                 )
@@ -1705,13 +1977,45 @@ mod tests {
     /// `540` over "min prep" before.
     #[test]
     fn a_time_in_the_strip_carries_its_own_unit() {
-        for (minutes, figure) in [(540, "9 h"), (90, "1 h 30"), (15, "15 min")] {
+        for (minutes, figure) in [(540, "9 h"), (90, "1 h 30 min"), (15, "15 min")] {
             let content = serde_json::json!({ "prep_time_minutes": minutes });
-            let strip = shown(&meta(&content, &EN));
+            let strip = shown(&meta(&content, &EN, "en"));
             assert_eq!(strip, format!("{figure} prep"), "{minutes} minutes");
         }
         let content = serde_json::json!({ "cook_time_minutes": 75 });
-        assert_eq!(shown(&meta(&content, &FR)), "1 h 15 cuisson");
+        assert_eq!(shown(&meta(&content, &FR, "fr")), "1 h 15 min cuisson");
+    }
+
+    /// An hour on a shared recipe's page is written as the app writes it in
+    /// the page's Language, `u` in Dutch, in the strip and on the chat card
+    /// alike (#667).
+    #[test]
+    fn a_shared_time_is_written_in_the_pages_language() {
+        for (language, words) in PAGE_WORDS {
+            let figure = if language == "nl" {
+                "1 u 30 min"
+            } else {
+                "1 h 30 min"
+            };
+            let shared = serde_json::json!({
+                "shared_by": "Ana",
+                "public_address": "https://kamosu.example",
+                "recipe": {
+                    "language": language,
+                    "content": { "title": "Stoof", "prep_time_minutes": 90 },
+                },
+            });
+            let html = render("tok", &Answers::as_written(&shared), None);
+            assert!(
+                shown(&html).contains(&format!("{figure} {}", words.prep)),
+                "{language}: {}",
+                shown(&html)
+            );
+            assert!(
+                html.contains(&format!(r#"og:description" content="{figure}""#)),
+                "{language}: {html}"
+            );
+        }
     }
 
     /// The chat card's description says the total as the strip would.
@@ -1728,7 +2032,7 @@ mod tests {
         });
         let tags = open_graph("tok", &shared, "Pot roast", "Stéphane", "en");
         assert!(
-            tags.contains(r#"og:description" content="1 h 30""#),
+            tags.contains(r#"og:description" content="1 h 30 min""#),
             "{tags}"
         );
         assert!(!tags.contains("90 min"), "{tags}");
@@ -1781,7 +2085,7 @@ mod tests {
     #[test]
     fn a_photographed_step_ends_in_a_square_that_opens_it() {
         let shared = shared_with_photographed_steps(Value::Null);
-        let html = render("tok", &shared, None);
+        let html = render("tok", &Answers::as_written(&shared), None);
         assert!(
             html.contains(r#"href="/s/tok/photo/p_shape""#),
             "the Step's square links to its photograph under the token"
@@ -1806,7 +2110,7 @@ mod tests {
     #[test]
     fn a_translations_page_draws_its_steps_photographs_in_its_own_language() {
         let shared = shared_with_photographed_steps(Value::Null);
-        let html = render("tok", &shared, Some("fr"));
+        let html = render("tok", &Answers::as_written(&shared), Some("fr"));
         assert!(html.contains("Pain de campagne"));
         assert!(html.contains(r#"href="/s/tok/photo/p_shape""#));
         assert!(html.contains(r#"aria-label="Afficher la photo de l&#39;étape 2""#));
@@ -1818,7 +2122,7 @@ mod tests {
     fn a_variation_shows_its_name_under_the_title() {
         let named = render(
             "tok",
-            &shared_with_photographed_steps(Value::from("Rye <one>")),
+            &Answers::as_written(&shared_with_photographed_steps(Value::from("Rye <one>"))),
             None,
         );
         assert!(named.contains("Rye &lt;one&gt;"), "{named}");
@@ -1829,15 +2133,54 @@ mod tests {
         // A Translation's page sets the Translation's own name.
         let translated = render(
             "tok",
-            &shared_with_photographed_steps(Value::from("Seigle")),
+            &Answers::as_written(&shared_with_photographed_steps(Value::from("Seigle"))),
             Some("fr"),
         );
         assert!(translated.contains("Seigle"), "{translated}");
 
-        let unnamed = render("tok", &shared_with_photographed_steps(Value::Null), None);
+        let unnamed = render(
+            "tok",
+            &Answers::as_written(&shared_with_photographed_steps(Value::Null)),
+            None,
+        );
         assert!(
             !unnamed.contains("text-list-title"),
             "an unnamed Branch shows nothing extra"
+        );
+    }
+
+    /// A Step's conversions are cut in as the app cuts them (#683, #150):
+    /// each after what it converts, a second of the same after the first, one
+    /// the words no longer hold left out, and the words themselves escaped.
+    #[test]
+    fn a_steps_conversions_follow_what_they_convert() {
+        let conversions = serde_json::json!([
+            { "written": "2 tbsp", "measured": "about 30 ml" },
+            { "written": "2 tbsp", "measured": "about 30 ml" },
+            { "written": "1 lb", "measured": "about 455 g" },
+            { "written": "350°F", "measured": "about 180 °C" },
+        ]);
+        let drawn = step_words(
+            "Add 2 tbsp <oil>, then 2 tbsp more; bake at 350°F.",
+            &conversions,
+        );
+        let added = |written: &str, measured: &str| {
+            format!(
+                r#"<span class="whitespace-nowrap">{written}&nbsp;<span class="text-read text-ink-2">({measured})</span></span>"#
+            )
+        };
+        assert_eq!(
+            drawn,
+            format!(
+                "Add {} &lt;oil&gt;, then {} more; bake at {}.",
+                added("2 tbsp", "about 30 ml"),
+                added("2 tbsp", "about 30 ml"),
+                added("350°F", "about 180 °C"),
+            )
+        );
+        assert_eq!(
+            step_words("Stir & serve.", &Value::Null),
+            "Stir &amp; serve."
         );
     }
 }

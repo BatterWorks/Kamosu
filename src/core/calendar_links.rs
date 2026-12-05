@@ -21,7 +21,7 @@ impl Core {
     pub fn make_calendar_link(&self, caller: &Caller) -> Result<Value, OpError> {
         let person_id = &caller.person_id;
         let secret = generate_secret();
-        let id = format!("cl_{}", hex::encode(random_bytes(8)));
+        let id = new_id("cl");
         let (made_at, ended_before) = self.db().with_conn(|conn| {
             let ended_before = end_live(conn, person_id)?;
             conn.execute(

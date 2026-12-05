@@ -4,9 +4,10 @@
 # instructions it follows, beside a Runner in a container of its own. The
 # Runner is Kamosu's own image started as `kamosu runner`, and hands each Job
 # over through a socket in a volume the two share, so the Runner Key is never
-# in this container (`docs/runner.md`, "The agent image Kamosu publishes"). The
-# model provider's key stays with the Runner too, which relays the agent's
-# model requests through a socket in a second volume (#372). The same image,
+# in this container (the docs site's Runner reference, "What the published
+# agent is", in `site/src/content/docs/en/run/runner-reference.md`). The model
+# provider's key stays with the Runner too, which relays the agent's model
+# requests through a socket in a second volume (#372). The same image,
 # started as `fence`, keeps the agent's container off the host's network.
 #
 # Alpine, as the thinnest base that carries every tool: a distroless image
@@ -74,7 +75,7 @@ FROM docker.io/library/alpine:3.24
 # the image with last time's packages. A new date reruns this step, which
 # upgrades what the base image holds and installs the rest at Alpine's
 # current versions.
-RUN : "Rebuilt for Alpine's fixes as of 2026-11-13" \
+RUN : "Rebuilt for Alpine's fixes as of 2026-12-04" \
     && apk upgrade --no-cache \
     && apk add --no-cache \
         ca-certificates curl deno ffmpeg libstdc++ nftables poppler-utils python3

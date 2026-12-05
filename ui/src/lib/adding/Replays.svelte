@@ -1,7 +1,7 @@
 <!--
 	The examples a Demo replays the agent's work on (#406): option B, "one row,
 	then a panel", as chosen on 22 October 2026 (the decision is a comment on
-	#406). The + offers one row, "Watch it read an example", and it opens this
+	#406). The add sheet offers one row, "Watch it read an example", and it opens this
 	panel of the four things a cook handed the agent, each drawn as what was
 	handed over: the card, the magazine page, the top of the blog post, a frame
 	of the video.
@@ -65,11 +65,7 @@
 		{#each adding.replays as replay (replay.job_id)}
 			{@const [label, why] = WORDS[replay.kind]}
 			<li>
-				<button
-					type="button"
-					class="block h-full w-full rounded-sm border border-rule bg-card p-2 text-left"
-					onclick={() => pick(replay.job_id)}
-				>
+				<button type="button" class="example-tile" onclick={() => pick(replay.job_id)}>
 					{#if replay.photograph_id}
 						<img
 							src="/api/photographs/{replay.photograph_id}/card"
@@ -89,11 +85,7 @@
 			</li>
 		{/each}
 	</ul>
-	<button
-		type="button"
-		class="mt-4 block w-full border border-rule p-4 text-center font-display text-body text-ink-2"
-		onclick={close}
-	>
+	<button type="button" class="mt-4 second-button w-full" onclick={close}>
 		{m.send_back()}
 	</button>
 </SheetFrame>

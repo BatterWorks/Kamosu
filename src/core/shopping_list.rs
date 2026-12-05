@@ -203,9 +203,7 @@ impl Core {
             let Some(moment) = shopping_moment(conn, person_id, written_at)? else {
                 return shopping_list(conn, person_id);
             };
-            let id = item_id
-                .map(str::to_string)
-                .unwrap_or_else(|| format!("i_{}", hex::encode(random_bytes(8))));
+            let id = item_id.map(str::to_string).unwrap_or_else(|| new_id("i"));
             let owner: Option<String> = conn
                 .query_row(
                     "SELECT person_id FROM shopping_loose_items WHERE id = ?1",
@@ -291,6 +289,7 @@ impl Core {
                 "branch_id": branch_id,
                 "title": content["title"],
                 "written_yield": content["yield"],
+                "yield_nouns": head_yield_nouns(conn, &head, &content)?,
                 "lines": lines,
             }))
         })
@@ -415,8 +414,8 @@ pub(super) fn add_to_choosing(
     })
 }
 
-/// A sum written as a cook writes one, in eighths, where an eighth says it
-/// within a hundredth; otherwise as planned, to two places, never rounded to
+/// A sum written as a cook writes one, in eighths or thirds, where one says
+/// it within a hundredth; otherwise as planned, to two places, never rounded to
 /// nothing: ×0.3 stays 0.3 rather than a quarter.
 fn figure(total: f64) -> String {
     let written = units::plain_number(total);
@@ -464,6 +463,8 @@ struct Chosen {
     gone: bool,
     shopping_yield: Value,
     written_yield: Value,
+    /// The Yield's noun for one and for many (#709), or null with no Yield.
+    yield_nouns: Value,
     /// The recipe's own content, where it could be read.
     content: Option<Value>,
     head_version_id: Option<String>,
@@ -525,6 +526,7 @@ pub(super) fn shopping_list(conn: &Connection, person_id: &str) -> Result<Value,
                 "gone": entry.gone,
                 "shopping_yield": entry.shopping_yield,
                 "written_yield": entry.written_yield,
+                "yield_nouns": entry.yield_nouns,
             }))
             .collect::<Vec<_>>(),
         "rows": rows,
@@ -868,6 +870,10 @@ fn chosen_recipes(conn: &Connection, person_id: &str) -> Result<Vec<Chosen>, OpE
             (Some(head), true) => Some(version_content(conn, &head.head_version_id)?),
             _ => None,
         };
+        let yield_nouns = match (&head, &content) {
+            (Some(head), Some(content)) => head_yield_nouns(conn, head, content)?,
+            _ => Value::Null,
+        };
         chosen.push(Chosen {
             title: content
                 .as_ref()
@@ -880,6 +886,7 @@ fn chosen_recipes(conn: &Connection, person_id: &str) -> Result<Vec<Chosen>, OpE
                 .as_ref()
                 .map(|content| content["yield"].clone())
                 .unwrap_or(Value::Null),
+            yield_nouns,
             head_version_id: head.as_ref().map(|head| head.head_version_id.clone()),
             lineage_id: head.as_ref().map(|head| head.lineage_id.clone()),
             gone: !readable,

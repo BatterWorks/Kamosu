@@ -28,7 +28,7 @@ impl Core {
         let key_name = required_text(key_name, "name")?.to_string();
         let secret = generate_secret();
         let hash = hash_secret(&secret);
-        let id = format!("rk_{}", hex::encode(random_bytes(8)));
+        let id = new_id("rk");
         let minted_by = by.map(|caller| caller.person_id.as_str());
         self.db().with_conn(|conn| {
             conn.execute(

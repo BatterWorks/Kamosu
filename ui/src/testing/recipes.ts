@@ -60,6 +60,7 @@ export function recipeAnswer(
 				created_at: '2026-08-01T09:00:00Z',
 				translates_version_id: null,
 				scaled_to: null,
+				yield_nouns: null,
 				language: 'en',
 				components: [],
 				content: {
@@ -127,7 +128,7 @@ export const diaryEntry = (over: Record<string, unknown> = {}) => ({
 	last_action_at: '2026-08-20T19:30:00.000Z',
 	as_cooked: null,
 	photographs: [],
-	recipe: { branch_id: 'b_1', title: 'Miso Soup', written_yield: null },
+	recipe: { branch_id: 'b_1', title: 'Miso Soup', written_yield: null, yield_nouns: null },
 	unkept: null,
 	...over,
 });
@@ -207,6 +208,7 @@ export function kitchenAnswer(id: string, over: Partial<Kitchen> = {}): Kitchen 
 		nickname: null,
 		members: [],
 		cookbooks: [cookbookLabel()],
+		invites: [],
 		...over,
 	};
 }
