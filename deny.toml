@@ -15,7 +15,15 @@
 # published rather than the year.
 
 [advisories]
-# Empty, and worth keeping that way.
+# Every crate in the tree, not only the ones Cargo.toml names, is checked for
+# being unmaintained. That was cargo-deny's default until 0.22, which narrowed
+# it to the crates a workspace names itself (#830). Kamosu keeps the old
+# reach: what decodes a stranger's photograph or reads a stranger's page is
+# usually three levels down, and that is where an abandoned crate matters.
+# Every entry below for an unmaintained crate depends on this line.
+unmaintained = "all"
+
+# The ignore list: meant to be empty, and worth keeping that way.
 #
 # An id belongs here only when an advisory has been read and judged not to
 # apply, or judged unfixable — never to quiet a build. Write the reason next to
@@ -37,6 +45,11 @@
 # card with `skrifa` now (see the note in Cargo.toml). The crate came back with
 # Typst, which sets a Sheet, and that time there was no such move to make: it
 # is recorded below with the rest of what Typst brings.
+#
+# RUSTSEC-2023-0071, the Marvin timing leak in `rsa`, left the same way. It
+# arrived with passkeys, webauthn-rs -> crypto-glue -> rsa, and was recorded
+# here while no `rsa` release carried the fix. rsa 0.10.0 does, and crypto-glue
+# 0.2.3 takes it (#830).
 ignore = [
   # Unmaintained `paste`, and this time there is nowhere to go. It arrives as
   # `fastembed` -> `tokenizers` -> `paste`: Meaning Search needs the embedding
@@ -105,15 +118,6 @@ ignore = [
   # to do: neither has released a version that has.
   { id = "RUSTSEC-2026-0206", reason = "unmaintained `rustybuzz`, via typst; shapes text in Kamosu's own bundled fonts only; no reported bug, no Typst release without it" },
   { id = "RUSTSEC-2026-0192", reason = "unmaintained `ttf-parser`, via typst and pdf-extract -> lopdf; reads Kamosu's own bundled fonts for a Sheet, and lopdf calls it only when writing a PDF; no reported bug, no release of either without it" },
-
-  # Arrives with passkeys (#370, ADR 0051): webauthn-rs -> crypto-glue -> rsa,
-  # for the passkeys some devices sign with RS256. The Marvin attack reads a
-  # private key off the time its decryption or signing takes. Kamosu holds no
-  # RSA private key: it only checks a signature a device made, against that
-  # device's public key, and a public key has nothing to leak. No `rsa` release
-  # carries a fix yet, and webauthn-rs 0.6.2, the stable release, still
-  # reaches it. Re-read whenever webauthn-rs moves.
-  { id = "RUSTSEC-2023-0071", reason = "rsa Marvin timing leak of a private key; Kamosu only verifies passkey signatures with public keys, and holds no RSA private key" },
 ]
 
 # The interface's tree has no file of its own for this, so what `npm audit`
