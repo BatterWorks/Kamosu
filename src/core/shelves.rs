@@ -232,15 +232,26 @@ pub(super) struct ShelfBranch {
     own: bool,
     /// Not a variation: the Branch a Cookbook keeps of a recipe without a name.
     unnamed: bool,
+    /// Arrived in the reader's own Cookbook, which has since written one of
+    /// its own of the recipe in the same Language: a cook's change to a recipe
+    /// they received is a Copy beside it, and the one the card opens (#846).
+    /// The same test as `own_first`.
+    rewritten_arrival: bool,
 }
 
 impl ShelfBranch {
     /// How strongly the card should open this Branch, largest first: the
     /// reader's Language, then their own, then an unnamed one before a
-    /// variation — `own_first`'s order with the Language put ahead of it.
-    /// Ties go to the oldest, which is the order the Branches arrive in.
-    fn claim(&self, reading_language: &str) -> (bool, bool, bool) {
-        (self.language == reading_language, self.own, self.unnamed)
+    /// variation, then not an arrival its Cookbook has since rewritten. This is
+    /// `own_first`'s order with the Language put ahead of it. Ties go to the
+    /// oldest, which is the order the Branches arrive in.
+    fn claim(&self, reading_language: &str) -> (bool, bool, bool, bool) {
+        (
+            self.language == reading_language,
+            self.own,
+            self.unnamed,
+            !self.rewritten_arrival,
+        )
     }
 }
 
@@ -262,7 +273,8 @@ type Shelf = (Vec<String>, HashMap<String, Vec<ShelfBranch>>);
 /// Lineage has none, the oldest Branch answers and the entry says it fell back
 /// — a Language preference must never hide a recipe from its owner (ADR 0006).
 /// Within a Language it opens **the reader's own** Branch — the unnamed one,
-/// before any variation — and otherwise the original, the oldest (ADR 0041).
+/// before any variation, and a Copy its change made before a recipe that
+/// arrived (#846). Otherwise it opens the original, the oldest (ADR 0041).
 /// Never the most recently changed, for the reason ADR 0027 refused
 /// reordering behind your back. Filtered to one Kitchen this is the Cookbooks
 /// seen in that Kitchen alone, because no other was selected. Filtered to one
@@ -285,12 +297,13 @@ pub(super) fn shelf_of(
                     branches.head_version_id, \
                     branches.cookbook_id IN \
                         (SELECT cookbook_id FROM cookbook_authors WHERE person_id = ?1), \
-                    branches.name IS NULL, branches.cookbook_id \
+                    branches.name IS NULL, branches.cookbook_id, {} \
                FROM branches \
               WHERE {} \
                 AND (?2 IS NULL OR branches.cookbook_id IN ({})) \
                 AND (?3 IS NULL OR branches.cookbook_id = ?3) \
               ORDER BY branches.created_at ASC, branches.id ASC",
+            rewritten_arrival("branches", "?1"),
             visible_to("branches", "?1"),
             cookbooks_seen_in("?2"),
         ))
@@ -305,6 +318,7 @@ pub(super) fn shelf_of(
                 own: row.get(4)?,
                 unnamed: row.get(5)?,
                 cookbook_id: row.get(6)?,
+                rewritten_arrival: row.get(7)?,
             })
         })
         .map_err(|e| OpError::internal(format!("cannot read the shelf: {e}")))?

@@ -45,7 +45,9 @@ counts the two saves as one version.
 > [!NOTE]
 > A recipe from someone else's Cookbook, such as one you cook in a shared
 > Kitchen, is theirs to change. When you change it, Kamosu makes you a copy in
-> your own Cookbook, and theirs stays as it is.
+> your own Cookbook, and theirs stays as it is. The same goes for a recipe
+> someone sent you. Your copy is the one you open from then on, under the
+> same Tags, and on your Shopping List and Plan it takes the original's place.
 
 ## Read the History
 

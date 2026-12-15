@@ -34,6 +34,8 @@
 - A unit written once in the singular and once in the plural adds up on the Shopping List in every language, such as `1 gousse` and `2 gousses`, `1 box` and `2 boxes`, or `1 fles` and `2 flessen`. Before, the two amounts stood side by side. [#843]
 - Joining two Foods that disagree about what a cup weighs goes through: the confirmation offers both figures, Kamosu's own among them, and keeps the one you choose. Before, the join was refused, and where only Kamosu's own figures differed, such as for *icing sugar* and *sugar*, it went ahead and changed what a cup of one of them weighs without asking. [#844]
 - A recipe whose language is set to *unknown* reads its ingredients as the Foods your other recipes use, so they add up on the Shopping List, and a new ingredient takes a name in the language you read in. Before, each of its lines made a Food with no name, which added up with nothing. Upgrading joins each of those to the Food of the same name, or gives it its name. [#844]
+- Changing a recipe someone else wrote, or one you received, moves it on your Shopping List and Meal Plan to your changed version, and you open your version from Home, search and the recipe's Tags. Before, the list and plan kept the version you changed, and a recipe you received kept opening as it arrived. [#846]
+- When someone leaves or is removed from a shared Cookbook, each person's Shopping List and Meal Plan stay on a version of each recipe they can still open. Before, a cook who saw the Cookbook only through the leaver's Kitchen found its recipes gone from their list and plan. [#846]
 
 [#830]: https://github.com/BatterWorks/Kamosu/issues/830
 [#832]: https://github.com/BatterWorks/Kamosu/issues/832
@@ -48,6 +50,7 @@
 [#842]: https://github.com/BatterWorks/Kamosu/issues/842
 [#843]: https://github.com/BatterWorks/Kamosu/issues/843
 [#844]: https://github.com/BatterWorks/Kamosu/issues/844
+[#846]: https://github.com/BatterWorks/Kamosu/issues/846
 
 ## v0.7.0 - 2026-12-04
 

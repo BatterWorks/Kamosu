@@ -108,7 +108,8 @@ nothing changes until everyone says yes.
 
 Under **Your Cookbook**, tap **Leave this Cookbook**. You leave with your own
 copy of every recipe, with its history, and the others keep theirs. After
-that, your copies and theirs change separately. Tap **Leave**.
+that, your copies and theirs change separately. Tap **Leave**. Each recipe on
+someone's Shopping List or Plan stays on a copy they can still open.
 
 ![Leave Camille and Lucía? You take a copy of all 33 recipes, with their history. The others keep theirs, then Leave and Stay](../pictures/kitchens-and-cookbooks/leave-cookbook.png)
 

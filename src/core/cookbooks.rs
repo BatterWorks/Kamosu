@@ -794,15 +794,40 @@ pub(super) fn cookbooks_seen_in(kitchen: &str) -> String {
 /// **Which of a recipe's Branches a reader opens**, as the tail of a SQL
 /// `ORDER BY`: the one in their own Cookbook, arrived ones included, before
 /// anybody else's; their unnamed one before a variation; then the original,
-/// the oldest (ADR 0041). Never the most recently changed (ADR 0027). One
-/// place, so the recipe page, a Related Recipe and the diary cannot each
+/// the oldest (ADR 0041). Never the most recently changed (ADR 0027).
+///
+/// One exception to the oldest (#846): a Branch that arrived in the reader's
+/// own Cookbook comes after one that Cookbook wrote of the same recipe in the
+/// same Language, which is the Copy a change to it made. A cook's change to a
+/// recipe they received is the one they open.
+///
+/// One place, so the recipe page, a Related Recipe and the diary cannot each
 /// open a different Branch of the same recipe; the shelf's `claim` reads the
 /// same facts in the same order, with the reader's Language put first.
 pub(super) fn own_first(branches: &str, person: &str) -> String {
     format!(
         "{branches}.cookbook_id IN \
              (SELECT cookbook_id FROM cookbook_authors WHERE person_id = {person}) DESC, \
-         {branches}.name IS NULL DESC, {branches}.created_at ASC, {branches}.id ASC"
+         {branches}.name IS NULL DESC, {} ASC, \
+         {branches}.created_at ASC, {branches}.id ASC",
+        rewritten_arrival(branches, person)
+    )
+}
+
+/// Whether a Branch arrived in `person`'s own Cookbook and that Cookbook has
+/// since written one of its own of the same recipe in the same Language, as
+/// a SQL condition (#846): the arrival is then not the one its cook opens.
+/// Another reader's choice is left to the oldest, as before.
+pub(super) fn rewritten_arrival(branches: &str, person: &str) -> String {
+    format!(
+        "({branches}.arrived = 1 \
+          AND {branches}.cookbook_id IN \
+              (SELECT cookbook_id FROM cookbook_authors WHERE person_id = {person}) \
+          AND EXISTS (SELECT 1 FROM branches AS rewritten \
+                       WHERE rewritten.cookbook_id = {branches}.cookbook_id \
+                         AND rewritten.lineage_id = {branches}.lineage_id \
+                         AND rewritten.language = {branches}.language \
+                         AND rewritten.arrived = 0))"
     )
 }
 
@@ -915,7 +940,7 @@ fn recipe_count(conn: &Connection, cookbook_id: &str) -> Result<i64, OpError> {
     .map_err(|e| OpError::internal(format!("cannot count recipes: {e}")))
 }
 
-fn authors_of(conn: &Connection, cookbook_id: &str) -> Result<Vec<String>, OpError> {
+pub(super) fn authors_of(conn: &Connection, cookbook_id: &str) -> Result<Vec<String>, OpError> {
     let mut statement = conn
         .prepare(
             "SELECT person_id FROM cookbook_authors WHERE cookbook_id = ?1 ORDER BY joined_at, person_id",
@@ -1608,7 +1633,12 @@ struct SourceBranch {
 
 /// File `to` under the Tags `from` carries, by name, in `cookbook_id`'s own
 /// list — a word it already files by is that Tag, otherwise one is made.
-fn refile_tags(conn: &Connection, from: &str, to: &str, cookbook_id: &str) -> Result<(), OpError> {
+pub(super) fn refile_tags(
+    conn: &Connection,
+    from: &str,
+    to: &str,
+    cookbook_id: &str,
+) -> Result<(), OpError> {
     let tags: Vec<String> = {
         let mut statement = conn
             .prepare("SELECT tag_id FROM branch_tags WHERE branch_id = ?1")
@@ -1825,8 +1855,10 @@ fn mark_copied(conn: &Connection, copy: &str, source: &str) -> Result<(), OpErro
 
 /// A Shopping List entry follows a recipe to the Branch its reader keeps of
 /// it (#131, question 12), rather than going dead on one they can no longer
-/// read, and a Planned Meal of theirs with it (#486).
-fn repoint_shopping_and_plan(
+/// read, and a Planned Meal of theirs with it (#486). The same when a change
+/// makes a Copy: what its cook listed and planned is the Copy from then on
+/// (#846).
+pub(super) fn repoint_shopping_and_plan(
     conn: &Connection,
     person_id: &str,
     from: &str,
@@ -1838,8 +1870,8 @@ fn repoint_shopping_and_plan(
     )
     .map_err(|e| OpError::internal(format!("cannot move a Shopping List entry: {e}")))?;
     // What the move left behind is only a list that already held the Branch
-    // kept: the old entry would be a second line for the same recipe, and one
-    // its reader can no longer open.
+    // kept: the old entry would be a second line for the same recipe, read
+    // from a Branch its reader no longer opens.
     conn.execute(
         "DELETE FROM shopping_choices WHERE person_id = ?1 AND branch_id = ?2",
         params![person_id, from],
@@ -2418,35 +2450,85 @@ pub(super) fn separate(
             .map_err(|e| OpError::internal(format!("cannot refile Branch: {e}")))?;
             refile_tags(conn, &copy, &branch_id, &own)?;
             move_ledger_rows(conn, &branch_id, &own)?;
-            // Everybody else's Shopping List follows the recipe to the Copy
-            // they can still read.
-            conn.execute(
-                "UPDATE OR IGNORE shopping_choices SET branch_id = ?2 \
-                  WHERE branch_id = ?1 AND person_id <> ?3",
-                params![branch_id, copy, leaver],
-            )
-            .map_err(|e| OpError::internal(format!("cannot move Shopping List entries: {e}")))?;
-            conn.execute(
-                "DELETE FROM shopping_choices WHERE branch_id = ?1 AND person_id <> ?2",
-                params![branch_id, leaver],
-            )
-            .map_err(|e| OpError::internal(format!("cannot move Shopping List entries: {e}")))?;
-            repoint_planned_meals(conn, &branch_id, &copy, Whose::AllBut(leaver))?;
         } else {
             let copy = copy_branch_into(conn, &branch_id, &own, leaver, None)?;
             mark_copied(conn, &copy, &branch_id)?;
-            repoint_shopping_and_plan(conn, leaver, &branch_id, &copy)?;
             copied.push((branch_id.clone(), copy.clone(), own.clone()));
             copies.push(copy);
         }
     }
     copy_related(conn, cookbook_id, &own)?;
+    for (branch_id, copy, _) in &copied {
+        follow_what_each_reader_sees(conn, branch_id, copy)?;
+    }
     give_back_own_names(conn, cookbook_id, leaver, &moved, &copies)?;
     follow_translation_sources(conn, &copied)?;
     // Whoever left no longer has a say in a join this Cookbook waits on, and
     // may have been the last one it waited for (#135).
     settle_joins_of(conn, cookbook_id)?;
     Ok(own)
+}
+
+/// **Each person's Shopping List and Meal Plan stay on a side of a
+/// separation they can still read** (#131 question 12, #486, #846). `branch`
+/// and `copy` are one recipe as the two sides now hold it, and every entry
+/// is on `branch`, where it was before.
+///
+/// Whoever writes one side follows it: the leaver to the Cookbook they write
+/// alone now, those who stay to the one they keep writing, whichever of the
+/// two holds the Branch itself. Anybody else, who reads both through a
+/// Kitchen, stays where they are while they still see it, and otherwise
+/// moves to the side they do see: a cook who saw the Cookbook only through
+/// the leaver's Kitchen follows the leaver. One who sees neither side any
+/// more keeps the entry, as gone, by name.
+fn follow_what_each_reader_sees(
+    conn: &Connection,
+    branch: &str,
+    copy: &str,
+) -> Result<(), OpError> {
+    let readers: Vec<String> = {
+        let mut statement = conn
+            .prepare(
+                "SELECT person_id FROM shopping_choices WHERE branch_id = ?1 \
+                 UNION SELECT person_id FROM planned_meals WHERE branch_id = ?1 \
+                 ORDER BY 1",
+            )
+            .map_err(|e| OpError::internal(format!("cannot read who listed a recipe: {e}")))?;
+        statement
+            .query_map(params![branch], |row| row.get(0))
+            .map_err(|e| OpError::internal(format!("cannot read who listed a recipe: {e}")))?
+            .collect::<Result<_, _>>()
+            .map_err(|e| OpError::internal(format!("cannot read who listed a recipe: {e}")))?
+    };
+    // Whether `person` is found beside `branch`'s Cookbook in `table`, a
+    // relation of people to the Cookbooks they write or see.
+    let found_in = |table: &str, person: &str, branch: &str| -> Result<bool, OpError> {
+        conn.query_row(
+            &format!(
+                "SELECT EXISTS (SELECT 1 FROM {table} AS who JOIN branches \
+                                 ON branches.cookbook_id = who.cookbook_id \
+                                WHERE who.person_id = ?1 AND branches.id = ?2)"
+            ),
+            params![person, branch],
+            |row| row.get(0),
+        )
+        .map_err(|e| OpError::internal(format!("cannot read who sees what: {e}")))
+    };
+    let writes = |person: &str, branch: &str| found_in("cookbook_authors", person, branch);
+    let sees = |person: &str, branch: &str| found_in("visible_cookbooks", person, branch);
+    for person in readers {
+        let moves = if writes(&person, copy)? {
+            true
+        } else if writes(&person, branch)? {
+            false
+        } else {
+            !sees(&person, branch)? && sees(&person, copy)?
+        };
+        if moves {
+            repoint_shopping_and_plan(conn, &person, branch, copy)?;
+        }
+    }
+    Ok(())
 }
 
 /// A Translation whose recorded source went to the other side of a
