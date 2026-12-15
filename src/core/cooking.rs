@@ -515,10 +515,7 @@ impl Core {
         // database lock.
         let written = match content {
             None | Some(Value::Null) => None,
-            Some(value) => {
-                let parsed = parse_recipe_content(value)?;
-                Some(stored_version(&parsed))
-            }
+            Some(value) => Some(parse_recipe_content(value)?),
         };
 
         self.db().with_conn(|conn| {
@@ -538,7 +535,7 @@ impl Core {
             // has since removed that whole class of mismatch, and the ids
             // would now answer identically. This stays as it is because it
             // costs one parse and does not lean on the invariant holding.
-            let cooked_from = conn
+            let cooked_content = conn
                 .query_row(
                     "SELECT content FROM versions WHERE id = ?1",
                     params![state.version_id],
@@ -547,8 +544,17 @@ impl Core {
                 .optional()
                 .map_err(|e| OpError::internal(format!("cannot read the Version cooked: {e}")))?
                 .and_then(|stored| serde_json::from_str::<Value>(&stored).ok())
-                .and_then(|content| parse_recipe_content(&content).ok())
-                .map(|content| canonical_json(&content));
+                .and_then(|content| parse_recipe_content(&content).ok());
+            let cooked_from = cooked_content.as_ref().map(canonical_json);
+
+            // The cooking screen sends a Step as its words alone (#832), so a
+            // Step the cook left its photo off keeps the one it was cooked
+            // with. Otherwise a cooking as written would differ by its
+            // pictures alone, and a kept one would take them off the recipe.
+            let written = written.map(|content| match &cooked_content {
+                Some(cooked) => stored_version(&with_the_step_photos_cooked(&content, cooked)),
+                None => stored_version(&content),
+            });
 
             let as_cooked_version_id = match &written {
                 None => None,
@@ -637,14 +643,21 @@ impl Core {
     /// `save_recipe_version` appends onto wherever the Branch stands now, so
     /// cooking Tuesday's text and promoting on Friday writes Friday's recipe
     /// with your words in it — one Version, appended, the way any edit would
-    /// be. Nothing is reconciled, because ADR 0004 refuses to combine two
-    /// states and this is not an exception to that.
+    /// be. No words are reconciled, because ADR 0004 refuses to combine two
+    /// states and this is not an exception to that. The pictures come from
+    /// the head (#832) because they are not the cooking's to change: a cook
+    /// at the stove writes words, the screen sends no Step photo at all, and
+    /// a photo is exact by its contents, with nothing to read or reconcile.
+    /// A Step reworded past what Pairing reads as the same Step is a new
+    /// Step, and carries no photo.
     ///
-    /// **The Attempt is untouched.** It keeps its As Cooked and keeps pinning
-    /// to the Version it cooked, so the diary goes on saying truthfully what
-    /// happened that afternoon. Whether an As Cooked has already been promoted
-    /// needs no flag: its `version_id` is either in the Branch's chain or it
-    /// is not.
+    /// **The Attempt keeps its words.** It keeps its As Cooked's text and
+    /// keeps pinning to the Version it cooked, so the diary goes on saying
+    /// truthfully what happened that afternoon. Where the recipe's pictures
+    /// complete the As Cooked, the Attempt names the Version kept once the
+    /// save has succeeded. Whether
+    /// an As Cooked has already been promoted needs no flag: its `version_id`
+    /// is either in the Branch's chain or it is not.
     pub fn promote_as_cooked(
         &self,
         caller: &Caller,
@@ -690,47 +703,79 @@ impl Core {
                 ));
             }
 
-            let stored: String = conn
+            let content_of = |version_id: &str, what: &str| -> Result<Value, OpError> {
+                let stored: String = conn
+                    .query_row(
+                        "SELECT content FROM versions WHERE id = ?1",
+                        params![version_id],
+                        |row| row.get(0),
+                    )
+                    .map_err(|e| OpError::internal(format!("cannot read {what}: {e}")))?;
+                serde_json::from_str::<Value>(&stored)
+                    .map_err(|e| OpError::internal(format!("cannot read {what} content: {e}")))
+            };
+            let as_cooked = content_of(&as_cooked_version_id, "As Cooked")?;
+            let cooked_version_id: String = conn
                 .query_row(
-                    "SELECT content FROM versions WHERE id = ?1",
-                    params![as_cooked_version_id],
+                    "SELECT version_id FROM attempts WHERE id = ?1",
+                    params![attempt_id],
                     |row| row.get(0),
                 )
-                .map_err(|e| OpError::internal(format!("cannot read As Cooked: {e}")))?;
-            let content = serde_json::from_str::<Value>(&stored)
-                .map_err(|e| OpError::internal(format!("cannot read As Cooked content: {e}")))?;
-
-            // The name the head Version carries, if any. Carried through the
-            // save below for the reason `promote_attempt_photograph` records
-            // next door: a promotion inside the collapse window folds into that
-            // very Version, and a save naming nothing writes its name away — so
-            // promoting into a Version somebody had named would quietly un-name
-            // it. A name given here overrides it.
-            let head_name: Option<String> = conn
+                .map_err(|e| OpError::internal(format!("cannot read Attempt: {e}")))?;
+            let cooked_from = content_of(&cooked_version_id, "the Version cooked")?;
+            let head_version_id: String = conn
                 .query_row(
-                    "SELECT name FROM branch_versions \
-                      WHERE branch_id = ?1 ORDER BY sequence DESC LIMIT 1",
+                    "SELECT head_version_id FROM branches WHERE id = ?1",
                     params![branch_id],
                     |row| row.get(0),
                 )
-                .map_err(|e| OpError::internal(format!("cannot read Version name: {e}")))?;
+                .map_err(|e| OpError::internal(format!("cannot read Branch head: {e}")))?;
+            let head = content_of(&head_version_id, "the recipe")?;
 
-            Ok((content, head_name))
+            // The pictures are the recipe's, not the cooking's (#832): the
+            // head as it stands now gives them, and the words stay the cook's.
+            let content = with_the_recipes_pictures(&as_cooked, &cooked_from, &head);
+            let completed = content != as_cooked;
+            Ok((content, cooked_version_id, completed))
         })?;
-        let (content, head_name) = content;
+        let (content, cooked_version_id, completed) = content;
 
         // An ordinary save of an ordinary recipe. Deliberately not inside the
         // connection above: `save_recipe_version` takes the database itself.
-        self.save_recipe_version(
+        //
+        // It starts from the Version cooked, not the head (#832), so the
+        // guard #536 put on a stale tab's save applies: it folds into
+        // nothing saved since the cooking started, inside the hour too. A
+        // promotion onto the Version cooked may still fold into it (#209),
+        // and a name it leaves out is the one that Version keeps (#165).
+        let saved = self.save_recipe_version(
             caller,
             branch_id,
             &content,
-            name.or(head_name.as_deref()),
+            name,
             change_note,
             None,
-            None,
-        )
-        .map(promotion_answer)
+            Some(&cooked_version_id),
+        )?;
+
+        // Where the recipe's pictures completed the As Cooked, the Attempt
+        // names the Version kept, once it is kept: a kept cooking is known by
+        // its As Cooked standing in the chain, which the promotion band, the
+        // Thread and ratings all ask. Same words, so the diary still says
+        // what was cooked. Pictures alone were all it changed when that
+        // Version is the one cooked, and then it stores nothing, as
+        // `set_as_cooked` would.
+        if completed && let Some(kept) = saved["version_id"].as_str() {
+            let kept = (kept != cooked_version_id).then_some(kept);
+            self.db().with_conn(|conn| {
+                conn.execute(
+                    "UPDATE attempts SET as_cooked_version_id = ?2 WHERE id = ?1",
+                    params![attempt_id, kept],
+                )
+                .map_err(|e| OpError::internal(format!("cannot record As Cooked: {e}")))
+            })?;
+        }
+        Ok(promotion_answer(saved))
     }
 
     /// Read the caller's own In Progress Attempt for a Lineage, if any —
@@ -1010,6 +1055,54 @@ pub(super) fn attempt_row(row: &rusqlite::Row) -> rusqlite::Result<Value> {
         "resumable": resumable != 0,
         "photographs": serde_json::from_str::<Value>(&photographs).unwrap_or(json!([])),
     }))
+}
+
+/// An As Cooked whose Steps without a photo take the photo of the Step of
+/// the Version cooked they pair with (#832, ADR 0019). A photo the As Cooked
+/// gives a Step itself is kept.
+fn with_the_step_photos_cooked(as_cooked: &Value, cooked_from: &Value) -> Value {
+    let mut content = as_cooked.clone();
+    let cooked = crate::pairing::Line::list_from(cooked_from, "steps");
+    let written = crate::pairing::Line::list_from(as_cooked, "steps");
+    for row in crate::pairing::read(&cooked, &cooked, &written) {
+        let (Some(cooked_step), Some(written_step)) = (row.mine, row.theirs) else {
+            continue;
+        };
+        let photo = &cooked_from["steps"][cooked_step.index]["photo"];
+        let step = &mut content["steps"][written_step.index];
+        if step.get("photo").is_none_or(Value::is_null) && !photo.is_null() {
+            step["photo"] = photo.clone();
+        }
+    }
+    content
+}
+
+/// An As Cooked with the recipe's pictures (#832): the Main Photo of the
+/// head, and on each Step the photo of the head's Step it pairs with, read
+/// with the Version cooked as the Branch Point (ADR 0019). A Step the cook
+/// wrote keeps what the As Cooked gave it, which from the cooking screen is
+/// nothing. Every word stays the cook's.
+fn with_the_recipes_pictures(as_cooked: &Value, cooked_from: &Value, head: &Value) -> Value {
+    let mut content = as_cooked.clone();
+    let photo = |value: &Value| value.get("photo").cloned().unwrap_or(Value::Null);
+    let main_photo = head.get("main_photo").cloned().unwrap_or(Value::Null);
+    if as_cooked.get("main_photo").cloned().unwrap_or(Value::Null) != main_photo {
+        content["main_photo"] = main_photo;
+    }
+    let base = crate::pairing::Line::list_from(cooked_from, "steps");
+    let mine = crate::pairing::Line::list_from(head, "steps");
+    let theirs = crate::pairing::Line::list_from(as_cooked, "steps");
+    for row in crate::pairing::read(&base, &mine, &theirs) {
+        let (Some(head_step), Some(cooked_step)) = (row.mine, row.theirs) else {
+            continue;
+        };
+        let wanted = photo(&head["steps"][head_step.index]);
+        let step = &mut content["steps"][cooked_step.index];
+        if photo(step) != wanted {
+            step["photo"] = wanted;
+        }
+    }
+    content
 }
 
 /// An As Cooked laid over the Version it was cooked from, by the **same

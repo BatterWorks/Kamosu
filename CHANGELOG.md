@@ -5,8 +5,10 @@
 ### Fixed
 
 - The library Kamosu reads JSON with is past a published flaw, RUSTSEC-2026-0650, where a crafted piece of JSON could run Kamosu out of stack and crash it. A web page somebody imports a recipe from could carry one, as could a recipe file or another app's export, or a request from a signed-in person or agent at either Door. The library passkeys are checked with is past RUSTSEC-2023-0071 and RUSTSEC-2026-0662 too, both about keys that sign, which Kamosu never holds. [#830]
+- Keeping a cooking's changes in the recipe keeps the recipe's photos, and a change you made to the recipe since you started cooking stays in its History. Before, it took every step's photo off the recipe, a change made within the hour was lost for good, and making the cooking's photo the recipe's photo, then keeping its changes, took that photo off again. [#832]
 
 [#830]: https://github.com/BatterWorks/Kamosu/issues/830
+[#832]: https://github.com/BatterWorks/Kamosu/issues/832
 
 ## v0.7.0 - 2026-12-04
 
