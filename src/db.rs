@@ -2336,6 +2336,34 @@ pub const MIGRATIONS: &[Migration] = &[
         "#,
         ..Migration::SQL_ONLY
     },
+    Migration {
+        version: 76,
+        description: "one cooking written from two devices keeps what each did last (#833)",
+        sql: r#"
+        -- When the As Cooked was last written: one a phone held with no
+        -- network and sent after the iPad rewrote it is older, and changes
+        -- nothing, as a note or a rating already does (migration 74). NULL on
+        -- every Attempt already written, so the next write lands.
+        ALTER TABLE attempts ADD COLUMN as_cooked_written_at TEXT;
+
+        -- A cooking a phone did whole with no network, whose start arrives
+        -- after another device began a cooking of the same dish, is a cooking
+        -- of its own. Only one may be In Progress, so it is written finished
+        -- at once, at the moment the phone finished it, and this holds that
+        -- moment until the phone's own finish arrives: the moves it made
+        -- before then, sent between the two, still land. NULL on every other.
+        ALTER TABLE attempts ADD COLUMN finish_awaited_at TEXT;
+
+        -- Every cooking thrown away, by id, so a start the phone sends again
+        -- after never hearing the answer does not bring it back.
+        CREATE TABLE deleted_attempts (
+            id          TEXT PRIMARY KEY,
+            person_id   TEXT NOT NULL,
+            deleted_at  TEXT NOT NULL
+        );
+        "#,
+        ..Migration::SQL_ONLY
+    },
 ];
 
 /// Migration 41's Rust half: a correction carried forward by a later save.

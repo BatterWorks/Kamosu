@@ -117,6 +117,12 @@
 	 * offers it or fails the build.
 	 */
 	let draftRating = $state<Entry['rating']>(null);
+	/**
+	 * The note and rating the panel opened with, which the draft is compared
+	 * against (#833): a diary read again meanwhile may already hold a note
+	 * written on another device, and the cook never saw it to change it.
+	 */
+	let openedWith = $state<Pick<Entry, 'note' | 'rating'>>({ note: null, rating: null });
 	let saving = $state(false);
 	let deleting = $state(false);
 	/** The open entry, with delete asked for and not yet confirmed. */
@@ -131,6 +137,7 @@
 		opened = entry.id;
 		draftNote = entry.note ?? '';
 		draftRating = entry.rating;
+		openedWith = { note: entry.note, rating: entry.rating };
 		confirming = false;
 		writeFailed = undefined;
 	}
@@ -140,16 +147,27 @@
 		entries = (entries ?? []).map((entry) => (entry.id === id ? { ...entry, ...change } : entry));
 	}
 
+	/**
+	 * Only what the cook changed since opening the panel is sent (#833). The
+	 * diary may be the copy the phone last read, and a note sent back as it
+	 * stood there would count as written now, over the one written on another
+	 * device since.
+	 */
 	async function save(entry: Entry) {
+		const trimmed = draftNote.trim();
+		const note = trimmed === '' ? null : trimmed;
+		const changed = {
+			...(note !== openedWith.note ? { note } : {}),
+			...(draftRating !== openedWith.rating ? { rating: draftRating } : {}),
+		};
+		if (Object.keys(changed).length === 0) {
+			opened = null;
+			return;
+		}
 		saving = true;
 		writeFailed = undefined;
 		try {
-			const note = draftNote.trim();
-			const edited = await kamosu.editAttempt({
-				attempt_id: entry.id,
-				note: note === '' ? null : note,
-				rating: draftRating,
-			});
+			const edited = await kamosu.editAttempt({ attempt_id: entry.id, ...changed });
 			layOver(entry.id, { note: edited.note, rating: edited.rating });
 			opened = null;
 		} catch (error) {

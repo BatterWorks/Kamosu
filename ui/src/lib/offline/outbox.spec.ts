@@ -77,16 +77,21 @@ const basis = (branch_id: string, title: string, grams: number): ShoppingBasisOu
  */
 function world(
 	answers: Partial<Record<OperationName, (input: Record<string, unknown>) => unknown>>,
+	/** How long a request takes to reach the server, where a test says. */
+	travel: (operation: OperationName, input: Record<string, unknown>) => number = () => 0,
 ) {
 	let online = true;
 	/** A Demo, which refuses every photograph (#403). */
 	let demo = false;
 	let refusedUploads = 0;
-	const sent: { operation: OperationName; input: Record<string, unknown> }[] = [];
+	/** Each write the server took, and its own clock as the write arrived. */
+	const sent: { operation: OperationName; input: Record<string, unknown>; at: number }[] = [];
 	const kept = new Map<string, unknown>();
 	let stored: Kept | undefined;
 	const pictures = new Map<string, Blob>();
 	const uploaded: Blob[] = [];
+	/** The phone's clock as each picture finished going up. */
+	const uploadedAt: number[] = [];
 	let minted = 0;
 	let clock = Date.parse('2026-09-19T12:00:00.000Z');
 
@@ -98,7 +103,8 @@ function world(
 				reached: false,
 			});
 		}
-		sent.push({ operation, input: input as Record<string, unknown> });
+		clock += travel(operation, input as Record<string, unknown>);
+		sent.push({ operation, input: input as Record<string, unknown>, at: clock });
 		// An answer may be a promise, so a test can hold a request on its way.
 		const answer = await answers[operation]?.(input as Record<string, unknown>);
 		if (answer instanceof OperationError) throw answer;
@@ -130,10 +136,14 @@ function world(
 					reason: 'demo',
 				});
 			uploaded.push(picture);
+			// A picture takes a while to go up.
+			clock += 5 * 60_000;
+			uploadedAt.push(clock);
 			return `p_${uploaded.length}`;
 		},
 		now: () => new Date((clock += 60_000)),
 		mint: () => (minted += 1).toString(16).padStart(16, '0'),
+		online: () => online,
 		told,
 		landed,
 	});
@@ -148,11 +158,14 @@ function world(
 		landed,
 		pictures,
 		uploaded,
+		uploadedAt,
 		told,
 		kept: () => stored,
 		offline: () => (online = false),
 		online: () => (online = true),
 		demo: () => (demo = true),
+		/** Time passing on both clocks, with nothing done. */
+		wait: (ms: number) => (clock += ms),
 		refusedUploads: () => refusedUploads,
 	};
 }
@@ -1194,5 +1207,462 @@ describe('the Shopping List with no network, on a phone that kept the library (#
 		const after = await at.call('add_loose_item', { text: 'soap' });
 		const again = after.rows.find((row: { name: string }) => row.name === 'flour');
 		expect(again.parts[0].text).toMatch(/^about .*oz/);
+	});
+});
+
+describe('one cooking written from two devices (#833)', () => {
+	it('learns from the diary that a cooking was thrown away elsewhere, and does not resume it', async () => {
+		const at = world({
+			get_recipe: () => recipe,
+			start_attempt: () => attempt(),
+			// A cooking begun after it is there, so this is no older copy.
+			list_attempts: () => ({
+				attempts: [
+					{
+						...attempt({
+							id: 'at_later0000000001',
+							created_at: '2026-09-19T11:00:00.000Z',
+							finished_at: '2026-09-19T11:30:00.000Z',
+							resumable: false,
+						}),
+						recipe: { branch_id: 'b_1', title: 'Katsu Curry' },
+					},
+				],
+			}),
+		});
+		await at.call('get_recipe', { branch_id: 'b_1' });
+		const online = await at.call('start_attempt', { branch_id: 'b_1' });
+		// Thrown away on the iPad; the phone reads its diary.
+		await at.call('list_attempts');
+		at.offline();
+		const again = await at.call('start_attempt', { branch_id: 'b_1' });
+		expect(again.id).not.toBe(online.id);
+	});
+
+	it('sends a cooking done on a copy the server no longer holds as a cooking of its own', async () => {
+		const at = world({
+			get_recipe: () => recipe,
+			get_current_attempt: () => ({ attempt: attempt() }),
+			start_attempt: (input) =>
+				attempt({ id: input.attempt_id as string, version_id: input.version_id as string }),
+			advance_attempt: (input) =>
+				input.attempt_id === 'at_server000000001'
+					? new OperationError('advance_attempt', 'not_found', 'no such Attempt')
+					: attempt({ id: input.attempt_id as string }),
+			finish_attempt: (input) => attempt({ id: input.attempt_id as string, finished_at: 'x' }),
+		});
+		await at.call('get_recipe', { branch_id: 'b_1' });
+		await at.call('get_current_attempt', { lineage_id: 'l_1' });
+		at.offline();
+		const resumed = await at.call('start_attempt', { branch_id: 'b_1' });
+		expect(resumed.id).toBe('at_server000000001');
+		await at.call('advance_attempt', { attempt_id: resumed.id, current_step_index: 2 });
+		await at.call('finish_attempt', { attempt_id: resumed.id, note: 'Chez mes parents' });
+
+		const before = at.sent.length;
+		at.online();
+		await at.outbox.flush();
+		const sent = at.sent.slice(before);
+		expect(sent.map((each) => each.operation)).toEqual([
+			'advance_attempt',
+			'start_attempt',
+			'advance_attempt',
+			'finish_attempt',
+		]);
+		const fresh = sent[1].input.attempt_id as string;
+		expect(fresh).not.toBe('at_server000000001');
+		expect(sent[1].input).toMatchObject({
+			branch_id: 'b_1',
+			version_id: 'v_1',
+			lineage_id: 'l_1',
+			started_at: sent[0].input.written_at,
+			finished_at: sent[3].input.written_at,
+		});
+		expect(sent[2].input).toMatchObject({ attempt_id: fresh, current_step_index: 2 });
+		expect(sent[3].input).toMatchObject({ attempt_id: fresh, note: 'Chez mes parents' });
+		expect(at.kept()?.queue).toEqual([]);
+	});
+
+	it('says, with a cooking it held whole, when it finished it', async () => {
+		const at = world({
+			get_recipe: () => recipe,
+			get_current_attempt: () => ({ attempt: null }),
+			start_attempt: (input) => attempt({ id: input.attempt_id as string }),
+			finish_attempt: (input) => attempt({ id: input.attempt_id as string, finished_at: 'x' }),
+		});
+		await at.call('get_recipe', { branch_id: 'b_1' });
+		await at.call('get_current_attempt', { lineage_id: 'l_1' });
+		at.offline();
+		const started = await at.call('start_attempt', { branch_id: 'b_1' });
+		const finished = await at.call('finish_attempt', { attempt_id: started.id });
+		at.online();
+		await at.outbox.flush();
+		const start = at.sent.find((each) => each.operation === 'start_attempt')!;
+		expect(start.input.finished_at).toBe(finished.finished_at);
+	});
+
+	it('drops a held write to a cooking thrown away after it was made, and sends nothing again', async () => {
+		const gone = (operation: string) =>
+			new OperationError(operation, 'not_found', 'no such Attempt', {
+				reason: 'thrown_away_since',
+			});
+		const at = world({
+			get_recipe: () => recipe,
+			get_current_attempt: () => ({ attempt: null }),
+			start_attempt: () => gone('start_attempt'),
+			advance_attempt: () => gone('advance_attempt'),
+		});
+		await at.call('get_recipe', { branch_id: 'b_1' });
+		await at.call('get_current_attempt', { lineage_id: 'l_1' });
+		at.offline();
+		const started = await at.call('start_attempt', { branch_id: 'b_1' });
+		await at.call('advance_attempt', { attempt_id: started.id, current_step_index: 1 });
+		const before = at.sent.length;
+		at.online();
+		const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+		await at.outbox.flush();
+		warn.mockRestore();
+		expect(at.sent.slice(before).map((each) => each.operation)).toEqual([
+			'start_attempt',
+			'advance_attempt',
+		]);
+		expect(at.kept()?.queue).toEqual([]);
+		// Over here too: not resumed with no network.
+		at.offline();
+		expect((await at.call('start_attempt', { branch_id: 'b_1' })).id).not.toBe(started.id);
+	});
+
+	it('brings back no diary entry thrown away elsewhere for a note written to it after', async () => {
+		const finished = attempt({
+			finished_at: '2026-09-12T11:00:00.000Z',
+			created_at: '2026-09-12T10:00:00.000Z',
+			resumable: false,
+		});
+		const at = world({
+			list_attempts: () => ({
+				attempts: [{ ...finished, recipe: { branch_id: 'b_1', title: 'Katsu Curry' } }],
+			}),
+			edit_attempt: () => new OperationError('edit_attempt', 'not_found', 'no such Attempt'),
+		});
+		await at.call('list_attempts');
+		at.offline();
+		await at.call('edit_attempt', { attempt_id: finished.id, note: 'Trop salé.' });
+		const before = at.sent.length;
+		at.online();
+		const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+		await at.outbox.flush();
+		warn.mockRestore();
+		expect(at.sent.slice(before).map((each) => each.operation)).toEqual(['edit_attempt']);
+		expect(at.kept()?.queue).toEqual([]);
+	});
+
+	it('goes on with a cooking whose held finish the server did not make', async () => {
+		const at = world({
+			get_recipe: () => recipe,
+			start_attempt: () => attempt(),
+			// Moved on on the iPad since: the finish does not end it.
+			finish_attempt: () => attempt({ current_step_index: 2 }),
+			get_current_attempt: () => ({ attempt: attempt({ current_step_index: 2 }) }),
+		});
+		await at.call('get_recipe', { branch_id: 'b_1' });
+		const online = await at.call('start_attempt', { branch_id: 'b_1' });
+		at.offline();
+		await at.call('finish_attempt', { attempt_id: online.id });
+		at.online();
+		await at.outbox.flush();
+		const current = await at.call('get_current_attempt', { lineage_id: 'l_1' });
+		expect(current.attempt?.id).toBe(online.id);
+	});
+
+	it('sends a cooking again once at most, whatever refuses it', async () => {
+		const at = world({
+			get_current_attempt: () => ({ attempt: attempt() }),
+			advance_attempt: () => new OperationError('advance_attempt', 'not_found', 'no such Attempt'),
+			start_attempt: () => new OperationError('start_attempt', 'bad_request', 'no'),
+		});
+		await at.call('get_current_attempt', { lineage_id: 'l_1' });
+		at.offline();
+		await at.call('advance_attempt', { attempt_id: 'at_server000000001', current_step_index: 1 });
+		await at.call('advance_attempt', { attempt_id: 'at_server000000001', current_step_index: 2 });
+		const before = at.sent.length;
+		at.online();
+		const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+		await at.outbox.flush();
+		warn.mockRestore();
+		expect(at.sent.slice(before).map((each) => each.operation)).toEqual([
+			'advance_attempt',
+			'start_attempt',
+		]);
+		expect(at.kept()?.queue).toEqual([]);
+	});
+
+	it('resumes a cooking a diary older than it leaves out', async () => {
+		const at = world({
+			get_recipe: () => recipe,
+			start_attempt: () => attempt(),
+			list_attempts: () => ({ attempts: [] }),
+		});
+		await at.call('get_recipe', { branch_id: 'b_1' });
+		const online = await at.call('start_attempt', { branch_id: 'b_1' });
+		await at.call('list_attempts');
+		at.offline();
+		expect((await at.call('start_attempt', { branch_id: 'b_1' })).id).toBe(online.id);
+	});
+
+	it('is not told by a diary no newer than the one that left it out that a cooking is there', async () => {
+		const later = {
+			...attempt({ id: 'at_later0000000001', created_at: '2026-09-19T11:00:00.000Z' }),
+			recipe: { branch_id: 'b_1', title: 'Katsu Curry' },
+		};
+		const diary: { attempts: unknown[] } = { attempts: [later] };
+		const at = world({
+			get_recipe: () => recipe,
+			start_attempt: () => attempt(),
+			list_attempts: () => diary,
+		});
+		await at.call('get_recipe', { branch_id: 'b_1' });
+		const online = await at.call('start_attempt', { branch_id: 'b_1' });
+		await at.call('list_attempts');
+		// An older copy, from before it was thrown away, names it.
+		diary.attempts = [later, { ...attempt(), recipe: later.recipe }];
+		await at.call('list_attempts');
+		at.offline();
+		expect((await at.call('start_attempt', { branch_id: 'b_1' })).id).not.toBe(online.id);
+	});
+
+	it('is told only by a diary newer still that a cooking thrown away is there after all', async () => {
+		const diary: { attempts: unknown[] } = {
+			attempts: [
+				{
+					...attempt({ id: 'at_later0000000001', created_at: '2026-09-19T11:00:00.000Z' }),
+					recipe: { branch_id: 'b_1', title: 'Katsu Curry' },
+				},
+			],
+		};
+		const at = world({
+			get_recipe: () => recipe,
+			start_attempt: () => attempt(),
+			get_current_attempt: () => ({ attempt: attempt() }),
+			list_attempts: () => diary,
+		});
+		await at.call('get_recipe', { branch_id: 'b_1' });
+		const online = await at.call('start_attempt', { branch_id: 'b_1' });
+		// A read of the cooking In Progress made before it was thrown away.
+		await at.call('get_current_attempt', { lineage_id: 'l_1' });
+		await at.call('list_attempts');
+		at.offline();
+		// With no network, that read is answered from the copy kept: no proof.
+		await at.call('get_current_attempt', { lineage_id: 'l_1' });
+		expect((await at.call('start_attempt', { branch_id: 'b_1' })).id).not.toBe(online.id);
+
+		const again = world({
+			get_recipe: () => recipe,
+			start_attempt: () => attempt(),
+			list_attempts: () => diary,
+		});
+		diary.attempts = [
+			{
+				...attempt({ id: 'at_later0000000001', created_at: '2026-09-19T11:00:00.000Z' }),
+				recipe: { branch_id: 'b_1', title: 'Katsu Curry' },
+			},
+		];
+		await again.call('get_recipe', { branch_id: 'b_1' });
+		await again.call('start_attempt', { branch_id: 'b_1' });
+		await again.call('list_attempts');
+		diary.attempts = [
+			{
+				...attempt({ id: 'at_later0000000001', created_at: '2026-09-19T11:00:00.000Z' }),
+				recipe: { branch_id: 'b_1', title: 'Katsu Curry' },
+			},
+			{
+				...attempt({ id: 'at_later0000000002', created_at: '2026-09-19T12:00:00.000Z' }),
+				recipe: { branch_id: 'b_1', title: 'Katsu Curry' },
+			},
+			{ ...attempt(), recipe: { branch_id: 'b_1', title: 'Katsu Curry' } },
+		];
+		await again.call('list_attempts');
+		again.offline();
+		expect((await again.call('start_attempt', { branch_id: 'b_1' })).id).toBe(online.id);
+	});
+
+	it('keeps one phone’s order when the network cuts a sending short', async () => {
+		let cut = false;
+		const at = world(
+			{
+				get_current_attempt: () => ({ attempt: attempt() }),
+				edit_attempt: (input) => attempt({ id: input.attempt_id as string }),
+				advance_attempt: (input) => {
+					if (cut && input.current_step_index === 2) {
+						at.offline();
+						return new OperationError('advance_attempt', 'internal', 'lost', { reached: false });
+					}
+					return attempt({ id: input.attempt_id as string });
+				},
+			},
+			// Step 2 reaches the server late, and its answer is lost.
+			(operation, input) =>
+				cut && operation === 'advance_attempt' && input.current_step_index === 2 ? 10 * 60_000 : 0,
+		);
+		await at.call('get_current_attempt', { lineage_id: 'l_1' });
+		at.offline();
+		const name = await at.outbox.keepPhotograph(new Blob(['plate']));
+		await at.call('edit_attempt', { attempt_id: 'at_server000000001', add_photographs: [name] });
+		await at.call('advance_attempt', { attempt_id: 'at_server000000001', current_step_index: 1 });
+		await at.call('advance_attempt', { attempt_id: 'at_server000000001', current_step_index: 2 });
+		await at.call('advance_attempt', { attempt_id: 'at_server000000001', current_step_index: 3 });
+		cut = true;
+		at.online();
+		await at.outbox.flush();
+		cut = false;
+		at.online();
+		await at.outbox.flush();
+		const landed = at.sent
+			.filter((each) => each.operation === 'advance_attempt' && each.input.current_step_index)
+			.map(
+				(each) =>
+					Date.parse(each.input.written_at as string) +
+					(each.at - Date.parse(each.input.sent_at as string)),
+			);
+		// Step 1, step 2 whose answer was lost, step 2 again, step 3.
+		expect(landed).toHaveLength(4);
+		expect(landed[0]).toBeLessThan(landed[2]);
+		// The server may have taken step 2 the first time: step 3 lands after it.
+		expect(landed[1]).toBeLessThan(landed[3]);
+	});
+
+	it('adds none of the time spent offline to what it sends after a sending was cut short', async () => {
+		let cut = true;
+		const at = world({
+			get_current_attempt: () => ({ attempt: attempt() }),
+			advance_attempt: (input) => {
+				if (cut && input.current_step_index === 2) {
+					at.offline();
+					return new OperationError('advance_attempt', 'internal', 'lost', { reached: false });
+				}
+				return attempt({ id: input.attempt_id as string });
+			},
+			delete_attempt: () => ({ deleted: false }),
+		});
+		await at.call('get_current_attempt', { lineage_id: 'l_1' });
+		at.offline();
+		await at.call('advance_attempt', { attempt_id: 'at_server000000001', current_step_index: 1 });
+		await at.call('advance_attempt', { attempt_id: 'at_server000000001', current_step_index: 2 });
+		at.online();
+		await at.outbox.flush();
+		cut = false;
+		// An hour with no network, then the cook throws it away.
+		at.wait(60 * 60_000);
+		const thrown = await at.call('delete_attempt', { attempt_id: 'at_server000000001' });
+		expect(thrown).toEqual({ deleted: true });
+		at.online();
+		await at.outbox.flush();
+		const sent = at.sent.find((each) => each.operation === 'delete_attempt')!;
+		const landed =
+			Date.parse(sent.input.written_at as string) +
+			(sent.at - Date.parse(sent.input.sent_at as string));
+		expect(landed - Date.parse(sent.input.written_at as string)).toBeLessThan(10 * 60_000);
+	});
+
+	it('still tells the server of a cooking thrown away whose start may have reached it', async () => {
+		let lost = true;
+		const at = world({
+			get_recipe: () => recipe,
+			get_current_attempt: () => ({ attempt: null }),
+			// The server takes the start, and its answer never reaches the phone.
+			start_attempt: (input) =>
+				lost
+					? new OperationError('start_attempt', 'internal', 'lost', { reached: false })
+					: attempt({ id: input.attempt_id as string }),
+			delete_attempt: () => ({ deleted: true }),
+		});
+		await at.call('get_recipe', { branch_id: 'b_1' });
+		await at.call('get_current_attempt', { lineage_id: 'l_1' });
+		const started = await at.call('start_attempt', { branch_id: 'b_1' });
+		await at.outbox.flush();
+		expect(at.kept()?.queue.map((each) => each.operation)).toEqual(['start_attempt']);
+		at.offline();
+		await at.call('delete_attempt', { attempt_id: started.id });
+		lost = false;
+		const before = at.sent.length;
+		at.online();
+		await at.outbox.flush();
+		const sent = at.sent.slice(before);
+		expect(sent.map((each) => each.operation)).toEqual(['delete_attempt']);
+		expect(sent[0].input.attempt_id).toBe(started.id);
+		expect(at.kept()?.queue).toEqual([]);
+	});
+
+	it('forgets having thrown away a cooking the server kept, taken up elsewhere since', async () => {
+		const at = world({
+			get_recipe: () => recipe,
+			get_current_attempt: () => ({ attempt: attempt({ current_step_index: 2 }) }),
+			start_attempt: () => attempt(),
+			delete_attempt: () => ({ deleted: false }),
+		});
+		await at.call('get_recipe', { branch_id: 'b_1' });
+		const online = await at.call('start_attempt', { branch_id: 'b_1' });
+		at.offline();
+		await at.call('delete_attempt', { attempt_id: online.id });
+		at.online();
+		await at.outbox.flush();
+		const current = await at.call('get_current_attempt', { lineage_id: 'l_1' });
+		expect(current.attempt?.id).toBe(online.id);
+	});
+
+	it('lands one phone’s held writes in the order they were made, whatever a picture’s upload took', async () => {
+		const at = world({
+			get_current_attempt: () => ({ attempt: attempt() }),
+			edit_attempt: (input) => attempt({ id: input.attempt_id as string }),
+			advance_attempt: (input) => attempt({ id: input.attempt_id as string }),
+		});
+		await at.call('get_current_attempt', { lineage_id: 'l_1' });
+		at.offline();
+		const name = await at.outbox.keepPhotograph(new Blob(['plate']));
+		await at.call('edit_attempt', { attempt_id: 'at_server000000001', add_photographs: [name] });
+		await at.call('advance_attempt', { attempt_id: 'at_server000000001', current_step_index: 2 });
+		at.online();
+		await at.outbox.flush();
+		// Each time as the server moves it: by the gap between its own clock as
+		// the write arrives and the phone's clock the write says it was sent at.
+		const landed = at.sent
+			.filter((each) => each.input.written_at)
+			.map(
+				(each) =>
+					Date.parse(each.input.written_at as string) +
+					(each.at - Date.parse(each.input.sent_at as string)),
+			);
+		expect(landed).toHaveLength(2);
+		expect(landed[0]).toBeLessThan(landed[1]);
+	});
+
+	it('holds a tap made while an earlier one is unanswered behind it', async () => {
+		let release: () => void = () => {};
+		const hang = new Promise<void>((resolve) => (release = resolve));
+		let asked = 0;
+		const at = world({
+			get_shopping_list: () => ({ chosen: [], rows: [] }),
+			get_reading_preferences: () => ({ reading_language: 'en', reading_measures: 'metric' }),
+			add_loose_item: async () => {
+				asked += 1;
+				if (asked > 1) return { chosen: [], rows: [] };
+				await hang;
+				return new OperationError('add_loose_item', 'internal', 'lost', { reached: false });
+			},
+		});
+		await at.call('get_shopping_list');
+		await at.call('get_reading_preferences');
+		const first = at.call('add_loose_item', { text: 'curry roux' });
+		await vi.waitFor(() => expect(asked).toBe(1));
+		const second = at.call('add_loose_item', { text: 'milk' });
+		await new Promise((resolve) => setTimeout(resolve, 10));
+		expect(asked).toBe(1);
+		release();
+		await Promise.all([first, second]);
+		await at.outbox.flush();
+		const sent = at.sent
+			.filter((each) => each.operation === 'add_loose_item')
+			.map((each) => each.input.text);
+		expect(sent).toEqual(['curry roux', 'curry roux', 'milk']);
+		expect(at.kept()?.queue).toEqual([]);
 	});
 });

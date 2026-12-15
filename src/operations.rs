@@ -2258,13 +2258,14 @@ pub fn start_attempt(core: &Core, invocation: &Invocation, input: Value) -> Resu
         .and_then(Value::as_str)
         .ok_or_else(|| {
             OpError::bad_request(
-                "start_attempt takes { branch_id, version_id?, attempt_id?, started_at?, lineage_id? }",
+                "start_attempt takes { branch_id, version_id?, attempt_id?, started_at?, lineage_id?, finished_at? }",
             )
         })?;
     let version_id = input.get("version_id").and_then(Value::as_str);
     let attempt_id = input.get("attempt_id").and_then(Value::as_str);
     let started_at = input.get("started_at").and_then(Value::as_str);
     let lineage_id = input.get("lineage_id").and_then(Value::as_str);
+    let finished_at = input.get("finished_at").and_then(Value::as_str);
     let caller = caller_of(invocation)?;
     core.start_attempt(
         &caller.person_id,
@@ -2273,6 +2274,7 @@ pub fn start_attempt(core: &Core, invocation: &Invocation, input: Value) -> Resu
         attempt_id,
         started_at,
         lineage_id,
+        finished_at,
     )
 }
 
@@ -2621,10 +2623,10 @@ pub fn delete_attempt(
     let attempt_id = input
         .get("attempt_id")
         .and_then(Value::as_str)
-        .ok_or_else(|| OpError::bad_request("delete_attempt takes { attempt_id }"))?;
+        .ok_or_else(|| OpError::bad_request("delete_attempt takes { attempt_id, written_at? }"))?;
     let caller = caller_of(invocation)?;
-    core.delete_attempt(&caller.person_id, attempt_id)?;
-    Ok(json!({ "deleted": true }))
+    let deleted = core.delete_attempt(&caller.person_id, attempt_id, written_at(&input))?;
+    Ok(json!({ "deleted": deleted }))
 }
 
 pub fn get_current_attempt(

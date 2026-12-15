@@ -4437,6 +4437,10 @@ pub static OPERATIONS: LazyLock<Vec<Operation>> = LazyLock::new(|| {
                         "type": "string",
                         "description": "The recipe's Lineage, for a start that waited on a phone with no network (#537). With attempt_id, started_at and version_id, a recipe deleted or gone out of sight meanwhile still lands the cooking in the diary, with no recipe.",
                     },
+                    "finished_at": {
+                        "type": "string",
+                        "description": "When that cooking was finished, for a start that waited on a phone which finished it too before it could send anything (#833). The same form as written_at. It ends nothing itself: where another device began a cooking of this dish only after it, this one is written as a cooking of its own rather than handed that one.",
+                    },
                 },
                 "required": ["branch_id"],
                 "additionalProperties": false,
@@ -4556,7 +4560,8 @@ pub static OPERATIONS: LazyLock<Vec<Operation>> = LazyLock::new(|| {
             summary: "Delete an Attempt outright. It is the explicit way a \
                       false start is undone, or any cooking record put away. \
                       Never soft-deleted: this is the whole of how an Attempt \
-                      leaves.",
+                      leaves. Its id is remembered, so a start sent again \
+                      with it does not bring it back.",
             permission: Permission::Person,
             kind: Kind::Immediate,
             write: true,
@@ -4567,13 +4572,21 @@ pub static OPERATIONS: LazyLock<Vec<Operation>> = LazyLock::new(|| {
             job_lane: JobLane::ByCaller,
             input_schema: json!({
                 "type": "object",
-                "properties": { "attempt_id": { "type": "string" } },
+                "properties": {
+                    "attempt_id": { "type": "string" },
+                    "written_at": written_at_schema(),
+                },
                 "required": ["attempt_id"],
                 "additionalProperties": false,
             }),
             output_schema: json!({
                 "type": "object",
-                "properties": { "deleted": { "type": "boolean" } },
+                "properties": {
+                    "deleted": {
+                        "type": "boolean",
+                        "description": "False where a delete held on a phone with no network arrived after the cooking was finished, moved or written on another device: it stays.",
+                    },
+                },
                 "required": ["deleted"],
                 "additionalProperties": false,
             }),
@@ -9205,7 +9218,7 @@ fn shopping_basis_schema() -> Value {
 fn written_at_schema() -> Value {
     json!({
         "type": "string",
-        "description": "When this was really written, for a write a phone held while it had no network and sent later (#77): an ISO 8601 time such as 2026-09-19T14:05:00.000Z. Absent means now. Where the cook has since moved on, or the Shopping List or the Meal Plan has since been written, on another device, a write older than that changes nothing and the answer is how things stand. On a cooking already finished, a move changes nothing and a finish keeps the first finish's time, whenever either was written: a finished cooking is final. A cooking's note, rating and list of Photographs each change only for a write newer than the last one to write it; Photographs added always land. With sent_at, this is first moved onto the server's clock.",
+        "description": "When this was really written, for a write a phone held while it had no network and sent later (#77): an ISO 8601 time such as 2026-09-19T14:05:00.000Z. Absent means now. Where the cook has since moved on, or the Shopping List or the Meal Plan has since been written, on another device, a write older than that changes nothing and the answer is how things stand. On a cooking already finished, a move changes nothing and a finish keeps the first finish's time, whenever either was written: a finished cooking is final. The one exception is a cooking its own held start wrote as finished (start_attempt's finished_at): the moves made before that finish still land until the finish itself arrives. A finish older than the cooking's last move does not end it (#833). A cooking's note, rating and list of Photographs each change only for a write newer than the last one to write it; Photographs added always land. An As Cooked, and a delete, change nothing where the cooking was finished, moved or written since, on another device (#833). A write to a cooking thrown away after it was written is refused as absent with the reason thrown_away_since. With sent_at, this is first moved onto the server's clock.",
     })
 }
 
@@ -9214,7 +9227,7 @@ fn written_at_schema() -> Value {
 fn sent_at_schema() -> Value {
     json!({
         "type": "string",
-        "description": "The sender's own clock at the moment it sent this, for a write it held with no network (#537), in the form written_at takes. Kamosu moves written_at and started_at by the difference between this and its own clock, so a phone and a server whose clocks disagree still compare one write with another on one clock. Absent means the two clocks agree.",
+        "description": "The sender's own clock at the moment it sent this, for a write it held with no network (#537), in the form written_at takes. Kamosu moves written_at, started_at and a held start's finished_at by the difference between this and its own clock, so a phone and a server whose clocks disagree still compare one write with another on one clock. Absent means the two clocks agree.",
     })
 }
 

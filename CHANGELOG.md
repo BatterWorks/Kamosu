@@ -6,9 +6,11 @@
 
 - The library Kamosu reads JSON with is past a published flaw, RUSTSEC-2026-0650, where a crafted piece of JSON could run Kamosu out of stack and crash it. A web page somebody imports a recipe from could carry one, as could a recipe file or another app's export, or a request from a signed-in person or agent at either Door. The library passkeys are checked with is past RUSTSEC-2023-0071 and RUSTSEC-2026-0662 too, both about keys that sign, which Kamosu never holds. [#830]
 - Keeping a cooking's changes in the recipe keeps the recipe's photos, and a change you made to the recipe since you started cooking stays in its History. Before, it took every step's photo off the recipe, a change made within the hour was lost for good, and making the cooking's photo the recipe's photo, then keeping its changes, took that photo off again. [#832]
+- A cooking you write on two devices, one of them with no network, keeps what each did last. A cooking thrown away, finished or rewritten on the phone offline no longer deletes, ends or overwrites what you did on the other device since, a cooking done whole offline stays a cooking of its own beside one started on the other device after it, and one done on a copy thrown away elsewhere still reaches the diary. A cooking thrown away stays thrown away, rating one in the diary no longer erases a note written on the other device, and two taps made offline arrive in the order you made them. Agents can send `delete_attempt` a `written_at`, which answers `deleted: false` where the cooking was taken up again since. Before, each of these lost what the other device did. [#833]
 
 [#830]: https://github.com/BatterWorks/Kamosu/issues/830
 [#832]: https://github.com/BatterWorks/Kamosu/issues/832
+[#833]: https://github.com/BatterWorks/Kamosu/issues/833
 
 ## v0.7.0 - 2026-12-04
 

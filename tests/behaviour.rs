@@ -41198,6 +41198,387 @@ async fn a_finished_cooking_is_final_whatever_arrives_late() {
     assert_eq!(status, 400, "{refused}");
 }
 
+// ── One cooking written from two devices (#833) ─────────────────────────────
+//
+// The phone holds what it wrote with no network and sends it later, each
+// write saying when it was made; the iPad writes as it goes. Each test plays
+// both, and what the iPad did after the phone's held write must survive it.
+
+fn op(app: &support::TestApp, key: &str, operation: &str, input: Value) -> Value {
+    let (status, answered) = app.post_op(operation, Some(key), &input.to_string());
+    assert_eq!(status, 200, "{operation}: {answered}");
+    answered["result"].clone()
+}
+
+fn diary_ids(app: &support::TestApp, key: &str) -> Vec<String> {
+    op(app, key, "list_attempts", json!({}))["attempts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|entry| entry["id"].as_str().unwrap().to_string())
+        .collect()
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_held_delete_leaves_a_cooking_taken_up_on_the_ipad_since() {
+    // Taken up on the iPad by finishing it, by moving it on, by noting it, or
+    // by opening it again: each after the phone threw it away offline.
+    for (n, taken_up) in ["finish", "move", "note", "open"].into_iter().enumerate() {
+        let app = support::spawn_app();
+        let (key, branch_id, _lineage, _kitchen) = recipe_ready_to_cook(&app, "Stéphane");
+        let attempt_id = format!("at_0000000000083{n:03x}");
+        op(
+            &app,
+            &key,
+            "start_attempt",
+            json!({ "branch_id": branch_id, "attempt_id": attempt_id, "started_at": minutes_ago(&app, 20) }),
+        );
+        let thrown_away_at = minutes_ago(&app, 10);
+        match taken_up {
+            "finish" => op(
+                &app,
+                &key,
+                "finish_attempt",
+                json!({ "attempt_id": attempt_id, "note": "Cooked on the iPad" }),
+            ),
+            "move" => op(
+                &app,
+                &key,
+                "advance_attempt",
+                json!({ "attempt_id": attempt_id, "current_step_index": 1 }),
+            ),
+            "note" => op(
+                &app,
+                &key,
+                "edit_attempt",
+                json!({ "attempt_id": attempt_id, "note": "Cooked on the iPad" }),
+            ),
+            _ => op(
+                &app,
+                &key,
+                "start_attempt",
+                json!({ "branch_id": branch_id }),
+            ),
+        };
+
+        let answered = op(
+            &app,
+            &key,
+            "delete_attempt",
+            json!({ "attempt_id": attempt_id, "written_at": thrown_away_at }),
+        );
+        assert_eq!(answered["deleted"], json!(false), "{taken_up}");
+        assert_eq!(
+            diary_ids(&app, &key),
+            vec![attempt_id.clone()],
+            "{taken_up}"
+        );
+
+        // A held delete made after the last thing done to it still deletes it.
+        let answered = op(
+            &app,
+            &key,
+            "delete_attempt",
+            json!({ "attempt_id": attempt_id, "written_at": minutes_ago(&app, 0) }),
+        );
+        assert_eq!(answered["deleted"], json!(true), "{taken_up}");
+        assert!(diary_ids(&app, &key).is_empty(), "{taken_up}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_held_write_to_a_cooking_thrown_away_after_it_says_so() {
+    let app = support::spawn_app();
+    let (key, branch_id, _lineage, _kitchen) = recipe_ready_to_cook(&app, "Stéphane");
+    let started = op(
+        &app,
+        &key,
+        "start_attempt",
+        json!({ "branch_id": branch_id }),
+    );
+    let attempt_id = started["id"].as_str().unwrap().to_string();
+    let before = minutes_ago(&app, 1);
+    op(
+        &app,
+        &key,
+        "delete_attempt",
+        json!({ "attempt_id": attempt_id }),
+    );
+
+    let (status, refused) = app.post_op(
+        "advance_attempt",
+        Some(&key),
+        &json!({ "attempt_id": attempt_id, "current_step_index": 1, "written_at": before })
+            .to_string(),
+    );
+    assert_eq!(status, 404, "{refused}");
+    assert_eq!(
+        refused["error"]["reason"],
+        json!("thrown_away_since"),
+        "{refused}"
+    );
+
+    // Made after it was thrown away: absent, plainly, so the phone keeps it.
+    std::thread::sleep(std::time::Duration::from_millis(5));
+    let (status, refused) = app.post_op(
+        "advance_attempt",
+        Some(&key),
+        &json!({ "attempt_id": attempt_id, "current_step_index": 1, "written_at": minutes_ago(&app, 0) }).to_string(),
+    );
+    assert_eq!(status, 404, "{refused}");
+    assert_eq!(refused["error"]["reason"], Value::Null, "{refused}");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_held_finish_older_than_the_ipads_move_does_not_end_the_cooking() {
+    let app = support::spawn_app();
+    let (key, branch_id, _lineage, _kitchen) = recipe_ready_to_cook(&app, "Stéphane");
+    let started = op(
+        &app,
+        &key,
+        "start_attempt",
+        json!({ "branch_id": branch_id }),
+    );
+    let attempt_id = started["id"].as_str().unwrap().to_string();
+    let finished_on_the_phone = minutes_ago(&app, 10);
+
+    op(
+        &app,
+        &key,
+        "advance_attempt",
+        json!({ "attempt_id": attempt_id, "current_step_index": 1 }),
+    );
+
+    let answered = op(
+        &app,
+        &key,
+        "finish_attempt",
+        json!({
+            "attempt_id": attempt_id,
+            "rating": "again",
+            "note": "Sur le téléphone",
+            "written_at": finished_on_the_phone,
+        }),
+    );
+    assert_eq!(answered["finished_at"], Value::Null, "{answered}");
+    assert_eq!(answered["rating"], json!("again"));
+    assert_eq!(answered["note"], json!("Sur le téléphone"));
+
+    // The iPad goes on cooking it.
+    let moved = op(
+        &app,
+        &key,
+        "advance_attempt",
+        json!({ "attempt_id": attempt_id, "current_step_index": 2 }),
+    );
+    assert_eq!(moved["current_step_index"], json!(2));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_cooking_finished_offline_before_the_ipad_began_another_stays_its_own() {
+    let app = support::spawn_app();
+    let (key, branch_id, _lineage, _kitchen) = recipe_ready_to_cook(&app, "Stéphane");
+    let head =
+        op(&app, &key, "get_recipe", json!({ "branch_id": branch_id }))["head_version_id"].clone();
+
+    // Today, the iPad is cooking it.
+    let on_the_ipad = op(
+        &app,
+        &key,
+        "start_attempt",
+        json!({ "branch_id": branch_id }),
+    );
+
+    // Yesterday the phone cooked it whole with no network; it sends it now.
+    let held = "at_00000000000833aa";
+    let phone = op(
+        &app,
+        &key,
+        "start_attempt",
+        json!({
+            "branch_id": branch_id,
+            "version_id": head,
+            "attempt_id": held,
+            "started_at": minutes_ago(&app, 24 * 60),
+            "finished_at": minutes_ago(&app, 23 * 60),
+        }),
+    );
+    assert_eq!(phone["id"], json!(held), "{phone}");
+    let moved = op(
+        &app,
+        &key,
+        "advance_attempt",
+        json!({
+            "attempt_id": held,
+            "current_step_index": 2,
+            "cooking_yield": { "amount": "6", "noun": "servings" },
+            "written_at": minutes_ago(&app, 23 * 60 + 30),
+        }),
+    );
+    assert_eq!(
+        moved["current_step_index"],
+        json!(2),
+        "a move made before the finish lands"
+    );
+    let recipe = op(&app, &key, "get_recipe", json!({ "branch_id": branch_id }));
+    let mut cooked = recipe["versions"].as_array().unwrap().last().unwrap()["content"].clone();
+    cooked["steps"][0]["text"] = json!("Paner deux fois");
+    let written = op(
+        &app,
+        &key,
+        "set_as_cooked",
+        json!({ "attempt_id": held, "as_cooked": cooked, "written_at": minutes_ago(&app, 23 * 60 + 20) }),
+    );
+    assert_eq!(
+        written["as_cooked"]["content"]["steps"][0]["text"],
+        json!("Paner deux fois"),
+        "an As Cooked written before the finish lands too"
+    );
+    let finished = op(
+        &app,
+        &key,
+        "finish_attempt",
+        json!({ "attempt_id": held, "note": "Chez mes parents", "written_at": minutes_ago(&app, 23 * 60) }),
+    );
+    assert_eq!(finished["note"], json!("Chez mes parents"));
+    assert_ne!(finished["finished_at"], Value::Null);
+
+    // Once its own finish has arrived, it is final like any other.
+    let late = op(
+        &app,
+        &key,
+        "advance_attempt",
+        json!({ "attempt_id": held, "current_step_index": 0, "written_at": minutes_ago(&app, 23 * 60 + 10) }),
+    );
+    assert_eq!(late["current_step_index"], json!(2));
+
+    let ipad = op(
+        &app,
+        &key,
+        "advance_attempt",
+        json!({ "attempt_id": on_the_ipad["id"], "current_step_index": 1 }),
+    );
+    assert_eq!(
+        ipad["finished_at"],
+        Value::Null,
+        "the iPad's cooking goes on"
+    );
+    let mut ids = diary_ids(&app, &key);
+    ids.sort();
+    let mut both = vec![
+        held.to_string(),
+        on_the_ipad["id"].as_str().unwrap().to_string(),
+    ];
+    both.sort();
+    assert_eq!(ids, both, "two cookings, both in the diary");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_start_sent_again_after_it_was_deleted_stays_deleted() {
+    let app = support::spawn_app();
+    let (key, branch_id, lineage, _kitchen) = recipe_ready_to_cook(&app, "Stéphane");
+    let start = json!({
+        "branch_id": branch_id,
+        "attempt_id": "at_00000000000833bb",
+        "started_at": minutes_ago(&app, 5),
+    });
+    op(&app, &key, "start_attempt", start.clone());
+    op(
+        &app,
+        &key,
+        "delete_attempt",
+        json!({ "attempt_id": "at_00000000000833bb" }),
+    );
+
+    // The phone never heard the first answer and sends the start again.
+    let (status, refused) = app.post_op("start_attempt", Some(&key), &start.to_string());
+    assert_eq!(status, 404, "{refused}");
+    assert_eq!(
+        refused["error"]["reason"],
+        json!("thrown_away_since"),
+        "{refused}"
+    );
+    assert!(diary_ids(&app, &key).is_empty());
+    let current = op(
+        &app,
+        &key,
+        "get_current_attempt",
+        json!({ "lineage_id": lineage }),
+    );
+    assert_eq!(current["attempt"], Value::Null);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_older_as_cooked_held_on_the_phone_leaves_the_newer_one() {
+    // Begun half an hour ago; the phone writes its As Cooked ten minutes ago,
+    // and the iPad does something after that, now.
+    for (n, on_the_ipad) in ["nothing", "as cooked", "finish", "move"]
+        .into_iter()
+        .enumerate()
+    {
+        let app = support::spawn_app();
+        let (key, branch_id, _lineage, _kitchen) = recipe_ready_to_cook(&app, "Stéphane");
+        let attempt_id = format!("at_0000000000084{n:03x}");
+        op(
+            &app,
+            &key,
+            "start_attempt",
+            json!({ "branch_id": branch_id, "attempt_id": attempt_id, "started_at": minutes_ago(&app, 30) }),
+        );
+        let recipe = op(&app, &key, "get_recipe", json!({ "branch_id": branch_id }));
+        let content = recipe["versions"].as_array().unwrap().last().unwrap()["content"].clone();
+        let with_words = |words: &str| {
+            let mut cooked = content.clone();
+            cooked["steps"][0]["text"] = json!(words);
+            cooked
+        };
+        let written_on_the_phone = minutes_ago(&app, 10);
+        match on_the_ipad {
+            "as cooked" => op(
+                &app,
+                &key,
+                "set_as_cooked",
+                json!({ "attempt_id": attempt_id, "as_cooked": with_words("NEWER WORDS") }),
+            ),
+            "finish" => op(
+                &app,
+                &key,
+                "finish_attempt",
+                json!({ "attempt_id": attempt_id }),
+            ),
+            "nothing" => Value::Null,
+            _ => op(
+                &app,
+                &key,
+                "advance_attempt",
+                json!({ "attempt_id": attempt_id, "current_step_index": 1 }),
+            ),
+        };
+        let answered = op(
+            &app,
+            &key,
+            "set_as_cooked",
+            json!({
+                "attempt_id": attempt_id,
+                "as_cooked": with_words("OLDER WORDS"),
+                "written_at": written_on_the_phone,
+            }),
+        );
+        let kept = &answered["as_cooked"]["content"]["steps"][0]["text"];
+        if on_the_ipad == "nothing" {
+            assert_eq!(kept, &json!("OLDER WORDS"), "{answered}");
+        } else if on_the_ipad == "as cooked" {
+            assert_eq!(kept, &json!("NEWER WORDS"), "{answered}");
+        } else {
+            assert_eq!(
+                answered["as_cooked"],
+                Value::Null,
+                "{on_the_ipad}: {answered}"
+            );
+        }
+    }
+}
+
 // ── Deleting a recipe (#120) ─────────────────────────────────────────────────
 //
 // A recipe could arrive by three routes and leave by none, which is how a dev

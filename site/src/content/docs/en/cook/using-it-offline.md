@@ -5,6 +5,7 @@ describes:
   - ui/src/lib/offline/
   - ui/src/service-worker/
   - ui/src/routes/settings/device/
+  - src/core/cooking.rs
 sidebar:
   order: 12
 ---
@@ -56,6 +57,12 @@ ticking off ingredients, timers and the steps all work.
 What you do while offline is kept on the phone and sent once you are back:
 your cookings, your notes and photos in the diary, your Plan and your
 Shopping List.
+
+If you go on with the same cooking on another device meanwhile, what you did
+there last stays. A cooking you threw away, finished or noted on the phone
+before you picked it up on the other device is left as that device has it.
+A cooking you did whole on the phone stays in the diary as one of its own,
+beside one you started on the other device afterwards.
 
 ## What waits for a connection
 
