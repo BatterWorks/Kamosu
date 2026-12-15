@@ -90,7 +90,7 @@ not see:
 | In Settings | What it changes | More |
 | --- | --- | --- |
 | **People** | Accounts, Operators, invites and recovery links | [The first account and inviting people](/en/run/first-account/) |
-| **Backups** | The three Backups, and taking one now | [Backups and where the data lives](/en/run/backups/) |
+| **Backups** | The Backups, taking one now, and carrying on after a restore | [Backups and where the data lives](/en/run/backups/) |
 | **Runner and House Notes** | Runner Keys, and the notes every agent's Job follows | [Set up a Runner](/en/run/runner/) |
 | **Public address** | The `https://` address every link Kamosu gives out is built on, and where passkeys work | [HTTPS and a reverse proxy](/en/run/https/) |
 | **Meaning Search** | Searching by what a recipe is about, as well as its words | [Meaning Search](/en/run/meaning-search/) |

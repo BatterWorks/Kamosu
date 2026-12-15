@@ -187,8 +187,8 @@ Read https://docs-kamosu.battercloud.cc/en/run/install.md and install Kamosu for
 ## Your data and its safety
 
 Everything Kamosu keeps is in the one folder mounted at `/data`, and it sends
-none of it anywhere. It takes its own Backups, three at a time, which you copy
-off the machine
+none of it anywhere. It takes its own Backups, reaching back a day, a week and a
+month, which you copy off the machine
 ([Backups and where the data lives](https://docs-kamosu.battercloud.cc/en/run/backups/)).
 Read a release's *After upgrading* notes before you
 [upgrade](https://docs-kamosu.battercloud.cc/en/run/upgrading/): migrations

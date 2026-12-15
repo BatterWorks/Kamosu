@@ -445,6 +445,8 @@ pub struct Core {
     /// behind whatever write holds it. Forgotten whenever the address is
     /// stored, so the next ask reads it again.
     public_address: std::sync::RwLock<Option<Option<String>>>,
+    /// When the last Backup failed and why, until one succeeds (#837).
+    backup_failure: std::sync::Mutex<Option<Value>>,
     /// The seed Home shuffles *never cooked* by, once a test has pinned one
     /// (#151). Compiled only under `test-jobs`: a real instance draws a fresh
     /// seed each time Home is asked for, and carries nothing to pin it with.
@@ -483,6 +485,7 @@ impl Core {
             job_key_creates: Default::default(),
             sharing: Default::default(),
             public_address: Default::default(),
+            backup_failure: Default::default(),
             #[cfg(feature = "test-jobs")]
             shelf_seed: Default::default(),
             #[cfg(feature = "test-jobs")]
@@ -532,6 +535,7 @@ impl Core {
             job_key_creates: Default::default(),
             sharing: Default::default(),
             public_address: Default::default(),
+            backup_failure: Default::default(),
             #[cfg(feature = "test-jobs")]
             shelf_seed: Default::default(),
             #[cfg(feature = "test-jobs")]

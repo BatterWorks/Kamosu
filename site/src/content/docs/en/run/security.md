@@ -138,6 +138,7 @@ Every Operator's record:
 | `sign_in_crowd` | Sign-ins refused because too many passwords were waiting to be checked at once: most likely a crowd of guesses at made-up names. One row while it lasts, ended by an hour with none. A line is written when it starts, then once a minute with the count so far while refusals keep coming, the last within a minute of the final refusal. A restart loses the refusals of its last minute. |
 | `runner_key_minted`, `runner_key_revoked` | A Runner Key a recovery link ended is `runner_key_revoked` by the recovered Person, through the Session the link opened (#378). |
 | `backup_fetched` | A Backup's archive was downloaded. It holds every password hash on the instance. |
+| `backups_resumed` | An Operator said a restore was settled, so the Backups carry on and the newer ones go as fresh ones replace them. See [Backups and where the data lives](/en/run/backups/#after-restoring). |
 | `invite_revoked` | An Invite that makes an account was revoked before it was used. It says whether it would have made an Operator. |
 | `recovery_link_revoked` | A recovery link was revoked before it was used. `subject` is the Person whose account it opened. A link a newer one, a recovery, a password change or ending the account ended is not noted. |
 

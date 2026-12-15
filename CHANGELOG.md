@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### After upgrading
+
+- The data folder now holds up to five Backups, each about the size of the library, where it held three: a second monthly, so one always reaches back a month, and the one you take by hand. Check the disk has room for two more. [#837]
+
 ### Added
 
 - Agents get what the copied Shopping List holds from `shopping_list_as_text` as `holds`, and can send it to `empty_shopping_list` to empty only that, leaving what was added since. [#834]
@@ -12,6 +16,7 @@
 - Keeping a cooking's changes in the recipe keeps the recipe's photos, and a change you made to the recipe since you started cooking stays in its History. Before, it took every step's photo off the recipe, a change made within the hour was lost for good, and making the cooking's photo the recipe's photo, then keeping its changes, took that photo off again. [#832]
 - A cooking you write on two devices, one of them with no network, keeps what each did last. A cooking thrown away, finished or rewritten on the phone offline no longer deletes, ends or overwrites what you did on the other device since, a cooking done whole offline stays a cooking of its own beside one started on the other device after it, and one done on a copy thrown away elsewhere still reaches the diary. A cooking thrown away stays thrown away, rating one in the diary no longer erases a note written on the other device, and two taps made offline arrive in the order you made them. Agents can send `delete_attempt` a `written_at`, which answers `deleted: false` where the cooking was taken up again since. Before, each of these lost what the other device did. [#833]
 - The Shopping List is read from Kamosu each time it opens, and copying it copies the list as Kamosu has it then. *Empty it*, after a copy, takes off what was copied and leaves a recipe or an item added on another device since. With no connection, the phone shows the list it last read, which its offline copy now keeps, or says the list isn't on this phone yet, and *Shopping list* on a recipe waits until it knows whether the recipe is on the list. Before, the phone could copy an older list, emptying it then took off what another device had added, a phone with no list kept showed an empty one and emptying it from there wiped the whole list, and adding a recipe another device had just put on the list moved its amount back and *Undo* took it off. [#834]
+- Backups no longer delete the one you need. *Take one now* keeps its own Backup, *taken by hand*, beside the daily, weekly and monthly ones. After a restore or a return to the release before, Kamosu takes and deletes no Backup on its own, and **Settings › Backups** says so until an Operator presses *Carry on taking Backups* (`resume_backups` for agents). Two monthly Backups are kept, so one always reaches back a month. **Settings › Backups** says when the last Backup failed and why, and a Backup is listed only once it is whole on disk. Before, *Take one now* replaced yesterday's daily, the rotation replaced the newer Backups within a day of a restore, for about a week after each monthly nothing reached back past a few days, and a failed or half-written Backup was one log line. [#837]
 - A photo whose saving stopped half-way, on a full disk, is saved whole when you send it again, and a smaller copy of a photo or a link's picture is never kept half-drawn. A photo only the changes you wrote down for a cooking show stays, rather than being deleted a week later by the clean-up of unused photos. A Backup taken while a photo was being saved no longer carries it half-saved. Before, the half-saved photo was kept for good however often it was sent, and restoring such a Backup overwrote the good one. The first start after upgrading draws every smaller copy and link picture again. [#835]
 
 [#830]: https://github.com/BatterWorks/Kamosu/issues/830
@@ -19,6 +24,7 @@
 [#833]: https://github.com/BatterWorks/Kamosu/issues/833
 [#834]: https://github.com/BatterWorks/Kamosu/issues/834
 [#835]: https://github.com/BatterWorks/Kamosu/issues/835
+[#837]: https://github.com/BatterWorks/Kamosu/issues/837
 
 ## v0.7.0 - 2026-12-04
 

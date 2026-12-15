@@ -167,27 +167,44 @@ export type SweepPhotographsOutput = {
 	swept_photograph_ids: string[];
 };
 
-/** Take a Backup now, as a Job. A Backup is one archive holding a consistent copy of the database and every Photograph, written beside the database under /data. Kamosu keeps three — one taken daily, one weekly, one monthly — and takes them on its own; this asks for one now. A Job because an archive is the size of the library. It is never sent anywhere: fetch the bytes at GET /api/backups/<name>. */
+/** Take a Backup now, as a Job. A Backup is one archive holding a consistent copy of the database and every Photograph, written beside the database under /data. Kamosu takes its own on a rotation: a daily, a weekly and two monthly ones. This writes a `manual` one, which replaces only the previous `manual` one and never one of the rotation's. A Job because an archive is the size of the library. It is never sent anywhere: fetch the bytes at GET /api/backups/<name>. */
 export type TakeBackupInput = Record<string, never>;
 /** What take_backup eventually produces, read back through `get_job`. */
 export type TakeBackupOutput = {
 	backups: {
 		name: string;
 		size_bytes: number;
-		slot: "daily" | "weekly" | "monthly";
+		slot: "daily" | "weekly" | "monthly" | "manual";
 		taken_at: string;
 	}[];
 	taken: string[];
 };
 
-/** The Backups this instance holds, newest first. Each can be fetched at GET /api/backups/<name>, under the same Credential as any Operation. */
+/** The Backups this instance holds, newest first. Each can be fetched at GET /api/backups/<name>, under the same Credential as any Operation. `paused` is true after a restore or a return to the release before: the folder holds a Backup newer than the database, and Kamosu takes and deletes none on its own until resume_backups says the restore is settled. `last_failure` says when the last Backup failed and why, until one succeeds. */
 export type ListBackupsInput = Record<string, never>;
 /** What list_backups answers. */
 export type ListBackupsOutput = {
 	backups: {
 		name: string;
 		size_bytes: number;
-		slot: "daily" | "weekly" | "monthly";
+		slot: "daily" | "weekly" | "monthly" | "manual";
+		taken_at: string;
+	}[];
+	last_failure: {
+		at: string;
+		why: string;
+	} | null;
+	paused: boolean;
+};
+
+/** Say a restore is settled, so the Backups carry on. After a restore or a return to the release before, list_backups says `paused`: Kamosu takes and deletes no Backup on its own, so the newer ones stay to pick work back out of. Once this is called, each place drops back to what it keeps (of the Backups taken by hand while paused, only the newest stays) and the rotation replaces the newer ones as they come due. Does nothing when the rotation is not paused. Refused as busy while a Backup is being taken. */
+export type ResumeBackupsInput = Record<string, never>;
+/** What resume_backups answers. */
+export type ResumeBackupsOutput = {
+	backups: {
+		name: string;
+		size_bytes: number;
+		slot: "daily" | "weekly" | "monthly" | "manual";
 		taken_at: string;
 	}[];
 };
@@ -294,7 +311,7 @@ export type ListInstanceSecurityRecordOutput = {
 			runner_key?: string;
 			taken_away?: boolean;
 		};
-		event: "signed_in" | "sign_in_failed" | "passkey_added" | "passkey_removed" | "password_changed" | "access_key_minted" | "access_key_ended" | "session_ended" | "calendar_link_made" | "calendar_link_ended" | "house_notes_changed" | "public_address_changed" | "operator_raised" | "operator_stood_down" | "account_disabled" | "account_enabled" | "account_deleted" | "operator_key_minted" | "sign_in_crowd" | "runner_key_minted" | "runner_key_revoked" | "backup_fetched" | "invite_revoked" | "recovery_link_revoked";
+		event: "signed_in" | "sign_in_failed" | "passkey_added" | "passkey_removed" | "password_changed" | "access_key_minted" | "access_key_ended" | "session_ended" | "calendar_link_made" | "calendar_link_ended" | "house_notes_changed" | "public_address_changed" | "operator_raised" | "operator_stood_down" | "account_disabled" | "account_enabled" | "account_deleted" | "operator_key_minted" | "sign_in_crowd" | "runner_key_minted" | "runner_key_revoked" | "backup_fetched" | "backups_resumed" | "invite_revoked" | "recovery_link_revoked";
 		first_at: string;
 		id: number;
 	}[];
@@ -485,7 +502,7 @@ export type ListSecurityRecordOutput = {
 			runner_key?: string;
 			taken_away?: boolean;
 		};
-		event: "signed_in" | "sign_in_failed" | "passkey_added" | "passkey_removed" | "password_changed" | "access_key_minted" | "access_key_ended" | "session_ended" | "calendar_link_made" | "calendar_link_ended" | "house_notes_changed" | "public_address_changed" | "operator_raised" | "operator_stood_down" | "account_disabled" | "account_enabled" | "account_deleted" | "operator_key_minted" | "sign_in_crowd" | "runner_key_minted" | "runner_key_revoked" | "backup_fetched" | "invite_revoked" | "recovery_link_revoked";
+		event: "signed_in" | "sign_in_failed" | "passkey_added" | "passkey_removed" | "password_changed" | "access_key_minted" | "access_key_ended" | "session_ended" | "calendar_link_made" | "calendar_link_ended" | "house_notes_changed" | "public_address_changed" | "operator_raised" | "operator_stood_down" | "account_disabled" | "account_enabled" | "account_deleted" | "operator_key_minted" | "sign_in_crowd" | "runner_key_minted" | "runner_key_revoked" | "backup_fetched" | "backups_resumed" | "invite_revoked" | "recovery_link_revoked";
 		first_at: string;
 		id: number;
 	}[];
@@ -6708,6 +6725,12 @@ export interface Operations {
 		kind: 'immediate';
 		permission: 'operator';
 	};
+	resume_backups: {
+		input: ResumeBackupsInput;
+		output: ResumeBackupsOutput;
+		kind: 'immediate';
+		permission: 'operator';
+	};
 	mint_runner_key: {
 		input: MintRunnerKeyInput;
 		output: MintRunnerKeyOutput;
@@ -8251,7 +8274,7 @@ export const CATALOGUE = [
 	},
 	{
 		"name": "take_backup",
-		"summary": "Take a Backup now, as a Job. A Backup is one archive holding a consistent copy of the database and every Photograph, written beside the database under /data. Kamosu keeps three — one taken daily, one weekly, one monthly — and takes them on its own; this asks for one now. A Job because an archive is the size of the library. It is never sent anywhere: fetch the bytes at GET /api/backups/<name>.",
+		"summary": "Take a Backup now, as a Job. A Backup is one archive holding a consistent copy of the database and every Photograph, written beside the database under /data. Kamosu takes its own on a rotation: a daily, a weekly and two monthly ones. This writes a `manual` one, which replaces only the previous `manual` one and never one of the rotation's. A Job because an archive is the size of the library. It is never sent anywhere: fetch the bytes at GET /api/backups/<name>.",
 		"permission": "operator",
 		"kind": "job",
 		"input_schema": {
@@ -8276,7 +8299,8 @@ export const CATALOGUE = [
 								"enum": [
 									"daily",
 									"weekly",
-									"monthly"
+									"monthly",
+									"manual"
 								]
 							},
 							"taken_at": {
@@ -8309,7 +8333,7 @@ export const CATALOGUE = [
 	},
 	{
 		"name": "list_backups",
-		"summary": "The Backups this instance holds, newest first. Each can be fetched at GET /api/backups/<name>, under the same Credential as any Operation.",
+		"summary": "The Backups this instance holds, newest first. Each can be fetched at GET /api/backups/<name>, under the same Credential as any Operation. `paused` is true after a restore or a return to the release before: the folder holds a Backup newer than the database, and Kamosu takes and deletes none on its own until resume_backups says the restore is settled. `last_failure` says when the last Backup failed and why, until one succeeds.",
 		"permission": "operator",
 		"kind": "immediate",
 		"input_schema": {
@@ -8334,7 +8358,84 @@ export const CATALOGUE = [
 								"enum": [
 									"daily",
 									"weekly",
-									"monthly"
+									"monthly",
+									"manual"
+								]
+							},
+							"taken_at": {
+								"type": "string"
+							}
+						},
+						"required": [
+							"name",
+							"slot",
+							"taken_at",
+							"size_bytes"
+						],
+						"type": "object"
+					},
+					"type": "array"
+				},
+				"last_failure": {
+					"additionalProperties": false,
+					"properties": {
+						"at": {
+							"type": "string"
+						},
+						"why": {
+							"type": "string"
+						}
+					},
+					"required": [
+						"at",
+						"why"
+					],
+					"type": [
+						"object",
+						"null"
+					]
+				},
+				"paused": {
+					"type": "boolean"
+				}
+			},
+			"required": [
+				"backups",
+				"paused",
+				"last_failure"
+			],
+			"type": "object"
+		}
+	},
+	{
+		"name": "resume_backups",
+		"summary": "Say a restore is settled, so the Backups carry on. After a restore or a return to the release before, list_backups says `paused`: Kamosu takes and deletes no Backup on its own, so the newer ones stay to pick work back out of. Once this is called, each place drops back to what it keeps (of the Backups taken by hand while paused, only the newest stays) and the rotation replaces the newer ones as they come due. Does nothing when the rotation is not paused. Refused as busy while a Backup is being taken.",
+		"permission": "operator",
+		"kind": "immediate",
+		"input_schema": {
+			"additionalProperties": false,
+			"properties": {},
+			"type": "object"
+		},
+		"output_schema": {
+			"additionalProperties": false,
+			"properties": {
+				"backups": {
+					"items": {
+						"additionalProperties": false,
+						"properties": {
+							"name": {
+								"type": "string"
+							},
+							"size_bytes": {
+								"type": "integer"
+							},
+							"slot": {
+								"enum": [
+									"daily",
+									"weekly",
+									"monthly",
+									"manual"
 								]
 							},
 							"taken_at": {
@@ -8815,6 +8916,7 @@ export const CATALOGUE = [
 									"runner_key_minted",
 									"runner_key_revoked",
 									"backup_fetched",
+									"backups_resumed",
 									"invite_revoked",
 									"recovery_link_revoked"
 								]
@@ -9618,6 +9720,7 @@ export const CATALOGUE = [
 									"runner_key_minted",
 									"runner_key_revoked",
 									"backup_fetched",
+									"backups_resumed",
 									"invite_revoked",
 									"recovery_link_revoked"
 								]
@@ -41142,6 +41245,7 @@ export const METHOD_NAMES = {
 	sweep_photographs: 'sweepPhotographs',
 	take_backup: 'takeBackup',
 	list_backups: 'listBackups',
+	resume_backups: 'resumeBackups',
 	mint_runner_key: 'mintRunnerKey',
 	list_runner_keys: 'listRunnerKeys',
 	revoke_runner_key: 'revokeRunnerKey',
@@ -41329,10 +41433,12 @@ export interface KamosuClient {
 	setOperator(input: SetOperatorInput): Promise<Answer<'set_operator'>>;
 	/** Take away Photographs nothing has pointed at for a week. Their Display Copies go with them. Runs daily on its own; this asks for it now. */
 	sweepPhotographs(input?: SweepPhotographsInput): Promise<Answer<'sweep_photographs'>>;
-	/** Take a Backup now, as a Job. A Backup is one archive holding a consistent copy of the database and every Photograph, written beside the database under /data. Kamosu keeps three — one taken daily, one weekly, one monthly — and takes them on its own; this asks for one now. A Job because an archive is the size of the library. It is never sent anywhere: fetch the bytes at GET /api/backups/<name>. */
+	/** Take a Backup now, as a Job. A Backup is one archive holding a consistent copy of the database and every Photograph, written beside the database under /data. Kamosu takes its own on a rotation: a daily, a weekly and two monthly ones. This writes a `manual` one, which replaces only the previous `manual` one and never one of the rotation's. A Job because an archive is the size of the library. It is never sent anywhere: fetch the bytes at GET /api/backups/<name>. */
 	takeBackup(input?: TakeBackupInput): Promise<Answer<'take_backup'>>;
-	/** The Backups this instance holds, newest first. Each can be fetched at GET /api/backups/<name>, under the same Credential as any Operation. */
+	/** The Backups this instance holds, newest first. Each can be fetched at GET /api/backups/<name>, under the same Credential as any Operation. `paused` is true after a restore or a return to the release before: the folder holds a Backup newer than the database, and Kamosu takes and deletes none on its own until resume_backups says the restore is settled. `last_failure` says when the last Backup failed and why, until one succeeds. */
 	listBackups(input?: ListBackupsInput): Promise<Answer<'list_backups'>>;
+	/** Say a restore is settled, so the Backups carry on. After a restore or a return to the release before, list_backups says `paused`: Kamosu takes and deletes no Backup on its own, so the newer ones stay to pick work back out of. Once this is called, each place drops back to what it keeps (of the Backups taken by hand while paused, only the newest stays) and the rotation replaces the newer ones as they come due. Does nothing when the rotation is not paused. Refused as busy while a Backup is being taken. */
+	resumeBackups(input?: ResumeBackupsInput): Promise<Answer<'resume_backups'>>;
 	/** Mint a Runner Key, the Secret a Runner asks for work with. A Runner is the program beside Kamosu that has an agent do the Jobs Kamosu cannot. The Secret is shown once. It can ask for work and nothing else, and it acts as no Person. */
 	mintRunnerKey(input: MintRunnerKeyInput): Promise<Answer<'mint_runner_key'>>;
 	/** List this instance's Runner Keys by name and last use. */
