@@ -238,9 +238,12 @@ struct AsWritten {
 ///
 /// It is deliberately the smallest rule that does that job — never a stemmer.
 /// A stemmer welds words a cook meant to keep apart and needs one per Language;
-/// this takes a final `s`, or `x` for the French `choux`, or `es` where English
-/// puts it after a sibilant (`pinch` · `pinches`), and nothing else. Two-letter
-/// stems are left whole, so `os` stays `os`.
+/// this takes a final `s` (never the second of `ss`, so `glass` stays whole),
+/// or an `x` after `u`, as French writes `choux` and `morceaux`, and then an
+/// `e` after a sibilant, so `pinch` and `pinches`, `box` and `boxes`, and
+/// French `gousse` and `gousses` each meet (#843). Two-letter stems are left
+/// whole, so `os` stays `os`. A plural no such rule reaches is in the word
+/// files' `irregular` list, which [`unit_key_in`] reads first.
 pub fn unit_key(word: &str) -> String {
     // A lone `t` is a teaspoon and a lone `T` a tablespoon (#208), the one
     // pair the fold would add together. A capital can be no other key, since
@@ -249,29 +252,35 @@ pub fn unit_key(word: &str) -> String {
         return letter.to_string();
     }
     let folded = units::fold(word);
+    let long_enough = |stem: &str| stem.chars().count() >= 2;
+    let one = match folded.strip_suffix('s') {
+        Some(stem) if long_enough(stem) && !stem.ends_with('s') => stem,
+        _ => match folded.strip_suffix('x') {
+            Some(stem) if long_enough(stem) && stem.ends_with('u') => stem,
+            _ => folded.as_str(),
+        },
+    };
     let sibilant = |stem: &str| {
         stem.ends_with(['s', 'x', 'z']) || stem.ends_with("ch") || stem.ends_with("sh")
     };
-    if let Some(stem) = folded.strip_suffix("es")
-        && stem.chars().count() >= 2
-        && sibilant(stem)
-    {
-        return stem.to_string();
+    match one.strip_suffix('e') {
+        Some(stem) if long_enough(stem) && sibilant(stem) => stem.to_string(),
+        _ => one.to_string(),
     }
-    if let Some(stem) = folded.strip_suffix(['s', 'x'])
-        && stem.chars().count() >= 2
-    {
-        return stem.to_string();
-    }
-    folded
 }
 
-/// [`unit_key`], for a Unit written in `language`: Dutch writes *blikken* for
-/// *blik*, which no rule of that function reads.
+/// [`unit_key`], for a Unit written in `language`, its plural taken from the
+/// Language's `irregular` list where that names it: French *bocaux* is a
+/// *bocal*, and Dutch writes *blikken* for *blik*, which no rule of that
+/// function reads.
 pub fn unit_key_in(word: &str, language: &str) -> String {
-    match crate::words::of(language).grammar {
-        crate::words::Grammar::Dutch => crate::dutch::unit_stem(&units::fold(word)),
-        crate::words::Grammar::Together => unit_key(word),
+    let words = crate::words::of(language);
+    match words.grammar {
+        crate::words::Grammar::Dutch => crate::dutch::unit_stem(words, &units::fold(word)),
+        crate::words::Grammar::Together => match words.irregular.get(&units::fold(word)) {
+            Some(one) => unit_key(one),
+            None => unit_key(word),
+        },
     }
 }
 
@@ -847,6 +856,36 @@ mod tests {
         assert_eq!(unit_key("Tbsp"), unit_key("tbsp"));
     }
 
+    /// The pairs #843 found never adding, each in its own Language's words,
+    /// accents kept.
+    #[test]
+    fn a_singular_and_its_plural_meet_in_every_language() {
+        for (language, one, many) in [
+            ("fr", "gousse", "gousses"),
+            ("fr", "tranche", "tranches"),
+            ("fr", "branche", "branches"),
+            ("fr", "bocal", "bocaux"),
+            ("fr", "morceau", "morceaux"),
+            ("en", "box", "boxes"),
+            ("en", "pinch", "pinches"),
+            ("en", "glass", "glasses"),
+            ("en", "leaf", "leaves"),
+            ("es", "cartón", "cartones"),
+            ("nl", "fles", "flessen"),
+            ("nl", "glas", "glazen"),
+            ("nl", "blik", "blikken"),
+            ("nl", "tros", "trossen"),
+        ] {
+            assert_eq!(
+                unit_key_in(one, language),
+                unit_key_in(many, language),
+                "{language}: {one} · {many}"
+            );
+        }
+        // Still two Units: a *flesje* is no *fles*.
+        assert_ne!(unit_key_in("fles", "nl"), unit_key_in("flesje", "nl"));
+    }
+
     #[test]
     fn a_plural_fold_still_keeps_two_different_words_apart() {
         // The rule takes one ending off, and is not a stemmer: *pincée* and
@@ -1118,6 +1157,31 @@ mod tests {
             dutch.push(line);
         }
         singles.push(dutch);
+        let mut named_after_units = vec!["dutch"];
+
+        // A singular and its plural on one Food, which add (#843): French
+        // `gousse` and Dutch `fles`, each read by its own Language's words.
+        let mut pairs = Vec::new();
+        for (n, (language, amount, unit)) in [
+            ("fr", 1.0, "gousse"),
+            ("fr", 2.0, "gousses"),
+            ("nl", 1.0, "fles"),
+            ("nl", 2.0, "flessen"),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let food = format!("f_pair_{language}");
+            let mut line = basis_line(
+                n,
+                &format!("{amount} {unit} ding"),
+                Some((food.as_str(), Some("ding"), Some(amount), Some(unit), None)),
+            );
+            line["food"]["unit_key"] = json!(unit_key_in(unit, language));
+            pairs.push(line);
+        }
+        singles.push(pairs);
+        named_after_units.push("pairs");
 
         // The rows that merge, break open, or stand alone.
         let flour_a = vec![
@@ -1338,7 +1402,7 @@ mod tests {
                             lines,
                         }];
                         cases.push(json!({
-                            "name": format!("unit {} ×{scale} {measures_name} {language}", UNITS_FOR_PARITY.get(at).unwrap_or(&"dutch")),
+                            "name": format!("unit {} ×{scale} {measures_name} {language}", UNITS_FOR_PARITY.get(at).copied().unwrap_or_else(|| named_after_units[at - UNITS_FOR_PARITY.len()])),
                             "measures": measures_name,
                             "language": language,
                             "chosen": [{ "branch_id": "b_one", "title": "One", "scale": scale, "lines": lines }],

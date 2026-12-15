@@ -2,7 +2,10 @@
 //! words planned on them, on a day or on a week with no day (#486, #487,
 //! ADR 0058).
 
-use super::shopping_list::{add_to_choosing, shopping_list, shopping_moment, stored_yield};
+use super::shopping_list::{
+    add_to_choosing, follow_written_yield, read_stored, shopping_list, shopping_moment,
+    stored_against, stored_yield, yield_now,
+};
 use super::*;
 
 /// The longest stretch of days one read of the plan answers: a year, so a
@@ -291,13 +294,16 @@ impl Core {
             // entry's does, so a recipe renamed and later deleted keeps the
             // name it was last seen under.
             conn.execute(
-                "UPDATE planned_meals SET planned_yield = ?3, known_as = ?4 \
+                "UPDATE planned_meals SET planned_yield = ?3, known_as = ?4, yield_against = ?5 \
                   WHERE id = ?1 AND person_id = ?2",
                 params![
                     planned_meal_id,
                     person_id,
                     planned_yield,
-                    meal["title"].as_str()
+                    meal["title"].as_str(),
+                    planned_yield
+                        .as_ref()
+                        .and_then(|_| stored_against(&meal["written_yield"]))
                 ],
             )
             .map_err(|e| OpError::internal(format!("cannot set the Yield: {e}")))?;
@@ -436,7 +442,7 @@ impl Core {
                 };
                 sending[at].factor += factor - sent;
                 sending[at].raised &= !meal["sent_factor"].is_null();
-                sending[at].meals.push((id.to_string(), factor));
+                sending[at].meals.push((id.to_string(), meal.clone()));
             }
 
             // One write: the list, its clock and the marks land together or
@@ -472,11 +478,25 @@ impl Core {
                     each.factor,
                     &moment,
                 )?;
-                for (id, factor) in &each.meals {
+                for (id, meal) in &each.meals {
+                    // What is sent is the Yield planned, said in the recipe's
+                    // terms now, beside the Yield it was said against, so a
+                    // later edit to the written Yield moves it no more than
+                    // the plan (#843). As written is once over.
+                    let sent_yield = match &meal["planned_yield"] {
+                        Value::Null => json!({ "amount": "1", "noun": "" }),
+                        planned => planned.clone(),
+                    };
                     conn.execute(
-                        "UPDATE planned_meals SET sent_factor = ?3, sent_at = ?4 \
+                        "UPDATE planned_meals SET sent_yield = ?3, sent_against = ?4, sent_at = ?5 \
                           WHERE id = ?1 AND person_id = ?2",
-                        params![id, person_id, factor, moment],
+                        params![
+                            id,
+                            person_id,
+                            sent_yield.to_string(),
+                            stored_against(&meal["written_yield"]),
+                            moment
+                        ],
                     )
                     .map_err(|e| OpError::internal(format!("cannot mark a meal sent: {e}")))?;
                 }
@@ -531,7 +551,8 @@ struct Sending {
     factor: f64,
     /// Whether every meal of it had gone before, so what goes is what they grew by.
     raised: bool,
-    meals: Vec<(String, f64)>,
+    /// Each meal sending, by id, as the plan read it.
+    meals: Vec<(String, Value)>,
 }
 
 /// A whole week of one Person's plan, its undated meals first, then each
@@ -641,12 +662,17 @@ fn planned_meal(conn: &Connection, person_id: &str, id: &str) -> Result<Option<V
         i64,
         Option<String>,
         Option<String>,
-        (Option<f64>, Option<String>),
+        (
+            Option<String>,
+            Option<String>,
+            Option<String>,
+            Option<String>,
+        ),
     );
     let stored: Option<Row> = conn
         .query_row(
             "SELECT branch_id, words, week, day, position, planned_yield, known_as, \
-                    sent_factor, sent_at \
+                    yield_against, sent_yield, sent_against, sent_at \
                FROM planned_meals WHERE id = ?1 AND person_id = ?2",
             params![id, person_id],
             |row| {
@@ -658,7 +684,7 @@ fn planned_meal(conn: &Connection, person_id: &str, id: &str) -> Result<Option<V
                     row.get(4)?,
                     row.get(5)?,
                     row.get(6)?,
-                    (row.get(7)?, row.get(8)?),
+                    (row.get(7)?, row.get(8)?, row.get(9)?, row.get(10)?),
                 ))
             },
         )
@@ -672,7 +698,7 @@ fn planned_meal(conn: &Connection, person_id: &str, id: &str) -> Result<Option<V
         position,
         planned_yield,
         known_as,
-        (sent_factor, sent_at),
+        (against, sent_yield, sent_against, sent_at),
     )) = stored
     else {
         return Ok(None);
@@ -711,6 +737,28 @@ fn planned_meal(conn: &Connection, person_id: &str, id: &str) -> Result<Option<V
         (Some(head), Some(content)) => head_yield_nouns(conn, head, content)?,
         _ => Value::Null,
     };
+    let planned_yield = read_stored(&planned_yield);
+    let written_yield = content
+        .as_ref()
+        .map(|content| content["yield"].clone())
+        .unwrap_or(Value::Null);
+    // Both said in the recipe's terms as written now (#843), unless it can no
+    // longer be read, when they stay as they were.
+    let said_now = |chosen: &Value, against: &Option<String>| match &content {
+        Some(_) => yield_now(chosen, &read_stored(against), &written_yield),
+        None => chosen.clone(),
+    };
+    // A recipe that can no longer be read is measured against the Yield it
+    // was sent against, so it still says what went.
+    let sent_factor = match (&sent_at, read_stored(&sent_yield), &content) {
+        (Some(_), sent, Some(_)) if !sent.is_null() => {
+            json!(yield_scale(&said_now(&sent, &sent_against), &written_yield))
+        }
+        (Some(_), sent, None) if !sent.is_null() => {
+            json!(yield_scale(&sent, &read_stored(&sent_against)))
+        }
+        _ => Value::Null,
+    };
     Ok(Some(json!({
         "planned_meal_id": id,
         "week": week,
@@ -723,14 +771,8 @@ fn planned_meal(conn: &Connection, person_id: &str, id: &str) -> Result<Option<V
             .and_then(|content| content["title"].as_str())
             .or(known_as.as_deref()),
         "gone": !readable,
-        "planned_yield": planned_yield
-            .as_deref()
-            .and_then(|stored| serde_json::from_str::<Value>(stored).ok())
-            .unwrap_or(Value::Null),
-        "written_yield": content
-            .as_ref()
-            .map(|content| content["yield"].clone())
-            .unwrap_or(Value::Null),
+        "planned_yield": said_now(&planned_yield, &against),
+        "written_yield": written_yield,
         "yield_nouns": yield_nouns,
         // Its picture, for the day it is drawn on; none once it cannot be read.
         "main_photo": content
@@ -739,7 +781,8 @@ fn planned_meal(conn: &Connection, person_id: &str, id: &str) -> Result<Option<V
             .unwrap_or(Value::Null),
         // How much of the recipe as written it last sent to the Shopping
         // List, and when (#488): none until it is sent, and unchanged when
-        // the list is emptied.
+        // the list is emptied. Worked out from the Yield it sent against the
+        // recipe as written now, as `planned_yield` is (#843).
         "sent_factor": sent_factor,
         "sent_at": sent_at,
     })))
@@ -843,6 +886,12 @@ impl<'a> Place<'a> {
     }
 }
 
+/// The written Yield of a Planned Meal's recipe as it stands now, as SQL
+/// reading the Branch `?3`: what a planned Yield is chosen against (#843).
+const WRITTEN_YIELD_OF: &str = "SELECT json_extract(versions.content, '$.yield') \
+       FROM branches JOIN versions ON versions.id = branches.head_version_id \
+      WHERE branches.id = ?3";
+
 /// What is being planned: a recipe, or written words.
 pub(super) enum Planned<'a> {
     Recipe {
@@ -872,13 +921,15 @@ fn insert_planned(
         Planned::Words(words) => (None, Some(words), None, None),
     };
     conn.execute(
-        "INSERT INTO planned_meals \
+        &format!(
+            "INSERT INTO planned_meals \
              (id, person_id, branch_id, words, week, day, position, planned_yield, \
-              known_as, planned_at) \
+              known_as, planned_at, yield_against) \
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, \
              (SELECT COALESCE(MAX(position) + 1, 0) FROM planned_meals \
                WHERE person_id = ?2 AND week = ?5 AND day IS ?6), \
-             ?7, ?8, ?9)",
+             ?7, ?8, ?9, CASE WHEN ?7 IS NULL THEN NULL ELSE ({WRITTEN_YIELD_OF}) END)"
+        ),
         params![
             id,
             person_id,
@@ -1057,7 +1108,8 @@ fn is_minted_meal_id(id: &str) -> bool {
 /// **A Planned Meal follows its recipe to the Branch kept** (#486), in the
 /// same step that moves the Shopping List's choosing: when two Cookbooks join
 /// and one Branch folds into another, and when a Co-author leaves with a Copy.
-/// [`Whose`] says which Persons' plans the move reaches.
+/// [`Whose`] says which Persons' plans the move reaches. Every caller moves
+/// the Shopping List's choices first, which this carries too.
 pub(super) fn repoint_planned_meals(
     conn: &Connection,
     from: &str,
@@ -1079,7 +1131,10 @@ pub(super) fn repoint_planned_meals(
         ),
     };
     moved.map_err(|e| OpError::internal(format!("cannot move a Planned Meal: {e}")))?;
-    Ok(())
+    // What moved, here and on the Shopping List just before, was chosen
+    // against the other Branch's written Yield, so it is carried into this
+    // one's terms now, as a save would (#843).
+    follow_written_yield(conn, to, &branch_head(conn, to)?.head_version_id)
 }
 
 /// Whose Planned Meals a move reaches.

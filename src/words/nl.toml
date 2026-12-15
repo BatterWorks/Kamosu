@@ -20,7 +20,7 @@ open_units = [
     # (#781).
     "bakje", "bakjes", "tube", "tubes",
     "bos", "bosje", "bosjes", "bossen", "bundel", "bundels",
-    "tak", "takje", "takjes", "takken", "tros", "trosje", "trosjes",
+    "tak", "takje", "takjes", "takken", "tros", "trosje", "trosjes", "trossen",
     "stengel", "stengels", "krop", "kroppen",
     "blad", "blaadje", "blaadjes", "bladeren", "bladen",
     "teen", "tenen", "teentje", "teentjes",
@@ -340,6 +340,8 @@ cup = ["kopje", "kopjes"]
 [irregular]
 "personen" = "persoon"
 "glazen" = "glas"
+"flessen" = "fles"
+"trossen" = "tros"
 "muffins" = "muffin"
 "broden" = "brood"
 "champignons" = "champignon"

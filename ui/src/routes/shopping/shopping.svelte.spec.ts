@@ -424,6 +424,37 @@ describe('Shopping', () => {
 		});
 	});
 
+	it('doubles a recipe that states no Yield when 2 is typed with no noun (#843)', async () => {
+		const { kamosu } = show({
+			get_shopping_list: list({
+				chosen: [chosen({ written_yield: null, yield_nouns: null })],
+			}),
+			set_shopping_yield: list({
+				chosen: [
+					chosen({
+						shopping_yield: { amount: '2', noun: '' },
+						written_yield: null,
+						yield_nouns: null,
+					}),
+				],
+			}),
+		});
+		await screen.findByText('soy sauce');
+
+		await fireEvent.click(
+			screen.getByRole('button', { name: /How much of Korean Fried Chicken/i }),
+		);
+		await fireEvent.input(screen.getByLabelText('How many'), { target: { value: '2' } });
+		await fireEvent.submit(screen.getByLabelText('How many').closest('form') as HTMLFormElement);
+
+		// Twice the recipe, as its own page's chooser offers it: the recipe
+		// says what it makes in no noun the list could hold the 2 in.
+		expect(kamosu.calls.at(-1)).toEqual({
+			operation: 'set_shopping_yield',
+			input: { branch_id: 'b_chicken', shopping_yield: { amount: '2', noun: '' } },
+		});
+	});
+
 	it('reads how its Person reads, so the phone adds the list up the same with no network (#746)', async () => {
 		const { kamosu } = show({ get_shopping_list: list() });
 		await screen.findByText('bin bags');

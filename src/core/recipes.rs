@@ -2,6 +2,7 @@
 //! its thread, branch points and divergence; unfolding its components; and
 //! `parse_recipe_content`, the one reading of what a recipe holds.
 
+use super::shopping_list::follow_written_yield;
 use super::*;
 use crate::web_import::MAX_RECIPE_MINUTES;
 
@@ -591,6 +592,7 @@ impl Core {
                 params![version_id, branch_id, language, language_guessed],
             )
             .map_err(|e| OpError::internal(format!("cannot move Branch head: {e}")))?;
+            follow_written_yield(conn, branch_id, &version_id)?;
 
             Ok(json!({
                 "branch_id": branch_id,
@@ -694,6 +696,7 @@ impl Core {
                 params![version_id, branch_id, language, language_guessed && !settles],
             )
             .map_err(|e| OpError::internal(format!("cannot move Branch head: {e}")))?;
+            follow_written_yield(conn, branch_id, version_id)?;
             Ok(json!({
                 "branch_id": branch_id,
                 "version_id": version_id,

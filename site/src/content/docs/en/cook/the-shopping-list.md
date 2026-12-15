@@ -48,6 +48,13 @@ match, and the button now says what you chose, such as
 
 ![Change how much open under Bacon, pork and broccolini pasta: the boxes How many and Of what, with Save and Cancel](../pictures/the-shopping-list/how-much.png)
 
+A recipe that doesn't say how much it makes has nothing to count in: type
+only a number under **How many**, such as *2*, to shop for twice the recipe.
+
+If the recipe is changed later to count in another word, such as *people*
+where it said *servings*, the list keeps the same share of it: 8 servings of a
+recipe for 4 servings becomes 8 people of a recipe for 4 people.
+
 **Take off the list** takes the recipe and its lines off at once.
 
 ## Add something of your own

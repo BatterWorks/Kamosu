@@ -199,8 +199,17 @@ pub fn stem(lists: &Words, word: &str) -> String {
 }
 
 /// What a written Unit is known by, so `1 blik` and `2 blikken` add: its plural
-/// off, and nothing else, since a *blikje* is no *blik*.
-pub fn unit_stem(word: &str) -> String {
+/// off, and nothing else, since a *blikje* is no *blik*. A plural the word
+/// file's `irregular` list names is its singular there, *flessen* a *fles*,
+/// and a singular that list names keeps the `s` no plural put on it, so
+/// *fles* and *glas* are no plurals of *fle* and *gla* (#843).
+pub fn unit_stem(lists: &Words, word: &str) -> String {
+    if let Some(one) = lists.irregular.get(word) {
+        return settled(one);
+    }
+    if lists.irregular.values().any(|one| one == word) {
+        return settled(word);
+    }
     settled(&without_plural(word))
 }
 

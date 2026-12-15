@@ -377,3 +377,8 @@ diez = 10
 doce = 12
 medio = 0.5
 media = 0.5
+
+# --- The plurals no rule of `shopping::unit_key` reaches, each with its singular (#843) ---
+
+[irregular]
+"cartones" = "cartón"

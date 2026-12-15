@@ -1127,6 +1127,71 @@ mod tests {
         }
     }
 
+    /// Open Units written in one form only, each with why: nothing else of
+    /// its words is the same word, so no key of its own can fail to add.
+    const UNITS_OF_ONE_FORM: &[&str] = &[
+        // A length, never a plural.
+        "cm",
+        // The same for one and for many.
+        "noix",
+        "tetrabrik",
+        "handvol",
+        "handjevol",
+        "pond",
+        "ons",
+        "mespunt",
+        // Dutch small ones listed without their plural.
+        "kuipje",
+        "glaasje",
+        // A *snee* is a *snede* shortened, whose plural is *sneden*.
+        "snee",
+        // Dutch Units listed without their plural, which would meet them:
+        // *klonten*, *scheppen* and *snuffen* each stem to the singular.
+        "klont",
+        "schep",
+        "snuf",
+    ];
+
+    /// **Every singular and plural of an open Unit adds up on the Shopping
+    /// List** (#843): each open Unit's key is shared by another word of the
+    /// same words, its other number, unless it is written in one form only.
+    /// A key standing alone is a singular whose plural folds elsewhere, as
+    /// `gousse` and `gousses`, or `fles` and `flessen`, once did. English,
+    /// French and Spanish are one set of words (ADR 0057), Dutch another.
+    #[test]
+    fn every_open_unit_adds_up_with_its_other_number() {
+        for language in ["en", "nl"] {
+            let words = of(language);
+            let keyed: Vec<(&String, String)> = words
+                .open_units
+                .0
+                .iter()
+                // The list holds its words folded loosely, accents off, so
+                // the keys are compared the same way: `cartón` is listed as
+                // `carton`. The accented pairs are in `src/shopping.rs`.
+                .map(|word| {
+                    let key = crate::shopping::unit_key_in(word, language);
+                    (word, units::fold_loosely(&key))
+                })
+                .collect();
+            let mut alone: Vec<String> = keyed
+                .iter()
+                .filter(|(word, key)| {
+                    !keyed
+                        .iter()
+                        .any(|(other, same)| other != word && same == key)
+                })
+                .filter(|(word, _)| !UNITS_OF_ONE_FORM.contains(&word.as_str()))
+                .map(|(word, key)| format!("{word} → {key}"))
+                .collect();
+            alone.sort();
+            assert!(
+                alone.is_empty(),
+                "{language}: these open Units add up with no other: {alone:?}"
+            );
+        }
+    }
+
     #[test]
     fn a_list_a_file_misspells_refuses_the_file() {
         assert!(toml::from_str::<Words>("sizez = [\"large\"]").is_err());

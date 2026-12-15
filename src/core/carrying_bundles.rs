@@ -1,5 +1,6 @@
 //! Bundles in both directions: writing one out, and receiving one in.
 
+use super::shopping_list::follow_written_yield;
 use super::*;
 
 impl Core {
@@ -1351,6 +1352,7 @@ fn place_carried_branch(
         params![head_version_id, language, origin_address, branch_id],
     )
     .map_err(|e| OpError::internal(format!("cannot move Branch head: {e}")))?;
+    follow_written_yield(conn, &branch_id, head_version_id)?;
     remember_arrived_hands(conn, record)?;
     Ok(placed("extended", &branch_id))
 }
