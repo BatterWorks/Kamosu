@@ -253,6 +253,12 @@ step_portions = [
 ]
 step_each = ["elk", "elke"]
 step_each_time = ["keer", "maal"]
+# Before `elk` after a Step's amount, the words that give the amount to
+# each piece (#841).
+step_each_given = ["in", "op", "voor", "over", "aan"]
+# `per` is a share unless an article follows it, or `keer`, *per keer*.
+step_per = ["per"]
+step_per_not = ["de", "het", "een", "keer"]
 
 # --- Reading a paste ---
 paste_ingredients = ["ingrediënten", "benodigdheden"]

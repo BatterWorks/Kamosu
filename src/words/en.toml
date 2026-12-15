@@ -285,6 +285,19 @@ step_each = [
 step_each_time = [
     "time", "times",
 ]
+# Before `each` after a Step's amount, the words that give the amount to
+# each piece (#841). `in` is left out: *beat in each egg*.
+step_each_given = [
+    "for", "to", "over", "into", "onto", "on",
+]
+# `per` is a share unless one of these follows it: *per cent*, *per the
+# package directions*.
+step_per = [
+    "per",
+]
+step_per_not = [
+    "the", "a", "an", "cent", "package", "packet",
+]
 
 # --- Reading a paste ---
 paste_ingredients = [

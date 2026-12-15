@@ -227,6 +227,23 @@ step_each = [
 step_each_time = [
     "vez", "veces",
 ]
+# Before `cada` after a Step's amount, the words that give the amount to
+# each piece (#841).
+step_each_given = [
+    "a", "en", "sobre", "por", "para",
+]
+# `por` is a share unless an article follows it, *por el tamiz*, or a word
+# for where, how or in what portions, *por encima*, *por tandas*.
+step_per = [
+    "por",
+]
+step_per_not = [
+    "el", "la", "los", "las", "lo", "un", "una", "unos", "unas", "encima",
+    "debajo", "dentro", "fuera", "ambos", "ambas", "completo", "igual",
+    "partes", "tandas", "favor", "ejemplo", "eso", "tanto", "otra", "otro",
+    "último", "fin", "separado", "mitades", "cucharadas", "porciones",
+    "capas", "trozos", "rodajas", "toda", "todo", "todos", "todas",
+]
 
 # --- Reading a paste ---
 paste_ingredients = [
