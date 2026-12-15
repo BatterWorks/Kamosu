@@ -42,7 +42,8 @@ pub(super) fn written_moment(
 
 /// **A held write's times moved onto the server's clock** (#537). A phone
 /// that held writes with no network says, as it sends them, what its own
-/// clock reads (`sent_at`). Its `written_at` and `started_at` were read off
+/// clock reads (`sent_at`). Its `written_at`, `started_at` and a held start's
+/// `finished_at` were read off
 /// that same clock, so each is moved by the gap between the two, and a phone
 /// a minute slow no longer writes a minute in the past. The difference is
 /// counted in whole milliseconds, which is how SQLite holds a time, so a
@@ -63,7 +64,7 @@ pub(super) fn on_the_servers_clock(conn: &Connection, input: &mut Value) -> Resu
     let gap = gap.ok_or_else(|| {
         OpError::bad_request("sent_at must be a time, such as 2026-09-19T14:05:00.000Z")
     })?;
-    for field in ["written_at", "started_at"] {
+    for field in ["written_at", "started_at", "finished_at"] {
         let Some(Value::String(at)) = input.get(field) else {
             continue;
         };

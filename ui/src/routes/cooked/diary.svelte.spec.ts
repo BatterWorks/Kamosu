@@ -22,6 +22,7 @@ import { keepingForTests, renderScreen } from '../../testing/render';
 import { MY_KITCHENS, PROMOTED, recipeAnswer } from '../../testing/recipes';
 import { carrying } from '../../testing/drops';
 import { m } from '#lib/paraglide/messages.js';
+import { refreshed } from '#lib/offline/device.svelte.js';
 
 /**
  * One Attempt as `edit_attempt` answers it — with everything the Catalogue
@@ -310,6 +311,63 @@ describe('the cooking diary', () => {
 		// The correction shows here without a refetch: editing an Attempt makes
 		// no Version and there is no history for it to appear in (ADR 0005).
 		expect(await screen.findByText('Mieux au dashi.')).toBeInTheDocument();
+	});
+
+	it('sends only what the cook changed, so a note written on the iPad since survives a rating (#833)', async () => {
+		const { kamosu } = renderScreen(Cooked, {
+			list_attempts: { attempts: [entry({ rating: null, note: null })] },
+			edit_attempt: attempt({ rating: 'again', note: 'Écrit sur l’iPad.' }),
+		});
+
+		await fireEvent.click(await screen.findByRole('button', { name: /Miso Soup/ }));
+		await fireEvent.click(screen.getByRole('button', { name: 'Again' }));
+		await fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+
+		await vi.waitFor(() => {
+			const asked = kamosu.calls.find((call) => call.operation === 'edit_attempt');
+			expect(asked?.input).toEqual({ attempt_id: 'at_1', rating: 'again' });
+		});
+	});
+
+	it('compares with what the panel opened with, not a diary read again behind it (#833)', async () => {
+		let reads = 0;
+		const { kamosu } = renderScreen(Cooked, {
+			list_attempts: () => {
+				reads += 1;
+				// The phone's copy first, then the server's: a note written on the iPad.
+				return {
+					attempts: [
+						entry({ rating: null, note: reads === 1 ? 'Trop salé.' : 'Écrit sur l’iPad.' }),
+					],
+				};
+			},
+			edit_attempt: attempt({ rating: 'again', note: 'Écrit sur l’iPad.' }),
+		});
+
+		await fireEvent.click(await screen.findByRole('button', { name: /Miso Soup/ }));
+		refreshed.set('list_attempts', (refreshed.get('list_attempts') ?? 0) + 1);
+		await vi.waitFor(() => expect(reads).toBe(2));
+		await fireEvent.click(screen.getByRole('button', { name: 'Again' }));
+		await fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+
+		await vi.waitFor(() => {
+			const asked = kamosu.calls.find((call) => call.operation === 'edit_attempt');
+			expect(asked?.input).toEqual({ attempt_id: 'at_1', rating: 'again' });
+		});
+	});
+
+	it('closes with nothing sent when nothing was changed (#833)', async () => {
+		const { kamosu } = renderScreen(Cooked, {
+			list_attempts: { attempts: [entry({ rating: 'no', note: 'Trop salé.' })] },
+		});
+
+		await fireEvent.click(await screen.findByRole('button', { name: /Miso Soup/ }));
+		await fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+
+		await vi.waitFor(() =>
+			expect(screen.queryByRole('button', { name: 'Save' })).not.toBeInTheDocument(),
+		);
+		expect(kamosu.calls.some((call) => call.operation === 'edit_attempt')).toBe(false);
 	});
 
 	it('shows a cooking’s photographs and adds one beside them (#77)', async () => {

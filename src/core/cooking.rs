@@ -34,6 +34,18 @@ impl Core {
     /// diary with no recipe, as one does whose recipe left after it was
     /// cooked. Only for a start that waited: one sent as it happens is
     /// answered as absent, as ever.
+    ///
+    /// `finished_at` comes with such a start where the phone finished that
+    /// cooking too before it could send anything (#833). A cooking In
+    /// Progress that another device began only after that is a different
+    /// cooking, so this one is not handed it: it is written as its own,
+    /// already finished, and both stay in the diary. Only one may be In
+    /// Progress, so it is finished from the start, and the moves the phone
+    /// made before its finish still land until that finish arrives.
+    ///
+    /// A cooking thrown away stays thrown away: its start sent again, by a
+    /// phone that never heard the first answer, is answered as absent.
+    #[allow(clippy::too_many_arguments)]
     pub fn start_attempt(
         &self,
         person_id: &str,
@@ -42,6 +54,7 @@ impl Core {
         attempt_id: Option<&str>,
         started_at: Option<&str>,
         lineage_id: Option<&str>,
+        finished_at: Option<&str>,
     ) -> Result<Value, OpError> {
         if let Some(id) = attempt_id
             && !is_minted_attempt_id(id)
@@ -88,12 +101,48 @@ impl Core {
                     Some(_) => return Err(OpError::bad_request("that attempt_id is taken")),
                     None => {}
                 }
+                let thrown_away: Option<String> = conn
+                    .query_row(
+                        "SELECT person_id FROM deleted_attempts WHERE id = ?1",
+                        params![id],
+                        |row| row.get(0),
+                    )
+                    .optional()
+                    .map_err(|e| OpError::internal(format!("cannot read Attempt: {e}")))?;
+                match thrown_away {
+                    Some(owner) if owner == person_id => return Err(thrown_away_since()),
+                    Some(_) => return Err(OpError::bad_request("that attempt_id is taken")),
+                    None => {}
+                }
             }
 
+            // Never before the cooking began, whatever a caller sends.
+            let finished = match (attempt_id, finished_at) {
+                (Some(_), Some(at)) => Some(written_moment(conn, Some(at))?.max(moment.clone())),
+                _ => None,
+            };
             if let Some(existing) = in_progress_attempt(conn, &lineage_id, person_id)? {
                 let id = existing["id"].as_str().expect("id is always a string");
-                touch_attempt_at(conn, id, &moment)?;
-                return attempt_by_id(conn, id);
+                let begun = existing["created_at"].as_str().unwrap_or_default();
+                match &finished {
+                    // Over before the other device began: a cooking of its own.
+                    Some(finished) if finished.as_str() < begun => {
+                        let id = attempt_id.expect("finished_at is read only with attempt_id");
+                        conn.execute(
+                            "INSERT INTO attempts (id, lineage_id, person_id, version_id, \
+                                                   created_at, last_action_at, finished_at, \
+                                                   finish_awaited_at) \
+                             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6, ?6)",
+                            params![id, lineage_id, person_id, pinned_version_id, moment, finished],
+                        )
+                        .map_err(|e| OpError::internal(format!("cannot start Attempt: {e}")))?;
+                        return attempt_by_id(conn, id);
+                    }
+                    _ => {
+                        touch_attempt_at(conn, id, &moment)?;
+                        return attempt_by_id(conn, id);
+                    }
+                }
             }
 
             let id = attempt_id
@@ -143,16 +192,26 @@ impl Core {
         }
 
         self.db().with_conn(|conn| {
-            let state = attempt_state_owned_by(conn, attempt_id, person_id)?;
+            let state = held_attempt_state(conn, attempt_id, person_id, written_at)?;
             if state.finished_at.is_some() {
                 // A move a phone held with no network, arriving after the
                 // cooking was finished on another device: a finished cooking
                 // is final, so it changes nothing, like any move older than
                 // where the cook stands (#77). Asked live, it is a mistake.
-                if written_at.is_some() {
+                // The one exception is a cooking written finished by its own
+                // held start (#833): the moves the phone made before its
+                // finish arrive after it, and land until that finish does.
+                let Some(written_at) = written_at else {
+                    return Err(OpError::bad_request("this Attempt has already finished"));
+                };
+                let moment = written_moment(conn, Some(written_at))?;
+                if !state
+                    .finish_awaited_at
+                    .as_deref()
+                    .is_some_and(|awaited| moment.as_str() <= awaited)
+                {
                     return attempt_by_id(conn, attempt_id);
                 }
-                return Err(OpError::bad_request("this Attempt has already finished"));
             }
             let moment = written_moment(conn, written_at)?;
             if state
@@ -240,7 +299,8 @@ impl Core {
     ///
     /// `written_at` is when the cook finished, for a finish that waited on a
     /// phone with no signal (#77): the cooking ended on Saturday, whenever
-    /// Monday's connection delivered it.
+    /// Monday's connection delivered it. A finish older than the cooking's
+    /// last move does not end it (#833).
     pub fn finish_attempt(
         &self,
         person_id: &str,
@@ -249,7 +309,7 @@ impl Core {
         written_at: Option<&str>,
     ) -> Result<Value, OpError> {
         self.db().with_conn(|conn| {
-            let state = attempt_state_owned_by(conn, attempt_id, person_id)?;
+            let state = held_attempt_state(conn, attempt_id, person_id, written_at)?;
             if state.finished_at.is_some() {
                 // Finished twice: once on each device, or a finish sent again
                 // by a phone that never heard the answer to the first (#77).
@@ -262,12 +322,30 @@ impl Core {
                 if written_at.is_some() {
                     let moment = written_moment(conn, written_at)?;
                     write_attempt_judgement(conn, attempt_id, &judgement, &moment)?;
+                    // The finish a cooking written finished by its own held
+                    // start was waiting for (#833): from here it is final.
+                    conn.execute(
+                        "UPDATE attempts SET finish_awaited_at = NULL WHERE id = ?1",
+                        params![attempt_id],
+                    )
+                    .map_err(|e| OpError::internal(format!("cannot finish Attempt: {e}")))?;
                     return attempt_by_id(conn, attempt_id);
                 }
                 return Err(OpError::bad_request("this Attempt has already finished"));
             }
             let moment = written_moment(conn, written_at)?;
             write_attempt_judgement(conn, attempt_id, &judgement, &moment)?;
+            // A finish held on the phone, older than a move the iPad has made
+            // since (#833): the cook took the cooking up again there, so it
+            // goes on. What the finish said lands, each by its own clock.
+            if state
+                .moved_at
+                .as_deref()
+                .is_some_and(|moved| moment.as_str() < moved)
+            {
+                touch_attempt_at(conn, attempt_id, &moment)?;
+                return attempt_by_id(conn, attempt_id);
+            }
             conn.execute(
                 "UPDATE attempts SET finished_at = ?2, \
                                       last_action_at = max(last_action_at, ?2) \
@@ -301,7 +379,7 @@ impl Core {
             ));
         }
         self.db().with_conn(|conn| {
-            let state = attempt_state_owned_by(conn, attempt_id, person_id)?;
+            let state = held_attempt_state(conn, attempt_id, person_id, written_at)?;
             let moment = written_moment(conn, written_at)?;
             write_attempt_judgement(conn, attempt_id, &judgement, &moment)?;
 
@@ -318,13 +396,36 @@ impl Core {
 
     /// Delete an Attempt outright — the explicit way a false start is
     /// undone, or any cooking record put away (ADR 0010). Never
-    /// soft-deleted: this is the whole of how an Attempt leaves.
-    pub fn delete_attempt(&self, person_id: &str, attempt_id: &str) -> Result<(), OpError> {
+    /// soft-deleted: this is the whole of how an Attempt leaves. Its id is
+    /// remembered, so a start sent again does not bring it back (#833).
+    ///
+    /// `written_at` is when it was thrown away, for a delete held on a phone
+    /// with no network (#833). A cooking finished, moved or written since, on
+    /// another device, is one the cook took up again after it: it stays, and
+    /// the answer is false.
+    pub fn delete_attempt(
+        &self,
+        person_id: &str,
+        attempt_id: &str,
+        written_at: Option<&str>,
+    ) -> Result<bool, OpError> {
         self.db().with_conn(|conn| {
-            attempt_state_owned_by(conn, attempt_id, person_id)?;
+            let state = held_attempt_state(conn, attempt_id, person_id, written_at)?;
+            if written_at.is_some() {
+                let moment = written_moment(conn, written_at)?;
+                if state.touched_at.as_str() > moment.as_str() {
+                    return Ok(false);
+                }
+            }
             conn.execute("DELETE FROM attempts WHERE id = ?1", params![attempt_id])
                 .map_err(|e| OpError::internal(format!("cannot delete Attempt: {e}")))?;
-            Ok(())
+            conn.execute(
+                "INSERT OR REPLACE INTO deleted_attempts (id, person_id, deleted_at) \
+                 VALUES (?1, ?2, strftime('%Y-%m-%dT%H:%M:%fZ','now'))",
+                params![attempt_id, person_id],
+            )
+            .map_err(|e| OpError::internal(format!("cannot delete Attempt: {e}")))?;
+            Ok(true)
         })
     }
 
@@ -519,7 +620,26 @@ impl Core {
         };
 
         self.db().with_conn(|conn| {
-            let state = attempt_state_owned_by(conn, attempt_id, person_id)?;
+            let state = held_attempt_state(conn, attempt_id, person_id, written_at)?;
+            // What the cook did last is what stands (#833): an As Cooked held
+            // on the phone, older than anything done to the cooking on another
+            // device since (a finish, a move, a note, another As Cooked),
+            // changes nothing. On a cooking written finished by its own held
+            // start, the phone's As Cooked from before that finish still
+            // lands, as its moves do, unless another As Cooked is newer.
+            let moment = written_moment(conn, written_at)?;
+            let newer = if state
+                .finish_awaited_at
+                .as_deref()
+                .is_some_and(|awaited| moment.as_str() <= awaited)
+            {
+                state.as_cooked_written_at.as_deref()
+            } else {
+                Some(state.touched_at.as_str())
+            };
+            if written_at.is_some() && newer.is_some_and(|newer| moment.as_str() < newer) {
+                return attempt_by_id(conn, attempt_id);
+            }
 
             // The Version cooked, as it is actually stored, compared WORD FOR
             // WORD. Both sides go through `parse_recipe_content` first, so the
@@ -572,8 +692,9 @@ impl Core {
             };
 
             conn.execute(
-                "UPDATE attempts SET as_cooked_version_id = ?2 WHERE id = ?1",
-                params![attempt_id, as_cooked_version_id],
+                "UPDATE attempts SET as_cooked_version_id = ?2, as_cooked_written_at = ?3 \
+                  WHERE id = ?1",
+                params![attempt_id, as_cooked_version_id, moment],
             )
             .map_err(|e| OpError::internal(format!("cannot record As Cooked: {e}")))?;
 
@@ -581,7 +702,6 @@ impl Core {
             // three-day resume window counts from it. Once finished there is
             // nothing to resume, and correcting the record a week later must
             // not pretend otherwise.
-            let moment = written_moment(conn, written_at)?;
             if state.finished_at.is_none() {
                 touch_attempt_at(conn, attempt_id, &moment)?;
             }
@@ -934,6 +1054,14 @@ struct AttemptState {
     finished_at: Option<String>,
     /// When the cook last moved: the Step, the ticks or the Yield (#77).
     moved_at: Option<String>,
+    /// When the As Cooked was last written (#833).
+    as_cooked_written_at: Option<String>,
+    /// The finish a cooking written finished by its own held start waits for
+    /// (#833); moves made before it still land.
+    finish_awaited_at: Option<String>,
+    /// The last time anything was done to it, on any device: started or
+    /// taken up, moved, written, finished (#833).
+    touched_at: String,
 }
 
 /// Look up an Attempt's state and prove the caller owns it — the one check
@@ -945,16 +1073,29 @@ fn attempt_state_owned_by(
     attempt_id: &str,
     person_id: &str,
 ) -> Result<AttemptState, OpError> {
-    let (owner_id, version_id, finished_at, moved_at): (
-        String,
-        String,
-        Option<String>,
-        Option<String>,
-    ) = conn
+    let (owner_id, state): (String, AttemptState) = conn
         .query_row(
-            "SELECT person_id, version_id, finished_at, moved_at FROM attempts WHERE id = ?1",
+            "SELECT person_id, version_id, finished_at, moved_at, as_cooked_written_at, \
+                    finish_awaited_at, \
+                    max(last_action_at, coalesce(finished_at, ''), coalesce(moved_at, ''), \
+                        coalesce(note_written_at, ''), coalesce(rating_written_at, ''), \
+                        coalesce(photographs_written_at, ''), \
+                        coalesce(as_cooked_written_at, '')) \
+               FROM attempts WHERE id = ?1",
             params![attempt_id],
-            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+            |row| {
+                Ok((
+                    row.get(0)?,
+                    AttemptState {
+                        version_id: row.get(1)?,
+                        finished_at: row.get(2)?,
+                        moved_at: row.get(3)?,
+                        as_cooked_written_at: row.get(4)?,
+                        finish_awaited_at: row.get(5)?,
+                        touched_at: row.get(6)?,
+                    },
+                ))
+            },
         )
         .optional()
         .map_err(|e| OpError::internal(format!("cannot read Attempt: {e}")))?
@@ -965,11 +1106,50 @@ fn attempt_state_owned_by(
     if owner_id != person_id {
         return Err(no_such_attempt());
     }
-    Ok(AttemptState {
-        version_id,
-        finished_at,
-        moved_at,
-    })
+    Ok(state)
+}
+
+/// [`attempt_state_owned_by`] for a write that says when it was made
+/// (#833). A cooking thrown away after that moment answers as absent with the
+/// reason `thrown_away_since`, so a phone drops the write rather than sending
+/// the cooking again: it was thrown away after the cook last touched it there.
+/// Thrown away before it, or never known, it answers as absent plainly.
+fn held_attempt_state(
+    conn: &Connection,
+    attempt_id: &str,
+    person_id: &str,
+    written_at: Option<&str>,
+) -> Result<AttemptState, OpError> {
+    let refused = match attempt_state_owned_by(conn, attempt_id, person_id) {
+        Ok(state) => return Ok(state),
+        Err(refused) => refused,
+    };
+    let Some(written_at) = written_at else {
+        return Err(refused);
+    };
+    let deleted_at: Option<String> = conn
+        .query_row(
+            "SELECT deleted_at FROM deleted_attempts WHERE id = ?1 AND person_id = ?2",
+            params![attempt_id, person_id],
+            |row| row.get(0),
+        )
+        .optional()
+        .map_err(|e| OpError::internal(format!("cannot read Attempt: {e}")))?;
+    let moment = written_moment(conn, Some(written_at))?;
+    match deleted_at {
+        Some(deleted_at) if moment <= deleted_at => Err(thrown_away_since()),
+        _ => Err(refused),
+    }
+}
+
+/// What a write to a cooking thrown away after it was made is answered (#833).
+pub const THROWN_AWAY_SINCE: &str = "thrown_away_since";
+
+fn thrown_away_since() -> OpError {
+    OpError {
+        reason: Some(THROWN_AWAY_SINCE),
+        ..OpError::not_found("no such Attempt: it was thrown away after this was written")
+    }
 }
 
 /// Read one Attempt back in the shape `attempt_schema` declares.

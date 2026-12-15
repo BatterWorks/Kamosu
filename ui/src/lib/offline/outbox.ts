@@ -140,6 +140,13 @@ interface Pending {
 	input: Input;
 	/** When it was made, which is what the server judges it by. */
 	written_at: string;
+	/**
+	 * Sent once already, straight away, and held because no answer came. The
+	 * server may have it all the same (#833).
+	 */
+	tried?: boolean;
+	/** A start `#startAgain` added, for a cooking the server no longer held. */
+	again?: boolean;
 }
 
 /**
@@ -153,6 +160,16 @@ interface Held {
 	recipe: DiaryEntry['recipe'];
 	/** Thrown away, here or online. */
 	gone?: boolean;
+	/**
+	 * Missing from a diary that held a cooking begun after it, so thrown away
+	 * elsewhere (#833): when the newest cooking that diary held began. Not
+	 * resumed with no network. A read naming it puts it back only if it holds
+	 * a cooking begun later still, and a write's answer always does; a copy
+	 * kept from before proves nothing either way.
+	 */
+	unheard?: string;
+	/** Sent again as a cooking of its own once already (`#startAgain`). */
+	again?: boolean;
 }
 
 /**
@@ -208,6 +225,12 @@ export interface Kept {
 	/** A picture kept here, and the Photograph the server made of it. */
 	photographs: Record<string, string>;
 	/**
+	 * By the phone's clock, no earlier than the date the server gave the last
+	 * write that landed or may have, while more waits (#833). Nothing sent
+	 * after it lands before it.
+	 */
+	landedBy?: string;
+	/**
 	 * The waiting write on its way to the server, while it is. Kept here
 	 * rather than in memory so that another open tab, deleting a cooking
 	 * whose start is being sent, sees it too.
@@ -246,6 +269,12 @@ export interface World {
 	now: () => Date;
 	/** Sixteen lower-case hex digits, fresh each time: the shape Kamosu mints its own ids in. */
 	mint: () => string;
+	/**
+	 * Whether the browser believes it has a network. A write that failed
+	 * while it did may have reached the server and lost only its answer
+	 * (#833); one that failed while it did not never left. Absent is yes.
+	 */
+	online?: () => boolean;
 	/** Run the sending alone, across every open tab. */
 	lock?: (work: () => Promise<void>) => Promise<void>;
 	/** Tell the screens that these reads may now say something different. */
@@ -269,6 +298,23 @@ export interface Keeping {
 	sendWaiting(): Promise<number>;
 }
 
+/**
+ * The refusal of a held write to a cooking thrown away after the write was
+ * made (#833): it is dropped, and the cooking stays thrown away.
+ */
+const THROWN_AWAY_SINCE = 'thrown_away_since';
+
+/** Whether a read of the diary holds a cooking begun after `moment`. */
+const newerThan = (diary: Attempt[], moment: string): boolean =>
+	diary.some((attempt) => attempt.created_at > moment);
+
+/** When the newest cooking a read holds began. */
+const newest = (diary: Attempt[]): string =>
+	diary.reduce(
+		(latest, attempt) => (attempt.created_at > latest ? attempt.created_at : latest),
+		'',
+	);
+
 const isUnreached = (error: unknown): error is OperationError =>
 	error instanceof OperationError && !error.reached;
 
@@ -286,6 +332,14 @@ export class Outbox implements Keeping {
 	#turn: Promise<unknown> = Promise.resolve();
 	/** Writes being held right now, not yet in the queue a direct write checks. */
 	#holding = 0;
+	/**
+	 * The last write sent straight to the server, until it is answered. A tap
+	 * made meanwhile waits behind it, so one phone's writes reach the server
+	 * in the order they were made (#833).
+	 */
+	#direct: Promise<void> = Promise.resolve();
+	/** How many writes are waiting on `#direct` or answering it. */
+	#unanswered = 0;
 	/** Pictures drawn from the phone this visit, so each is read from storage once. */
 	#drawn = new Map<string, string>();
 
@@ -358,7 +412,7 @@ export class Outbox implements Keeping {
 		const answer = await this.#world.inner(operation, input);
 		this.#notice(operation, answer, input);
 		if (operation === 'list_attempts' || operation === 'get_thread') {
-			this.#freshen((answer as { attempts: Attempt[] }).attempts);
+			this.#freshen((answer as { attempts: Attempt[] }).attempts, operation === 'list_attempts');
 		}
 		return answer;
 	}
@@ -367,11 +421,14 @@ export class Outbox implements Keeping {
 	 * Mark as finished any of the phone's copies of cookings that a read says
 	 * have finished — the diary and a recipe's Thread both carry each
 	 * cooking's own state — so one finished on the iPad is known to be over
-	 * here, and is not resumed the next time the network goes. A cooking
-	 * thrown away elsewhere is not learned this way, and one resumed from a
-	 * copy that old has its moves ignored by the server, which is the cost.
+	 * here, and is not resumed the next time the network goes. The diary
+	 * holds every cooking, so one missing from a diary that holds a cooking
+	 * begun after it was thrown away elsewhere (#833), and is not resumed with
+	 * no network. A diary with nothing newer may only be a copy older than it,
+	 * which proves nothing. A cooking held on a copy the server no longer has
+	 * is sent as one of its own all the same (`#startAgain`).
 	 */
-	#freshen(fresh: Attempt[]): void {
+	#freshen(fresh: Attempt[], whole: boolean): void {
 		const kept = this.#read();
 		const waiting = this.#waiting(kept);
 		const said = new Map(fresh.map((attempt) => [attempt.id, attempt]));
@@ -381,6 +438,12 @@ export class Outbox implements Keeping {
 			const now = said.get(id);
 			if (now && now.finished_at !== null) {
 				held.attempt = { ...held.attempt, finished_at: now.finished_at, resumable: false };
+				changed = true;
+			} else if (!now && whole && !held.unheard && newerThan(fresh, held.attempt.created_at)) {
+				held.unheard = newest(fresh);
+				changed = true;
+			} else if (now && whole && held.unheard && newerThan(fresh, held.unheard)) {
+				delete held.unheard;
 				changed = true;
 			}
 		}
@@ -413,18 +476,33 @@ export class Outbox implements Keeping {
 		// when a request that timed out gave up, or when this write's turn came.
 		const written_at = this.#world.now().toISOString();
 
-		// Nothing waiting, so nothing this could overtake: try the server.
-		if (this.#holding === 0 && this.#read().queue.length === 0) {
-			try {
-				const answer = await this.#send(operation, input);
-				this.#notice(operation, answer, input);
-				return answer;
-			} catch (error) {
-				if (!isUnreached(error)) throw error;
-				return this.#hold(operation, input, written_at, error);
+		// Behind any write sent straight away and not yet answered: if that one
+		// is held, this one is held behind it rather than overtaking it (#833).
+		const earlier = this.#unanswered > 0 ? this.#direct : undefined;
+		let answered: () => void = () => {};
+		this.#direct = new Promise<void>((resolve) => (answered = resolve));
+		this.#unanswered += 1;
+		try {
+			if (earlier) await earlier;
+			// Nothing waiting, so nothing this could overtake: try the server.
+			if (this.#holding === 0 && this.#read().queue.length === 0) {
+				// With a network as it left, a write that never heard back may
+				// have reached the server all the same (#833).
+				const leftOnline = this.#world.online?.() ?? true;
+				try {
+					const answer = await this.#send(operation, input);
+					this.#notice(operation, answer, input);
+					return answer;
+				} catch (error) {
+					if (!isUnreached(error)) throw error;
+					return await this.#hold(operation, input, written_at, error, leftOnline);
+				}
 			}
+			return await this.#hold(operation, input, written_at, undefined, false);
+		} finally {
+			this.#unanswered -= 1;
+			answered();
 		}
-		return this.#hold(operation, input, written_at, undefined);
 	}
 
 	/**
@@ -437,10 +515,13 @@ export class Outbox implements Keeping {
 		input: Input,
 		written_at: string,
 		unreached: OperationError | undefined,
+		tried: boolean,
 	): Promise<unknown> {
 		this.#holding += 1;
 		try {
-			return await this.#exclusive(() => this.#holdNow(operation, input, written_at, unreached));
+			return await this.#exclusive(() =>
+				this.#holdNow(operation, input, written_at, unreached, tried),
+			);
 		} finally {
 			this.#holding -= 1;
 			void this.flush();
@@ -452,6 +533,7 @@ export class Outbox implements Keeping {
 		input: Input,
 		written_at: string,
 		unreached: OperationError | undefined,
+		tried: boolean,
 	): Promise<unknown> {
 		const kept = this.#read();
 		const cannot = () =>
@@ -467,7 +549,13 @@ export class Outbox implements Keeping {
 					? await this.#holdPlan(kept, operation, input, cannot)
 					: await this.#holdAttempt(kept, operation, input, written_at, cannot);
 		if (answer.send)
-			kept.queue.push({ id: this.#world.mint(), operation, input: answer.send, written_at });
+			kept.queue.push({
+				id: this.#world.mint(),
+				operation,
+				input: answer.send,
+				written_at,
+				...(tried ? { tried: true } : {}),
+			});
 		// Whatever the sender marked meanwhile. In this tab it cannot have —
 		// the sender marks inside the same `#exclusive` turn — but a sender in
 		// another open tab can.
@@ -520,14 +608,20 @@ export class Outbox implements Keeping {
 				// it: every write to it is simply dropped.
 				// Unless that start is on its way to the server right now: then the
 				// server will hear of it, and is told of the deletion after it.
-				const unsent = kept.queue.some(
+				const start = kept.queue.find(
 					(pending) =>
 						pending.operation === 'start_attempt' &&
 						pending.input.attempt_id === id &&
 						pending.id !== kept.sending,
 				);
-				if (unsent) {
+				if (start) {
 					kept.queue = kept.queue.filter((pending) => pending.input.attempt_id !== id);
+					// Unless it was sent once already and no answer came: the
+					// server may have it, so it is told (#833).
+					if (start.tried) {
+						held.gone = true;
+						return { value: { deleted: true }, send: { attempt_id: id } };
+					}
 					delete kept.attempts[id];
 					return { value: { deleted: true } };
 				}
@@ -561,10 +655,18 @@ export class Outbox implements Keeping {
 		// network went, which is the usual way a cook ends up here.
 		const waiting = this.#waiting(kept);
 		const inProgress = Object.values(kept.attempts).filter(
-			(held) => held.attempt.lineage_id === recipe.lineage_id && live(held),
+			(held) =>
+				held.attempt.lineage_id === recipe.lineage_id &&
+				live(held) &&
+				(!held.unheard || waiting.has(held.attempt.id)),
 		);
 		const known = inProgress.find((held) => waiting.has(held.attempt.id)) ?? inProgress[0];
-		if (known) return { value: known.attempt };
+		if (known) {
+			// Which recipe it is, for sending it again should the server no
+			// longer hold it (#833): a cooking answered online came with none.
+			known.recipe.branch_id ??= recipe.branch_id;
+			return { value: known.attempt };
+		}
 		const current = (await this.#world
 			.inner('get_current_attempt', { lineage_id: recipe.lineage_id })
 			.catch(() => ({ attempt: null }))) as GetCurrentAttemptOutput;
@@ -1024,7 +1126,11 @@ export class Outbox implements Keeping {
 	}
 
 	#renamed(kept: Kept, id: string): string {
-		return kept.renamed[id] ?? id;
+		// A cooking sent again under a new name may be renamed once more by
+		// the answer to that start, so follow the names to the last.
+		let name = id;
+		for (let hops = 0; kept.renamed[name] && hops < 8; hops += 1) name = kept.renamed[name];
+		return name;
 	}
 
 	/**
@@ -1106,9 +1212,15 @@ export class Outbox implements Keeping {
 			}
 		}
 		// A finished one is kept too, for the same reason as a thrown-away one.
-		const before = kept.attempts[attempt.id]?.recipe;
+		const was = kept.attempts[attempt.id];
+		const before = was?.recipe;
 		kept.attempts[attempt.id] = {
 			attempt,
+			// A read of the cooking In Progress may be a copy kept from before
+			// the diary that said it was thrown away (#833); a write's answer
+			// is the server's now.
+			...(operation === 'get_current_attempt' && was?.unheard ? { unheard: was.unheard } : {}),
+			...(was?.again ? { again: true } : {}),
 			recipe: {
 				branch_id: before?.branch_id ?? (input.branch_id as string | undefined) ?? null,
 				title: before?.title ?? '',
@@ -1135,8 +1247,17 @@ export class Outbox implements Keeping {
 
 	// ---- sending ----------------------------------------------------------
 
-	/** One write to the server, with the phone's names swapped for the server's. */
-	async #send(operation: OperationName, input: Input): Promise<unknown> {
+	/**
+	 * One write to the server, with the phone's names swapped for the
+	 * server's. A write that says when it was made also says when it was sent,
+	 * by the phone's clock as it leaves, after any picture has gone up, as
+	 * `sentAt` reckons it from that reading (#537, #833).
+	 */
+	async #send(
+		operation: OperationName,
+		input: Input,
+		sentAt?: (now: number) => string,
+	): Promise<unknown> {
 		const kept = this.#read();
 		const sent = { ...input };
 		if (typeof sent.attempt_id === 'string' && operation !== 'start_attempt') {
@@ -1146,6 +1267,8 @@ export class Outbox implements Keeping {
 			const names = sent[field];
 			if (Array.isArray(names)) sent[field] = await this.#photographed(names as string[]);
 		}
+		if (sentAt && ('written_at' in sent || 'started_at' in sent))
+			sent.sent_at = sentAt(this.#world.now().getTime());
 		return this.#world.inner(operation, sent);
 	}
 
@@ -1228,6 +1351,14 @@ export class Outbox implements Keeping {
 	/** Send what is waiting. Answers whether the server stopped answering. */
 	async #flush(): Promise<boolean> {
 		let sentAny = false;
+		// The server moves each write by the time between the phone's clock as
+		// it says it sent it and its own as it arrives, and a slow request or
+		// a picture's upload adds to that (#833). So each write says it was
+		// sent as early as it must to land no earlier than the one before it
+		// can have landed (`landedBy`), and no earlier: the order they were
+		// made in is the order they land in, across passes too, and no write
+		// is dated later than it needs, time spent offline included.
+		let landedBy = Date.parse(this.#read().landedBy ?? '') || 0;
 		for (;;) {
 			// Chosen and marked on its way in one turn of `#exclusive`, so a
 			// write being held — a deletion of this very cooking, say — sees the
@@ -1240,21 +1371,42 @@ export class Outbox implements Keeping {
 				return first;
 			});
 			if (!next) break;
-			const said = SAYS_WHEN.has(next.operation)
+			// With what this phone's clock read as the pass began, so the server
+			// moves each time onto its own clock: a phone a minute slow does
+			// not write a minute in the past (#537).
+			const written = Date.parse(next.written_at);
+			let sentAt = 0;
+			const stamp = (now: number) => {
+				sentAt = now - Math.max(0, landedBy - written);
+				return new Date(sentAt).toISOString();
+			};
+			// No earlier than the server can have dated it.
+			const landing = () => {
+				landedBy = Math.max(landedBy, written + (this.#world.now().getTime() - sentAt));
+				return new Date(landedBy).toISOString();
+			};
+			const input = SAYS_WHEN.has(next.operation)
 				? { ...next.input, written_at: next.written_at }
-				: next.input;
-			// With what this phone's clock reads now, so the server moves each
-			// time onto its own clock: a phone a minute slow does not write a
-			// minute in the past (#537).
-			const input =
-				'written_at' in said || 'started_at' in said
-					? { ...said, sent_at: this.#world.now().toISOString() }
-					: said;
+				: next.operation === 'start_attempt'
+					? this.#withItsFinish(next)
+					: next.input;
 			let answer: unknown;
+			let refused: unknown;
+			const leftOnline = this.#world.online?.() ?? true;
 			try {
-				answer = await this.#send(next.operation, input);
+				answer = await this.#send(next.operation, input, stamp);
 			} catch (error) {
-				await this.#exclusive(() => this.#write({ ...this.#read(), sending: undefined }));
+				refused = error;
+				const maybeArrived = isUnreached(error) && leftOnline;
+				const by = maybeArrived && sentAt > 0 ? landing() : undefined;
+				await this.#exclusive(() => {
+					const kept = this.#read();
+					// No answer, with a network: the server may have it (#833),
+					// and what follows must land after it.
+					if (maybeArrived)
+						for (const pending of kept.queue) if (pending.id === next.id) pending.tried = true;
+					this.#write({ ...kept, sending: undefined, ...(by ? { landedBy: by } : {}) });
+				});
 				if (isUnreached(error)) return true;
 				// A Session that has ended cannot send anything; what it wrote
 				// waits for it rather than being thrown away one write at a time.
@@ -1264,23 +1416,140 @@ export class Outbox implements Keeping {
 				// (#368): it would have taken the write a moment later, so the
 				// write waits for that moment rather than being thrown away.
 				if (error instanceof OperationError && error.kind === 'busy') return true;
+				// A cooking the server does not hold, written to on a copy the
+				// phone kept: sent again as a cooking of its own rather than
+				// dropped whole (#833).
+				if (
+					error instanceof OperationError &&
+					error.kind === 'not_found' &&
+					error.reason !== THROWN_AWAY_SINCE &&
+					(await this.#exclusive(() => this.#startAgain(next)))
+				)
+					continue;
 				console.warn(`Kamosu refused ${next.operation} written offline`, error);
 			}
-			await this.#exclusive(() => this.#sent(next, answer));
+			const by = refused === undefined && sentAt > 0 ? landing() : undefined;
+			await this.#exclusive(() => {
+				this.#sent(next, answer, refused);
+				const after = this.#read();
+				if (by && after.queue.length > 0) this.#write({ ...after, landedBy: by });
+			});
 			sentAny = true;
 		}
 		if (!sentAny) return false;
 		return this.#exclusive(() => this.#level());
 	}
 
+	/**
+	 * A held start, with when the phone finished that cooking where it holds
+	 * the finish too (#833): a cooking In Progress that another device began
+	 * after that is another cooking, and the server keeps both.
+	 */
+	#withItsFinish(next: Pending): Input {
+		const kept = this.#read();
+		const id = this.#renamed(kept, next.input.attempt_id as string);
+		const finish = kept.queue.find(
+			(pending) =>
+				pending.operation === 'finish_attempt' &&
+				this.#renamed(kept, pending.input.attempt_id as string) === id,
+		);
+		return finish ? { ...next.input, finished_at: finish.written_at } : next.input;
+	}
+
+	/**
+	 * A held write refused because the server holds no such cooking, and not
+	 * because it was thrown away after the write was made: one the phone
+	 * resumed from a copy thrown away before that, or never heard of (#833).
+	 * It is sent again as a cooking of its own, begun when the first of these
+	 * writes was made, and everything held for the old one goes to it.
+	 * Answers whether it was: never for a start or a delete, a cooking that
+	 * was over before the phone wrote to it, nor twice for one cooking.
+	 */
+	#startAgain(next: Pending): boolean {
+		if (next.operation === 'start_attempt' || next.operation === 'delete_attempt') return false;
+		const kept = this.#read();
+		const was = this.#renamed(kept, next.input.attempt_id as string);
+		const held = kept.attempts[was];
+		if (!held || held.again || !ATTEMPT_WRITES.has(next.operation)) return false;
+		const id = `at_${this.#world.mint()}`;
+		const finished = held.attempt.finished_at;
+		const finishHeld = kept.queue.some(
+			(pending) =>
+				pending.operation === 'finish_attempt' &&
+				this.#renamed(kept, pending.input.attempt_id as string) === was,
+		);
+		// A cooking that was over before the phone wrote to it, a diary entry
+		// rated or noted, is not sent again: what was cooked was thrown away,
+		// and a note alone brings back nothing that happened (#833).
+		if (finished !== null && !finishHeld) return false;
+		const begun = next.written_at;
+		const again: Pending[] = [
+			{
+				id: this.#world.mint(),
+				operation: 'start_attempt',
+				input: {
+					branch_id: held.recipe.branch_id ?? '',
+					version_id: held.attempt.version_id,
+					attempt_id: id,
+					started_at: begun,
+					lineage_id: held.attempt.lineage_id,
+				},
+				written_at: begun,
+				again: true,
+			},
+		];
+		kept.queue.unshift(...again);
+		rename(kept, was, { ...held.attempt, id });
+		kept.attempts[id].again = true;
+		delete kept.attempts[id].unheard;
+		delete kept.attempts[id].gone;
+		kept.sending = undefined;
+		this.#write(kept);
+		return true;
+	}
+
 	/** Note that a waiting write has gone, and what the server named in answer. */
-	#sent(next: Pending, answer: unknown): void {
+	#sent(next: Pending, answer: unknown, refused?: unknown): void {
 		if (next.operation === SEND && answer) this.#world.landed?.(answer as SendToShoppingListOutput);
 		const after = this.#read();
 		if (next.operation === 'start_attempt' && answer) {
 			const given = next.input.attempt_id as string;
 			if ((answer as Attempt).id !== given) rename(after, given, answer as Attempt);
+			// When the server says it began, on its clock, which a diary read
+			// is compared with (`#freshen`).
+			const held = after.attempts[(answer as Attempt).id];
+			if (held) held.attempt = { ...held.attempt, created_at: (answer as Attempt).created_at };
 		}
+		// A start sent again for a cooking the server no longer held, refused
+		// all the same: what is held for it would only be refused in turn, so
+		// it goes with it (#833).
+		if (next.again && refused !== undefined) {
+			const id = this.#renamed(after, next.input.attempt_id as string);
+			after.queue = after.queue.filter(
+				(pending) =>
+					!ATTEMPT_WRITES.has(pending.operation) ||
+					this.#renamed(after, pending.input.attempt_id as string) !== id,
+			);
+			const held = after.attempts[id];
+			if (held) held.gone = true;
+		}
+		// Thrown away on another device after this was written (#833): over
+		// here too, so it is not resumed with no network.
+		if (refused instanceof OperationError && refused.reason === THROWN_AWAY_SINCE) {
+			const held = after.attempts[this.#renamed(after, next.input.attempt_id as string)];
+			if (held) held.gone = true;
+		}
+		// A finish the server did not make, the cooking moved on elsewhere since
+		// (#833): it goes on, here too.
+		if (next.operation === 'finish_attempt' && answer && (answer as Attempt).finished_at === null) {
+			const held = after.attempts[this.#renamed(after, next.input.attempt_id as string)];
+			if (held) held.attempt = { ...held.attempt, finished_at: null, resumable: true };
+		}
+		// A delete the server answers it did not make: the cooking was taken up
+		// on another device after it was thrown away here (#833). Not over,
+		// then, and the server's reads say what it is.
+		if (next.operation === 'delete_attempt' && (answer as { deleted?: boolean })?.deleted === false)
+			delete after.attempts[this.#renamed(after, next.input.attempt_id as string)];
 		after.queue = after.queue.filter((pending) => pending.id !== next.id);
 		after.sending = undefined;
 		this.#write(after);
@@ -1296,6 +1565,7 @@ export class Outbox implements Keeping {
 		if (done.queue.length > 0) return false;
 		done.shopping = null;
 		done.plan = null;
+		delete done.landedBy;
 		this.#settle(done);
 		// Which cooking the server answered for one begun here, and which
 		// Photograph it made of each picture, stay known for the whole Session:
@@ -1459,6 +1729,7 @@ export function realOutbox(): Outbox {
 		upload: realPhotographUpload(),
 		now: () => new Date(),
 		mint: mintHex,
+		online: () => navigator.onLine,
 		lock: browserLock,
 		told: (operations) => {
 			for (const operation of operations)
