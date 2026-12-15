@@ -128,6 +128,21 @@ taken_from = ["zumo", "jugo", "ralladura", "cáscara", "piel"]
 degrees = [
     "grados",
 ]
+thermometer_ties = [
+    "termómetro", "sonda", "freír", "fríe", "fritura", "interna",
+]
+heated_to_it = [
+    "aceite", "azúcar", "almíbar", "caramelo",
+]
+heated_to = [
+    "a", "hasta", "alcance",
+]
+oven_ties = [
+    "horno", "hornear", "hornea", "hornee", "precalentar", "precalienta",
+    "precaliente",
+]
+timer_adds = ["y"]
+timer_moments = ["antes", "después", "tras", "restantes"]
 timer_ranges = [
     "a", "y", "o", "u", "hasta",
 ]

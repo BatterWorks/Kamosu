@@ -196,6 +196,22 @@ taken_from = ["sap", "rasp", "schil"]
 
 # --- Timers and ovens in a Step's text ---
 degrees = ["graden", "graad"]
+thermometer_ties = [
+    "thermometer", "suikerthermometer", "kernthermometer", "kerntemperatuur",
+    "frituren", "frituur", "frituurpan", "frituurolie", "frituurvet",
+]
+heated_to_it = [
+    "olie", "suiker", "siroop", "karamel", "vet",
+]
+heated_to = [
+    "tot", "op",
+]
+oven_ties = [
+    "oven", "heteluchtoven", "voorverwarmen", "voorverwarmde", "rooster",
+    "roosteren",
+]
+timer_adds = ["en"]
+timer_moments = ["voor", "voordat", "na", "later", "eerder"]
 # `à` folds to `a`: `2 à 3 minuten`.
 timer_ranges = ["a", "tot", "of"]
 # `tal` is the Flemish `een 10tal minuten`.
@@ -374,6 +390,7 @@ minute = [
 ]
 hour = ["uur", "uren", "uurtje", "uurtjes", "u", "hour", "hours", "hr", "hrs", "h"]
 quarter_hour = ["kwartier", "kwartieren", "kwartiertje"]
+abbreviated = ["sec", "secs", "min", "mins", "u", "hr", "hrs", "h"]
 
 # --- What a number a cook writes as a word is worth, read where it opens an amount (#839) ---
 

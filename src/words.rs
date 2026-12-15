@@ -141,6 +141,10 @@ pub struct Durations {
     minute: Loose,
     hour: Loose,
     quarter_hour: Loose,
+    /// The short spellings of the duration words above, `hr`, `min`: a full
+    /// stop after one ends no sentence, so *1 hr. 15 min.* is one duration
+    /// (#842).
+    abbreviated: Loose,
 }
 
 /// Adding one file's words to another's.
@@ -178,6 +182,7 @@ impl Gather for Durations {
         self.minute.gather(from.minute);
         self.hour.gather(from.hour);
         self.quarter_hour.gather(from.quarter_hour);
+        self.abbreviated.gather(from.abbreviated);
     }
 }
 
@@ -534,6 +539,44 @@ word_lists! {
 
     /// What a degree is called, between a number and its `C` or `F`.
     degrees: Exact,
+
+    /// The words that tie a temperature to a thermometer rather than an
+    /// oven's dial anywhere in its clause (#842): the thermometer itself, a
+    /// sugar syrup's stage, frying, and a joint's inside. One of
+    /// [`oven_ties`](Self::oven_ties) in the same clause wins. See
+    /// `units::temperatures::read_on`.
+    thermometer_ties: Loose,
+
+    /// The words that tie a temperature to an oven's dial anywhere in its
+    /// clause, which keeps the ladder whatever else the clause says: *oven*,
+    /// *bake*, *roast*, *preheat* (#842).
+    oven_ties: Loose,
+
+    /// The word before a tie that undoes it (#842): an *air fryer* has a dial
+    /// and a *Dutch oven* is a pot.
+    ties_undone_by: Loose,
+
+    /// What is heated to a temperature on a thermometer, oil, sugar or syrup,
+    /// which ties it there only when named right before it, at most two
+    /// words before one of [`heated_to`](Self::heated_to): *heat the oil to
+    /// 180 °C* (#842). Anywhere else it is an ingredient, *tossed in olive
+    /// oil at 200 °C*.
+    heated_to_it: Loose,
+
+    /// The word straight before a temperature that something is heated to:
+    /// *to*, *à*, *tot* (#842).
+    heated_to: Loose,
+
+    /// The word that adds a duration's smaller unit to it, *1 hour **and** 15
+    /// minutes* (#842). It counts only where the smaller unit is named after
+    /// the number.
+    timer_adds: Loose,
+
+    /// The words that make a duration after a comma or one of
+    /// [`timer_adds`](Self::timer_adds) a moment rather than more of the
+    /// length before it: *simmer 2 hours, 30 minutes **before** the end*
+    /// (#842).
+    timer_moments: Loose,
 
     /// The words that join the two ends of a timer's range, beside a dash and
     /// a slash. `a` is here for the Spanish *de 5 a 7 minutos* and takes the
@@ -926,6 +969,12 @@ impl Words {
     /// Whether these are the Dutch words, and read by Dutch grammar.
     pub fn is_dutch(&self) -> bool {
         self.grammar == Grammar::Dutch
+    }
+
+    /// Whether this duration word is a shortened one, `hr` or `min`, which a
+    /// full stop may follow inside one duration (#842).
+    pub fn abbreviated_duration(&self, word: &str) -> bool {
+        self.durations.abbreviated.has(word)
     }
 
     /// What one of this duration word is worth in seconds, or nothing where

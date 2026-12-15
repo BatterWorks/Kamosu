@@ -17,6 +17,9 @@ use super::{FRACTIONS, fold_loosely, parse_plain};
 /// is common.
 const DENOMINATORS: &[f64] = &[2.0, 3.0, 4.0, 8.0];
 
+/// An hour in seconds, the one unit a written fraction counts in.
+const HOUR: i64 = 3600;
+
 /// One piece of a Step's text, as the duration reader sees it. Whitespace
 /// produces nothing at all, so `20-30 min` and `20 - 30 min` are one shape.
 enum Piece {
@@ -27,8 +30,9 @@ enum Piece {
     /// A slash, which is a range too (*20/25 minutes*) unless the two numbers
     /// either side of it read as a fraction (*1/2 hour*).
     Slash,
-    /// A mark that ends a clause: a comma, a bracket, a full stop.
-    Stop,
+    /// A mark that ends a clause: a comma, a bracket, a full stop. Which one
+    /// it is matters only between a duration's two units (#842).
+    Stop(char),
     /// Anything else, such as an apostrophe. Present rather than skipped, so
     /// that a range's two ends must genuinely be adjacent.
     Other,
@@ -69,7 +73,7 @@ pub fn step_duration(text: &str, language: &str) -> Option<i64> {
         let Some((start, written)) = count_before(lists, &pieces, index, unit_seconds) else {
             continue;
         };
-        let quantity = lower_end(lists, &pieces, start, written).unwrap_or(written);
+        let quantity = lower_end(lists, &pieces, start, written, unit_seconds).unwrap_or(written);
         if waited_already(lists, &pieces, start) {
             continue;
         }
@@ -101,7 +105,7 @@ pub fn step_duration(text: &str, language: &str) -> Option<i64> {
 fn waited_already(lists: &Words, pieces: &[Piece], start: usize) -> bool {
     let clause_start = pieces[..start]
         .iter()
-        .rposition(|piece| matches!(piece, Piece::Stop))
+        .rposition(|piece| matches!(piece, Piece::Stop(_)))
         .map_or(0, |stop| stop + 1);
     let clause = &pieces[clause_start..start];
     let word = |piece: &Piece| match piece {
@@ -154,8 +158,15 @@ const LONGEST_TIMER_SECONDS: i64 = 7 * 24 * 60 * 60;
 /// None of these is in the real 86-recipe export, which is why they are
 /// handled from the language rather than from the corpus: `1 h 30` is how
 /// French writes an hour and a half, and *2 minutes 30* how it writes a sear.
+///
+/// A named smaller unit may also follow a comma, a full stop after a
+/// shortened unit word, or one of [`Words::timer_adds`] (#842): *1 hour, 15
+/// minutes*, *1 hr. 15 min.*, *1 hour and 15 minutes*. A full stop after a
+/// whole word ends the sentence, so *bake for 1 hour. 15 minutes before the
+/// end* keeps its hour, and so does *simmer 2 hours, 30 minutes before the
+/// end*, where the minutes name a moment.
 fn rest_after_unit(lists: &Words, pieces: &[Piece], unit: usize, unit_seconds: i64) -> f64 {
-    let fraction = || fraction_after(pieces, unit).filter(|_| unit_seconds == 3600);
+    let fraction = || fraction_after(pieces, unit).filter(|_| unit_seconds == HOUR);
     if let Some((end, part)) = spoken_part_after(lists, pieces, unit).or_else(fraction) {
         return if claimed(lists, pieces, end) {
             0.0
@@ -164,20 +175,39 @@ fn rest_after_unit(lists: &Words, pieces: &[Piece], unit: usize, unit_seconds: i
         };
     }
     let smaller = match unit_seconds {
-        3600 => 60,
+        HOUR => 60,
         60 => 1,
         _ => return 0.0,
     };
-    let Some(Piece::Number(count)) = pieces.get(unit + 1) else {
+    let mut at = unit + 1;
+    let abbreviated =
+        matches!(&pieces[unit], Piece::Word(word) if lists.abbreviated_duration(word));
+    let marked = matches!(pieces.get(at), Some(Piece::Stop(',')))
+        || (abbreviated && matches!(pieces.get(at), Some(Piece::Stop('.'))));
+    if marked {
+        at += 1;
+    }
+    if matches!(pieces.get(at), Some(Piece::Word(word)) if lists.timer_adds.has(word)) {
+        at += 1;
+    }
+    let bridged = at > unit + 1;
+    let Some(Piece::Number(count)) = pieces.get(at) else {
         return 0.0;
     };
     if !(1.0..60.0).contains(count) {
         return 0.0;
     }
-    let next = pieces.get(unit + 2);
+    let next = pieces.get(at + 1);
     let named = matches!(next, Some(Piece::Word(word))
         if lists.seconds_each(word) == Some(smaller) || (smaller == 1 && word == "s"));
-    let unnamed = !claimed(lists, pieces, unit + 2)
+    // Across a mark or a join, a smaller unit followed by one of
+    // [`Words::timer_moments`] names a moment, not more of the length: *simmer
+    // 2 hours, 30 minutes before the end add the peas*.
+    let a_moment = matches!(pieces.get(at + 2), Some(Piece::Word(word))
+        if lists.timer_moments.has(word));
+    let named = named && !(bridged && a_moment);
+    let unnamed = !bridged
+        && !claimed(lists, pieces, at + 1)
         && (*count >= 10.0 || !matches!(next, Some(Piece::Word(_))));
     if named || unnamed {
         count * smaller as f64
@@ -235,7 +265,7 @@ fn count_before(
         }
         Some((at, Some(Piece::Number(number)))) => Some(
             fraction_ending_at(pieces, at)
-                .filter(|_| unit_seconds == 3600)
+                .filter(|_| unit_seconds == HOUR)
                 .map_or((at, number + part), |(start, fraction)| {
                     (start, fraction + part)
                 }),
@@ -376,23 +406,60 @@ pub fn opens_with_an_o(word: &str) -> bool {
 }
 
 /// The lower end of a range whose upper end, worth `upper`, begins at the
-/// piece `start`, where the two pieces before it are a range's other half —
+/// piece `start`, where the pieces before it are a range's other half:
 /// `5`, `-`, `8` or `1`, `to`, `3`. Nothing where this is a plain duration, and
 /// nothing where the supposed lower end is not actually lower, since
 /// `30-20 minutes` is not a range anybody wrote.
-fn lower_end(lists: &Words, pieces: &[Piece], start: usize, upper: f64) -> Option<f64> {
-    if !joins_a_range(lists, pieces, start.checked_sub(1)?) {
+///
+/// The lower end is read in every form a count takes before its unit (#842):
+/// a number, a written fraction of an hour, *1 1/2 to 2 hours*, and a number
+/// with a spoken half or quarter, *1 and a half to 2 hours*.
+fn lower_end(
+    lists: &Words,
+    pieces: &[Piece],
+    start: usize,
+    upper: f64,
+    unit_seconds: i64,
+) -> Option<f64> {
+    let join = start.checked_sub(1)?;
+    if !joins_a_range(lists, pieces, join) {
         return None;
     }
-    match pieces.get(start.checked_sub(2)?)? {
-        Piece::Number(lower) if *lower > 0.0 && *lower < upper => Some(*lower),
-        _ => None,
+    let lower = count_ending_at(lists, pieces, join.checked_sub(1)?, unit_seconds)?;
+    (lower > 0.0 && lower < upper).then_some(lower)
+}
+
+/// A count with no unit of its own that ends at the piece `end`: `5`, `1/2`
+/// and `1 1/2` of an hour, or `1 and a half`.
+fn count_ending_at(lists: &Words, pieces: &[Piece], end: usize, unit_seconds: i64) -> Option<f64> {
+    let spoken = spoken_parts(lists).find_map(|(words, part)| {
+        let start = (end + 1).checked_sub(words.len())?;
+        spells(pieces, start, words).then_some((start, part))
+    });
+    if let Some((start, part)) = spoken {
+        return match pieces.get(start.checked_sub(1)?)? {
+            Piece::Number(whole) => Some(whole + part),
+            _ => None,
+        };
     }
+    let Piece::Number(number) = pieces.get(end)? else {
+        return None;
+    };
+    Some(
+        fraction_ending_at(pieces, end)
+            .filter(|_| unit_seconds == HOUR)
+            .map_or(*number, |(_, fraction)| fraction),
+    )
 }
 
 /// Split a Step's text into the pieces the duration reader compares. Numbers
 /// take the French decimal comma the same way [`super::parse_amount`] does, and a
 /// vulgar fraction written against a number — `1½ hours` — is added to it.
+///
+/// A colon and two digits under 60 after a number are sixtieths of it (#842):
+/// `1:30 hours` is an hour and a half, and `1:30 minutes` a minute and a half,
+/// as a clock writes both. A time of day with no unit after it names no
+/// duration, and a ratio, `1:2`, has one digit after its colon.
 fn tokenise(text: &str) -> Vec<Piece> {
     let characters: Vec<char> = text.chars().collect();
     let mut pieces = Vec::new();
@@ -412,6 +479,10 @@ fn tokenise(text: &str) -> Vec<Piece> {
             }
             let digits: String = characters[start..index].iter().collect();
             let mut number = parse_plain(&digits).unwrap_or(0.0);
+            if let Some(sixtieths) = sixtieths_after(&characters, index) {
+                number += sixtieths / 60.0;
+                index += 3;
+            }
             if let Some(fraction) = characters
                 .get(index)
                 .and_then(|c| FRACTIONS.iter().find(|(glyph, _)| glyph == c))
@@ -435,12 +506,26 @@ fn tokenise(text: &str) -> Vec<Piece> {
                 // A sign that names what the number before it measures, as a
                 // word would: the 35 in `30 minutes 35°C` is a temperature.
                 '°' | '%' => Piece::Word(character.to_string()),
-                ',' | '.' | ';' | ':' | '!' | '?' | '(' | ')' => Piece::Stop,
+                ',' | '.' | ';' | ':' | '!' | '?' | '(' | ')' => Piece::Stop(character),
                 _ => Piece::Other,
             });
         }
     }
     pieces
+}
+
+/// The two digits after a colon at `at`, where exactly two follow it and
+/// they count fewer than sixty: the minutes of `1:30`.
+fn sixtieths_after(characters: &[char], at: usize) -> Option<f64> {
+    let digit = |offset: usize| characters.get(at + offset).filter(|c| c.is_ascii_digit());
+    if characters.get(at) != Some(&':') || characters.get(at + 3).is_some_and(char::is_ascii_digit)
+    {
+        return None;
+    }
+    let tens = digit(1)?.to_digit(10)?;
+    let units = digit(2)?.to_digit(10)?;
+    let value = tens * 10 + units;
+    (value < 60).then_some(f64::from(value))
 }
 
 #[cfg(test)]
@@ -580,6 +665,120 @@ mod tests {
             Some(1800)
         );
         assert_eq!(step_duration("Bak 1 u 30 min.", "nl"), Some(5400));
+    }
+
+    /// Each shape of #842, in each Language where it is written, with the
+    /// control the audit ran beside it.
+    fn reads_as_seconds(cases: &[(&str, &str, i64)]) {
+        for (text, language, seconds) in cases {
+            assert_eq!(
+                step_duration(text, language),
+                Some(*seconds),
+                "{text} {language}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_range_answers_its_lower_end_however_the_lower_end_is_written() {
+        reads_as_seconds(&[
+            ("Braise 1 1/2 to 2 hours.", "en", 5400),
+            ("Rest 1/2 to 3/4 hour.", "en", 1800),
+            ("Bake 1 1/4 to 1 1/2 hours.", "en", 4500),
+            ("Braise 1 1/2-2 hours.", "en", 5400),
+            ("Rest 1/2-1 hour.", "en", 1800),
+            ("Braise 1½ to 2 hours.", "en", 5400),
+            ("Braise 1 and a half to 2 hours.", "en", 5400),
+            ("Braiser 1 1/2 à 2 heures.", "fr", 5400),
+            ("Guisar 1 1/2 a 2 horas.", "es", 5400),
+            ("Stoof 1 1/2 tot 2 uur.", "nl", 5400),
+            // The control.
+            ("Simmer 20 to 30 minutes.", "en", 1200),
+        ]);
+    }
+
+    #[test]
+    fn hours_and_minutes_joined_by_a_word_or_a_mark_are_one_duration() {
+        reads_as_seconds(&[
+            ("Roast for 1 hour and 15 minutes.", "en", 4500),
+            ("Sear 1 minute and 30 seconds per side.", "en", 90),
+            ("Rôtir 1 heure et 15 minutes.", "fr", 4500),
+            ("Asar 1 hora y 15 minutos.", "es", 4500),
+            ("Braad 1 uur en 15 minuten.", "nl", 4500),
+            ("Bake 1 hr. 15 min.", "en", 4500),
+            ("Bake 1 hr. and 15 min.", "en", 4500),
+            ("Cuire 1 h. 15 min.", "fr", 4500),
+            ("Bak 1 u. 15 min.", "nl", 4500),
+            ("Roast 1 hour, 15 minutes.", "en", 4500),
+            ("Rôtir 1 heure, 15 minutes.", "fr", 4500),
+            ("Asar 1 hora, 15 minutos.", "es", 4500),
+            ("Braad 1 uur, 15 minuten.", "nl", 4500),
+            ("Asar 1 h. 15 min.", "es", 4500),
+            ("Bake 1 hr. 15 min uncovered.", "en", 4500),
+            ("Roast 1 hour, 15 minutes per pound.", "en", 4500),
+            // The controls.
+            ("Roast 1 hour 15 minutes.", "en", 4500),
+            ("Bake 1 hr 15 min.", "en", 4500),
+        ]);
+        // A full stop after a whole word ends a sentence, and what is counted
+        // after a join word or a comma is no smaller unit.
+        reads_as_seconds(&[
+            (
+                "Bake for 1 hour. 15 minutes before the end, add the cheese.",
+                "en",
+                3600,
+            ),
+            ("Roast 1 hour and 2 more after basting.", "en", 3600),
+            ("Roast 1 hour, 3 times basting.", "en", 3600),
+            (
+                "Braad 1 uur. 15 minuten voor het einde de kaas toevoegen.",
+                "nl",
+                3600,
+            ),
+            (
+                "Simmer 2 hours, 30 minutes before the end add the peas.",
+                "en",
+                7200,
+            ),
+            ("Rest 1 h. 30 minutes avant la cuisson.", "fr", 3600),
+            (
+                "Stoof 2 uur, 30 minuten voor het einde de erwten toevoegen.",
+                "nl",
+                7200,
+            ),
+            (
+                "Simmer 1 hour and 30 minutes before the end add cream.",
+                "en",
+                3600,
+            ),
+        ]);
+    }
+
+    #[test]
+    fn a_spanish_y_between_two_numbers_is_still_a_range() {
+        reads_as_seconds(&[
+            ("Cuece 5 y 7 minutos.", "es", 300),
+            ("Asar 1 hora y 15 minutos.", "es", 4500),
+        ]);
+    }
+
+    #[test]
+    fn hours_and_minutes_written_with_a_colon_read_as_both() {
+        reads_as_seconds(&[
+            ("Simmer 1:30 hours.", "en", 5400),
+            ("Braise for 2:15 hrs.", "en", 8100),
+            ("Mijoter 1:30 heures.", "fr", 5400),
+            ("Cocer 1:30 horas.", "es", 5400),
+            ("Laat 1:30 uur sudderen.", "nl", 5400),
+            // Before minutes the colon writes seconds.
+            ("Sear 1:30 minutes per side.", "en", 90),
+        ]);
+        // A time of day is no duration, and a ratio no part of one.
+        assert_eq!(step_duration("Start at 10:30, stir often.", "en"), None);
+        assert_eq!(
+            step_duration("Mix flour and water 1:2 for 5 minutes.", "en"),
+            Some(300)
+        );
     }
 
     #[test]

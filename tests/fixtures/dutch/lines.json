@@ -193,9 +193,9 @@
         {"oven": "about 325 °F", "text": "Verwarm de oven voor op 160 ºC.", "timer_seconds": null, "uses": []},
         {"oven": null, "text": "Pel en snipper de ui.", "timer_seconds": null, "uses": [0]},
         {"oven": null, "text": "Pel en snijd de knoflook.", "timer_seconds": null, "uses": [1]},
-        {"oven": "about 300 °F", "text": "Verhit de frituurpan tot 150 ºC.", "timer_seconds": null, "uses": []},
+        {"oven": "about 302 °F", "text": "Verhit de frituurpan tot 150 ºC.", "timer_seconds": null, "uses": []},
         {"oven": null, "text": "Bak de frieten 5 minuten voor maar laat ze niet bruin worden.", "timer_seconds": 300, "uses": []},
-        {"oven": "about 350 °F", "text": "Verhit de olie opnieuw tot 180 ºC en bak de afgekoelde frieten goudbruin en knapperig.", "timer_seconds": null, "uses": [13]}
+        {"oven": "about 356 °F", "text": "Verhit de olie opnieuw tot 180 ºC en bak de afgekoelde frieten goudbruin en knapperig.", "timer_seconds": null, "uses": [13]}
       ]
     },
     {

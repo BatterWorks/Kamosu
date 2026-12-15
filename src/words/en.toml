@@ -166,6 +166,29 @@ taken_from = ["juice", "zest", "rind", "peel"]
 degrees = [
     "degrees", "degree",
 ]
+# A temperature read on a thermometer, which converts by arithmetic, and one
+# set on an oven's dial, which keeps the ladder (#842).
+thermometer_ties = [
+    "thermometer", "thermometers", "probe", "candy", "stage", "fry",
+    "frying", "fried", "fryer", "internal", "registers", "register", "reads",
+]
+heated_to_it = [
+    "oil", "sugar", "syrup", "caramel", "fat", "lard",
+]
+heated_to = [
+    "to", "reaches", "reach",
+]
+ties_undone_by = [
+    "air", "dutch",
+]
+oven_ties = [
+    "oven", "ovens", "bake", "baking", "baked", "roast", "roasting",
+    "preheat", "preheated", "broil", "broiler",
+]
+timer_adds = ["and"]
+# What makes a duration after a join a moment rather than a length: `2 hours,
+# 30 minutes before the end` (#842).
+timer_moments = ["before", "after", "later", "earlier", "left", "remaining"]
 timer_ranges = [
     "to", "or",
 ]
@@ -414,6 +437,9 @@ minute = [
 ]
 hour = [
     "hour", "hours", "hr", "hrs", "h",
+]
+abbreviated = [
+    "sec", "secs", "min", "mins", "hr", "hrs", "h",
 ]
 
 # --- The plurals no rule of `units::english_plural` reaches, each with its singular ---

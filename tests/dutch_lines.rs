@@ -65,7 +65,7 @@ fn every_sentence_reads_as_the_test_set_says() {
                 "text": text,
                 "uses": uses,
                 "timer_seconds": step_duration(text, "nl"),
-                "oven": oven.map(|oven| oven.measured),
+                "oven": oven.into_iter().next().map(|oven| oven.measured),
             });
             if got != *sentence {
                 wrong.push(format!("{got}\n  should be {sentence}"));
