@@ -142,6 +142,7 @@ oven_ties = [
     "precaliente",
 ]
 timer_adds = ["y"]
+timer_moments = ["antes", "después", "tras", "restantes"]
 timer_ranges = [
     "a", "y", "o", "u", "hasta",
 ]

@@ -176,6 +176,7 @@ oven_ties = [
     "préchauffé",
 ]
 timer_adds = ["et"]
+timer_moments = ["avant", "après", "plus", "restantes"]
 timer_ranges = [
     "a", "ou",
 ]

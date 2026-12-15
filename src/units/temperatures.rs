@@ -115,11 +115,19 @@ pub fn step_temperature_in(
     };
     let lists = words::of(written_in_language);
     let found = temperatures_written(lists, text, written_in);
-    // Already carrying both: a recipe writer who dual-printed has said
-    // everything there is to say, and an addition would repeat them.
-    if found.iter().any(|temperature| temperature.scale == wanted) {
-        return Vec::new();
-    }
+    // Already carrying both: a recipe writer who dual-printed a temperature,
+    // `180C/350F` or `350°F (175°C)`, has said everything there is to say
+    // about it, and an addition would repeat them. Another temperature in the
+    // same Step is still offered (#842).
+    let restated = |temperature: &FoundTemperature| {
+        found.iter().any(|other| {
+            other.scale == wanted
+                && (other.start.saturating_sub(temperature.end) <= RESTATED_WITHIN
+                    && other.start >= temperature.end
+                    || temperature.start.saturating_sub(other.end) <= RESTATED_WITHIN
+                        && temperature.start >= other.end)
+        })
+    };
     let symbol = match wanted {
         Scale::Celsius => "°C",
         Scale::Fahrenheit => "°F",
@@ -131,6 +139,7 @@ pub fn step_temperature_in(
     // a kitchen is set to one degree.
     found
         .iter()
+        .filter(|temperature| temperature.scale != wanted && !restated(temperature))
         .filter_map(|temperature| {
             let converted = match read_on(lists, text, temperature.start, temperature.end) {
                 ReadOn::Dial => match temperature.scale {
@@ -147,6 +156,11 @@ pub fn step_temperature_in(
         })
         .collect()
 }
+
+/// How far apart, in bytes, a temperature and the same one in the other
+/// system are written where the Step prints both: `180C/350F`, `350°F
+/// (175°C)`, `180 °C or 350 °F`.
+const RESTATED_WITHIN: usize = 12;
 
 /// The oven a Step offers in the other system, and where in the Step's text
 /// the temperature it converts was written, in bytes, so the addition can sit
@@ -188,27 +202,30 @@ enum ReadOn {
 }
 
 /// **What the Step's words tie the temperature written from `start` to `end`
-/// to**, in bytes: a thermometer or an oven's dial.
+/// to**, in bytes: a thermometer or an oven's dial, read off its own clause.
 ///
-/// - **What is heated to it, named right before it**: one of
-///   [`Words::heated_to_it`] at most two words before one of
-///   [`Words::heated_to`], which stands straight before the temperature.
-///   *Heat the oil to 180 °C* and *cuire le sirop à 118 °C* are read on a
-///   thermometer, and *tossed in olive oil at 200 °C* is not. An oven word
-///   nearer still keeps the dial: *with oil in a 400 °F oven*.
-/// - **Otherwise the nearer tie in its sentence**: a thermometer where the
-///   nearest of [`Words::thermometer_ties`] is nearer than any of
-///   [`Words::oven_ties`], counted in words. A word straight after one of
-///   [`Words::ties_undone_by`] ties nothing: an *air fryer* has a dial and a
-///   *Dutch oven* is a pot.
-///
-/// A draw, and a sentence with neither, is the dial, as every Step was before
-/// #842. So in *roast in the oven at 200 °C until a meat thermometer reads 60
-/// °C* the oven is on the ladder and the meat on a thermometer, and *heat the
+/// The clause runs between commas and sentence ends, and an *until*
+/// ([`Words::step_until`]) opens a clause of its own, unless it stands
+/// straight before the temperature, as in *verhit de frituurpan tot 150 ºC*.
+/// So in *roast in the oven at 200 °C until a meat thermometer reads 60 °C*
+/// the oven reads on its dial and the meat on a thermometer, and *heat the
 /// oil to 180 °C, then bake at 200 °C* reads the oil on a thermometer and the
 /// oven on its dial.
+///
+/// - **One of [`Words::oven_ties`] in the clause is an oven**, whatever else
+///   it says: *bake the candy cane cookies at 350 °F*.
+/// - **Otherwise one of [`Words::thermometer_ties`] is a thermometer**: the
+///   thermometer, a syrup's stage, frying, a joint's inside.
+/// - **So is what is heated to it, named right before it**: one of
+///   [`Words::heated_to_it`] at most two words before one of
+///   [`Words::heated_to`], which stands straight before the temperature.
+///   *Heat the oil to 180 °C* is read on a thermometer.
+/// - **Anything else is the dial**, as every Step was before #842.
+///
+/// A word straight after one of [`Words::ties_undone_by`] ties nothing: an
+/// *air fryer* has a dial and a *Dutch oven* is a pot.
 fn read_on(lists: &Words, text: &str, start: usize, end: usize) -> ReadOn {
-    let ends = sentence_ends(text);
+    let ends = clause_ends(text);
     let opens = ends
         .iter()
         .rev()
@@ -219,44 +236,56 @@ fn read_on(lists: &Words, text: &str, start: usize, end: usize) -> ReadOn {
         .iter()
         .find(|at| **at > end)
         .map_or(text.len(), |at| at - 1);
-    let before = words_in(&text[opens..start]);
-    let after = words_in(&text[end..closes]);
-    let ties = |words: &[String], list: &words::Loose| -> Vec<bool> {
-        words
-            .iter()
-            .enumerate()
-            .map(|(at, word)| {
+    let mut before = words_in(&text[opens..start]);
+    let mut after = words_in(&text[end..closes]);
+    let until = |word: &String| lists.step_until.has(word);
+    if let Some(at) = before[..before.len().saturating_sub(1)]
+        .iter()
+        .rposition(until)
+    {
+        before.drain(..=at);
+    }
+    if let Some(at) = after.iter().position(until) {
+        after.truncate(at);
+    }
+    let tied = |list: &words::Loose| {
+        [&before, &after].into_iter().any(|words| {
+            words.iter().enumerate().any(|(at, word)| {
                 list.has(word)
                     && !at
                         .checked_sub(1)
-                        .is_some_and(|before| lists.ties_undone_by.has(&words[before]))
+                        .is_some_and(|previous| lists.ties_undone_by.has(&words[previous]))
             })
-            .collect()
+        })
     };
-    let nearest = |list: &words::Loose| {
-        let behind = ties(&before, list).iter().rev().position(|tied| *tied);
-        let ahead = ties(&after, list).iter().position(|tied| *tied);
-        behind.into_iter().chain(ahead).min()
-    };
-    let oven = nearest(&lists.oven_ties);
-    // How far before the temperature what is heated to it is named.
     let heated = match before.split_last() {
         Some((to, rest)) if lists.heated_to.has(to) => rest
             .iter()
             .rev()
             .take(2)
-            .position(|word| lists.heated_to_it.has(word))
-            .map(|at| at + 1),
-        _ => None,
+            .any(|word| lists.heated_to_it.has(word)),
+        _ => false,
     };
-    let beats_the_oven = |distance: usize| oven.is_none_or(|oven| distance < oven);
-    if heated.is_some_and(|distance| distance <= oven.unwrap_or(usize::MAX))
-        || nearest(&lists.thermometer_ties).is_some_and(beats_the_oven)
-    {
+    if tied(&lists.oven_ties) {
+        ReadOn::Dial
+    } else if heated || tied(&lists.thermometer_ties) {
         ReadOn::Thermometer
     } else {
         ReadOn::Dial
     }
+}
+
+/// Where each clause of a Step after the first begins, in bytes: after a
+/// comma, and wherever a sentence ends ([`sentence_ends`]).
+fn clause_ends(text: &str) -> Vec<usize> {
+    let mut ends: Vec<usize> = text
+        .char_indices()
+        .filter(|(_, character)| *character == ',')
+        .map(|(at, _)| at + 1)
+        .chain(sentence_ends(text))
+        .collect();
+    ends.sort_unstable();
+    ends
 }
 
 /// Where each sentence of a Step after the first begins, in bytes: after a
@@ -956,6 +985,93 @@ mod tests {
                 Measures::Metric
             ),
             Some("about 177 °C".into())
+        );
+    }
+
+    #[test]
+    fn a_temperature_reads_what_its_own_clause_says() {
+        for (language, text, measures, answers) in [
+            (
+                "en",
+                "Roast the chicken for 1 hour at 200°C, until a thermometer reads 75°C.",
+                Measures::Us,
+                vec!["about 400 °F", "about 167 °F"],
+            ),
+            (
+                "en",
+                "Bake for 30 minutes at 220°C, until the internal temperature reaches 96°C.",
+                Measures::Us,
+                vec!["about 425 °F", "about 205 °F"],
+            ),
+            (
+                "nl",
+                "Bak het brood 30 minuten op 220 graden tot de kerntemperatuur 96 graden is.",
+                Measures::Us,
+                vec!["about 425 °F", "about 205 °F"],
+            ),
+            // An oven word in the clause keeps the dial whatever is heated.
+            (
+                "es",
+                "Hornear las patatas con aceite a 200 ºC.",
+                Measures::Us,
+                vec!["about 400 °F"],
+            ),
+            (
+                "fr",
+                "Enfourner la tarte saupoudrée de sucre à 180 °C.",
+                Measures::Us,
+                vec!["about 350 °F"],
+            ),
+            (
+                "nl",
+                "Rooster de pompoen met olie op 200 °C.",
+                Measures::Us,
+                vec!["about 400 °F"],
+            ),
+            (
+                "en",
+                "Bake the candy cane cookies at 350°F.",
+                Measures::Metric,
+                vec!["about 180 °C"],
+            ),
+            (
+                "en",
+                "Crack the eggs on top and cook at 180°C.",
+                Measures::Us,
+                vec!["about 350 °F"],
+            ),
+            // A turn is no temperature beside a thermometer's.
+            (
+                "nl",
+                "Draai het vlees 90 graden en gaar tot de kernthermometer 58 graden aangeeft.",
+                Measures::Us,
+                vec!["about 136 °F"],
+            ),
+            // A dual-printed oven repeats itself; the thermometer beside it
+            // is still offered.
+            (
+                "en",
+                "Roast at 200°C (400°F) until a thermometer reads 60°C.",
+                Measures::Us,
+                vec!["about 140 °F"],
+            ),
+            ("en", "Bake at 180C/350F.", Measures::Us, vec![]),
+            ("en", "Bake at 180C/350F.", Measures::Metric, vec![]),
+        ] {
+            assert_eq!(every_offer(language, text, measures), answers, "{text}");
+        }
+        assert_eq!(
+            step_temperature_in(
+                "en",
+                "Rotate the steaks 90° and cook until the thermometer reads 55°C.",
+                Measures::Us,
+                "en",
+                Some(System::Metric)
+            )
+            .into_iter()
+            .map(|found| found.measured)
+            .collect::<Vec<_>>(),
+            vec!["about 131 °F"]
         );
     }
 

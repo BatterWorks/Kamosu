@@ -206,8 +206,12 @@ heated_to_it = [
 heated_to = [
     "tot", "op",
 ]
-oven_ties = ["oven", "heteluchtoven", "voorverwarmen", "voorverwarmde"]
+oven_ties = [
+    "oven", "heteluchtoven", "voorverwarmen", "voorverwarmde", "rooster",
+    "roosteren",
+]
 timer_adds = ["en"]
+timer_moments = ["voor", "voordat", "na", "later", "eerder"]
 # `à` folds to `a`: `2 à 3 minuten`.
 timer_ranges = ["a", "tot", "of"]
 # `tal` is the Flemish `een 10tal minuten`.

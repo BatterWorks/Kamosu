@@ -541,16 +541,15 @@ word_lists! {
     degrees: Exact,
 
     /// The words that tie a temperature to a thermometer rather than an
-    /// oven's dial wherever they sit in its sentence (#842): the thermometer
-    /// itself, a sugar syrup's stages, frying, and a joint's inside. A
-    /// temperature whose nearest such word is nearer than any of
-    /// [`oven_ties`](Self::oven_ties) converts by arithmetic. See
+    /// oven's dial anywhere in its clause (#842): the thermometer itself, a
+    /// sugar syrup's stage, frying, and a joint's inside. One of
+    /// [`oven_ties`](Self::oven_ties) in the same clause wins. See
     /// `units::temperatures::read_on`.
     thermometer_ties: Loose,
 
-    /// The words that tie a temperature to an oven's dial, which keeps the
-    /// ladder however near a thermometer word sits: *oven*, *bake*, *roast*,
-    /// *preheat* (#842).
+    /// The words that tie a temperature to an oven's dial anywhere in its
+    /// clause, which keeps the ladder whatever else the clause says: *oven*,
+    /// *bake*, *roast*, *preheat* (#842).
     oven_ties: Loose,
 
     /// The word before a tie that undoes it (#842): an *air fryer* has a dial
@@ -572,6 +571,12 @@ word_lists! {
     /// minutes* (#842). It counts only where the smaller unit is named after
     /// the number.
     timer_adds: Loose,
+
+    /// The words that make a duration after a comma or one of
+    /// [`timer_adds`](Self::timer_adds) a moment rather than more of the
+    /// length before it: *simmer 2 hours, 30 minutes **before** the end*
+    /// (#842).
+    timer_moments: Loose,
 
     /// The words that join the two ends of a timer's range, beside a dash and
     /// a slash. `a` is here for the Spanish *de 5 a 7 minutos* and takes the

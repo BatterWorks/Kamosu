@@ -164,7 +164,7 @@ const LONGEST_TIMER_SECONDS: i64 = 7 * 24 * 60 * 60;
 /// minutes*, *1 hr. 15 min.*, *1 hour and 15 minutes*. A full stop after a
 /// whole word ends the sentence, so *bake for 1 hour. 15 minutes before the
 /// end* keeps its hour, and so does *simmer 2 hours, 30 minutes before the
-/// end*, where the minutes open a clause of their own.
+/// end*, where the minutes name a moment.
 fn rest_after_unit(lists: &Words, pieces: &[Piece], unit: usize, unit_seconds: i64) -> f64 {
     let fraction = || fraction_after(pieces, unit).filter(|_| unit_seconds == HOUR);
     if let Some((end, part)) = spoken_part_after(lists, pieces, unit).or_else(fraction) {
@@ -200,15 +200,12 @@ fn rest_after_unit(lists: &Words, pieces: &[Piece], unit: usize, unit_seconds: i
     let next = pieces.get(at + 1);
     let named = matches!(next, Some(Piece::Word(word))
         if lists.seconds_each(word) == Some(smaller) || (smaller == 1 && word == "s"));
-    // Across a mark, the smaller unit must end its clause, or open no new one
-    // of its own: *simmer 2 hours, 30 minutes before the end add the peas*
-    // names a moment, not the rest of the simmer.
-    let ends_its_clause = match pieces.get(at + 2) {
-        None | Some(Piece::Stop(_)) => true,
-        Some(Piece::Word(_)) => is_a_join(lists, &lists.timer_joins, pieces, at + 2),
-        _ => false,
-    };
-    let named = named && (!marked || ends_its_clause);
+    // Across a mark or a join, a smaller unit followed by one of
+    // [`Words::timer_moments`] names a moment, not more of the length: *simmer
+    // 2 hours, 30 minutes before the end add the peas*.
+    let a_moment = matches!(pieces.get(at + 2), Some(Piece::Word(word))
+        if lists.timer_moments.has(word));
+    let named = named && !(bridged && a_moment);
     let unnamed = !bridged
         && !claimed(lists, pieces, at + 1)
         && (*count >= 10.0 || !matches!(next, Some(Piece::Word(_))));
@@ -717,6 +714,7 @@ mod tests {
             ("Asar 1 hora, 15 minutos.", "es", 4500),
             ("Braad 1 uur, 15 minuten.", "nl", 4500),
             ("Asar 1 h. 15 min.", "es", 4500),
+            ("Bake 1 hr. 15 min uncovered.", "en", 4500),
             ("Roast 1 hour, 15 minutes per pound.", "en", 4500),
             // The controls.
             ("Roast 1 hour 15 minutes.", "en", 4500),
@@ -743,6 +741,16 @@ mod tests {
                 7200,
             ),
             ("Rest 1 h. 30 minutes avant la cuisson.", "fr", 3600),
+            (
+                "Stoof 2 uur, 30 minuten voor het einde de erwten toevoegen.",
+                "nl",
+                7200,
+            ),
+            (
+                "Simmer 1 hour and 30 minutes before the end add cream.",
+                "en",
+                3600,
+            ),
         ]);
     }
 
