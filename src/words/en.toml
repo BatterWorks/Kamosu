@@ -166,6 +166,18 @@ taken_from = ["juice", "zest", "rind", "peel"]
 degrees = [
     "degrees", "degree",
 ]
+# A temperature read on a thermometer, which converts by arithmetic, and one
+# set on an oven's dial, which keeps the ladder (#842).
+thermometer_ties = [
+    "thermometer", "thermometers", "probe", "candy", "sugar", "syrup",
+    "caramel", "stage", "ball", "crack", "thread", "oil", "fry", "frying",
+    "fryer", "registers", "register", "reads", "internal",
+]
+oven_ties = [
+    "oven", "ovens", "bake", "baking", "baked", "roast", "roasting",
+    "preheat", "preheated", "broil", "broiler",
+]
+timer_adds = ["and"]
 timer_ranges = [
     "to", "or",
 ]
@@ -414,6 +426,9 @@ minute = [
 ]
 hour = [
     "hour", "hours", "hr", "hrs", "h",
+]
+abbreviated = [
+    "sec", "secs", "min", "mins", "hr", "hrs", "h",
 ]
 
 # --- The plurals no rule of `units::english_plural` reaches, each with its singular ---

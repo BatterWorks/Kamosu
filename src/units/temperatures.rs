@@ -6,7 +6,7 @@
 use crate::language::UNKNOWN;
 use crate::words::{self, Words};
 
-use super::{Measures, System, about};
+use super::{Measures, System, about, fold_loosely};
 
 /// The conventional oven ladder, never arithmetic (ADR 0016). 350°F becomes
 /// 180°C because that is the number on the dial; 400°F becomes 200°C for the
@@ -118,15 +118,20 @@ pub fn step_temperature_in(
     if found.iter().any(|temperature| temperature.scale == wanted) {
         return None;
     }
-    // The first temperature that lands on a rung, rather than simply the first
-    // number found. A French step can say `1 c. à s. d'huile ... à 180 °C`, and
-    // the `1 c` there is a spoonful — the ladder is what tells the two apart,
-    // because no oven is set to one degree.
+    // The first temperature that lands on a rung, or within a thermometer's
+    // reach, rather than simply the first number found. A French step can say
+    // `1 c. à s. d'huile ... à 180 °C`, and the `1 c` there is a spoonful —
+    // the ladder, or the thermometer's floor, is what tells the two apart,
+    // because nothing in a kitchen is set to one degree.
+    let lists = words::of(written_in_language);
     let (written, converted) = found.iter().find_map(|temperature| {
-        let converted = match (temperature.scale, wanted) {
-            (Scale::Fahrenheit, Scale::Celsius) => ladder_from_fahrenheit(temperature.degrees),
-            (Scale::Celsius, Scale::Fahrenheit) => ladder_from_celsius(temperature.degrees),
-            _ => None,
+        let converted = match read_on(lists, text, temperature) {
+            ReadOn::Dial => match (temperature.scale, wanted) {
+                (Scale::Fahrenheit, Scale::Celsius) => ladder_from_fahrenheit(temperature.degrees),
+                (Scale::Celsius, Scale::Fahrenheit) => ladder_from_celsius(temperature.degrees),
+                _ => None,
+            },
+            ReadOn::Thermometer => by_arithmetic(temperature.degrees, temperature.scale),
         }?;
         Some((temperature, converted))
     })?;
@@ -166,6 +171,101 @@ struct FoundTemperature {
     scale: Scale,
     start: usize,
     end: usize,
+}
+
+/// What a temperature in a Step is read on, which decides how it converts
+/// (#842).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum ReadOn {
+    /// An oven's dial, which converts on the ladder (ADR 0016).
+    Dial,
+    /// A thermometer in a syrup, in frying oil or in a joint of meat, which
+    /// converts by arithmetic: 118 °C is the soft ball stage, and the ladder's
+    /// 250 °F would be the next one.
+    Thermometer,
+}
+
+/// **What the Step's words tie this temperature to**: a thermometer where,
+/// within its sentence, the nearest of [`Words::thermometer_ties`] is nearer
+/// than any of [`Words::oven_ties`], counted in words, and the dial otherwise.
+/// A tie, and a sentence with neither, is the dial, as every Step was before.
+///
+/// So *roast in the oven at 200 °C until a meat thermometer reads 60 °C* keeps
+/// its oven on the ladder, and *heat the oil to 180 °C, then bake at 200 °C*
+/// reads the oil's on a thermometer and the oven's on the dial.
+fn read_on(lists: &Words, text: &str, temperature: &FoundTemperature) -> ReadOn {
+    let ends = sentence_ends(text);
+    let opens = ends
+        .iter()
+        .rev()
+        .find(|end| **end <= temperature.start)
+        .copied()
+        .unwrap_or(0);
+    let closes = ends
+        .iter()
+        .find(|end| **end > temperature.end)
+        .map_or(text.len(), |end| end - 1);
+    let before = words_in(&text[opens..temperature.start]);
+    let after = words_in(&text[temperature.end..closes]);
+    let nearest = |ties: &words::Loose| {
+        let behind = before.iter().rev().position(|word| ties.has(word));
+        let ahead = after.iter().position(|word| ties.has(word));
+        behind.into_iter().chain(ahead).min()
+    };
+    match (nearest(&lists.thermometer_ties), nearest(&lists.oven_ties)) {
+        (Some(thermometer), Some(oven)) if thermometer < oven => ReadOn::Thermometer,
+        (Some(_), None) => ReadOn::Thermometer,
+        _ => ReadOn::Dial,
+    }
+}
+
+/// Where each sentence of a Step after the first begins, in bytes: after a
+/// full stop, a question or exclamation mark or a semicolon followed by a
+/// space or the end, and after a new line. A full stop inside a number,
+/// `1.5`, ends nothing.
+fn sentence_ends(text: &str) -> Vec<usize> {
+    let mut characters = text.char_indices().peekable();
+    let mut ends = Vec::new();
+    while let Some((at, character)) = characters.next() {
+        let next = characters.peek().map(|(_, next)| *next);
+        let ends_here = character == '\n'
+            || (matches!(character, '.' | '!' | '?' | ';') && next.is_none_or(char::is_whitespace));
+        if ends_here {
+            ends.push(at + character.len_utf8());
+        }
+    }
+    ends
+}
+
+/// The words of a stretch of text, folded as the word lists are.
+fn words_in(text: &str) -> Vec<String> {
+    text.split(|c: char| !c.is_alphabetic())
+        .filter(|word| !word.is_empty())
+        .map(fold_loosely)
+        .collect()
+}
+
+/// The coldest and hottest a thermometer in a kitchen is read at, in Celsius:
+/// chocolate tempered at about 27 °C, and oil past smoking. Below it a `1 c.`
+/// is a French spoonful, not a degree, and above it no syrup or oil goes.
+const THERMOMETER_CELSIUS: std::ops::RangeInclusive<f64> = 20.0..=300.0;
+
+/// A thermometer's temperature in the other system, by arithmetic and rounded
+/// to the degree, or nothing where it is no thermometer's reading.
+fn by_arithmetic(degrees: i32, scale: Scale) -> Option<i32> {
+    let degrees = f64::from(degrees);
+    let celsius = match scale {
+        Scale::Celsius => degrees,
+        Scale::Fahrenheit => (degrees - 32.0) * 5.0 / 9.0,
+    };
+    if !THERMOMETER_CELSIUS.contains(&celsius) {
+        return None;
+    }
+    let converted = match scale {
+        Scale::Celsius => degrees * 9.0 / 5.0 + 32.0,
+        Scale::Fahrenheit => celsius,
+    };
+    Some(converted.round() as i32)
 }
 
 /// Read an American dial and answer with the metric one. The rungs are 25°F
@@ -245,17 +345,12 @@ fn temperatures_written(
     text: &str,
     written_in: Option<System>,
 ) -> Vec<FoundTemperature> {
-    // Dutch sites type a temperature with the ordinal sign as often as the
-    // degree sign: `160 ºC`. The two are as long as each other in bytes.
+    // A temperature is typed with the ordinal sign as often as the degree
+    // sign, `160 ºC`, in Dutch and Spanish alike, and in any Language (#842).
+    // The two are as long as each other in bytes.
     let characters: Vec<char> = text
         .chars()
-        .map(|c| {
-            if lists.is_dutch() && c == 'º' {
-                '°'
-            } else {
-                c
-            }
-        })
+        .map(|c| if c == 'º' { '°' } else { c })
         .collect();
     // Where each character starts in bytes, and the text's end after the last.
     let bytes: Vec<usize> = text
@@ -569,6 +664,161 @@ mod tests {
         // Already in a metric reader's measures, and no oven at all.
         assert_eq!(dutch_oven("Op 180 graden.", Measures::Metric), None);
         assert_eq!(dutch_oven("Draai het deeg 90 graden.", Measures::Us), None);
+    }
+
+    fn offered(language: &str, text: &str, measures: Measures) -> Option<String> {
+        step_temperature_in(language, text, measures, "en", None).map(|found| found.measured)
+    }
+
+    #[test]
+    fn the_ordinal_sign_reads_as_a_degree_in_every_language() {
+        for (language, text) in [
+            ("es", "Precalentar el horno a 180 ºC."),
+            ("fr", "Préchauffer le four à 180 ºC."),
+            ("en", "Preheat the oven to 180 ºC."),
+            ("nl", "Verwarm de oven voor op 180 ºC."),
+            (UNKNOWN, "Precalentar el horno a 180 ºC."),
+            // The control.
+            ("es", "Hornear a 180 °C durante 20 minutos."),
+        ] {
+            assert_eq!(
+                offered(language, text, Measures::Us),
+                Some("about 350 °F".into()),
+                "{text} {language}"
+            );
+        }
+        // A Spanish ordinal stays no temperature.
+        assert_eq!(
+            offered("es", "1º Cortar la cebolla en el horno.", Measures::Us),
+            None
+        );
+    }
+
+    #[test]
+    fn a_thermometer_temperature_converts_by_arithmetic() {
+        for (language, text, measures, answer) in [
+            (
+                "en",
+                "Boil the syrup to 118°C on a sugar thermometer.",
+                Measures::Us,
+                "about 244 °F",
+            ),
+            (
+                "en",
+                "Cook until it reaches 115 °C on a candy thermometer.",
+                Measures::Us,
+                "about 239 °F",
+            ),
+            (
+                "en",
+                "Boil the sugar to 240 °F, the soft ball stage.",
+                Measures::Metric,
+                "about 116 °C",
+            ),
+            (
+                "en",
+                "Heat the oil to 350°F and fry the fritters in batches.",
+                Measures::Metric,
+                "about 177 °C",
+            ),
+            (
+                "en",
+                "Deep-fry at 180 °C until golden.",
+                Measures::Us,
+                "about 356 °F",
+            ),
+            (
+                "en",
+                "Roast until a meat thermometer reads 60°C.",
+                Measures::Us,
+                "about 140 °F",
+            ),
+            (
+                "fr",
+                "Cuire le sirop à 118 °C au thermomètre.",
+                Measures::Us,
+                "about 244 °F",
+            ),
+            (
+                "fr",
+                "Faites chauffer l'huile à 170 °C et faites frire les beignets.",
+                Measures::Us,
+                "about 338 °F",
+            ),
+            (
+                "es",
+                "Calienta el almíbar a 118 ºC con un termómetro.",
+                Measures::Us,
+                "about 244 °F",
+            ),
+            (
+                "es",
+                "Calienta el aceite a 180 °C y fríe las croquetas.",
+                Measures::Us,
+                "about 356 °F",
+            ),
+            (
+                "nl",
+                "Verhit de suiker tot 118 °C, meet met een suikerthermometer.",
+                Measures::Us,
+                "about 244 °F",
+            ),
+            (
+                "nl",
+                "Verhit de frituurolie tot 175 °C.",
+                Measures::Us,
+                "about 347 °F",
+            ),
+        ] {
+            assert_eq!(
+                offered(language, text, measures),
+                Some(answer.into()),
+                "{text}"
+            );
+        }
+    }
+
+    #[test]
+    fn an_oven_keeps_the_ladder_beside_a_thermometer() {
+        // The oven is nearer its own temperature than the thermometer is.
+        assert_eq!(
+            offered(
+                "en",
+                "Roast in the oven at 200°C until a meat thermometer reads 60°C.",
+                Measures::Us
+            ),
+            Some("about 400 °F".into())
+        );
+        assert_eq!(
+            offered(
+                "en",
+                "Preheat the oven to 350°F. Heat the oil in a pan.",
+                Measures::Metric
+            ),
+            Some("about 180 °C".into())
+        );
+        assert_eq!(
+            offered(
+                "en",
+                "Toss the potatoes in oil and roast at 400°F.",
+                Measures::Metric
+            ),
+            Some("about 200 °C".into())
+        );
+        // A spoonful of oil is no temperature, however near the oil.
+        assert_eq!(
+            offered(
+                "fr",
+                "Faites chauffer 1 c. à s. d'huile, puis enfournez à 180 °C.",
+                Measures::Us
+            ),
+            Some("about 350 °F".into())
+        );
+        // The control: an oven alone, as before.
+        assert_eq!(
+            offered("en", "Bake at 118°C for 2 hours.", Measures::Us),
+            Some("about 250 °F".into())
+        );
     }
 
     #[test]

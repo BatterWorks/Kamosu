@@ -162,6 +162,15 @@ taken_from = ["jus", "zeste", "zestes", "écorce"]
 degrees = [
     "degrés", "degres",
 ]
+thermometer_ties = [
+    "thermomètre", "sonde", "sucre", "sirop", "caramel", "huile", "friture",
+    "frire", "frit", "frits", "friteuse",
+]
+oven_ties = [
+    "four", "enfourner", "enfournez", "préchauffer", "préchauffez",
+    "préchauffé",
+]
+timer_adds = ["et"]
 timer_ranges = [
     "a", "ou",
 ]
@@ -414,6 +423,9 @@ minute = [
 ]
 hour = [
     "heure", "heures", "h",
+]
+abbreviated = [
+    "min", "mn", "h",
 ]
 
 # --- What a Step calls a food by that its name never holds, and the names it stands for ---

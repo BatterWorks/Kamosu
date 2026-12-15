@@ -141,6 +141,9 @@ pub struct Durations {
     minute: Loose,
     hour: Loose,
     quarter_hour: Loose,
+    /// The duration words above that are shortened, `hr`, `min`: a full stop
+    /// after one ends no sentence, so *1 hr. 15 min.* is one duration (#842).
+    abbreviated: Loose,
 }
 
 /// Adding one file's words to another's.
@@ -178,6 +181,7 @@ impl Gather for Durations {
         self.minute.gather(from.minute);
         self.hour.gather(from.hour);
         self.quarter_hour.gather(from.quarter_hour);
+        self.abbreviated.gather(from.abbreviated);
     }
 }
 
@@ -534,6 +538,23 @@ word_lists! {
 
     /// What a degree is called, between a number and its `C` or `F`.
     degrees: Exact,
+
+    /// The words that tie a temperature to a thermometer rather than an
+    /// oven's dial (#842): the thermometer itself, a sugar syrup and its
+    /// stages, and oil and frying. A temperature whose nearest such word in
+    /// its sentence is nearer than any of [`oven_ties`](Self::oven_ties)
+    /// converts by arithmetic. See `units::temperatures::read_on`.
+    thermometer_ties: Loose,
+
+    /// The words that tie a temperature to an oven's dial, which keeps the
+    /// ladder however near a thermometer word sits: *oven*, *bake*, *roast*,
+    /// *preheat* (#842).
+    oven_ties: Loose,
+
+    /// The word that adds a duration's smaller unit to it, *1 hour **and** 15
+    /// minutes* (#842). It counts only where the smaller unit is named after
+    /// the number.
+    timer_adds: Loose,
 
     /// The words that join the two ends of a timer's range, beside a dash and
     /// a slash. `a` is here for the Spanish *de 5 a 7 minutos* and takes the
@@ -926,6 +947,12 @@ impl Words {
     /// Whether these are the Dutch words, and read by Dutch grammar.
     pub fn is_dutch(&self) -> bool {
         self.grammar == Grammar::Dutch
+    }
+
+    /// Whether this duration word is a shortened one, `hr` or `min`, which a
+    /// full stop may follow inside one duration (#842).
+    pub fn abbreviated_duration(&self, word: &str) -> bool {
+        self.durations.abbreviated.has(word)
     }
 
     /// What one of this duration word is worth in seconds, or nothing where
