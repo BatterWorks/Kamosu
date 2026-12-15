@@ -5687,7 +5687,9 @@ pub static OPERATIONS: LazyLock<Vec<Operation>> = LazyLock::new(|| {
                       how many Reading rows, without moving any of them. A \
                       Merge cannot be undone and refuses to run until this \
                       figure is said back to it, so this saying is its safety \
-                      net rather than a courtesy.",
+                      net rather than a courtesy. It gives the Cup Weight each \
+                      Food's lines use, a figure Kamosu ships included, and \
+                      cup_weight_conflict when the two differ.",
             permission: Permission::Operator,
             kind: Kind::Immediate,
             write: false,
@@ -8651,10 +8653,13 @@ fn merge_preview_schema() -> Value {
             "ingredient_lines": { "type": "integer", "minimum": 0 },
             "readings": { "type": "integer", "minimum": 0 },
             "cup_weight_conflict": { "type": "boolean" },
+            "survivor_cup_weight_grams": { "type": ["number", "null"] },
+            "absorbed_cup_weight_grams": { "type": ["number", "null"] },
         },
         "required": [
             "survivor", "absorbed", "ingredient_lines", "readings",
-            "cup_weight_conflict",
+            "cup_weight_conflict", "survivor_cup_weight_grams",
+            "absorbed_cup_weight_grams",
         ],
         "additionalProperties": false,
     })

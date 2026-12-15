@@ -182,8 +182,16 @@ impl Core {
             // Reading forward, and here there is none to carry. A line paired
             // with the one it renders takes that line's Food (#356).
             Ok(
-                read_unread_lines(conn, &version_id, &language, &content, None, Some(&translates))
-                    .foods_created,
+                read_unread_lines(
+                    conn,
+                    &version_id,
+                    &language,
+                    &content,
+                    None,
+                    Some(&translates),
+                    Some(&caller.person_id),
+                )
+                .foods_created,
             )
         })?;
 

@@ -2438,6 +2438,13 @@ pub const MIGRATIONS: &[Migration] = &[
         "#,
         ..Migration::SQL_ONLY
     },
+    Migration {
+        version: 79,
+        description: "the Foods an Unknown-language recipe made get a name (#844)",
+        sql: "",
+        foreign_keys_off: false,
+        then: Some(crate::core::name_the_nameless_foods),
+    },
 ];
 
 /// Migration 41's Rust half: a correction carried forward by a later save.
@@ -3026,6 +3033,118 @@ mod tests {
         assert_eq!(
             read("SELECT sent_yield FROM planned_meals WHERE id = 'pm_b'"),
             [None]
+        );
+    }
+
+    /// **Migration 79 names the Foods an Unknown-language recipe made**
+    /// (#844): one whose word another Food answers to in a real Language is
+    /// folded into it, unless their Cup Weights disagree, when it is named
+    /// and left as a Merge Suggestion; one nothing answers to is named in the
+    /// Reading Language of the cook whose recipe reads it.
+    #[test]
+    fn migration_79_names_the_foods_an_unknown_language_recipe_made() {
+        let dir = tempfile::tempdir().unwrap();
+        let before_79 = MIGRATIONS
+            .iter()
+            .position(|m| m.version == 79)
+            .expect("migration 79");
+        {
+            let old = Db::open_with_migrations(dir.path(), &MIGRATIONS[..before_79]).unwrap();
+            old.with_conn(|conn| {
+                conn.pragma_update(None, "foreign_keys", "OFF").unwrap();
+                conn.execute_batch(
+                    r#"
+                    INSERT INTO people (id, name, is_operator, reading_language)
+                      VALUES ('p', 'Stéphane', 0, 'fr');
+                    INSERT INTO versions (id, content) VALUES ('v1', '{"title":"Pain"}');
+                    INSERT INTO branches (id, lineage_id, cookbook_id, hand_id, language, head_version_id)
+                      VALUES ('b1', 'l1', 'c1', 'h', 'unknown', 'v1');
+                    INSERT INTO branch_versions (branch_id, sequence, version_id, hand_id)
+                      VALUES ('b1', 1, 'v1', 'p');
+                    INSERT INTO foods (id, cup_weight_grams, created_at) VALUES
+                      ('f_flour', NULL, '2026-01-01'),
+                      ('f_sugar', 200.0, '2026-01-02'),
+                      ('f_u1', NULL, '2026-01-03'),
+                      ('f_u2', NULL, '2026-01-04'),
+                      ('f_u3', 150.0, '2026-01-05'),
+                      ('f_two', NULL, '2026-01-06'),
+                      ('f_mixed', NULL, '2026-01-07');
+                    INSERT INTO food_names (food_id, language, name, name_folded, position) VALUES
+                      ('f_flour', 'en', 'flour', 'flour', 0),
+                      ('f_sugar', 'en', 'sugar', 'sugar', 0),
+                      ('f_u1', 'unknown', 'flour', 'flour', 0),
+                      ('f_u1', 'unknown', 'farina', 'farina', 1),
+                      ('f_two', 'en', 'wholemeal flour', 'wholemeal flour', 0),
+                      ('f_two', 'en', 'bread flour', 'bread flour', 1),
+                      ('f_mixed', 'en', 'grain', 'grain', 0),
+                      ('f_mixed', 'unknown', 'flour', 'flour', 0),
+                      ('f_u2', 'unknown', 'zuckerli', 'zuckerli', 0),
+                      ('f_u3', 'unknown', 'sugar', 'sugar', 0);
+                    INSERT INTO readings (version_id, line_index, target, food_id) VALUES
+                      ('v1', 0, 'flour', 'f_u1'),
+                      ('v1', 1, 'zuckerli', 'f_u2'),
+                      ('v1', 2, 'sugar', 'f_u3');
+                    "#,
+                )
+                .map_err(|e| OpError::internal(e.to_string()))
+            })
+            .unwrap();
+        }
+        let db = Db::open(dir.path()).unwrap();
+        let read = |sql: &str| -> Vec<String> {
+            db.with_conn(|conn| {
+                let mut statement = conn.prepare(sql).unwrap();
+                Ok(statement
+                    .query_map([], |row| row.get(0))
+                    .unwrap()
+                    .collect::<Result<_, _>>()
+                    .unwrap())
+            })
+            .unwrap()
+        };
+        assert_eq!(
+            read("SELECT food_id FROM readings ORDER BY line_index"),
+            ["f_flour", "f_u2", "f_u3"],
+            "the flour line reads the flour every other recipe reads"
+        );
+        assert_eq!(
+            read("SELECT id FROM foods WHERE id = 'f_u1'"),
+            [] as [&str; 0]
+        );
+        assert_eq!(
+            read(
+                "SELECT food_id || ' ' || language || ':' || name FROM food_names \
+                  ORDER BY food_id, language, position"
+            ),
+            [
+                "f_flour en:flour",
+                "f_flour fr:farina",
+                "f_mixed en:grain",
+                "f_mixed en:flour",
+                "f_sugar en:sugar",
+                "f_two en:wholemeal flour",
+                "f_two en:bread flour",
+                "f_u2 fr:zuckerli",
+                "f_u3 fr:sugar",
+            ],
+            "no Food keeps a name in unknown, and the flour keeps every word it was read by"
+        );
+        assert_eq!(
+            read(
+                "SELECT food_a_id || ' ' || food_b_id FROM merge_suggestions \
+                  ORDER BY food_a_id, food_b_id"
+            ),
+            ["f_flour f_mixed", "f_sugar f_u3"],
+            "two sugars that disagree about a cup, and two Foods that both have names, are the Operator's to join"
+        );
+        assert_eq!(
+            read("SELECT CAST(cup_weight_grams AS TEXT) FROM foods WHERE id = 'f_two'"),
+            ["127.0"],
+            "a cup of it weighs what its lines read before the upgrade"
+        );
+        assert_eq!(
+            read("SELECT CAST(cup_weight_grams AS TEXT) FROM foods WHERE id = 'f_u3'"),
+            ["150.0"]
         );
     }
 

@@ -92,7 +92,10 @@ impl Core {
                 continue;
             };
             read += self.db().with_conn(|conn| {
-                Ok(read_unread_lines(conn, &version_id, &language, &content, None, None).written)
+                Ok(
+                    read_unread_lines(conn, &version_id, &language, &content, None, None, None)
+                        .written,
+                )
             })?;
         }
         Ok(json!({ "read": read }))
@@ -383,12 +386,16 @@ impl Core {
 
             let food_id = target
                 .map(|word| {
-                    resolve_food_for_word(
+                    let named_in =
+                        naming_language(conn, &language, &head_version_id, Some(person_id));
+                    resolve_line_word(
                         conn,
                         &language,
+                        &named_in,
                         word,
                         Some((head_version_id.as_str(), line_index)),
                     )
+                    .map(|(food_id, _)| food_id)
                 })
                 .transpose()?;
 
@@ -650,6 +657,8 @@ impl Core {
                 "readings": moving.readings,
                 "cup_weight_conflict": cup_weight_conflict(conn, survivor_food_id, absorbed_food_id)?
                     .is_some(),
+                "survivor_cup_weight_grams": cup_weight_used(conn, survivor_food_id)?,
+                "absorbed_cup_weight_grams": cup_weight_used(conn, absorbed_food_id)?,
             }))
         })
     }
@@ -720,11 +729,15 @@ impl Core {
                         "these two Foods disagree about Cup Weight: say which figure survives",
                     ));
                 }
-                (None, None) => {
-                    let survivor: Option<f64> = cup_weight_of(conn, survivor_food_id)?;
-                    survivor.or(cup_weight_of(conn, absorbed_food_id)?)
-                }
+                (None, None) => cup_weight_used(conn, survivor_food_id)?
+                    .or(cup_weight_used(conn, absorbed_food_id)?),
             };
+            // A figure a person set on either Food stays one a person set.
+            let set_by_a_person = [
+                cup_weight_of(conn, survivor_food_id)?,
+                cup_weight_of(conn, absorbed_food_id)?,
+            ]
+            .contains(&surviving_cup_weight);
 
             let carried = food_names_in_order(conn, absorbed_food_id)?;
 
@@ -733,12 +746,6 @@ impl Core {
                 params![survivor_food_id, absorbed_food_id],
             )
             .map_err(|e| OpError::internal(format!("cannot move Readings: {e}")))?;
-
-            conn.execute(
-                "UPDATE foods SET cup_weight_grams = ?2 WHERE id = ?1",
-                params![survivor_food_id, surviving_cup_weight],
-            )
-            .map_err(|e| OpError::internal(format!("cannot set the surviving Cup Weight: {e}")))?;
 
             // The absorbed Food's own rows go first, so the duplicate-name
             // check below finds only third Foods rather than the one going
@@ -775,6 +782,23 @@ impl Core {
                     )?;
                 }
             }
+
+            // The surviving figure is written on the survivor, unless the
+            // joined names alone give it from the shipped table. Left to the
+            // names, the first with a figure would decide, and the two Foods'
+            // names together may hold two (#844).
+            let stored = match surviving_cup_weight {
+                Some(_) if set_by_a_person => surviving_cup_weight,
+                Some(grams) if shipped_cup_weight_of(conn, survivor_food_id)? == Some(grams) => {
+                    None
+                }
+                other => other,
+            };
+            conn.execute(
+                "UPDATE foods SET cup_weight_grams = ?2 WHERE id = ?1",
+                params![survivor_food_id, stored],
+            )
+            .map_err(|e| OpError::internal(format!("cannot set the surviving Cup Weight: {e}")))?;
 
             Ok(json!({
                 "food": food_summary(conn, survivor_food_id, person_id)?,
@@ -826,6 +850,158 @@ impl Core {
             Ok(())
         })
     }
+}
+
+/// **Migration 79's Rust half** (#844), in two parts.
+///
+/// First, a Food whose lines read a shipped Cup Weight that the new fixed
+/// order of its names would change keeps the figure it read: the order used
+/// to be the table's own, by each name's folded spelling, and is now the
+/// order the Food holds its names in. No amount moves on upgrading.
+///
+/// Then every Food a recipe in Unknown Language made, which holds its words
+/// in `unknown` and so shows no reader a name, is given one. Where a Food
+/// answers to one of its words in a real Language, it is folded into that
+/// Food (the busiest, where several do), as a line read today would be.
+/// Where the two disagree about the Cup Weight their lines use, the fold
+/// would change an amount, so its words move to a real Language instead and
+/// a Merge Suggestion leaves the join to the Operator. A Food nothing answers
+/// to keeps its words, in the Language [`naming_language`] gives a Version
+/// that reads it. A Food that has a name in a real Language besides is never
+/// folded: joining two named Foods is the Operator's (ADR 0022).
+pub(crate) fn name_the_nameless_foods(conn: &Connection) -> Result<(), String> {
+    keep_the_cup_weights_lines_read(conn)
+        .and_then(|()| give_nameless_foods_a_name(conn))
+        .map_err(|e| format!("cannot name the nameless Foods: {e}"))
+}
+
+fn keep_the_cup_weights_lines_read(conn: &Connection) -> Result<(), OpError> {
+    let fail = |e: rusqlite::Error| OpError::internal(format!("cannot read Food names: {e}"));
+    let foods: Vec<(String, String)> = conn
+        .prepare(
+            "SELECT foods.id, group_concat(food_names.name, char(31) \
+                    ORDER BY food_names.language, food_names.name_folded) \
+               FROM foods JOIN food_names ON food_names.food_id = foods.id \
+              WHERE foods.cup_weight_grams IS NULL GROUP BY foods.id",
+        )
+        .map_err(fail)?
+        .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
+        .map_err(fail)?
+        .collect::<Result<_, _>>()
+        .map_err(fail)?;
+    for (food_id, names) in foods {
+        let read = units::shipped_cup_weight(names.split('\u{1f}'));
+        if read.is_some() && read != shipped_cup_weight_of(conn, &food_id)? {
+            conn.execute(
+                "UPDATE foods SET cup_weight_grams = ?2 WHERE id = ?1",
+                params![food_id, read],
+            )
+            .map_err(|e| OpError::internal(format!("cannot keep a Cup Weight: {e}")))?;
+        }
+    }
+    Ok(())
+}
+
+fn give_nameless_foods_a_name(conn: &Connection) -> Result<(), OpError> {
+    let fail = |e: rusqlite::Error| OpError::internal(format!("cannot read Food names: {e}"));
+    let nameless: Vec<String> = conn
+        .prepare(
+            "SELECT DISTINCT food_names.food_id FROM food_names JOIN foods ON foods.id = food_names.food_id \
+              WHERE food_names.language = ?1 ORDER BY foods.created_at, foods.id",
+        )
+        .map_err(fail)?
+        .query_map(params![crate::language::UNKNOWN], |row| row.get(0))
+        .map_err(fail)?
+        .collect::<Result<_, _>>()
+        .map_err(fail)?;
+    for food_id in nameless {
+        let held = food_names_in_order(conn, &food_id)?;
+        let words: Vec<&str> = held
+            .iter()
+            .filter(|(language, _)| crate::language::is_stated_unknown(language))
+            .map(|(_, word)| word.as_str())
+            .collect();
+        let named_elsewhere = words.len() < held.len();
+        let hits: Vec<String> = foods_answering_any_of(conn, &words)?
+            .into_iter()
+            .filter(|hit| *hit != food_id)
+            .collect();
+        let answering = if hits.is_empty() {
+            None
+        } else {
+            Some(busiest_food(conn, &hits, None)?)
+        };
+
+        let read_in: Option<String> = conn
+            .query_row(
+                "SELECT readings.version_id FROM readings \
+                   JOIN branch_versions ON branch_versions.version_id = readings.version_id \
+                  WHERE readings.food_id = ?1 \
+                  ORDER BY branch_versions.created_at DESC, branch_versions.branch_id LIMIT 1",
+                params![food_id],
+                |row| row.get(0),
+            )
+            .optional()
+            .map_err(fail)?;
+        let language = match &read_in {
+            Some(version_id) => naming_language(conn, crate::language::UNKNOWN, version_id, None),
+            None => NAMED_IN_WITH_NOBODY_TO_ASK.to_string(),
+        };
+
+        if let Some(into) = &answering
+            && !named_elsewhere
+            && cup_weight_conflict(conn, into, &food_id)?.is_none()
+        {
+            let surviving = cup_weight_used(conn, into)?.or(cup_weight_used(conn, &food_id)?);
+            conn.execute(
+                "UPDATE readings SET food_id = ?1 WHERE food_id = ?2",
+                params![into, food_id],
+            )
+            .map_err(|e| OpError::internal(format!("cannot move Readings: {e}")))?;
+            // A word of its own the other Food does not answer to is kept, so
+            // the next line naming it finds this Food rather than making one.
+            for word in &words {
+                if !foods_answering_in_any_language(conn, word)?.contains(into) {
+                    add_food_name(conn, into, &language, word)?;
+                }
+            }
+            erase_food(conn, &food_id)?;
+            if cup_weight_used(conn, into)? != surviving {
+                conn.execute(
+                    "UPDATE foods SET cup_weight_grams = ?2 WHERE id = ?1",
+                    params![into, surviving],
+                )
+                .map_err(|e| OpError::internal(format!("cannot set a Cup Weight: {e}")))?;
+            }
+            continue;
+        }
+
+        conn.execute(
+            "DELETE FROM food_names WHERE food_id = ?1 AND language = ?2",
+            params![food_id, crate::language::UNKNOWN],
+        )
+        .map_err(|e| OpError::internal(format!("cannot rename a Food: {e}")))?;
+        for word in &words {
+            add_food_name(conn, &food_id, &language, word)?;
+            for other in foods_already_answering_to(conn, &language, word, &food_id)? {
+                record_merge_suggestion(
+                    conn,
+                    &food_id,
+                    &other,
+                    "name_typed_onto_another",
+                    &[(language.as_str(), *word)],
+                )?;
+            }
+        }
+        if let Some(into) = answering {
+            let named: Vec<(&str, &str)> = words
+                .iter()
+                .map(|word| (language.as_str(), *word))
+                .collect();
+            record_merge_suggestion(conn, &food_id, &into, "name_typed_onto_another", &named)?;
+        }
+    }
+    Ok(())
 }
 
 /// How much a Merge is about to move, in the two numbers that differ.
@@ -938,8 +1114,61 @@ fn cup_weight_of(conn: &Connection, food_id: &str) -> Result<Option<f64>, OpErro
     .map_err(|e| OpError::internal(format!("cannot read a Food's Cup Weight: {e}")))
 }
 
-/// The two figures, when both Foods know one and the two disagree — the one
-/// case where a Merge has a question only the Operator can answer.
+/// **The Cup Weight a Food's lines use** (#844): the figure a person set on
+/// it, and otherwise Kamosu's shipped figure for the first of its names that
+/// has one, in the order [`readings_to_measure`] reads them, and otherwise
+/// the shipped figure of the word its lines name.
+fn cup_weight_used(conn: &Connection, food_id: &str) -> Result<Option<f64>, OpError> {
+    if let Some(grams) = cup_weight_of(conn, food_id)? {
+        return Ok(Some(grams));
+    }
+    if let Some(grams) = shipped_cup_weight_of(conn, food_id)? {
+        return Ok(Some(grams));
+    }
+    // Where its names give none, a line reads the figure of its own word,
+    // which a renamed Food's lines still hold.
+    let fail = |e: rusqlite::Error| OpError::internal(format!("cannot read a Food's lines: {e}"));
+    let targets: Vec<String> = conn
+        .prepare(&format!(
+            "SELECT DISTINCT target FROM readings \
+              WHERE food_id = ?1 AND target IS NOT NULL AND {REACHABLE_READING} ORDER BY target"
+        ))
+        .map_err(fail)?
+        .query_map(params![food_id], |row| row.get(0))
+        .map_err(fail)?
+        .collect::<Result<_, _>>()
+        .map_err(fail)?;
+    Ok(units::shipped_cup_weight(
+        targets.iter().map(String::as_str),
+    ))
+}
+
+/// The shipped figure a Food's names give, the first name with one deciding,
+/// in the fixed order [`NAMES_IN_ORDER`] gives.
+fn shipped_cup_weight_of(conn: &Connection, food_id: &str) -> Result<Option<f64>, OpError> {
+    let names: Option<String> = conn
+        .query_row(
+            &format!("SELECT {NAMES_IN_ORDER} FROM food_names WHERE food_id = ?1"),
+            params![food_id],
+            |row| row.get(0),
+        )
+        .map_err(|e| OpError::internal(format!("cannot read a Food's names: {e}")))?;
+    Ok(units::shipped_cup_weight(
+        names.as_deref().unwrap_or_default().split('\u{1f}'),
+    ))
+}
+
+/// A Food's names joined by char(31), the ASCII unit separator, in one fixed
+/// order: by Language, then as the Food holds them. Which shipped Cup Weight
+/// a Food takes hangs on the order where two names have different ones, so
+/// it is never the order SQLite happens to return rows in (#844). A control
+/// character, so no name a cook could type contains one.
+const NAMES_IN_ORDER: &str = "group_concat(food_names.name, char(31) \
+                              ORDER BY food_names.language, food_names.position)";
+
+/// The two figures, when the two Foods' lines use different ones, shipped
+/// figures included (#844). It is the one case where a Merge has a question
+/// only the Operator can answer.
 fn cup_weight_conflict(
     conn: &Connection,
     survivor_food_id: &str,
@@ -947,8 +1176,8 @@ fn cup_weight_conflict(
 ) -> Result<Option<(f64, f64)>, OpError> {
     Ok(
         match (
-            cup_weight_of(conn, survivor_food_id)?,
-            cup_weight_of(conn, absorbed_food_id)?,
+            cup_weight_used(conn, survivor_food_id)?,
+            cup_weight_used(conn, absorbed_food_id)?,
         ) {
             (Some(survivor), Some(absorbed)) if survivor != absorbed => Some((survivor, absorbed)),
             _ => None,
@@ -1188,7 +1417,12 @@ fn reread_version(
                 let food_id = now
                     .target
                     .as_deref()
-                    .map(|word| resolve_food_for_word(conn, &version.language, word, None))
+                    .map(|word| {
+                        let named_in =
+                            naming_language(conn, &version.language, &version.version_id, None);
+                        resolve_line_word(conn, &version.language, &named_in, word, None)
+                            .map(|(food_id, _)| food_id)
+                    })
                     .transpose()?;
                 conn.execute(
                     "INSERT INTO readings (version_id, line_index, amount, unit, target, food_id, lineage_id, by_hand) \
@@ -1265,7 +1499,11 @@ pub(super) fn read_unread_lines(
     content: &Value,
     lines: Option<&HashSet<usize>>,
     renders: Option<&str>,
+    saver: Option<&str>,
 ) -> LinesRead {
+    // Read once, and only for a recipe in Unknown Language: where its word
+    // makes a Food, the Food is named in this Language (#844).
+    let named_in = std::cell::OnceCell::new();
     let no_lines = Vec::new();
     let ingredients = content["ingredients"].as_array().unwrap_or(&no_lines);
     let rendered = renders.and_then(|source| RenderedFoods::of(conn, source, ingredients));
@@ -1307,13 +1545,15 @@ pub(super) fn read_unread_lines(
             .map(|word| match &taken {
                 Some(food_id) => Ok::<_, OpError>(food_id.clone()),
                 None => {
+                    let named_in: &String =
+                        named_in.get_or_init(|| naming_language(conn, language, version_id, saver));
                     let (food_id, created) =
-                        resolve_or_create_food(conn, &[(language, word)], None)?;
+                        resolve_line_word(conn, language, named_in, word, None)?;
                     if created {
                         read.foods_created.push(CreatedFood {
                             food_id: food_id.clone(),
                             name: word.to_string(),
-                            language: language.to_string(),
+                            language: named_in.clone(),
                             line_indexes: Vec::new(),
                         });
                     }
@@ -1949,18 +2189,16 @@ pub(super) fn readings_to_measure(
     conn: &Connection,
     version_id: &str,
 ) -> Result<Vec<Measurable>, OpError> {
-    // char(31), the ASCII unit separator, joins a Food's names: it is a control
-    // character, so no name a cook could type contains one.
     let mut statement = conn
-        .prepare(
+        .prepare(&format!(
             "SELECT readings.line_index, readings.amount, readings.unit, readings.target, \
                     foods.cup_weight_grams, \
-                    (SELECT group_concat(food_names.name, char(31)) FROM food_names \
+                    (SELECT {NAMES_IN_ORDER} FROM food_names \
                       WHERE food_names.food_id = readings.food_id), \
                     readings.food_id \
                FROM readings LEFT JOIN foods ON foods.id = readings.food_id \
               WHERE readings.version_id = ?1",
-        )
+        ))
         .map_err(|e| OpError::internal(format!("cannot read Readings to measure: {e}")))?;
     let rows = statement
         .query_map(params![version_id], |row| {
@@ -2415,7 +2653,7 @@ pub(super) fn names_json(named: &[(String, String)]) -> Vec<Value> {
 /// overwritten still carrying its old Food.
 ///
 /// A Reading or Kamosu's own parser always arrives knowing exactly one name
-/// ("one rule at every door" — ADR 0022), which is what `resolve_food_for_word`
+/// ("one rule at every door" — ADR 0022), which is what `resolve_line_word`
 /// reduces to below. A Bundle importing a Food from another instance arrives
 /// with one entry per Language it has a name in, and is the only situation in
 /// which more than one name arrives together. `import_bundle` is therefore
@@ -2555,6 +2793,22 @@ impl FoodMatches {
         conn: &Connection,
         names: &[(&str, &str)],
     ) -> Result<String, OpError> {
+        // A Kamosu from before #844 named the Foods an Unknown recipe made in
+        // Unknown alone, and carries them so. A name in Unknown is dropped
+        // beside a real one, and alone its words are matched as an Unknown
+        // recipe's are, so no Food here is named in it. Nobody's Reading
+        // Language says what a received Food is named in.
+        let real: Vec<(&str, &str)> = names
+            .iter()
+            .copied()
+            .filter(|(language, _)| !crate::language::is_stated_unknown(language))
+            .collect();
+        if real.is_empty() && !names.is_empty() {
+            let words: Vec<&str> = names.iter().map(|(_, word)| *word).collect();
+            return resolve_words_in_no_language(conn, &words, NAMED_IN_WITH_NOBODY_TO_ASK, None)
+                .map(|(food_id, _)| food_id);
+        }
+        let names = real.as_slice();
         let mut known_as: Vec<(String, String)> = names
             .iter()
             .map(|(language, word)| ((*language).to_string(), food_key(language, word)))
@@ -2601,16 +2855,127 @@ fn answers_to(
         .collect()
 }
 
-/// The lone-word reduction of [`resolve_food_for_names`] — what a Reading's
-/// `target` or Kamosu's own parser always supplies.
-fn resolve_food_for_word(
+/// The lone-word reduction of [`resolve_or_create_food`]: what a Reading's
+/// `target` or Kamosu's own parser always supplies, read in a recipe written
+/// in `language`.
+///
+/// **A recipe in Unknown Language has no Language to match its words in**
+/// (#844), so a word there is matched against every Food's names in every
+/// Language: one Food answering takes it, and several go to the busiest, as a
+/// lone word hitting two always does (ADR 0022). No Food learns the word, since
+/// nothing says which Language it is in. A word no Food answers to makes one
+/// named in `named_in`, a real Language, so no Food is ever made with a name
+/// no reader is shown.
+fn resolve_line_word(
     conn: &Connection,
     language: &str,
+    named_in: &str,
     word: &str,
     exclude: Option<(&str, i64)>,
-) -> Result<String, OpError> {
-    resolve_food_for_names(conn, &[(language, word)], exclude)
+) -> Result<(String, bool), OpError> {
+    if !crate::language::is_stated_unknown(language) {
+        return resolve_or_create_food(conn, &[(language, word)], exclude);
+    }
+    resolve_words_in_no_language(conn, &[word], named_in, exclude)
 }
+
+/// [`resolve_line_word`]'s Unknown half, for any number of words known to
+/// be one Food: every Food answering to any of them in any Language, one
+/// taking them, several going to the busiest, and none making a Food named
+/// in `named_in` with them all.
+fn resolve_words_in_no_language(
+    conn: &Connection,
+    words: &[&str],
+    named_in: &str,
+    exclude: Option<(&str, i64)>,
+) -> Result<(String, bool), OpError> {
+    let hits = foods_answering_any_of(conn, words)?;
+    match hits.len() {
+        0 => {
+            let named: Vec<(&str, &str)> = words.iter().map(|word| (named_in, *word)).collect();
+            resolve_or_create_food(conn, &named, exclude)
+        }
+        1 => Ok((hits.into_iter().next().unwrap(), false)),
+        _ => Ok((busiest_food(conn, &hits, exclude)?, false)),
+    }
+}
+
+/// Every Food answering to any of these words in any Language, each Food once.
+fn foods_answering_any_of(conn: &Connection, words: &[&str]) -> Result<Vec<String>, OpError> {
+    let mut hits: Vec<String> = Vec::new();
+    for word in words {
+        for food_id in foods_answering_in_any_language(conn, word)? {
+            if !hits.contains(&food_id) {
+                hits.push(food_id);
+            }
+        }
+    }
+    Ok(hits)
+}
+
+/// Every Food answering to a word in any of Kamosu's Languages, each folded
+/// as that Language folds it, oldest first.
+fn foods_answering_in_any_language(conn: &Connection, word: &str) -> Result<Vec<String>, OpError> {
+    let mut statement = conn
+        .prepare(
+            "SELECT food_names.food_id FROM food_names JOIN foods ON foods.id = food_names.food_id \
+              WHERE food_names.language = ?1 AND food_names.name_folded = ?2 \
+              ORDER BY foods.created_at, foods.id",
+        )
+        .map_err(|e| OpError::internal(format!("cannot look up Food: {e}")))?;
+    let mut hits: Vec<String> = Vec::new();
+    for language in LANGUAGES {
+        let found: Vec<String> = statement
+            .query_map(params![language, food_key(language, word)], |row| {
+                row.get(0)
+            })
+            .map_err(|e| OpError::internal(format!("cannot look up Food: {e}")))?
+            .collect::<Result<_, _>>()
+            .map_err(|e| OpError::internal(format!("cannot look up Food: {e}")))?;
+        for food_id in found {
+            if !hits.contains(&food_id) {
+                hits.push(food_id);
+            }
+        }
+    }
+    Ok(hits)
+}
+
+/// **The Language a Food made from a line is named in** (#844): the
+/// recipe's own, and for a recipe in Unknown Language, the Reading Language
+/// of the cook saving it, or where nobody is, of the person whose Hand wrote
+/// the Version last. English where none of them says.
+fn naming_language(
+    conn: &Connection,
+    language: &str,
+    version_id: &str,
+    saver: Option<&str>,
+) -> String {
+    if !crate::language::is_stated_unknown(language) {
+        return language.to_string();
+    }
+    let found: Option<String> = match saver {
+        Some(person_id) => reading_language_of(conn, person_id).ok(),
+        None => conn
+            .query_row(
+                "SELECT people.reading_language FROM branch_versions \
+                   LEFT JOIN cookbook_hands ON cookbook_hands.hand_id = branch_versions.hand_id \
+                   JOIN people ON people.id = COALESCE(cookbook_hands.person_id, branch_versions.hand_id) \
+                  WHERE branch_versions.version_id = ?1 \
+                  ORDER BY branch_versions.created_at DESC, branch_versions.branch_id LIMIT 1",
+                params![version_id],
+                |row| row.get(0),
+            )
+            .ok(),
+    };
+    found
+        .filter(|language| LANGUAGES.contains(&language.as_str()))
+        .unwrap_or_else(|| NAMED_IN_WITH_NOBODY_TO_ASK.to_string())
+}
+
+/// The Language a Food from a recipe in Unknown Language is named in when no
+/// cook's Reading Language says (#844).
+const NAMED_IN_WITH_NOBODY_TO_ASK: &str = "en";
 
 /// Among Foods a lone ambiguous word hit, the one the most Readings already
 /// point at (ADR 0022) — `exclude` left out of that count, see
@@ -2920,7 +3285,7 @@ mod tests {
             // A lone word matching the same two Foods, by contrast, never
             // makes a fourth Food — it goes to the busiest one instead, and
             // records nothing: it is already inside a flagged cluster.
-            let resolved = super::resolve_food_for_word(conn, "fr", "farine", None).unwrap();
+            let (resolved, _) = super::resolve_line_word(conn, "fr", "fr", "farine", None).unwrap();
             assert!(
                 resolved == food_a || resolved == food_c,
                 "a lone ambiguous word resolves to an existing Food, never a new one"
