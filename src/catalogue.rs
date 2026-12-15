@@ -8437,6 +8437,7 @@ fn component_schema() -> Value {
                 "properties": {
                     "ingredients": { "type": "array", "items": { "type": ["string", "null"] } },
                     "steps": { "type": "array", "items": measured_step_schema() },
+                    "not_scaled": { "type": "array", "items": { "type": "boolean" } },
                 },
                 "required": ["ingredients", "steps"],
                 "additionalProperties": false,
@@ -8480,6 +8481,10 @@ fn measured_schema() -> Value {
         "properties": {
             "ingredients": { "type": "array", "items": { "type": ["string", "null"] } },
             "steps": { "type": "array", "items": measured_step_schema() },
+            // Whether each Ingredient Line says it was not scaled: at another
+            // Yield, a line with no scaled line that holds an amount, read or
+            // not (#680, #839). Left out by a phone's kept answer from before.
+            "not_scaled": { "type": "array", "items": { "type": "boolean" } },
         },
         "required": ["ingredients", "steps"],
         "additionalProperties": false,
@@ -8789,6 +8794,9 @@ fn as_cooked_schema() -> Value {
                 "type": "object",
                 "properties": {
                     "ingredients": { "type": "array", "items": { "type": ["string", "null"] } },
+                    // Which lines say they were not scaled, as a Version's
+                    // `measured.not_scaled` (#839).
+                    "not_scaled": { "type": "array", "items": { "type": "boolean" } },
                     // The Yield these were scaled to, or null where they are
                     // at the Yield as written, as a Version's `scaled_to`.
                     "scaled_to": wanted_yield_schema(),

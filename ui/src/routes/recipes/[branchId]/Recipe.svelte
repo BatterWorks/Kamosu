@@ -1282,10 +1282,11 @@
 		-->
 			{#snippet written(text: string, at: number, isComponent: boolean)}
 				<span class="block text-line">{text}</span>
-				{#if !isComponent && pageScaledTo && at >= 0 && !measured.ingredients[at] && fixes.readingAt(at)?.amount}
+				{#if !isComponent && pageScaledTo && at >= 0 && !measured.ingredients[at] && (fixes.readingAt(at)?.amount || measured.not_scaled?.[at])}
 					<!--
 						Asked for another amount, and this line has one Kamosu could not
-						scale (#109). A line with no amount has nothing to scale, so it
+						scale (#109), read or not: a number it could not read says so
+						too (#839). A line with no number has nothing to scale, so it
 						says nothing (#680).
 					-->
 					<span class="block text-read text-ink-2">{m.how_much_not_scaled()}</span>

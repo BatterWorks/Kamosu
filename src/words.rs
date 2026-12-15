@@ -817,6 +817,24 @@ word_lists! {
     /// Language: see [`units::shipped_cup_weight`].
     cup_weights: HashMap<String, f64>,
 
+    /// What each number a cook writes as a word is worth: *deux oeufs*, *two
+    /// eggs*, *een halve ui* (#839). Only what opens an Ingredient Line's
+    /// amount is read, so *Pastis 51* and *the five of them* are no concern.
+    /// Each word for a half is worth 0.5, and *un demi*, a one before it, is
+    /// still a half. *Un*, *une* and *een* are articles too, and an amount
+    /// first: *une gousse d'ail* is one clove.
+    ///
+    /// A word is compared with its accents kept, so French *très* is no
+    /// Spanish *tres*. English, French and Spanish read one another's words,
+    /// so Spanish *once* is left out: it is English for *after*.
+    number_words: HashMap<String, f64>,
+
+    /// The parts a cook takes from a food and writes before it, with no
+    /// amount of their own: the *juice* of `Juice of 1 lemon` (#839). A line
+    /// opening with these, joined, then a word that joins them to an amount,
+    /// measures the food after it: one lemon.
+    taken_from: List,
+
     /// What each word for a length of time is worth. The bare `h` is here
     /// although the real 86-recipe export contains not one: `1 h 30` is the
     /// ordinary French spelling and its absence from 579 real Steps is a fact

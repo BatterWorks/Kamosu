@@ -148,6 +148,10 @@ not_in_a_long_name = [
     "optionally", "about", "per", "each", "is", "are",
 ]
 
+# What a cook takes from a food and writes before it: `Juice of 1 lemon`
+# measures the lemon (#839).
+taken_from = ["juice", "zest", "rind", "peel"]
+
 # --- Timers and ovens in a Step's text ---
 degrees = [
     "degrees", "degree",
@@ -442,3 +446,20 @@ hour = [
     "sugar snap", "swede", "sweet pepper", "sweetcorn", "turnip",
     "yellow pepper", "zucchini",
 ]
+
+# --- What a number a cook writes as a word is worth, read where it opens an amount (#839) ---
+
+[number_words]
+one = 1
+two = 2
+three = 3
+four = 4
+five = 5
+six = 6
+seven = 7
+eight = 8
+nine = 9
+ten = 10
+eleven = 11
+twelve = 12
+half = 0.5

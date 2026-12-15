@@ -1818,7 +1818,44 @@ pub(super) fn measured_for_version(
         }
     }
 
-    Ok(json!({ "ingredients": ingredients, "steps": steps }))
+    let unscaled = not_scaled(
+        ingredient_lines,
+        &ingredients,
+        |index| {
+            readings
+                .iter()
+                .any(|reading| reading.line_index == index as i64 && reading.amount.is_some())
+        },
+        written_in_language,
+        scale,
+    );
+    Ok(json!({ "ingredients": ingredients, "steps": steps, "not_scaled": unscaled }))
+}
+
+/// **Which Ingredient Lines say they were not scaled** at another Yield
+/// (#680, #839): each with no scaled line that holds an amount, read or not.
+/// A line Kamosu read an amount from that it could not scale is one, and so
+/// is a line holding a number it could not read at all, in figures or in
+/// words. A line with no number has nothing to scale and says nothing. At the
+/// Yield as written no line says it.
+pub(super) fn not_scaled(
+    lines: &[Value],
+    measured: &[Value],
+    has_amount: impl Fn(usize) -> bool,
+    written_in_language: &str,
+    scale: f64,
+) -> Vec<bool> {
+    lines
+        .iter()
+        .enumerate()
+        .map(|(index, line)| {
+            let text = line["text"].as_str().unwrap_or_default();
+            scale != 1.0
+                && line["kind"] == "ingredient"
+                && measured.get(index).is_none_or(Value::is_null)
+                && (has_amount(index) || crate::reading::holds_a_number(text, written_in_language))
+        })
+        .collect()
 }
 
 /// **The measure a Step's amount is given from its line** (#705): where the
@@ -2090,7 +2127,8 @@ pub(super) fn as_cooked_measured(
 
     let mut readings = Vec::new();
     let mut measured = Vec::new();
-    for line in as_cooked["ingredients"].as_array().unwrap_or(&no_lines) {
+    let lines = as_cooked["ingredients"].as_array().unwrap_or(&no_lines);
+    for line in lines {
         let text = line["text"]
             .as_str()
             .filter(|_| line["kind"] == "ingredient");
@@ -2152,8 +2190,20 @@ pub(super) fn as_cooked_measured(
         measured.push(measurable.worded(reader, scale, Some(text)));
         readings.push(reading);
     }
+    let unscaled = not_scaled(
+        lines,
+        &measured,
+        |index| {
+            readings
+                .get(index)
+                .is_some_and(|reading| reading["amount"].is_string())
+        },
+        &written_in_language,
+        scale,
+    );
     Ok(AsCookedMeasured {
         readings,
+        not_scaled: unscaled,
         ingredients: measured,
         // Said as a Version's `scaled_to` is, so a screen holding a Yield the
         // Core has not measured for yet can tell (#77).
@@ -2169,6 +2219,8 @@ pub(super) fn as_cooked_measured(
 pub(super) struct AsCookedMeasured {
     pub(super) readings: Vec<Value>,
     pub(super) ingredients: Vec<Value>,
+    /// Which lines say they were not scaled, as [`not_scaled`] decides.
+    pub(super) not_scaled: Vec<bool>,
     pub(super) scaled_to: Value,
 }
 

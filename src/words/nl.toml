@@ -181,6 +181,10 @@ not_in_a_long_name = [
     "maar", "per", "elk", "elke", "liefst", "ongeveer", "is", "zijn", "om",
 ]
 
+# What a cook takes from a food and writes before it: `Juice of 1 lemon`
+# measures the lemon (#839).
+taken_from = ["sap", "rasp", "schil"]
+
 # --- Timers and ovens in a Step's text ---
 degrees = ["graden", "graad"]
 # `à` folds to `a`: `2 à 3 minuten`.
@@ -355,3 +359,23 @@ minute = [
 ]
 hour = ["uur", "uren", "uurtje", "uurtjes", "u", "hour", "hours", "hr", "hrs", "h"]
 quarter_hour = ["kwartier", "kwartieren", "kwartiertje"]
+
+# --- What a number a cook writes as a word is worth, read where it opens an amount (#839) ---
+
+[number_words]
+een = 1
+twee = 2
+drie = 3
+vier = 4
+vijf = 5
+zes = 6
+zeven = 7
+acht = 8
+negen = 9
+tien = 10
+elf = 11
+twaalf = 12
+half = 0.5
+halve = 0.5
+anderhalf = 1.5
+anderhalve = 1.5

@@ -350,7 +350,7 @@
         {"amount": "400", "food": "ui", "text": "400 gram ui", "unit": "gram"},
         {"amount": "250", "food": "echt spek", "text": "250 gram echt spek (dus zonder toevoegstoffen, zonder smaakstoffen, zonder bewaarmiddelen, zonder suiker...)", "unit": "gram"},
         {"amount": "6", "food": "peperkoek", "text": "6 sneden peperkoek", "unit": "sneden"},
-        {"amount": null, "food": "boter", "text": "een klontje boter", "unit": "klontje"}
+        {"amount": "1", "food": "boter", "text": "een klontje boter", "unit": "klontje"}
       ],
       "steps": [
         {"oven": null, "text": "Schil de uien en snijd in grove stukken.", "timer_seconds": null, "uses": [3]},

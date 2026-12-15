@@ -844,10 +844,13 @@
 						: changed
 							? (cooked?.measured ?? null)
 							: (version?.measured.ingredients[from] ?? null),
-					/** Whether Kamosu read an amount on the line, so there was one to scale (#680). */
+					/**
+					 * Whether the line holds an amount, so there was one to scale (#680):
+					 * one Kamosu read, or a number it could not read (#839).
+					 */
 					hasAmount: changed
-						? Boolean(cooked?.reading?.amount)
-						: Boolean(version?.readings?.[from]?.amount),
+						? Boolean(cooked?.reading?.amount || cooked?.notScaled)
+						: Boolean(version?.readings?.[from]?.amount || version?.measured.not_scaled?.[from]),
 					/**
 					 * What the recipe asked for, struck under a line the cook changed: at
 					 * the amount being cooked where it is scaled, so the two lines say
@@ -875,7 +878,7 @@
 							written: null,
 							changed: true,
 							beneath: added?.measured ?? null,
-							hasAmount: Boolean(added?.reading?.amount),
+							hasAmount: Boolean(added?.reading?.amount || added?.notScaled),
 							asked: null,
 						};
 					});
@@ -900,7 +903,11 @@
 			(line) => line.kind === 'ingredient' && line.text.trim() === text.trim(),
 		);
 		if (index === -1) return null;
-		return { measured: held.measured.ingredients[index] ?? null, reading: held.readings[index] };
+		return {
+			measured: held.measured.ingredients[index] ?? null,
+			reading: held.readings[index],
+			notScaled: held.measured.not_scaled?.[index] ?? false,
+		};
 	}
 
 	/**

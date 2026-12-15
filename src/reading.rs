@@ -118,8 +118,9 @@ pub fn read_line(line: &str, language: &str) -> Option<Reading> {
     // An accent typed as its own character is put back on its letter, so one
     // name read from two keyboards is one spelling (#230). Only the Reading
     // is respelt: the line itself is the recipe's, and stays as written.
+    let original: String = line.nfc().collect();
     let line: String = without_brackets(line).nfc().collect();
-    let line = with_thousands_read(&line, language);
+    let line = with_line_thousands_read(lists, &line, language);
     let line = with_asides_cut(lists, &line);
     // A comma straight after an opening aside in brackets ends nothing, since
     // nothing stood before it: `(white part), finely sliced Spring onion` is
@@ -133,10 +134,172 @@ pub fn read_line(line: &str, language: &str) -> Option<Reading> {
     // The slashes are stood apart only to find a restated measure. Where
     // there is none, the line is read as written, so `salt/2 tsp pepper`
     // names the Food the cook spelt and not a respaced copy of it (#182).
-    match read_split(lists, &slashes_apart(line)) {
+    let read = match read_split(lists, &slashes_apart(line)) {
         (reading, true) => reading,
         _ => read_split(lists, line).0,
+    };
+    // A measure in brackets is the cook's aside, unless it is the only one
+    // the line holds: `Butter (100 g)` is 100 g of butter (#839).
+    if read.as_ref().is_none_or(|reading| reading.amount.is_none())
+        && let Some(measure) =
+            measure_in_brackets(lists, &with_line_thousands_read(lists, &original, language))
+        && let (Some(again), _) = read_split(lists, &format!("{measure} {line}"))
+        && again.amount.is_some()
+    {
+        return Some(again);
     }
+    read
+}
+
+/// **The first measure in brackets that is nothing but a measure**, `(100
+/// g)` or `(about 2 cups)`, as words to read, and nothing where no bracket
+/// holds one (#839). Only round brackets: `[1]` is a footnote. An amount
+/// with no Unit is none, `(4)` or the `(00)` of a flour, and nor is one with
+/// words beside it that are no Unit, `(serves 4)`.
+fn measure_in_brackets(lists: &Words, line: &str) -> Option<String> {
+    let mut depth = 0;
+    let mut opened = 0;
+    for (at, character) in line.char_indices() {
+        match character {
+            '(' => {
+                if depth == 0 {
+                    opened = at + 1;
+                }
+                depth += 1;
+            }
+            ')' if depth > 0 => {
+                depth -= 1;
+                if depth == 0
+                    && let Some(measure) = only_a_measure(lists, &line[opened..at])
+                {
+                    return Some(measure);
+                }
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
+/// The words of `inside` as an amount and a Unit, where they are nothing
+/// else: an `about` may open them.
+fn only_a_measure(lists: &Words, inside: &str) -> Option<String> {
+    let mut words: Vec<&str> = inside
+        .split_whitespace()
+        .map(|word| word.trim_end_matches([',', ';']))
+        .collect();
+    let about = words
+        .iter()
+        .take_while(|word| lists.approximately.has(word))
+        .count();
+    words.drain(..about);
+    stand_the_unit_apart(lists, &mut words, 0);
+    let (taken, digits) = leading_amount(lists, &words)?;
+    let unit = &words[taken..];
+    let amount = digits.clone().unwrap_or_else(|| words[..taken].join(" "));
+    let something = units::parse_amount(&amount).is_none_or(|worth| worth > 0.0);
+    let measures =
+        something && !unit.is_empty() && unit_at(lists, unit, unit.len(), true) == unit.len();
+    measures.then(|| {
+        let amount = digits.unwrap_or_else(|| words[..taken].join(" "));
+        [amount]
+            .into_iter()
+            .chain(unit.iter().map(|w| w.to_string()))
+            .collect::<Vec<_>>()
+            .join(" ")
+    })
+}
+
+/// **An Ingredient Line with its amount said in figures**, and every other
+/// word as written, or nothing where it already was (#839): `1.000 g de
+/// harina` as `1000 g de harina`, `Two large eggs, beaten` as `2 large eggs,
+/// beaten`, `2 cuillères à soupe et demie de sucre` as `2 1/2 cuillères à
+/// soupe de sucre`. A Reading stores such an amount in figures, so a scaled
+/// line finds it in this and scales the line the cook wrote, words and all.
+/// The spaces between words come out single.
+pub fn in_figures_line(line: &str, language: &str) -> Option<String> {
+    let lists = words::of(language);
+    let thousands = with_line_thousands_read(lists, line, language);
+    let mut words: Vec<&str> = thousands.split_whitespace().collect();
+    let start = a_few_or_a_little_at(lists, &words);
+    // The `demi-litre` of `un demi-litre` or `demi-litre` is a half and a
+    // litre, as the line reader reads it. Only there: elsewhere the word is
+    // the cook's, and `deux demi-litres` counts half-litres.
+    let one_before = words
+        .get(start)
+        .is_some_and(|word| number_worth(lists, word) == Some(1.0));
+    let half_at = if one_before { start + 1 } else { start };
+    if let Some((half, unit)) = words
+        .get(half_at)
+        .and_then(|word| half_against_its_unit(lists, word))
+    {
+        words.splice(half_at..=half_at, [half, unit]);
+    }
+    let mut said: Vec<String> = words[..start].iter().map(|word| word.to_string()).collect();
+    let rest = &words[start..];
+    let kept = |words: &[&str]| {
+        words
+            .iter()
+            .map(|word| word.to_string())
+            .collect::<Vec<_>>()
+    };
+    match leading_amount(lists, rest) {
+        Some((taken, digits)) => {
+            let amount = digits.unwrap_or_else(|| rest[..taken].join(" "));
+            let after = &rest[taken..];
+            let unit = unit_at(lists, after, after.len(), true);
+            let more = units::parse_amount(&amount)
+                .filter(|whole| unit > 0 && whole.fract() == 0.0)
+                .and_then(|whole| {
+                    let (more, length) =
+                        said_after_the_unit(lists, &after[..unit], &after[unit..])?;
+                    Some((more.added_to(whole), length))
+                });
+            match more {
+                Some((amount, length)) => {
+                    said.push(amount);
+                    said.extend(kept(&after[..unit]));
+                    said.extend(kept(&after[unit + length..]));
+                }
+                None => {
+                    said.push(amount);
+                    said.extend(kept(after));
+                }
+            }
+        }
+        None => said.extend(kept(rest)),
+    }
+    let said = said.join(" ");
+    (said != line.split_whitespace().collect::<Vec<_>>().join(" ")).then_some(said)
+}
+
+/// **Whether a line's amount, if it has one, was read from words** rather
+/// than a figure the line opens with (#839): a number said as a word, `Une
+/// fois cuit`, or a figure after *about*, `About 10 minutes before`. A step
+/// of prose opens like that as often as an ingredient does, so the paste
+/// reader, whose weights were measured on lines opening with a figure, does
+/// not count such a line as opening with an amount.
+pub fn opens_with_words_before_its_amount(line: &str, language: &str) -> bool {
+    let lists = words::of(language);
+    line.split_whitespace()
+        .next()
+        .is_some_and(|first| number_worth(lists, first).is_some() || lists.approximately.has(first))
+}
+
+/// **Whether an Ingredient Line holds a number**, written in digits or as a
+/// word, in brackets or out (#839). A line Kamosu read no amount from that
+/// holds one has a number it could not use, and at another Yield it says it
+/// was not scaled. A line holding none has nothing to scale and says nothing,
+/// as #680 chose. An article is no number here, though *un* and *een* count
+/// one, and nor is a half: *half and half* is a cream.
+pub fn holds_a_number(line: &str, language: &str) -> bool {
+    let lists = words::of(language);
+    line.split(|c: char| c.is_whitespace() || "([{".contains(c))
+        .any(|word| {
+            in_figures(word)
+                || (number_worth(lists, word).is_some_and(|worth| worth >= 1.0)
+                    && !lists.glue.has(word))
+        })
 }
 
 /// [`read_line`]'s work on a line with its brackets gone, and whether a
@@ -179,10 +342,14 @@ fn read_split(lists: &Words, line: &str) -> (Option<Reading>, bool) {
             // boule`, `Tomates : 2 boîtes de 400 g`, or the `High: 3-4 hours`
             // of a slow cooker. Dropping the label there could drop the Food,
             // so the colon cuts nothing.
+            // An amount said as a word, the `un` of `Viande : un T bone`, is
+            // an article too, and counts what follows it, never what stands
+            // before the colon (#839).
+            let in_words = !in_figures(rest.trim_start());
             let placed = read.0.as_ref().is_some_and(|reading| {
                 let has_a_name = |food: &String| !food.starts_with(char::is_numeric);
                 reading.target.as_ref().is_some_and(has_a_name)
-                    && (reading.amount.is_none() || reading.unit.is_some())
+                    && (reading.amount.is_none() || reading.unit.is_some() || in_words)
             });
             if placed {
                 read
@@ -262,12 +429,13 @@ fn past_the_colon(lists: &Words, rest: &str) -> PastTheColon {
     }
     let amount = amount_words(lists, words);
     let measured = &words[amount.unwrap_or(0)..];
+    let in_figures = amount.is_some() && words.first().is_some_and(|word| in_figures(word));
     // How many of the words are the measure: up to the end of the Unit and
     // of anything restated, where all that is left only describes.
     let measure = [strip_glue(lists, measured), without_praise(lists, measured)]
         .into_iter()
         .find_map(|after| {
-            let unit = unit_at(lists, after, after.len(), amount.is_some());
+            let unit = unit_at(lists, after, after.len(), in_figures);
             let mut left = &after[unit..];
             while amount.is_some() && unit > 0 {
                 match restated(lists, left) {
@@ -288,12 +456,7 @@ fn past_the_colon(lists: &Words, rest: &str) -> PastTheColon {
     // sauce : 2 c. à soupe de miel`. With no word joining them, nothing says
     // which side of the colon the measure belongs to.
     let after = strip_glue(lists, measured);
-    let unit = unit_at(
-        lists,
-        after,
-        after.len().saturating_sub(1),
-        amount.is_some(),
-    );
+    let unit = unit_at(lists, after, after.len().saturating_sub(1), in_figures);
     let joined = after.get(unit).is_some_and(|word| is_glue(lists, word));
     match measure {
         None if amount.is_some() && unit > 0 && !joined => PastTheColon::Unplaced,
@@ -323,6 +486,9 @@ fn read_clauses(lists: &Words, line: &str) -> (Option<Reading>, bool) {
     tokens.drain(..to_taste);
     let to_taste = to_taste_at(lists, &tokens, End::Finish);
     tokens.truncate(tokens.len() - to_taste);
+    if !offers_a_choice(lists, &tokens) {
+        tokens.drain(..taken_from_at(lists, &tokens));
+    }
     if tokens.is_empty() {
         return (None, false);
     }
@@ -355,9 +521,11 @@ fn read_clauses(lists: &Words, line: &str) -> (Option<Reading>, bool) {
 
     // The amount: the longest leading run of words Kamosu can read as one
     // quantity, so `1 1/2` beats `1` and `2` beats nothing at all.
+    // The words with what [`said_after_the_unit`] took out of them.
+    let without_said_after: Vec<&str>;
     let mut rest = tokens.as_slice();
-    if let Some(take) = amount_words(lists, &tokens) {
-        reading.amount = Some(tokens[..take].join(" "));
+    if let Some((take, digits)) = leading_amount(lists, &tokens) {
+        reading.amount = Some(digits.unwrap_or_else(|| tokens[..take].join(" ")));
         rest = &tokens[take..];
     }
 
@@ -378,7 +546,10 @@ fn read_clauses(lists: &Words, line: &str) -> (Option<Reading>, bool) {
     } else {
         rest.len().saturating_sub(1)
     };
-    let after_an_amount = reading.amount.is_some();
+    // A lone letter is a Unit only after an amount in figures: `un T bone`
+    // is a steak (#839).
+    let after_an_amount =
+        reading.amount.is_some() && tokens.first().is_some_and(|word| in_figures(word));
     let mut unit_taken = unit_at(lists, rest, longest, after_an_amount);
     // Failing that, a Unit behind a word that only praises it: `good pinch`
     // is a pinch (#186). The praise is skipped only when a Unit follows, with
@@ -394,6 +565,22 @@ fn read_clauses(lists: &Words, line: &str) -> (Option<Reading>, bool) {
     }
     if unit_taken > 0 {
         reading.unit = Some(rest[..unit_taken].join(" "));
+        // What the cook says after the Unit may still be the amount's (#839):
+        // the half of `2 cuillères à soupe et demie` and the grams of `1 kg
+        // 500`. Both are added to it, and the words go.
+        if let Some(value) = reading.amount.as_deref().and_then(units::parse_amount)
+            && value.fract() == 0.0
+            && let Some((more, taken)) =
+                said_after_the_unit(lists, &rest[..unit_taken], &rest[unit_taken..])
+        {
+            reading.amount = Some(more.added_to(value));
+            without_said_after = rest[..unit_taken]
+                .iter()
+                .chain(&rest[unit_taken + taken..])
+                .copied()
+                .collect();
+            rest = without_said_after.as_slice();
+        }
     }
 
     // The Food is what the measure leaves. Where it leaves nothing, and
@@ -590,6 +777,19 @@ pub fn options_offered(line: &str, language: &str) -> Vec<ChoiceOption> {
 /// One option of a choice, read as a line of its own.
 fn option_read(option: &str, language: &str) -> Option<ChoiceOption> {
     let option = option.trim_matches(|c: char| c == ',' || c.is_whitespace());
+    // `Zest of 1 lemon or orange` offers the zest of either, so the first
+    // option is named whole, as it was before a line read the lemon out of
+    // it (#839), and is no lemon a Step may mean.
+    let lists = words::of(language);
+    let opening = split_elisions(lists, option);
+    let opening: Vec<&str> = opening.split_whitespace().collect();
+    if taken_from_at(lists, &opening) > 0 {
+        return Some(ChoiceOption {
+            name: option.to_string(),
+            measured: false,
+            hyphen_hangs: false,
+        });
+    }
     let read = read_line(option, language)?;
     Some(ChoiceOption {
         name: read.target.filter(|name| !is_a_unit_word(name))?,
@@ -1071,24 +1271,261 @@ fn around_the_sign(word: &str) -> Vec<&str> {
     }
 }
 
-/// How many words open a line only to say *a few* or *a little*: any of
-/// [`Words::a_few`], then one [`Words::a_little`] phrase.
+/// How many words open a line only to say *a few*, *a little* or *about*:
+/// any of [`Words::a_few`] and [`Words::approximately`], then one
+/// [`Words::a_little`] phrase. `About 2 cups flour` measures what `2 cups
+/// flour` does (#839), as `ca. 200 g bloem` already did in Dutch.
 fn a_few_or_a_little_at(lists: &Words, words: &[&str]) -> usize {
     let a_few = words
         .iter()
-        .take_while(|word| lists.a_few.has(word))
+        .take_while(|word| lists.a_few.has(word) || lists.approximately.has(word))
         .count();
     a_few + phrase_at(&lists.a_little, &words[a_few..], End::Start)
 }
 
+/// **How many words open a line to say what is taken from the food the
+/// amount after them counts**: the *juice of* in `Juice of 1 lemon`, or
+/// *finely grated zest and juice of* (#839). The lemon is what is bought and
+/// what the amount counts, so the line reads as `1 lemon` does.
+///
+/// The words are one of [`Words::taken_from`] at least, with describing
+/// words, the words joining them and articles, ending in a word that joins
+/// them to the amount, `of`, `de`, `d'` or `van`. The amount is in figures:
+/// `juice of half a lemon` and `le jus d'un citron` are left as written,
+/// since a scaled line could not say them again, and so is `lemon juice`. A
+/// line offering a choice, `Juice of 1 lemon or 3 tbsp calamansi juice`, is
+/// read as it always was.
+fn taken_from_at(lists: &Words, words: &[&str]) -> usize {
+    let allowed = |word: &str| {
+        lists.taken_from.has(word)
+            || lists.describing.has(word)
+            || lists.describing_joins.has(word)
+            || is_glue(lists, word)
+    };
+    (2..=words.len().min(LONGEST_FOOD_NAME))
+        .find(|&at| {
+            let opening = &words[..at];
+            opening.iter().all(|word| allowed(word))
+                && opening.iter().any(|word| lists.taken_from.has(word))
+                && is_glue(lists, opening[at - 1])
+                && words.get(at).is_some_and(|word| in_figures(word))
+                && leading_amount(lists, &words[at..]).is_some()
+        })
+        .unwrap_or(0)
+}
+
 /// How many leading words read as one amount: a range if one opens the line,
-/// and otherwise the longest run of up to three, so `1 1/2` beats `1`.
+/// and otherwise the longest run of up to three, so `1 1/2` beats `1`, or an
+/// amount said in words, [`spoken_amount`].
 fn amount_words(lists: &Words, words: &[&str]) -> Option<usize> {
-    range_words(lists, words).or_else(|| {
-        (1..=words.len().min(3))
-            .rev()
-            .find(|&take| units::parse_amount(&words[..take].join(" ")).is_some())
+    leading_amount(lists, words).map(|(taken, _)| taken)
+}
+
+/// What a number written as a word is worth, by [`Words::number_words`], its
+/// accents kept: `très` is French for *very* and no Spanish *tres*. English,
+/// French and Spanish share their words (`words::of`), and a number before
+/// `de`, `of` or `van` is read as a name, so `dos de cabillaud` is no two.
+fn number_worth(lists: &Words, word: &str) -> Option<f64> {
+    let word = folded_keeping_accents(word);
+    lists
+        .number_words
+        .iter()
+        .find(|(listed, _)| folded_keeping_accents(listed) == word)
+        .map(|(_, worth)| *worth)
+}
+
+/// Whether a word joins a number to what it is a part of, `de`, `of`, `van`
+/// or `d'`: after one a number word names something, as in `dos de
+/// cabillaud`.
+fn names_a_part(word: &str) -> bool {
+    matches!(folded(word).as_str(), "de" | "of" | "van" | "d")
+}
+
+/// Whether a word opens with a figure, a digit or a vulgar fraction, rather
+/// than saying its number as a word.
+fn in_figures(word: &str) -> bool {
+    word.starts_with(|c: char| c.is_ascii_digit() || units::is_fraction_glyph(c))
+}
+
+/// **The amount the words open with**: how many words it takes, and the
+/// amount in digits where the words do not already say it so (#839). The
+/// Reading stores those digits, as it stores `1020` for `1,020` (#383), so
+/// that what an amount is worth never needs the Language it was written in:
+/// [`units::parse_amount`], the Shopping List and a phone's own sum read it
+/// alike.
+fn leading_amount(lists: &Words, words: &[&str]) -> Option<(usize, Option<String>)> {
+    if let Some(taken) = range_words(lists, words) {
+        // `deux à trois` is stored as `2 à 3`.
+        let spoken = words[..taken]
+            .iter()
+            .any(|word| number_worth(lists, word).is_some());
+        let digits = spoken.then(|| {
+            words[..taken]
+                .iter()
+                .map(|word| number_worth(lists, word).map_or(word.to_string(), digits_of))
+                .collect::<Vec<_>>()
+                .join(" ")
+        });
+        return Some((taken, digits));
+    }
+    let written = (1..=words.len().min(3))
+        .rev()
+        .find(|&take| units::parse_amount(&words[..take].join(" ")).is_some());
+    match spoken_amount(lists, words) {
+        Some((taken, digits)) if written.is_none_or(|written| taken > written) => {
+            Some((taken, Some(digits)))
+        }
+        _ => written.map(|taken| (taken, None)),
+    }
+}
+
+/// **An amount said in words, or partly**, as its count of words and its
+/// value in digits (#839): `deux`, `un demi`, `anderhalve`, `2 and 1/2`,
+/// `2 and a half`, `one and a half`.
+///
+/// A number word is one of [`Words::number_words`]. A half or a quarter is
+/// said with the [`Words::spoken_half`] and [`Words::spoken_quarter`] phrases
+/// the timer reads, and a fraction is joined to a whole number by those
+/// phrases' first word, `and`, `et`, `y` or `en`. A whole number written in
+/// digits is no spoken amount on its own: it is the written one.
+///
+fn spoken_amount(lists: &Words, words: &[&str]) -> Option<(usize, String)> {
+    let first = *words.first()?;
+    let worth = |word: &str| number_worth(lists, word);
+    let half = |word: &str| worth(word) == Some(0.5);
+    let joins = |word: &str| {
+        let word = folded(word);
+        lists
+            .spoken_half
+            .iter()
+            .chain(lists.spoken_quarter.iter())
+            .any(|phrase| phrase.first() == Some(&word))
+    };
+    let (mut taken, whole, spoken) = match words.get(1) {
+        // `un demi`, `een halve`: a one and then a half is a half.
+        Some(second) if worth(first) == Some(1.0) && half(second) => (2, 0.5, true),
+        _ => match worth(first) {
+            Some(value) => (1, value, true),
+            None if first.bytes().all(|b| b.is_ascii_digit()) => {
+                (1, units::parse_amount(first)?, false)
+            }
+            None => return None,
+        },
+    };
+    // `half and half`, `half & half`, `half om half`: a half said twice is
+    // a name. So is a number before what it is a part of, `dos de cabillaud`.
+    let said_again = half(words[taken - 1]) && words[taken..].iter().take(2).any(|word| half(word));
+    let a_part = spoken && words.get(taken).is_some_and(|word| names_a_part(word));
+    // A half with nothing after it halves nothing: `half, om half gehakt`,
+    // once its aside is cut off.
+    let alone = half(words[taken - 1]) && taken == words.len();
+    if said_again || a_part || alone {
+        return None;
+    }
+    let whole_text = if spoken {
+        digits_of(whole)
+    } else {
+        first.to_string()
+    };
+    if whole.fract() == 0.0 {
+        if let Some((length, part)) = spoken_part_at(lists, &words[taken..]) {
+            taken += length;
+            return Some((taken, digits_of(whole + part)));
+        }
+        // `2 and 1/2`: the fraction is kept as the cook wrote it.
+        if words.get(taken).is_some_and(|word| joins(word))
+            && let Some(fraction) = words.get(taken + 1)
+            && !fraction.bytes().all(|b| b.is_ascii_digit())
+            && units::parse_amount(fraction).is_some_and(|part| part > 0.0 && part < 1.0)
+        {
+            return Some((taken + 2, format!("{whole_text} {fraction}")));
+        }
+    }
+    spoken.then_some((taken, whole_text))
+}
+
+/// What the cook says after a Unit that is still its amount's (#839).
+enum SaidAfter {
+    /// A half or a quarter, `et demie`, `y medio`, `and a half`.
+    Part(f64),
+    /// The grams after the kilograms, the `500` of `1 kg 500`, the French
+    /// way of writing 1.5 kg, with or without its own `g`.
+    Grams(f64),
+}
+
+impl SaidAfter {
+    /// The whole amount before the Unit with this added, in the digits a
+    /// Reading stores. The grams make a decimal, with a full stop, which
+    /// [`units::parse_amount`] reads in any Language.
+    fn added_to(&self, whole: f64) -> String {
+        match self {
+            SaidAfter::Part(part) => digits_of(whole + part),
+            SaidAfter::Grams(grams) => {
+                let kilograms = format!("{:.3}", whole + grams / 1000.0);
+                kilograms
+                    .trim_end_matches('0')
+                    .trim_end_matches('.')
+                    .to_string()
+            }
+        }
+    }
+}
+
+/// [`SaidAfter`] at the start of `after`, which follows the Unit `unit`, and
+/// how many words it takes. Grams follow only a kilogram, and only as a
+/// number of three digits standing alone, or before a gram: `1 kg 5` may be
+/// the spoken *un kilo cinq*, and is left as written.
+fn said_after_the_unit(lists: &Words, unit: &[&str], after: &[&str]) -> Option<(SaidAfter, usize)> {
+    if let Some((taken, part)) = spoken_part_at(lists, after) {
+        return Some((SaidAfter::Part(part), taken));
+    }
+    let kilograms = lists
+        .unit(&unit.join(" "))
+        .is_some_and(|unit| unit.id == "kilogram");
+    let grams = after.first()?;
+    if !kilograms || grams.len() != 3 || !grams.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    let gram_word = after
+        .get(1)
+        .is_some_and(|word| lists.unit(word).is_some_and(|unit| unit.id == "gram"));
+    Some((
+        SaidAfter::Grams(grams.parse().ok()?),
+        1 + usize::from(gram_word),
+    ))
+}
+
+/// A spoken half or quarter the words open with, `and a half` or `et
+/// demie`, as its count of words and what it adds.
+fn spoken_part_at(lists: &Words, words: &[&str]) -> Option<(usize, f64)> {
+    let halves = lists.spoken_half.iter().map(|phrase| (phrase, 0.5));
+    let quarters = lists.spoken_quarter.iter().map(|phrase| (phrase, 0.25));
+    halves.chain(quarters).find_map(|(phrase, part)| {
+        let spells = phrase.len() <= words.len()
+            && phrase
+                .iter()
+                .zip(words)
+                .all(|(expected, word)| *expected == folded(word));
+        spells.then_some((phrase.len(), part))
     })
+}
+
+/// An amount in the digits [`units::parse_amount`] reads, its half or
+/// quarter as a fraction: `2`, `1/2`, `1 1/2`, `2 1/4`.
+fn digits_of(value: f64) -> String {
+    let whole = value.trunc();
+    let part = match value - whole {
+        part if part.abs() < 1e-9 => None,
+        part if (part - 0.5).abs() < 1e-9 => Some("1/2"),
+        part if (part - 0.25).abs() < 1e-9 => Some("1/4"),
+        part if (part - 0.75).abs() < 1e-9 => Some("3/4"),
+        _ => return units::as_decimal(value),
+    };
+    match (whole, part) {
+        (_, None) => format!("{whole}"),
+        (0.0, Some(part)) => part.to_string(),
+        (_, Some(part)) => format!("{whole} {part}"),
+    }
 }
 
 /// The most words a range takes: an amount of up to three either side of
@@ -1118,9 +1555,14 @@ fn range_words(lists: &Words, words: &[&str]) -> Option<usize> {
             let (low, high) = text.split_once(['-', '\u{2013}', '\u{2014}'])?;
             Some((low.to_string(), high.to_string()))
         };
-        joined.or_else(dashed).is_some_and(|(low, high)| {
-            units::parse_amount(&low).is_some() && units::parse_amount(&high).is_some()
-        })
+        // An end said as a word, `deux à trois`, is an end too (#839).
+        let reads = |end: &str| {
+            units::parse_amount(end).is_some()
+                || (!end.contains(' ') && number_worth(lists, end).is_some())
+        };
+        joined
+            .or_else(dashed)
+            .is_some_and(|(low, high)| reads(&low) && reads(&high))
     })
 }
 
@@ -1267,14 +1709,97 @@ fn with_asides_cut(lists: &Words, line: &str) -> String {
     }
 }
 
-/// The text as `language` reads its numbers: an English one with its
-/// thousands separators taken out, any other as written (#383, #397).
+/// The text as `language` reads its numbers, its thousands separators taken
+/// out: a comma in English (#383, #397), and a full stop or a space in any
+/// other Language Kamosu knows (#839). A Language nobody knows reads the text
+/// as written, since nothing says which mark is which.
+///
+/// **So `1.250 kg` is 1250 kg in a French recipe and 1.25 kg in an English
+/// one.** French, Spanish and Dutch write a decimal comma, and a full stop
+/// before three digits is their thousands separator, as in `1.000 g`. A cook
+/// who wrote a decimal point there anyway gets a Reading a thousand times
+/// too big, which the figure beneath the line shows at once, and corrects
+/// it by hand. Reading it the other way would get every `1.000 g` wrong.
 fn with_thousands_read(text: &str, language: &str) -> String {
-    if language == "en" {
-        without_thousands_commas(text)
-    } else {
-        text.to_string()
+    match language {
+        "en" => without_thousands_commas(text),
+        crate::language::UNKNOWN => text.to_string(),
+        _ => without_thousands_marks(text, None),
     }
+}
+
+/// [`with_thousands_read`] for a whole Ingredient Line, where a space is a
+/// thousands separator too outside English: `1 000 g`. Not before a
+/// container: there `2 400 g boîtes` counts two tins of 400 g, and the space
+/// parts the count from the size (#353, #839). A count before a pack size
+/// with no container's word, `6 125 g yaourts`, reads as 6125 g: the words
+/// cannot tell it from 6 125 g of flour, and the figure beneath the line
+/// shows a cook which it took.
+fn with_line_thousands_read(lists: &Words, line: &str, language: &str) -> String {
+    match language {
+        "en" | crate::language::UNKNOWN => with_thousands_read(line, language),
+        _ => without_thousands_marks(line, Some(lists)),
+    }
+}
+
+/// **A line outside English with its thousands separators taken out**, so
+/// `1.000 g` and `1 000 g` are read as `1000 g` (#839). A separator is a full
+/// stop or a space, the narrow and the unbreakable included, between a
+/// number of one to three digits and exactly three more. A number that is a
+/// lone 0, `0.250`, has a decimal point. In English a space parts two
+/// numbers, as in `2 400g tins`, and is left alone there.
+fn without_thousands_marks(line: &str, spaces_before_no_container: Option<&Words>) -> String {
+    let characters: Vec<char> = line.chars().collect();
+    let digit = |at: usize| characters.get(at).is_some_and(char::is_ascii_digit);
+    let is_space = |c: char| matches!(c, ' ' | '\u{a0}' | '\u{202f}');
+    let is_mark = |c: char| c == '.' || (spaces_before_no_container.is_some() && is_space(c));
+    // Whether a container's word follows the measure the number opens, a
+    // Unit between them, as in `400 g boîtes`.
+    let before_a_container = |from: usize| {
+        let Some(lists) = spaces_before_no_container else {
+            return false;
+        };
+        let rest: String = characters[from..].iter().collect();
+        let rest = rest.trim_start_matches(|c: char| c.is_ascii_digit());
+        let words: Vec<&str> = rest.split_whitespace().collect();
+        let past_the_unit =
+            usize::from(words.first().is_some_and(|word| lists.unit(word).is_some()));
+        starts_with_a_container(lists, &words[past_the_unit.min(words.len())..])
+    };
+    let mut kept = String::with_capacity(line.len());
+    let mut at = 0;
+    while at < characters.len() {
+        let opens_a_number = digit(at)
+            && !at
+                .checked_sub(1)
+                .is_some_and(|before| digit(before) || matches!(characters[before], '.' | ','));
+        if !opens_a_number {
+            kept.push(characters[at]);
+            at += 1;
+            continue;
+        }
+        let mut end = at;
+        while digit(end) {
+            end += 1;
+        }
+        kept.extend(&characters[at..end]);
+        let lone_zero = end - at == 1 && characters[at] == '0';
+        if end - at <= 3 && !lone_zero {
+            // One mark throughout, `1.000.000` or `1 000 000`.
+            let mark = characters.get(end).copied().filter(|c| is_mark(*c));
+            while let Some(mark) = mark
+                && characters.get(end) == Some(&mark)
+                && (1..=3).all(|ahead| digit(end + ahead))
+                && !digit(end + 4)
+                && !(is_space(mark) && before_a_container(end + 1))
+            {
+                kept.extend(&characters[end + 1..end + 4]);
+                end += 4;
+            }
+        }
+        at = end;
+    }
+    kept
 }
 
 /// **An English line with its thousands separators taken out**, so `1,020 g`
@@ -1288,8 +1813,14 @@ fn without_thousands_commas(line: &str) -> String {
     let mut kept = String::with_capacity(line.len());
     let mut from = 0;
     for (at, _) in line.match_indices(',') {
-        let separates =
-            at > 0 && digit(at - 1) && (1..=3).all(|ahead| digit(at + ahead)) && !digit(at + 4);
+        // `0,250` is a decimal comma: no number has a thousands separator
+        // after a lone 0 (#839).
+        let lone_zero = at > 0 && bytes[at - 1] == b'0' && (at < 2 || !digit(at - 2));
+        let separates = at > 0
+            && digit(at - 1)
+            && !lone_zero
+            && (1..=3).all(|ahead| digit(at + ahead))
+            && !digit(at + 4);
         if separates {
             kept.push_str(&line[from..at]);
             from = at + 1;
@@ -1368,11 +1899,32 @@ fn split_elisions(lists: &Words, head: &str) -> String {
                 out.push(' ');
                 out.push_str(remainder);
             }
-            None => out.push_str(word),
+            None => match half_against_its_unit(lists, word) {
+                // `demi-litre` is a half and a litre (#839).
+                Some((half, unit)) => {
+                    out.push_str(half);
+                    out.push(' ');
+                    out.push_str(unit);
+                }
+                None => out.push_str(word),
+            },
         }
         out.push(' ');
     }
     out
+}
+
+/// A word that is one of [`Words::half_hyphened`] joined to a Unit by a
+/// hyphen, as its two halves: `demi` and `litre` of `demi-litre`. A half
+/// joined to anything else is a name, `demi-sel`.
+fn half_against_its_unit<'a>(lists: &Words, word: &'a str) -> Option<(&'a str, &'a str)> {
+    let (half, unit) = word.split_once('-')?;
+    let is_half = lists
+        .half_hyphened
+        .iter()
+        .any(|phrase| phrase.len() == 1 && phrase[0] == folded(half));
+    let is_unit = lists.unit(unit).is_some() || lists.open_units.has(unit);
+    (is_half && is_unit).then_some((half, unit))
 }
 
 /// **A Food is one thing to buy, and a sentence is not one.** Past this many
@@ -2968,7 +3520,7 @@ mod tests {
         // Straight before a Unit the praise goes with or without an amount.
         assert_eq!(
             read("une bonne pincée de sel"),
-            parts(None, Some("pincée"), Some("sel"))
+            parts(Some("1"), Some("pincée"), Some("sel"))
         );
         assert_eq!(
             read("a good pinch of salt"),
@@ -3931,7 +4483,7 @@ mod tests {
         );
         assert_eq!(
             read("Viande : un T bone"),
-            parts(None, None, Some("T bone"))
+            parts(Some("1"), None, Some("T bone"))
         );
     }
 
@@ -4145,5 +4697,337 @@ mod tests {
         assert_eq!(read, [("100", "g"), ("2", "el")]);
         assert_eq!(found[0].food.as_deref(), Some("boter"));
         assert!(amounts_in_step("Add 2 el pollo.", "es").is_empty());
+    }
+
+    /// The nine ways of writing an amount #839 found read wrong or not at
+    /// all, each beside the line it must read as, in the Language that writes
+    /// it.
+    fn read_in(
+        line: &str,
+        language: &str,
+    ) -> Option<(Option<String>, Option<String>, Option<String>)> {
+        read_line(line, language).map(|reading| (reading.amount, reading.unit, reading.target))
+    }
+
+    #[test]
+    fn a_thousands_separator_outside_english_is_read() {
+        assert_eq!(
+            read_in("1.000 g de harina", "es"),
+            parts(Some("1000"), Some("g"), Some("harina"))
+        );
+        assert_eq!(
+            read_in("1 000 g de farine", "fr"),
+            parts(Some("1000"), Some("g"), Some("farine"))
+        );
+        assert_eq!(
+            read_in("2\u{202f}000 g de farine", "fr"),
+            parts(Some("2000"), Some("g"), Some("farine"))
+        );
+        assert_eq!(
+            read_in("1.250 kg bloem", "nl"),
+            parts(Some("1250"), Some("kg"), Some("bloem"))
+        );
+        // Controls: the decimal comma, a dot before fewer than three digits,
+        // and a lone 0 before the mark are all decimals.
+        let amount = |line: &str, language: &str| read_line(line, language).and_then(|r| r.amount);
+        assert_eq!(amount("1,5 kg de pommes", "fr").as_deref(), Some("1,5"));
+        assert_eq!(amount("1.5 kg de pommes", "fr").as_deref(), Some("1.5"));
+        assert_eq!(amount("0.250 kg de farine", "fr").as_deref(), Some("0.250"));
+        // In English a dot is a decimal point, a comma after a lone 0 is a
+        // decimal comma, and a space parts two numbers: two tins of 400 g.
+        assert_eq!(amount("1.250 kg flour", "en").as_deref(), Some("1.250"));
+        assert_eq!(amount("0,250 kg flour", "en").as_deref(), Some("0,250"));
+        assert_eq!(amount("2 400g tins tomatoes", "en").as_deref(), Some("2"));
+        // A Language nobody knows reads the line as written.
+        assert_eq!(
+            amount("1.000 g flour", crate::language::UNKNOWN).as_deref(),
+            Some("1.000")
+        );
+    }
+
+    #[test]
+    fn a_fraction_written_with_the_fraction_slash_is_a_fraction() {
+        assert_eq!(
+            read_in("1\u{2044}2 cup sugar", "en"),
+            parts(Some("1\u{2044}2"), Some("cup"), Some("sugar"))
+        );
+        assert_eq!(
+            read_in("1 1\u{2044}2 cups flour", "en"),
+            parts(Some("1 1\u{2044}2"), Some("cups"), Some("flour"))
+        );
+    }
+
+    #[test]
+    fn a_half_said_in_words_is_part_of_the_amount() {
+        assert_eq!(
+            read_in("2 and 1/2 cups all-purpose flour", "en"),
+            parts(Some("2 1/2"), Some("cups"), Some("all-purpose flour"))
+        );
+        assert_eq!(
+            read_in("1 and ½ cups milk", "en"),
+            read_in("1 ½ cups milk", "en")
+        );
+        assert_eq!(
+            read_in("2 and a half cups milk", "en"),
+            parts(Some("2 1/2"), Some("cups"), Some("milk"))
+        );
+        assert_eq!(
+            read_in("one and a half cups milk", "en"),
+            read_in("1 1/2 cups milk", "en")
+        );
+        // French and Spanish say the half after the Unit.
+        assert_eq!(
+            read_in("2 cuillères à soupe et demie de sucre", "fr"),
+            parts(Some("2 1/2"), Some("cuillères à soupe"), Some("sucre"))
+        );
+        assert_eq!(
+            read_in("1 litro y medio de leche", "es"),
+            parts(Some("1 1/2"), Some("litro"), Some("leche"))
+        );
+        // Controls: `or` between them is a choice, and `half and half` a cream.
+        assert_eq!(
+            read_line("half and half", "en").and_then(|r| r.amount),
+            None
+        );
+    }
+
+    #[test]
+    fn an_amount_written_as_a_word_is_read() {
+        assert_eq!(read_in("un oignon", "fr"), read_in("1 oignon", "fr"));
+        assert_eq!(
+            read_in("une gousse d'ail", "fr"),
+            read_in("1 gousse d'ail", "fr")
+        );
+        assert_eq!(read_in("deux oeufs", "fr"), read_in("2 oeufs", "fr"));
+        assert_eq!(read_in("two eggs", "en"), read_in("2 eggs", "en"));
+        assert_eq!(
+            read_in("Two large eggs", "en"),
+            read_in("2 large eggs", "en")
+        );
+        assert_eq!(read_in("dos huevos", "es"), read_in("2 huevos", "es"));
+        assert_eq!(read_in("twee eieren", "nl"), read_in("2 eieren", "nl"));
+        assert_eq!(
+            read_in("un demi-litre de lait", "fr"),
+            parts(Some("1/2"), Some("litre"), Some("lait"))
+        );
+        assert_eq!(read_in("een halve ui", "nl"), read_in("1/2 ui", "nl"));
+        assert_eq!(
+            read_in("anderhalve liter melk", "nl"),
+            read_in("1 1/2 liter melk", "nl")
+        );
+        assert_eq!(
+            read_in("media cucharadita de sal", "es"),
+            read_in("1/2 cucharadita de sal", "es")
+        );
+        assert_eq!(
+            read_in("half a cup of milk", "en"),
+            read_in("1/2 cup of milk", "en")
+        );
+        // Controls: a little is no amount, and a word starting a name is no
+        // number.
+        assert_eq!(
+            read_line("un peu de sel", "fr").and_then(|r| r.amount),
+            None
+        );
+        assert_eq!(
+            read_line("een beetje zout", "nl").and_then(|r| r.amount),
+            None
+        );
+        assert_eq!(
+            read_line("five-spice powder", "en").and_then(|r| r.amount),
+            None
+        );
+    }
+
+    #[test]
+    fn a_line_opening_with_about_reads_the_amount_after_it() {
+        assert_eq!(
+            read_in("About 2 cups flour", "en"),
+            read_in("2 cups flour", "en")
+        );
+        assert_eq!(
+            read_in("approx. 1 kg potatoes", "en"),
+            read_in("1 kg potatoes", "en")
+        );
+        assert_eq!(
+            read_in("environ 200 g de farine", "fr"),
+            read_in("200 g de farine", "fr")
+        );
+        assert_eq!(
+            read_in("aprox. 500 g de harina", "es"),
+            read_in("500 g de harina", "es")
+        );
+        assert_eq!(
+            read_in("ongeveer 200 g bloem", "nl"),
+            read_in("200 g bloem", "nl")
+        );
+    }
+
+    #[test]
+    fn a_mixed_number_written_with_a_hyphen_is_one_amount() {
+        assert_eq!(
+            read_in("1-1/2 cups flour", "en"),
+            parts(Some("1-1/2"), Some("cups"), Some("flour"))
+        );
+        assert_eq!(units::parse_amount("1-1/2"), Some(1.5));
+        // Control: a range stays a range.
+        assert_eq!(
+            read_in("2-3 cups flour", "en"),
+            parts(Some("2-3"), Some("cups"), Some("flour"))
+        );
+    }
+
+    #[test]
+    fn grams_written_after_the_kilograms_are_part_of_the_amount() {
+        assert_eq!(
+            read_in("1 kg 500 de pommes de terre", "fr"),
+            parts(Some("1.5"), Some("kg"), Some("pommes de terre"))
+        );
+        assert_eq!(
+            read_in("2 kg 250 g de farine", "fr"),
+            parts(Some("2.25"), Some("kg"), Some("farine"))
+        );
+        assert_eq!(
+            read_in("1 kg 500 potatoes", "en"),
+            parts(Some("1.5"), Some("kg"), Some("potatoes"))
+        );
+    }
+
+    #[test]
+    fn the_juice_of_a_lemon_counts_the_lemons() {
+        assert_eq!(
+            read_in("Juice of 1 lemon", "en"),
+            parts(Some("1"), None, Some("lemon"))
+        );
+        assert_eq!(
+            read_in("Zest of 2 oranges", "en"),
+            parts(Some("2"), None, Some("oranges"))
+        );
+        assert_eq!(
+            read_in("Finely grated zest and juice of 1 lime", "en"),
+            parts(Some("1"), None, Some("lime"))
+        );
+        assert_eq!(
+            read_in("Le jus de 2 citrons", "fr"),
+            parts(Some("2"), None, Some("citrons"))
+        );
+        // Said in words, the amount could not be said again scaled.
+        assert_eq!(
+            read_line("Le jus d'un citron", "fr").and_then(|r| r.amount),
+            None
+        );
+        assert_eq!(
+            read_in("El zumo de 1 limón", "es"),
+            parts(Some("1"), None, Some("limón"))
+        );
+        assert_eq!(
+            read_in("Sap van 1 citroen", "nl"),
+            parts(Some("1"), None, Some("citroen"))
+        );
+        // Control: lemon juice measured is lemon juice.
+        assert_eq!(
+            read_in("2 tbsp lemon juice", "en"),
+            parts(Some("2"), Some("tbsp"), Some("lemon juice"))
+        );
+    }
+
+    #[test]
+    fn a_measure_found_only_in_brackets_is_the_lines_measure() {
+        assert_eq!(
+            read_in("Butter (100 g)", "en"),
+            parts(Some("100"), Some("g"), Some("Butter"))
+        );
+        assert_eq!(
+            read_in("Butter (about 100 g), softened", "en"),
+            parts(Some("100"), Some("g"), Some("Butter"))
+        );
+        assert_eq!(
+            read_in("Beurre (100 g)", "fr"),
+            parts(Some("100"), Some("g"), Some("Beurre"))
+        );
+        // Controls: an amount outside the brackets is the line's, and words
+        // in brackets measure nothing.
+        assert_eq!(
+            read_in("2 eggs (about 100 g)", "en"),
+            parts(Some("2"), None, Some("eggs"))
+        );
+        assert_eq!(
+            read_in("Butter (softened)", "en"),
+            parts(None, None, Some("Butter"))
+        );
+        assert_eq!(
+            read_in("Salt (serves 4)", "en"),
+            parts(None, None, Some("Salt"))
+        );
+    }
+
+    #[test]
+    fn a_line_holding_a_number_is_told_from_one_holding_none() {
+        assert!(holds_a_number("Pastis 51", "fr"));
+        assert!(holds_a_number("deux à trois oeufs", "fr"));
+        assert!(holds_a_number("Salt (½ tsp)", "en"));
+        assert!(holds_a_number("Eggs, two", "en"));
+        assert!(!holds_a_number("sel", "fr"));
+        assert!(!holds_a_number("salt to taste", "en"));
+        assert!(!holds_a_number("T45 flour", "en"));
+    }
+
+    /// What the review of #839 found the first reading of number words got
+    /// wrong, each a line that must read as written or as its twin in figures.
+    #[test]
+    fn a_number_word_reads_only_where_it_is_a_number() {
+        let amount = |line: &str, language: &str| read_line(line, language).and_then(|r| r.amount);
+        // English, French and Spanish share their words, and `dos` is a back.
+        assert_eq!(amount("Dos de cabillaud", "fr"), None);
+        assert!(!holds_a_number("Sel très fin", "fr"), "très is no tres");
+        // A range said in words is a range.
+        assert_eq!(amount("deux à trois oeufs", "fr").as_deref(), Some("2 à 3"));
+        assert_eq!(
+            amount("two or three cloves garlic", "en").as_deref(),
+            Some("2 or 3")
+        );
+        // A half said twice is a name.
+        assert_eq!(amount("half & half", "en"), None);
+        assert_eq!(amount("half om half gehakt", "nl"), None);
+        // A choice of the juice or another measure stays unread, and so does
+        // juice of a lemon said in words.
+        assert_eq!(read("Juice of 1 lemon or 3 tbsp calamansi juice"), None);
+        assert_eq!(amount("Juice of half a lemon", "en"), None);
+        // A footnote is no measure, and a bare number in brackets is none.
+        assert_eq!(amount("Kosher salt [1]", "en"), None);
+        assert_eq!(amount("Flour (00)", "en"), None);
+        assert_eq!(amount("Eggs (4)", "en"), None);
+        // The grams after a kilogram are three digits.
+        assert_eq!(amount("1 kg 5 de pommes", "fr").as_deref(), Some("1"));
+        // Controls in figures.
+        assert_eq!(amount("1/2 cup sugar", "en").as_deref(), Some("1/2"));
+        assert_eq!(amount("1 kg de pommes", "fr").as_deref(), Some("1"));
+        assert!(holds_a_number("Eggs, one", "en"));
+        assert!(!holds_a_number("un peu de sel", "fr"));
+    }
+
+    #[test]
+    fn a_line_respelt_in_figures_keeps_every_other_word() {
+        assert_eq!(
+            in_figures_line("1.000 g de harina", "es").as_deref(),
+            Some("1000 g de harina")
+        );
+        assert_eq!(
+            in_figures_line("Two large eggs, beaten", "en").as_deref(),
+            Some("2 large eggs, beaten")
+        );
+        assert_eq!(
+            in_figures_line("2 cuillères à soupe et demie de sucre", "fr").as_deref(),
+            Some("2 1/2 cuillères à soupe de sucre")
+        );
+        assert_eq!(
+            in_figures_line("2 kg 500 de pommes de terre", "fr").as_deref(),
+            Some("2.5 kg de pommes de terre")
+        );
+        assert_eq!(
+            in_figures_line("deux à trois oeufs", "fr").as_deref(),
+            Some("2 à 3 oeufs")
+        );
+        assert_eq!(in_figures_line("2 cups flour", "en"), None);
     }
 }

@@ -1358,6 +1358,44 @@ describe('the recipe screen', () => {
 		expect(wrote).not.toContain('set_shopping_yield');
 	});
 
+	it('says a line holding a number Kamosu could not read was not scaled (#839)', async () => {
+		const plain = solo().get_recipe as GetRecipeOutput;
+		renderRecipe(
+			{
+				...solo(),
+				get_recipe: (input) =>
+					input.wanted_yield
+						? {
+								...plain,
+								versions: [
+									{
+										...plain.versions[0],
+										scaled_to: { amount: '8', noun: 'servings' },
+										measured: {
+											ingredients: [null, '2.8 kg whole chicken', null, null, null],
+											steps: SECTIONED_STEPS.map(() => null),
+											// The oil's line holds no amount Kamosu read, and the Core
+											// says it holds a number all the same.
+											not_scaled: [false, false, true, false, false],
+										},
+									},
+								],
+							}
+						: plain,
+				get_shopping_list: { chosen: [], rows: [] },
+			},
+			'mine',
+		);
+		await fireEvent.click(await screen.findByRole('button', { name: 'Change amounts' }));
+		await fireEvent.click(await screen.findByRole('radio', { name: 'Double 8 servings' }));
+		expect(await screen.findByText('Amounts for 8 servings')).toBeInTheDocument();
+		const kept = screen.getAllByText('kept as written');
+		expect(kept.map((note) => note.parentElement?.textContent)).toEqual([
+			expect.stringContaining('Some cooking oil'),
+			expect.stringContaining('3 tbsp Ketchup'),
+		]);
+	});
+
 	it('carries the amount onto the list and into the cooking', async () => {
 		const { kamosu } = scalable();
 		await fireEvent.click(await screen.findByRole('button', { name: 'Change amounts' }));
