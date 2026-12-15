@@ -147,7 +147,31 @@ Each person under **Everyone** in **Settings › People** opens to these:
 | Close the account | **Delete** | The same, for good. Their name stays on every version they wrote |
 
 A recovery link, once used, signs that person out of every device, ends
-their keys and removes their passkeys.
+their keys and removes their passkeys. Kamosu does this because whoever held
+the old password may have made those, so it reaches what an agent or a Runner
+holds too:
+
+- **Every Runner Key the person made ends**, and when they are an Operator,
+  every Runner Key made before Kamosu noted who makes them. A Runner holding
+  one is refused. When no Runner Key is left, Kamosu works as one with no
+  AI agent: **Add a recipe** no longer offers the AI agent's ways in, and
+  photos, text and PDFs cannot be read.
+- **What their phone's Shortcut sent that was still waiting or being read
+  is cancelled**, because the Shortcut's key ended with the rest. Kamosu
+  cannot ask for it again.
+
+Afterwards:
+
+1. If a Runner's key ended, an Operator makes a new one, as
+   [Set up a Runner](/en/run/runner/) says in step 1, puts it in the
+   Runner's file in place of the old line, and starts the Runner again.
+2. The person makes their keys again, in **Settings › Keys** for an agent and
+   **Settings › Save from your phone** for the Shortcut, and gives each to
+   what held the old one. Their passkeys are added again in
+   **Settings › Signing in**.
+3. The person shares again from their phone what the Shortcut was still
+   sending. **Settings › Sent to the AI agent** lists each send and how it
+   ended.
 
 ### When you forgot your own password
 
@@ -166,6 +190,10 @@ as `https://recipes.example.com/recover/…`, and choose a new password.
 **If you see** `NotFound: no active Person`, the name is spelt differently
 from the account's, or the account is disabled: another Operator enables it
 first. Only the newest recovery link works.
+
+Choosing the new password does all that a recovery link does, above: your
+devices, keys, passkeys and Runner Keys end, and the Shortcut's waiting sends
+are cancelled. Follow *Afterwards* above for your own account.
 
 ## What next
 

@@ -411,7 +411,7 @@ which says when a Runner last asked for work.
 | What you see | What it means | What to do |
 | --- | --- | --- |
 | `Kamosu refused this Runner for its version` | The Runner and Kamosu are of different releases | Pull both images again, of the same release |
-| `Kamosu does not know this Runner Key` | The key was revoked, or made on another Kamosu | Make a new one, put it in the Runner's file in place of the old line, and start the Runner again |
+| `Kamosu does not know this Runner Key` | The key was revoked, ended by a recovery of its maker's password, made after the Backup Kamosu was restored from, or made on another Kamosu | Make a new one, put it in the Runner's file in place of the old line, and start the Runner again |
 | `Kamosu at … is out of reach` | The Runner cannot open Kamosu's address | Check `KAMOSU_RUNNER_INSTANCE`. With rootless Podman, check the Runner has `--network=slirp4netns` |
 | `answered with a redirect` | The address sends the Runner elsewhere | Give it the address the redirect leads to |
 | *No Runner has asked for work yet* | The Runner is not running, or asks another Kamosu | Read its log |
