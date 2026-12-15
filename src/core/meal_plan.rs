@@ -1107,7 +1107,8 @@ fn is_minted_meal_id(id: &str) -> bool {
 
 /// **A Planned Meal follows its recipe to the Branch kept** (#486), in the
 /// same step that moves the Shopping List's choosing: when two Cookbooks join
-/// and one Branch folds into another, and when a Co-author leaves with a Copy.
+/// and one Branch folds into another, when a Co-author leaves with a Copy,
+/// and when a change makes one (#846).
 /// [`Whose`] says which Persons' plans the move reaches. Every caller moves
 /// the Shopping List's choices first, which this carries too.
 pub(super) fn repoint_planned_meals(
@@ -1125,10 +1126,6 @@ pub(super) fn repoint_planned_meals(
             "UPDATE planned_meals SET branch_id = ?2 WHERE branch_id = ?1 AND person_id = ?3",
             params![from, to, person_id],
         ),
-        Whose::AllBut(person_id) => conn.execute(
-            "UPDATE planned_meals SET branch_id = ?2 WHERE branch_id = ?1 AND person_id <> ?3",
-            params![from, to, person_id],
-        ),
     };
     moved.map_err(|e| OpError::internal(format!("cannot move a Planned Meal: {e}")))?;
     // What moved, here and on the Shopping List just before, was chosen
@@ -1142,7 +1139,6 @@ pub(super) fn repoint_planned_meals(
 pub(super) enum Whose<'a> {
     Everyone,
     Only(&'a str),
-    AllBut(&'a str),
 }
 
 #[cfg(test)]

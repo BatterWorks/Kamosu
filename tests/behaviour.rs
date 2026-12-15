@@ -44936,6 +44936,310 @@ async fn leaving_a_kitchen_keeps_each_side_a_branch_of_what_they_cooked() {
     assert_eq!(day[1]["gone"], json!(true));
 }
 
+/// Put a recipe on a Person's Shopping List.
+fn list_it(app: &support::TestApp, key: &str, branch_id: &str) {
+    let (status, listed) = app.post_op(
+        "add_to_shopping_list",
+        Some(key),
+        &json!({ "branch_id": branch_id }).to_string(),
+    );
+    assert_eq!(status, 200, "{listed}");
+}
+
+/// Each entry of a list or a day as `(branch, gone)`, sorted.
+fn branch_and_gone(entries: &[Value]) -> Vec<(String, bool)> {
+    let mut held: Vec<(String, bool)> = entries
+        .iter()
+        .map(|entry| {
+            (
+                entry["branch_id"].as_str().unwrap().to_string(),
+                entry["gone"].as_bool().unwrap(),
+            )
+        })
+        .collect();
+    held.sort();
+    held
+}
+
+/// The recipes a Person's Shopping List holds, as `(branch, gone)`, sorted.
+fn listed_branches(app: &support::TestApp, key: &str) -> Vec<(String, bool)> {
+    let (status, list) = app.post_op("get_shopping_list", Some(key), "{}");
+    assert_eq!(status, 200, "{list}");
+    branch_and_gone(list["result"]["chosen"].as_array().unwrap())
+}
+
+/// The recipes a Person planned on one day, as `(branch, gone)`, sorted.
+fn planned_branches(app: &support::TestApp, key: &str, day: &str) -> Vec<(String, bool)> {
+    branch_and_gone(&planned(app, key, day, day))
+}
+
+/// Each of `branches`, not gone, sorted: what a list or a day should hold.
+fn readable(branches: &[&String]) -> Vec<(String, bool)> {
+    let mut held: Vec<(String, bool)> = branches.iter().map(|b| (b.to_string(), false)).collect();
+    held.sort();
+    held
+}
+
+/// **A change that makes a Copy takes the changer's list and plan with it**
+/// (#846, ADR 0024). Changing a Kitchen-mate's recipe, or saying what
+/// Language it is in, gives the cook a Copy of their own; the recipe they
+/// put on their Shopping List and their Meal Plan is that Copy from then on,
+/// so Tuesday's shopping reads Sunday's change, and so is a Co-author's who
+/// writes the Cookbook the Copy is in. The writer's own entries stay on the
+/// recipe they wrote, as do those of anybody else who reads it through the
+/// Kitchen.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_change_that_makes_a_copy_takes_the_changers_list_and_plan_with_it() {
+    let app = support::spawn_app();
+    let (_, mum) = someone(&app, "Mum");
+    let (_, camille) = someone(&app, "Camille");
+    let (_, lucia) = someone(&app, "Lucía");
+    let (_, tom) = someone(&app, "Tom");
+    write_together(&app, &camille, &lucia);
+    kitchen_of(&app, &mum, "Family", &[&camille, &lucia, &tom]);
+    let stew = written(&app, &mum, "Beef stew");
+    let pie = written(&app, &mum, "Apple pie");
+    for branch in [&stew, &pie] {
+        list_it(&app, &camille, branch);
+        plan(
+            &app,
+            &camille,
+            json!({ "branch_id": branch, "day": "2026-11-05" }),
+        );
+    }
+    for who in [&mum, &lucia, &tom] {
+        list_it(&app, who, &stew);
+        plan(&app, who, json!({ "branch_id": stew, "day": "2026-11-05" }));
+    }
+
+    // A save on Mum's stew gives Camille a Copy …
+    let (status, saved) = app.post_op(
+        "save_recipe_version",
+        Some(&camille),
+        &json!({ "branch_id": stew, "title": "Beef stew, more beef" }).to_string(),
+    );
+    assert_eq!(status, 200, "{saved}");
+    assert_eq!(saved["result"]["copied"], json!(true), "{saved}");
+    let her_stew = saved["result"]["branch_id"].as_str().unwrap().to_string();
+    // … and so does saying what Language Mum's pie is in.
+    let (status, said) = app.post_op(
+        "set_recipe_language",
+        Some(&camille),
+        &json!({ "branch_id": pie, "language": "fr" }).to_string(),
+    );
+    assert_eq!(status, 200, "{said}");
+    let her_pie = said["result"]["branch_id"].as_str().unwrap().to_string();
+    assert_ne!(her_pie, pie, "a Copy: {said}");
+
+    assert_eq!(
+        listed_branches(&app, &camille),
+        readable(&[&her_stew, &her_pie]),
+        "her list reads her changes"
+    );
+    assert_eq!(
+        planned_branches(&app, &camille, "2026-11-05"),
+        readable(&[&her_stew, &her_pie]),
+        "and so does her plan"
+    );
+    // Adding the changed stew from its page is the entry already there.
+    list_it(&app, &camille, &her_stew);
+    assert_eq!(
+        listed_branches(&app, &camille),
+        readable(&[&her_stew, &her_pie]),
+        "the same dish once"
+    );
+    // Lucía writes the Cookbook the Copy is in, so she opens it now, and her
+    // entries follow it as Camille's did.
+    assert_eq!(
+        shelf(&app, &lucia, json!({ "query": "Beef stew" }))[0]["branch_id"],
+        json!(her_stew)
+    );
+    assert_eq!(listed_branches(&app, &lucia), readable(&[&her_stew]));
+    assert_eq!(
+        planned_branches(&app, &lucia, "2026-11-05"),
+        readable(&[&her_stew])
+    );
+    // Mum's own entries stay on the stew she wrote, and so do those of Tom,
+    // who reads it through the Kitchen and still opens hers.
+    for who in [&mum, &tom] {
+        assert_eq!(listed_branches(&app, who), readable(&[&stew]));
+        assert_eq!(
+            planned_branches(&app, who, "2026-11-05"),
+            readable(&[&stew])
+        );
+    }
+    assert_eq!(
+        shelf(&app, &tom, json!({ "query": "Beef stew" }))[0]["branch_id"],
+        json!(stew)
+    );
+}
+
+/// **When a Co-author leaves, each person's list and plan stay on a recipe
+/// they can still read** (#846). Lucía and Camille write a Cookbook together;
+/// Mum sees it only through Camille's Kitchen, and Tom through a Kitchen with
+/// both. Once Camille leaves, or is removed, each side keeps a Branch of every
+/// recipe: Mum's entries move to the side she still sees, Camille's, and
+/// Tom's, who sees both, stay where they were.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_co_author_leaving_moves_each_list_and_plan_to_a_branch_its_reader_still_sees() {
+    for removed in [false, true] {
+        let app = support::spawn_app();
+        let (_, lucia) = someone(&app, "Lucía");
+        let (camille_id, camille) = someone(&app, "Camille");
+        let (_, mum) = someone(&app, "Mum");
+        let (_, tom) = someone(&app, "Tom");
+        let paella = written(&app, &lucia, "Paella");
+        let quiche = written(&app, &camille, "Quiche");
+        write_together(&app, &lucia, &camille);
+        kitchen_of(&app, &camille, "Family", &[&mum]);
+        kitchen_of(&app, &tom, "Friends", &[&lucia, &camille]);
+        for who in [&lucia, &camille, &mum, &tom] {
+            for branch in [&paella, &quiche] {
+                list_it(&app, who, branch);
+                plan(
+                    &app,
+                    who,
+                    json!({ "branch_id": branch, "day": "2026-11-05" }),
+                );
+            }
+        }
+
+        let (status, left) = if removed {
+            app.post_op(
+                "remove_cookbook_author",
+                Some(&lucia),
+                &json!({ "person_id": camille_id }).to_string(),
+            )
+        } else {
+            app.post_op("leave_cookbook", Some(&camille), "{}")
+        };
+        assert_eq!(status, 200, "{left}");
+
+        let opened = |who: &str, title: &str| -> String {
+            shelf(&app, who, json!({ "query": title }))[0]["branch_id"]
+                .as_str()
+                .unwrap()
+                .to_string()
+        };
+        // The quiche went with Camille, who started it; the paella stayed.
+        let her_paella = opened(&camille, "Paella");
+        let their_quiche = opened(&lucia, "Quiche");
+        assert_ne!(her_paella, paella);
+        assert_ne!(their_quiche, quiche);
+        assert_eq!(read_as(&app, &mum, &paella).0, 404, "the Cookbook Mum lost");
+
+        for (who, name, expected) in [
+            (&lucia, "Lucía", [&paella, &their_quiche]),
+            (&camille, "Camille", [&her_paella, &quiche]),
+            (&mum, "Mum", [&her_paella, &quiche]),
+            (&tom, "Tom", [&paella, &quiche]),
+        ] {
+            assert_eq!(
+                listed_branches(&app, who),
+                readable(&expected),
+                "{name}'s list, removed: {removed}"
+            );
+            assert_eq!(
+                planned_branches(&app, who, "2026-11-05"),
+                readable(&expected),
+                "{name}'s plan, removed: {removed}"
+            );
+        }
+    }
+}
+
+/// **A cook's change to a recipe they received is the one they open** (#846).
+/// Changing a recipe that arrived in a Bundle makes a Copy beside it, both
+/// unnamed; Home, search, the Tag filter, a Related Recipe, the diary, the
+/// Shopping List and the Meal Plan all open the Copy, which is filed under the
+/// Tags the arrived Branch had.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_change_to_a_recipe_that_arrived_is_the_one_its_cook_opens() {
+    let app = support::spawn_app();
+    let (_, mum) = someone(&app, "Mum");
+    let (_, lucia) = someone(&app, "Lucía");
+    let soup = written(&app, &mum, "Leek soup");
+    let report = receive(&app, &lucia, &bundle_of(&app, &mum, &soup));
+    let arrived = landed_as(&report, &soup);
+    let soups = tag_in(&app, &lucia, "en", "soups");
+    file_under(&app, &lucia, &arrived, &soups, true);
+    let bread = written(&app, &lucia, "Bread");
+    let (status, linked) = app.post_op(
+        "set_related_recipe",
+        Some(&lucia),
+        &json!({ "branch_id": bread, "related_branch_id": arrived, "related": true }).to_string(),
+    );
+    assert_eq!(status, 200, "{linked}");
+    list_it(&app, &lucia, &arrived);
+    plan(
+        &app,
+        &lucia,
+        json!({ "branch_id": arrived, "day": "2026-11-05" }),
+    );
+    cook_it(&app, &lucia, &arrived, json!({}));
+
+    let (status, saved) = app.post_op(
+        "save_recipe_version",
+        Some(&lucia),
+        &json!({ "branch_id": arrived, "title": "Leek soup, with cream" }).to_string(),
+    );
+    assert_eq!(status, 200, "{saved}");
+    assert_eq!(saved["result"]["copied"], json!(true), "{saved}");
+    let hers = saved["result"]["branch_id"].as_str().unwrap().to_string();
+
+    let soup_entry = |entries: Vec<Value>| -> Value {
+        entries
+            .into_iter()
+            .find(|entry| entry["title"] != json!("Bread"))
+            .expect("the soup is there")
+    };
+    assert_eq!(
+        soup_entry(shelf(&app, &lucia, json!({})))["branch_id"],
+        json!(hers),
+        "search"
+    );
+    let (status, home) = app.post_op("home_shelves", Some(&lucia), "{}");
+    assert_eq!(status, 200, "{home}");
+    let recently_added = home["result"]["shelves"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|shelf| shelf["name"] == json!("recently_added"))
+        .expect("every recipe was added")["recipes"]
+        .as_array()
+        .unwrap()
+        .clone();
+    assert_eq!(soup_entry(recently_added)["branch_id"], json!(hers), "Home");
+    let filtered = shelf(&app, &lucia, json!({ "tag_id": soups }));
+    assert_eq!(filtered.len(), 1, "{filtered:?}");
+    assert_eq!(filtered[0]["branch_id"], json!(hers), "the Tag filter");
+    let (status, tags) = read_as(&app, &lucia, &hers);
+    assert_eq!(status, 200, "{tags}");
+    assert_eq!(
+        tag_names_in(&tags),
+        ["soups"],
+        "filed as the arrived one was"
+    );
+    let (_, bread_read) = read_as(&app, &lucia, &bread);
+    assert_eq!(
+        bread_read["related_recipes"][0]["branch_id"],
+        json!(hers),
+        "a Related Recipe"
+    );
+    let (status, diary) = app.post_op("list_attempts", Some(&lucia), "{}");
+    assert_eq!(status, 200, "{diary}");
+    assert_eq!(
+        diary["result"]["attempts"][0]["recipe"]["branch_id"],
+        json!(hers),
+        "the diary"
+    );
+    assert_eq!(listed_branches(&app, &lucia), readable(&[&hers]));
+    assert_eq!(
+        planned_branches(&app, &lucia, "2026-11-05"),
+        readable(&[&hers])
+    );
+}
+
 /// **What you already copied, you do not get twice.** A cook who saved her
 /// own Copy of a recipe after cooking it already holds the Version she
 /// cooked; leaving the Kitchen keeps her a Branch of it, and that Branch is

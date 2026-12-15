@@ -3357,6 +3357,13 @@ fn version_is_held_by_another_branch(
 /// Where the Cookbook already holds a Branch of its own of this recipe in this
 /// Language, named or not (#136), the Copy is named after the Cookbook it came
 /// from, so the two can be told apart on the switch (#131, question 6).
+///
+/// The Copy is the Cookbook's recipe from now on (#846): it is filed under
+/// the Tags the source Branch had, in the Cookbook's own list, as any Copy
+/// is, and what each of its Co-authors put on their Shopping List and Meal
+/// Plan follows it, since the Copy is the one they open now: the change is
+/// what they shop for and cook (ADR 0024). Nobody else's entries move: the
+/// source Branch is still the one they open.
 pub(super) fn start_copy(
     conn: &Connection,
     branch_id: &str,
@@ -3396,6 +3403,10 @@ pub(super) fn start_copy(
     )
     .map_err(|e| OpError::internal(format!("cannot start Branch: {e}")))?;
     carry_chain(conn, branch_id, &new_branch_id)?;
+    refile_tags(conn, branch_id, &new_branch_id, cookbook_id)?;
+    for author in authors_of(conn, cookbook_id)? {
+        repoint_shopping_and_plan(conn, &author, branch_id, &new_branch_id)?;
+    }
     Ok(new_branch_id)
 }
 
