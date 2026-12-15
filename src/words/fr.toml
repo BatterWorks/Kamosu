@@ -141,6 +141,10 @@ not_in_a_long_name = [
     "environ", "mais", "chaque", "est", "sont",
 ]
 
+# What a cook takes from a food and writes before it: `Juice of 1 lemon`
+# measures the lemon (#839).
+taken_from = ["jus", "zeste", "zestes", "écorce"]
+
 # --- Timers and ovens in a Step's text ---
 degrees = [
     "degrés", "degres",
@@ -406,3 +410,22 @@ hour = [
     "petit pois", "petits pois", "poireau", "poireaux", "pois gourmands",
     "poivron", "potimarron", "potiron", "radis", "rutabaga",
 ]
+
+# --- What a number a cook writes as a word is worth, read where it opens an amount (#839) ---
+
+[number_words]
+un = 1
+une = 1
+deux = 2
+trois = 3
+quatre = 4
+cinq = 5
+six = 6
+sept = 7
+huit = 8
+neuf = 9
+dix = 10
+onze = 11
+douze = 12
+demi = 0.5
+demie = 0.5

@@ -1530,6 +1530,7 @@ pub(super) fn measure_as_cooked(conn: &Connection, attempt: &mut Value) -> Resul
     attempt["as_cooked"]["readings"] = json!(measured.readings);
     attempt["as_cooked"]["measured"] = json!({
         "ingredients": measured.ingredients,
+        "not_scaled": measured.not_scaled,
         "scaled_to": measured.scaled_to,
     });
     Ok(())

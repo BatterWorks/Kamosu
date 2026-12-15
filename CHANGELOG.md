@@ -5,11 +5,16 @@
 ### After upgrading
 
 - The data folder now holds up to five Backups, each about the size of the library, where it held three: a second monthly, so one always reaches back a month, and the one you take by hand. Check the disk has room for two more. [#837]
+- An Operator presses *Read every line again* on the Operator page once, so an ingredient line already saved in one of the ways of writing an amount Kamosu now reads takes today's reading. A Reading somebody set by hand is left alone. [#839]
 
 ### Added
 
 - Agents get what the copied Shopping List holds from `shopping_list_as_text` as `holds`, and can send it to `empty_shopping_list` to empty only that, leaving what was added since. [#834]
 - Agents read where each recipe stands in `search_recipes` and `home_shelves`: `head_version_id` for the version an entry opens, and `branches` for every version of it they may see, each with its `head_version_id`. [#838]
+
+### Changed
+
+- In a French, Spanish or Dutch recipe, a full stop before three digits separates thousands, as those languages write it: `1.250 kg` is 1250 kg, where it was 1.25 kg. A recipe in English reads it as before. [#839]
 
 ### Fixed
 
@@ -20,6 +25,7 @@
 - Backups no longer delete the one you need. *Take one now* keeps its own Backup, *taken by hand*, beside the daily, weekly and monthly ones. After a restore or a return to the release before, Kamosu takes and deletes no Backup on its own, and **Settings › Backups** says so until an Operator presses *Carry on taking Backups* (`resume_backups` for agents). Two monthly Backups are kept, so one always reaches back a month. **Settings › Backups** says when the last Backup failed and why, and a Backup is listed only once it is whole on disk. Before, *Take one now* replaced yesterday's daily, the rotation replaced the newer Backups within a day of a restore, for about a week after each monthly nothing reached back past a few days, and a failed or half-written Backup was one log line. [#837]
 - A photo whose saving stopped half-way, on a full disk, is saved whole when you send it again, and a smaller copy of a photo or a link's picture is never kept half-drawn. A photo only the changes you wrote down for a cooking show stays, rather than being deleted a week later by the clean-up of unused photos. A Backup taken while a photo was being saved no longer carries it half-saved. Before, the half-saved photo was kept for good however often it was sent, and restoring such a Backup overwrote the good one. The first start after upgrading draws every smaller copy and link picture again. [#835]
 - The recipes kept on your phone stay as Kamosu has them. Each time Kamosu opens with a connection, the phone fetches again every recipe changed since it kept it, other people's versions and translations included, and *updated* in **Settings › This device** means that. After Kamosu is updated, the phone fetches its recipes again at once and, until it has, says only what you opened is on it. With no connection, a recipe opened from the Meal Plan at its planned amount opens as written and says scaling needs Kamosu. Before, a recipe changed on another device stayed as first kept while the phone said it was updated, an update left the phone with none of its recipes while it said the library was there, and a recipe planned at an amount could not be read offline. [#838]
+- An ingredient line scales however its amount is written: `1.000 g` and `1 000 g` in a French, Spanish or Dutch recipe, `1⁄2 cup`, `1-1/2 cups`, `2 and 1/2 cups`, `2 and a half cups`, `2 cuillères à soupe et demie`, `1 kg 500`, a number written as a word such as `deux oeufs`, `two eggs` or `un demi-litre`, a line opening with *about*, *environ* or *aprox.*, `Juice of 1 lemon`, and `Butter (100 g)`. A line holding a number Kamosu still could not use says *kept as written* at another amount, and agents read the same in `measured.not_scaled`. Before, each of these read no amount or the wrong one, and stood unscaled among the doubled lines with nothing to say so. [#839]
 
 [#830]: https://github.com/BatterWorks/Kamosu/issues/830
 [#832]: https://github.com/BatterWorks/Kamosu/issues/832
@@ -28,6 +34,7 @@
 [#835]: https://github.com/BatterWorks/Kamosu/issues/835
 [#837]: https://github.com/BatterWorks/Kamosu/issues/837
 [#838]: https://github.com/BatterWorks/Kamosu/issues/838
+[#839]: https://github.com/BatterWorks/Kamosu/issues/839
 
 ## v0.7.0 - 2026-12-04
 

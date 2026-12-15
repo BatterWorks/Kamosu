@@ -107,6 +107,10 @@ not_in_a_long_name = [
     "cada", "es", "son", "en",
 ]
 
+# What a cook takes from a food and writes before it: `Juice of 1 lemon`
+# measures the lemon (#839).
+taken_from = ["zumo", "jugo", "ralladura", "cáscara", "piel"]
+
 # --- Timers and ovens in a Step's text ---
 degrees = [
     "grados",
@@ -309,3 +313,22 @@ minute = [
 hour = [
     "hora", "horas",
 ]
+
+# --- What a number a cook writes as a word is worth, read where it opens an amount (#839) ---
+
+[number_words]
+un = 1
+uno = 1
+una = 1
+dos = 2
+tres = 3
+cuatro = 4
+cinco = 5
+seis = 6
+siete = 7
+ocho = 8
+nueve = 9
+diez = 10
+doce = 12
+medio = 0.5
+media = 0.5

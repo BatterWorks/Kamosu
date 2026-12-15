@@ -24057,6 +24057,69 @@ async fn a_scaled_line_reads_whole_with_its_food_and_its_range() {
     );
 }
 
+/// Amounts written as a cook writes them, `1-1/2 cups` and `Juice of 1
+/// lemon`, scale through the Door, and a line holding a number Kamosu could
+/// not read says it was not scaled, where a line holding none says nothing
+/// (#839).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn amounts_written_as_a_cook_writes_them_scale_and_a_number_unread_says_so() {
+    let app = support::spawn_app();
+    let (_person, key, _) = person_with_kitchen(&app, "Stéphane");
+    let (_, created) = app.post_op(
+        "create_recipe",
+        Some(&key),
+        &json!({
+            "title": "Lemon pudding",
+            "yield": { "amount": "4", "noun": "servings" },
+            "ingredients": [
+                { "kind": "ingredient", "text": "1-1/2 cups milk" },
+                { "kind": "ingredient", "text": "Juice of 1 lemon" },
+                { "kind": "ingredient", "text": "Butter (100 g)" },
+                { "kind": "ingredient", "text": "Pastis 51" },
+                { "kind": "ingredient", "text": "salt to taste" },
+            ],
+            "steps": [
+                { "kind": "step", "text": "Warm the milk with the butter and stir in the lemon juice and the salt." },
+            ],
+        })
+        .to_string(),
+    );
+    let branch_id = created["result"]["branch_id"]
+        .as_str()
+        .expect("a branch")
+        .to_string();
+    let read_at = |amount: Option<&str>| {
+        let mut input = json!({ "branch_id": branch_id });
+        if let Some(amount) = amount {
+            input["wanted_yield"] = json!({ "amount": amount, "noun": "servings" });
+        }
+        let (_, read) = app.post_op("get_recipe", Some(&key), &input.to_string());
+        read["result"]["versions"][0]["measured"].clone()
+    };
+    let doubled = read_at(Some("8"));
+    assert_eq!(
+        doubled["ingredients"],
+        json!([
+            "3 cups milk",
+            "Juice of 2 lemons",
+            "Butter (about 7 oz)",
+            null,
+            null
+        ]),
+        "{doubled}"
+    );
+    assert_eq!(
+        doubled["not_scaled"],
+        json!([false, false, false, true, false]),
+        "only the line holding a number Kamosu could not use says so"
+    );
+    assert_eq!(
+        read_at(None)["not_scaled"],
+        json!([false, false, false, false, false]),
+        "at the Yield as written nothing was scaled"
+    );
+}
+
 /// The Sample Library's pizza sauce names a can by its size, and twice the
 /// recipe is two of that can rather than one nobody sells (#708). A Step
 /// naming the can keeps its size too, whatever the Yield.

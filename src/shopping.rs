@@ -1488,8 +1488,35 @@ mod tests {
         .map(|text| json!({ "text": text, "folded": units::fold(text) }))
         .collect::<Vec<_>>();
         let amounts = [
-            "2", "2.5", "2,5", "1/2", "1 1/2", "½", "4½", "1 ½", " 3 ", "a dozen", "2-3", "", "0",
+            "2",
+            "2.5",
+            "2,5",
+            "1/2",
+            "1 1/2",
+            "½",
+            "4½",
+            "1 ½",
+            " 3 ",
+            "a dozen",
+            "2-3",
+            "",
+            "0",
             "1/0",
+            // Each shape #839 reads, as a Reading stores it: the Language's
+            // shapes already in digits, the rest as written.
+            "1\u{2044}2",
+            "1 1\u{2044}2",
+            "1\u{2215}4",
+            "1-1/2",
+            "2-3/4",
+            "1-½",
+            "1/2-1",
+            "1-3/2",
+            "1000",
+            "2 1/2",
+            "1.5",
+            "2.25",
+            "0,250",
         ]
         .iter()
         .map(|text| json!({ "text": text, "value": units::parse_amount(text) }))

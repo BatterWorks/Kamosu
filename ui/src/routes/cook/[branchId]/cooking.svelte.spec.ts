@@ -1609,6 +1609,33 @@ describe('photographing the cooking (#77)', () => {
 		expect(screen.queryByText('kept as written')).toBeNull();
 	});
 
+	it('says a line holding a number it could not read was not scaled (#839)', async () => {
+		const scaled = scaledTo('8', 'servings');
+		const version = scaled.versions[0];
+		await cook(
+			{
+				start_attempt: attempt({
+					current_step_index: 3,
+					cooking_yield: { amount: '8', noun: 'servings' },
+				}),
+				get_recipe: {
+					...scaled,
+					versions: [
+						{
+							...version,
+							// The Core read no amount on the salt, and says the line holds a
+							// number all the same.
+							measured: { ...version.measured, not_scaled: [false, false, false, false, true] },
+						},
+					],
+				},
+			},
+			{ asked: true },
+		);
+		expect(await exactly('a pinch of salt')).toBeInTheDocument();
+		expect(screen.getByText('kept as written')).toBeInTheDocument();
+	});
+
 	/**
 	 * Cook at eight servings and write `2 cups panko` over the recipe's line,
 	 * the Core answering with the As Cooked measured as `measuredFor` says (#713).

@@ -361,11 +361,29 @@ const FRACTIONS: &[(char, f64)] = &[
 /// subordinate line at all.
 ///
 /// It reads `2`, `2.5`, `2,5` (the decimal comma), `1/2`, `1 1/2`, `½`
-/// and `4½`.
+/// and `4½`, a fraction written with the fraction slash, `1⁄2` (#839), and a
+/// whole number joined to a fraction under one by a hyphen, `1-1/2`, as one
+/// American magazine writes every mixed number (#839). `2-3` is a range and
+/// no amount, and so is `1/2-1`.
+///
+/// Nothing here depends on a Language. A thousands separator, a number
+/// written as a word and `2 and 1/2` do, so the line reader writes those
+/// amounts in digits before they reach here (#383, #839), and a Shopping
+/// List added up on a phone reads them the same.
 pub fn parse_amount(text: &str) -> Option<f64> {
     let text = text.trim();
     if text.is_empty() {
         return None;
+    }
+
+    // `1-1/2`: a whole number, a hyphen, and a fraction under one.
+    if let Some((whole, fraction)) = text.split_once('-')
+        && !whole.is_empty()
+        && whole.bytes().all(|b| b.is_ascii_digit())
+        && let Some(fraction) = parse_ratio(fraction).or_else(|| lone_glyph(fraction))
+        && fraction < 1.0
+    {
+        return parse_plain(whole).map(|whole| whole + fraction);
     }
 
     // A trailing vulgar fraction, with or without a whole number before it.
@@ -390,9 +408,31 @@ pub fn parse_amount(text: &str) -> Option<f64> {
     parse_ratio(text).or_else(|| parse_plain(text))
 }
 
-/// `1/2`, and nothing else that contains a slash.
+/// Whether a character is one of the vulgar fractions, `½`.
+pub fn is_fraction_glyph(character: char) -> bool {
+    FRACTIONS.iter().any(|(glyph, _)| *glyph == character)
+}
+
+/// One vulgar fraction and nothing else, `½`.
+fn lone_glyph(text: &str) -> Option<f64> {
+    let mut characters = text.chars();
+    let glyph = characters.next()?;
+    if characters.next().is_some() {
+        return None;
+    }
+    FRACTIONS
+        .iter()
+        .find(|(character, _)| *character == glyph)
+        .map(|(_, value)| *value)
+}
+
+/// The slashes a fraction is written with: the one on every keyboard, the
+/// fraction slash `⁄` a typesetter uses, and the division slash `∕` (#839).
+const FRACTION_SLASHES: &[char] = &['/', '\u{2044}', '\u{2215}'];
+
+/// `1/2`, `1⁄2` and `1∕2`, and nothing else that contains a slash.
 fn parse_ratio(text: &str) -> Option<f64> {
-    let (top, bottom) = text.split_once('/')?;
+    let (top, bottom) = text.split_once(FRACTION_SLASHES)?;
     let top = parse_plain(top.trim())?;
     let bottom = parse_plain(bottom.trim())?;
     (bottom != 0.0).then_some(top / bottom)
@@ -786,6 +826,19 @@ pub fn scaled_line_in(
         }
     };
 
+    // An amount the Reading holds in figures, `1000` of `1.000 g de harina`
+    // or `2` of `deux oeufs`, is found in the line said in figures (#839).
+    let respelt;
+    let text = match amount_at_depth(text, amount, unit, false) {
+        Some(_) => text,
+        None => match crate::reading::in_figures_line(text, written_in_language) {
+            Some(line) if amount_at_depth(&line, amount, unit, false).is_some() => {
+                respelt = line;
+                respelt.as_str()
+            }
+            _ => text,
+        },
+    };
     let Some(at) = amount_at(text, amount, unit) else {
         let said = match target {
             Some(target) => format!("{number} {} {target}", figure.unit_word(language)),
@@ -935,7 +988,17 @@ pub fn scaled_line_in(
     } else {
         format!("{number} {unit_said}")
     };
-    let figure_said = figure.about_if_due(figure_said, language);
+    // A line that already says *about* before its amount says it once
+    // (#839).
+    let said_about = before
+        .split_whitespace()
+        .next_back()
+        .is_some_and(|word| words::of(written_in_language).approximately.has(word));
+    let figure_said = if said_about {
+        figure_said
+    } else {
+        figure.about_if_due(figure_said, language)
+    };
     Some(format!("{before}{figure_said}{rest}"))
 }
 
@@ -1135,9 +1198,30 @@ fn whole_unit_word<'a>(text: &'a str, unit: &'a str, language: &str) -> &'a str 
 /// Where `amount` stands in the line as a number of its own: not inside
 /// `10`, `1½` or `T45`.
 ///
-/// A number inside brackets is no candidate: the line reader reads none
-/// there, so `(serves 4) 4 eggs` scales the eggs.
+/// A number inside brackets is a candidate only where the line holds no
+/// figure outside them: the line reader reads a measure there only when it
+/// is the line's one measure, `Butter (100 g)` (#839). So `(serves 4) 4 eggs`
+/// scales the eggs, and a Reading set by hand to the `240 ml` of `1 cup (240
+/// ml) milk` scales no bracket, the cup outside it being left as it is.
 fn amount_at(text: &str, amount: &str, unit: Option<&str>) -> Option<usize> {
+    let mut depth = 0;
+    let figure_outside = text.chars().any(|c| {
+        match c {
+            '(' | '[' | '{' => depth += 1,
+            ')' | ']' | '}' => depth = (depth - 1).max(0),
+            _ => {}
+        }
+        depth == 0 && (c.is_ascii_digit() || is_fraction_glyph(c))
+    });
+    amount_at_depth(text, amount, unit, false).or_else(|| {
+        (!figure_outside)
+            .then(|| amount_at_depth(text, amount, unit, true))
+            .flatten()
+    })
+}
+
+/// [`amount_at`] outside brackets, or where `bracketed`, inside them.
+fn amount_at_depth(text: &str, amount: &str, unit: Option<&str>, bracketed: bool) -> Option<usize> {
     text.match_indices(amount).map(|(at, _)| at).find(|&at| {
         let depth: i32 = text[..at]
             .chars()
@@ -1147,7 +1231,7 @@ fn amount_at(text: &str, amount: &str, unit: Option<&str>) -> Option<usize> {
                 _ => 0,
             })
             .sum();
-        if depth > 0 {
+        if (depth > 0) != bracketed {
             return false;
         }
         let before = text[..at].chars().next_back();
@@ -3828,5 +3912,132 @@ mod tests {
         assert!(component_line(true, false, Some("Pâte"), Some(0.3), "fr").contains("0,3"));
         assert!(component_line(true, false, Some("Masa"), Some(0.3), "es").contains("0,3"));
         assert!(component_line(true, false, Some("Dough"), Some(0.3), "en").contains("0.3"));
+    }
+
+    /// The amounts #839 found unread that need no Language to read.
+    #[test]
+    fn a_fraction_slash_and_a_hyphened_mixed_number_are_read() {
+        assert_eq!(parse_amount("1\u{2044}2"), Some(0.5));
+        assert_eq!(parse_amount("1 1\u{2044}2"), Some(1.5));
+        assert_eq!(parse_amount("1\u{2215}4"), Some(0.25));
+        assert_eq!(parse_amount("1-1/2"), Some(1.5));
+        assert_eq!(parse_amount("2-3/4"), Some(2.75));
+        assert_eq!(parse_amount("1-½"), Some(1.5));
+        // Controls: a range is no amount, and nor is a fraction before a
+        // hyphen or one of more than one.
+        assert_eq!(parse_amount("2-3"), None);
+        assert_eq!(parse_amount("1/2-1"), None);
+        assert_eq!(parse_amount("1-3/2"), None);
+        assert_eq!(parse_range_in("en", "1-1/2"), None);
+    }
+
+    /// Each shape of #839 doubled, as the cooking screen leads with it.
+    #[test]
+    fn each_way_of_writing_an_amount_scales() {
+        let doubled = |text: &str, language: &str| {
+            let read = crate::reading::read_line(text, language).expect(text);
+            scaled_line_in(
+                text,
+                language,
+                read.amount.as_deref(),
+                read.unit.as_deref(),
+                read.target.as_deref(),
+                2.0,
+                Measures::AsWritten,
+                language,
+                None,
+            )
+            .expect(text)
+        };
+        assert_eq!(doubled("1\u{2044}2 cup sugar", "en"), "1 cup sugar");
+        assert_eq!(doubled("1 1\u{2044}2 cups flour", "en"), "3 cups flour");
+        assert_eq!(doubled("1-1/2 cups flour", "en"), "3 cups flour");
+        assert_eq!(doubled("About 2 cups flour", "en"), "About 4 cups flour");
+        assert_eq!(doubled("Juice of 1 lemon", "en"), "Juice of 2 lemons");
+        assert_eq!(doubled("Butter (100 g)", "en"), "Butter (200 g)");
+        assert_eq!(doubled("2 and 1/2 cups (188g) flour", "en"), "5 cups flour");
+        assert_eq!(doubled("1.000 g de harina", "es"), "2000 g de harina");
+        assert_eq!(
+            doubled("2 kg 500 de pommes de terre", "fr"),
+            "5 kg de pommes de terre"
+        );
+        assert_eq!(doubled("deux oeufs", "fr"), "4 oeufs");
+        assert_eq!(doubled("un demi-litre de crème", "fr"), "1 litre de crème");
+        assert_eq!(
+            doubled("Deux demi-litres de lait", "fr"),
+            "4 demi-litres de lait"
+        );
+        assert_eq!(
+            doubled("une bouteille d'un demi-litre", "fr"),
+            "2 bouteille d'un demi-litre"
+        );
+        assert_eq!(
+            doubled("Two large eggs, beaten", "en"),
+            "4 large eggs, beaten"
+        );
+        assert_eq!(doubled("deux à trois oeufs", "fr"), "4-6 oeufs");
+        assert_eq!(
+            doubled("2 cuillères à soupe et demie de sucre", "fr"),
+            "5 cuillères à soupe de sucre"
+        );
+        // Controls: a line in figures, and the one measure in brackets it
+        // already has, which the bracket is not taken for.
+        assert_eq!(doubled("1/2 cup sugar", "en"), "1 cup sugar");
+        assert_eq!(
+            scaled_line_in(
+                "1 cup (240 ml) milk",
+                "en",
+                Some("240"),
+                Some("ml"),
+                Some("milk"),
+                2.0,
+                Measures::AsWritten,
+                "en",
+                None,
+            )
+            .as_deref(),
+            Some("480 ml milk"),
+            "a Reading set by hand to the bracketed measure scales no bracket"
+        );
+    }
+
+    /// The shapes of #839 converted, for a reader of each system.
+    #[test]
+    fn each_way_of_writing_an_amount_converts() {
+        let converted = |text: &str, language: &str, measures| {
+            let read = crate::reading::read_line(text, language).expect(text);
+            scaled_line_in(
+                text,
+                language,
+                read.amount.as_deref(),
+                read.unit.as_deref(),
+                read.target.as_deref(),
+                2.0,
+                measures,
+                "en",
+                None,
+            )
+            .expect(text)
+        };
+        assert_eq!(
+            converted("1-1/2 cups milk", "en", Measures::Metric),
+            "about 710 ml milk"
+        );
+        assert_eq!(
+            converted("1-1/2 cups milk", "en", Measures::Us),
+            "3 cups milk"
+        );
+        assert_eq!(
+            converted("1\u{2044}2 cup milk", "en", Measures::Metric),
+            "about 240 ml milk"
+        );
+        assert_eq!(
+            converted("1.000 g de harina", "es", Measures::Us),
+            "about 4½ lb de harina"
+        );
+        assert_eq!(
+            converted("About 2 cups milk", "en", Measures::Metric),
+            "About 950 ml milk"
+        );
     }
 }

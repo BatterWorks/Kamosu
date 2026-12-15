@@ -109,9 +109,16 @@ function parsePlain(text: string): number | null {
 	return Number.isFinite(number) ? number : null;
 }
 
-/** `1/2`, and nothing else that contains a slash. */
+/** One vulgar fraction and nothing else, `½`. */
+function loneGlyph(text: string): number | null {
+	const characters = [...text];
+	if (characters.length !== 1) return null;
+	return FRACTIONS.find(([character]) => character === characters[0])?.[1] ?? null;
+}
+
+/** `1/2`, `1⁄2` and `1∕2`, and nothing else that contains a slash — `units::parse_ratio`. */
 function parseRatio(text: string): number | null {
-	const at = text.indexOf('/');
+	const at = text.search(/[/\u2044\u2215]/);
 	if (at === -1) return null;
 	const top = parsePlain(text.slice(0, at).trim());
 	const bottom = parsePlain(text.slice(at + 1).trim());
@@ -123,6 +130,16 @@ function parseRatio(text: string): number | null {
 export function parseAmount(written: string): number | null {
 	const text = written.trim();
 	if (text === '') return null;
+	// `1-1/2`: a whole number, a hyphen, and a fraction under one (#839).
+	const hyphen = text.indexOf('-');
+	if (hyphen > 0 && /^\d+$/.test(text.slice(0, hyphen))) {
+		const after = text.slice(hyphen + 1);
+		const fraction = parseRatio(after) ?? loneGlyph(after);
+		if (fraction !== null && fraction < 1) {
+			const whole = parsePlain(text.slice(0, hyphen));
+			return whole === null ? null : whole + fraction;
+		}
+	}
 	const last = [...text].at(-1) ?? '';
 	const glyph = FRACTIONS.find(([character]) => character === last);
 	if (glyph) {

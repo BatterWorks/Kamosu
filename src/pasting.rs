@@ -167,10 +167,7 @@ impl Paste {
         self.lines[..self.boundary]
             .iter()
             .filter(|line| line.kind == Kind::Line)
-            .filter(|line| {
-                reading::read_line(&line.text, self.language)
-                    .is_some_and(|reading| reading.amount.is_some())
-            })
+            .filter(|line| opens_with_an_amount(self.language, &line.text))
             .count()
             >= FEWEST_MEASURED_INGREDIENTS
     }
@@ -489,7 +486,7 @@ fn ends_a_note(language: &str, line: &str) -> bool {
 fn reads_as_an_ingredient(language: &str, line: &str) -> bool {
     line.split_whitespace().count() <= SHORT && {
         let reading = reading::read_line(line, language).unwrap_or_default();
-        reading.amount.is_some() && reading.unit.is_some()
+        opens_with_an_amount(language, line) && reading.unit.is_some()
     }
 }
 
@@ -570,10 +567,21 @@ fn is_a_label(language: &str, line: &str) -> bool {
 
 /// A short line that opens with an amount, or carries a list marker: an
 /// item of a list, which prose above a heading never is.
+/// Whether a line opens with an amount as the paste reader counts one: read
+/// by the line reader, and not from words, `Une fois cuit` or `About 10
+/// minutes before`, which open prose as often as a list (#839).
+fn opens_with_an_amount(language: &str, line: &str) -> bool {
+    !reading::opens_with_words_before_its_amount(line, language)
+        && reading::read_line(line, language).is_some_and(|reading| reading.amount.is_some())
+}
+
 fn reads_as_a_list_item(language: &str, line: &str) -> bool {
     unbulleted(line).is_some()
         || (line.split_whitespace().count() <= SHORT
-            && reading::read_line(line, language).is_some_and(|reading| reading.amount.is_some()))
+            // `Serves: four` reads an amount past its label, and is a yield
+            // (#839).
+            && !is_a_label(language, line)
+            && opens_with_an_amount(language, line))
 }
 
 fn names_a_recipe(language: &str, line: &str) -> bool {
@@ -627,8 +635,10 @@ fn look(language: &str, line: &str) -> Looked {
     let text = line.trim();
     let words = text.split_whitespace().count();
     let numbered = strip_step_number(text).is_some();
-    let reading =
-        reading::read_line(strip_step_number(text).unwrap_or(text), language).unwrap_or_default();
+    let unnumbered = strip_step_number(text).unwrap_or(text);
+    let reading = reading::read_line(unnumbered, language).unwrap_or_default();
+    let opens_with_an_amount = reading.amount.is_some()
+        && !reading::opens_with_words_before_its_amount(unnumbered, language);
 
     let kind = if is_section_word(language, text)
         || (text.ends_with(':') && words <= LONGEST_SECTION && reading.amount.is_none())
@@ -641,7 +651,7 @@ fn look(language: &str, line: &str) -> Looked {
         kind,
         words,
         numbered,
-        amount: reading.amount.is_some(),
+        amount: opens_with_an_amount,
         unit: reading.unit.is_some(),
         // A four-word line ending in a full stop is an abbreviation or an
         // aside, not a sentence: `Flour, approx.` is a real Ingredient Line.
@@ -1312,5 +1322,26 @@ Add the coconut milk and simmer, uncovered, until the beef is tender.";
             ]
         );
         assert!(paste.has_ingredient_lines());
+    }
+
+    /// A number said as a word opens prose as often as a list, so the paste
+    /// reader counts only a figure, as it was measured on (#839).
+    #[test]
+    fn a_number_said_as_a_word_is_no_amount_to_the_paste_reader() {
+        assert!(!opens_with_an_amount(
+            "fr",
+            "Une fois les pâtes cuites, égouttez-les."
+        ));
+        assert!(!opens_with_an_amount(
+            "es",
+            "Una vez cocido, retirar del fuego."
+        ));
+        assert!(!opens_with_an_amount(
+            "en",
+            "About 10 minutes before serving, warm the plates."
+        ));
+        assert!(!reads_as_a_list_item("en", "Three Cheese Lasagna"));
+        assert!(opens_with_an_amount("en", "2 cups flour"));
+        assert!(opens_with_an_amount("fr", "Eau : 800 ml"));
     }
 }

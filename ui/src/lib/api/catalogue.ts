@@ -1510,6 +1510,7 @@ export type CreateRecipeOutput = {
 			lineage_id: string;
 			measured: {
 				ingredients: (string | null)[];
+				not_scaled?: boolean[];
 				steps: ({
 					measured: string;
 					written: string;
@@ -1568,6 +1569,7 @@ export type CreateRecipeOutput = {
 		language: string | null;
 		measured: {
 			ingredients: (string | null)[];
+			not_scaled?: boolean[];
 			steps: ({
 				measured: string;
 				written: string;
@@ -1803,6 +1805,7 @@ export type StartVariationOutput = {
 			lineage_id: string;
 			measured: {
 				ingredients: (string | null)[];
+				not_scaled?: boolean[];
 				steps: ({
 					measured: string;
 					written: string;
@@ -1861,6 +1864,7 @@ export type StartVariationOutput = {
 		language: string | null;
 		measured: {
 			ingredients: (string | null)[];
+			not_scaled?: boolean[];
 			steps: ({
 				measured: string;
 				written: string;
@@ -2005,6 +2009,7 @@ export type KeepVersionAsCopyOutput = {
 			lineage_id: string;
 			measured: {
 				ingredients: (string | null)[];
+				not_scaled?: boolean[];
 				steps: ({
 					measured: string;
 					written: string;
@@ -2063,6 +2068,7 @@ export type KeepVersionAsCopyOutput = {
 		language: string | null;
 		measured: {
 			ingredients: (string | null)[];
+			not_scaled?: boolean[];
 			steps: ({
 				measured: string;
 				written: string;
@@ -2298,6 +2304,7 @@ export type StartTranslationOutput = {
 			lineage_id: string;
 			measured: {
 				ingredients: (string | null)[];
+				not_scaled?: boolean[];
 				steps: ({
 					measured: string;
 					written: string;
@@ -2356,6 +2363,7 @@ export type StartTranslationOutput = {
 		language: string | null;
 		measured: {
 			ingredients: (string | null)[];
+			not_scaled?: boolean[];
 			steps: ({
 				measured: string;
 				written: string;
@@ -3202,6 +3210,7 @@ export type GetRecipeOutput = {
 			lineage_id: string;
 			measured: {
 				ingredients: (string | null)[];
+				not_scaled?: boolean[];
 				steps: ({
 					measured: string;
 					written: string;
@@ -3260,6 +3269,7 @@ export type GetRecipeOutput = {
 		language: string | null;
 		measured: {
 			ingredients: (string | null)[];
+			not_scaled?: boolean[];
 			steps: ({
 				measured: string;
 				written: string;
@@ -3367,6 +3377,7 @@ export type GetThreadOutput = {
 			};
 			measured: {
 				ingredients: (string | null)[];
+				not_scaled?: boolean[];
 				scaled_to: {
 					amount: string;
 					noun: string;
@@ -3690,6 +3701,7 @@ export type ReadSharedRecipeOutput = {
 			lineage_id: string;
 			measured: {
 				ingredients: (string | null)[];
+				not_scaled?: boolean[];
 				steps: ({
 					measured: string;
 					written: string;
@@ -3739,6 +3751,7 @@ export type ReadSharedRecipeOutput = {
 		lineage_id: string;
 		measured?: {
 			ingredients: (string | null)[];
+			not_scaled?: boolean[];
 			steps: ({
 				measured: string;
 				written: string;
@@ -3798,6 +3811,7 @@ export type ReadSharedRecipeOutput = {
 			lineage_id: string;
 			measured: {
 				ingredients: (string | null)[];
+				not_scaled?: boolean[];
 				steps: ({
 					measured: string;
 					written: string;
@@ -3847,6 +3861,7 @@ export type ReadSharedRecipeOutput = {
 		lineage_id: string;
 		measured?: {
 			ingredients: (string | null)[];
+			not_scaled?: boolean[];
 			steps: ({
 				measured: string;
 				written: string;
@@ -3980,6 +3995,7 @@ export type DivergenceOutput = {
 			lineage_id: string;
 			measured: {
 				ingredients: (string | null)[];
+				not_scaled?: boolean[];
 				steps: ({
 					measured: string;
 					written: string;
@@ -4039,6 +4055,7 @@ export type DivergenceOutput = {
 		language: string;
 		measured: {
 			ingredients: (string | null)[];
+			not_scaled?: boolean[];
 			steps: ({
 				measured: string;
 				written: string;
@@ -4109,6 +4126,7 @@ export type DivergenceOutput = {
 			lineage_id: string;
 			measured: {
 				ingredients: (string | null)[];
+				not_scaled?: boolean[];
 				steps: ({
 					measured: string;
 					written: string;
@@ -4168,6 +4186,7 @@ export type DivergenceOutput = {
 		language: string;
 		measured: {
 			ingredients: (string | null)[];
+			not_scaled?: boolean[];
 			steps: ({
 				measured: string;
 				written: string;
@@ -4292,6 +4311,7 @@ export type ChangedSinceOutput = {
 			lineage_id: string;
 			measured: {
 				ingredients: (string | null)[];
+				not_scaled?: boolean[];
 				steps: ({
 					measured: string;
 					written: string;
@@ -4351,6 +4371,7 @@ export type ChangedSinceOutput = {
 		language: string;
 		measured: {
 			ingredients: (string | null)[];
+			not_scaled?: boolean[];
 			steps: ({
 				measured: string;
 				written: string;
@@ -4421,6 +4442,7 @@ export type ChangedSinceOutput = {
 			lineage_id: string;
 			measured: {
 				ingredients: (string | null)[];
+				not_scaled?: boolean[];
 				steps: ({
 					measured: string;
 					written: string;
@@ -4480,6 +4502,7 @@ export type ChangedSinceOutput = {
 		language: string;
 		measured: {
 			ingredients: (string | null)[];
+			not_scaled?: boolean[];
 			steps: ({
 				measured: string;
 				written: string;
@@ -4661,6 +4684,7 @@ export type StartAttemptOutput = {
 		};
 		measured: {
 			ingredients: (string | null)[];
+			not_scaled?: boolean[];
 			scaled_to: {
 				amount: string;
 				noun: string;
@@ -4779,6 +4803,7 @@ export type AdvanceAttemptOutput = {
 		};
 		measured: {
 			ingredients: (string | null)[];
+			not_scaled?: boolean[];
 			scaled_to: {
 				amount: string;
 				noun: string;
@@ -4895,6 +4920,7 @@ export type FinishAttemptOutput = {
 		};
 		measured: {
 			ingredients: (string | null)[];
+			not_scaled?: boolean[];
 			scaled_to: {
 				amount: string;
 				noun: string;
@@ -5011,6 +5037,7 @@ export type EditAttemptOutput = {
 		};
 		measured: {
 			ingredients: (string | null)[];
+			not_scaled?: boolean[];
 			scaled_to: {
 				amount: string;
 				noun: string;
@@ -5184,6 +5211,7 @@ export type SetAsCookedOutput = {
 		};
 		measured: {
 			ingredients: (string | null)[];
+			not_scaled?: boolean[];
 			scaled_to: {
 				amount: string;
 				noun: string;
@@ -5295,6 +5323,7 @@ export type DeclinePromotionOutput = {
 		};
 		measured: {
 			ingredients: (string | null)[];
+			not_scaled?: boolean[];
 			scaled_to: {
 				amount: string;
 				noun: string;
@@ -5427,6 +5456,7 @@ export type GetCurrentAttemptOutput = {
 			};
 			measured: {
 				ingredients: (string | null)[];
+				not_scaled?: boolean[];
 				scaled_to: {
 					amount: string;
 					noun: string;
@@ -5537,6 +5567,7 @@ export type ListAttemptsOutput = {
 			};
 			measured: {
 				ingredients: (string | null)[];
+				not_scaled?: boolean[];
 				scaled_to: {
 					amount: string;
 					noun: string;
@@ -14385,6 +14416,12 @@ export const CATALOGUE = [
 													},
 													"type": "array"
 												},
+												"not_scaled": {
+													"items": {
+														"type": "boolean"
+													},
+													"type": "array"
+												},
 												"steps": {
 													"items": {
 														"items": {
@@ -14743,6 +14780,12 @@ export const CATALOGUE = [
 												"string",
 												"null"
 											]
+										},
+										"type": "array"
+									},
+									"not_scaled": {
+										"items": {
+											"type": "boolean"
 										},
 										"type": "array"
 									},
@@ -15998,6 +16041,12 @@ export const CATALOGUE = [
 													},
 													"type": "array"
 												},
+												"not_scaled": {
+													"items": {
+														"type": "boolean"
+													},
+													"type": "array"
+												},
 												"steps": {
 													"items": {
 														"items": {
@@ -16356,6 +16405,12 @@ export const CATALOGUE = [
 												"string",
 												"null"
 											]
+										},
+										"type": "array"
+									},
+									"not_scaled": {
+										"items": {
+											"type": "boolean"
 										},
 										"type": "array"
 									},
@@ -17136,6 +17191,12 @@ export const CATALOGUE = [
 													},
 													"type": "array"
 												},
+												"not_scaled": {
+													"items": {
+														"type": "boolean"
+													},
+													"type": "array"
+												},
 												"steps": {
 													"items": {
 														"items": {
@@ -17494,6 +17555,12 @@ export const CATALOGUE = [
 												"string",
 												"null"
 											]
+										},
+										"type": "array"
+									},
+									"not_scaled": {
+										"items": {
+											"type": "boolean"
 										},
 										"type": "array"
 									},
@@ -18693,6 +18760,12 @@ export const CATALOGUE = [
 													},
 													"type": "array"
 												},
+												"not_scaled": {
+													"items": {
+														"type": "boolean"
+													},
+													"type": "array"
+												},
 												"steps": {
 													"items": {
 														"items": {
@@ -19051,6 +19124,12 @@ export const CATALOGUE = [
 												"string",
 												"null"
 											]
+										},
+										"type": "array"
+									},
+									"not_scaled": {
+										"items": {
+											"type": "boolean"
 										},
 										"type": "array"
 									},
@@ -23330,6 +23409,12 @@ export const CATALOGUE = [
 													},
 													"type": "array"
 												},
+												"not_scaled": {
+													"items": {
+														"type": "boolean"
+													},
+													"type": "array"
+												},
 												"steps": {
 													"items": {
 														"items": {
@@ -23688,6 +23773,12 @@ export const CATALOGUE = [
 												"string",
 												"null"
 											]
+										},
+										"type": "array"
+									},
+									"not_scaled": {
+										"items": {
+											"type": "boolean"
 										},
 										"type": "array"
 									},
@@ -24283,6 +24374,12 @@ export const CATALOGUE = [
 														"string",
 														"null"
 													]
+												},
+												"type": "array"
+											},
+											"not_scaled": {
+												"items": {
+													"type": "boolean"
 												},
 												"type": "array"
 											},
@@ -25896,6 +25993,12 @@ export const CATALOGUE = [
 												},
 												"type": "array"
 											},
+											"not_scaled": {
+												"items": {
+													"type": "boolean"
+												},
+												"type": "array"
+											},
 											"steps": {
 												"items": {
 													"items": {
@@ -26199,6 +26302,12 @@ export const CATALOGUE = [
 											"string",
 											"null"
 										]
+									},
+									"type": "array"
+								},
+								"not_scaled": {
+									"items": {
+										"type": "boolean"
 									},
 									"type": "array"
 								},
@@ -26553,6 +26662,12 @@ export const CATALOGUE = [
 													},
 													"type": "array"
 												},
+												"not_scaled": {
+													"items": {
+														"type": "boolean"
+													},
+													"type": "array"
+												},
 												"steps": {
 													"items": {
 														"items": {
@@ -26856,6 +26971,12 @@ export const CATALOGUE = [
 												"string",
 												"null"
 											]
+										},
+										"type": "array"
+									},
+									"not_scaled": {
+										"items": {
+											"type": "boolean"
 										},
 										"type": "array"
 									},
@@ -27480,6 +27601,12 @@ export const CATALOGUE = [
 												},
 												"type": "array"
 											},
+											"not_scaled": {
+												"items": {
+													"type": "boolean"
+												},
+												"type": "array"
+											},
 											"steps": {
 												"items": {
 													"items": {
@@ -27830,6 +27957,12 @@ export const CATALOGUE = [
 											"string",
 											"null"
 										]
+									},
+									"type": "array"
+								},
+								"not_scaled": {
+									"items": {
+										"type": "boolean"
 									},
 									"type": "array"
 								},
@@ -28235,6 +28368,12 @@ export const CATALOGUE = [
 												},
 												"type": "array"
 											},
+											"not_scaled": {
+												"items": {
+													"type": "boolean"
+												},
+												"type": "array"
+											},
 											"steps": {
 												"items": {
 													"items": {
@@ -28585,6 +28724,12 @@ export const CATALOGUE = [
 											"string",
 											"null"
 										]
+									},
+									"type": "array"
+								},
+								"not_scaled": {
+									"items": {
+										"type": "boolean"
 									},
 									"type": "array"
 								},
@@ -29181,6 +29326,12 @@ export const CATALOGUE = [
 												},
 												"type": "array"
 											},
+											"not_scaled": {
+												"items": {
+													"type": "boolean"
+												},
+												"type": "array"
+											},
 											"steps": {
 												"items": {
 													"items": {
@@ -29531,6 +29682,12 @@ export const CATALOGUE = [
 											"string",
 											"null"
 										]
+									},
+									"type": "array"
+								},
+								"not_scaled": {
+									"items": {
+										"type": "boolean"
 									},
 									"type": "array"
 								},
@@ -29936,6 +30093,12 @@ export const CATALOGUE = [
 												},
 												"type": "array"
 											},
+											"not_scaled": {
+												"items": {
+													"type": "boolean"
+												},
+												"type": "array"
+											},
 											"steps": {
 												"items": {
 													"items": {
@@ -30286,6 +30449,12 @@ export const CATALOGUE = [
 											"string",
 											"null"
 										]
+									},
+									"type": "array"
+								},
+								"not_scaled": {
+									"items": {
+										"type": "boolean"
 									},
 									"type": "array"
 								},
@@ -31227,6 +31396,12 @@ export const CATALOGUE = [
 									},
 									"type": "array"
 								},
+								"not_scaled": {
+									"items": {
+										"type": "boolean"
+									},
+									"type": "array"
+								},
 								"scaled_to": {
 									"additionalProperties": false,
 									"properties": {
@@ -31857,6 +32032,12 @@ export const CATALOGUE = [
 											"string",
 											"null"
 										]
+									},
+									"type": "array"
+								},
+								"not_scaled": {
+									"items": {
+										"type": "boolean"
 									},
 									"type": "array"
 								},
@@ -32500,6 +32681,12 @@ export const CATALOGUE = [
 									},
 									"type": "array"
 								},
+								"not_scaled": {
+									"items": {
+										"type": "boolean"
+									},
+									"type": "array"
+								},
 								"scaled_to": {
 									"additionalProperties": false,
 									"properties": {
@@ -33137,6 +33324,12 @@ export const CATALOGUE = [
 											"string",
 											"null"
 										]
+									},
+									"type": "array"
+								},
+								"not_scaled": {
+									"items": {
+										"type": "boolean"
 									},
 									"type": "array"
 								},
@@ -34042,6 +34235,12 @@ export const CATALOGUE = [
 									},
 									"type": "array"
 								},
+								"not_scaled": {
+									"items": {
+										"type": "boolean"
+									},
+									"type": "array"
+								},
 								"scaled_to": {
 									"additionalProperties": false,
 									"properties": {
@@ -34637,6 +34836,12 @@ export const CATALOGUE = [
 											"string",
 											"null"
 										]
+									},
+									"type": "array"
+								},
+								"not_scaled": {
+									"items": {
+										"type": "boolean"
 									},
 									"type": "array"
 								},
@@ -35333,6 +35538,12 @@ export const CATALOGUE = [
 											},
 											"type": "array"
 										},
+										"not_scaled": {
+											"items": {
+												"type": "boolean"
+											},
+											"type": "array"
+										},
 										"scaled_to": {
 											"additionalProperties": false,
 											"properties": {
@@ -35930,6 +36141,12 @@ export const CATALOGUE = [
 														"string",
 														"null"
 													]
+												},
+												"type": "array"
+											},
+											"not_scaled": {
+												"items": {
+													"type": "boolean"
 												},
 												"type": "array"
 											},
