@@ -307,6 +307,11 @@ export class Library {
 		// that never opened Settings would otherwise leave nothing kept, and
 		// the list would fall back to American measures in English.
 		await keep(() => this.#kamosu.getReadingPreferences());
+		// The Shopping List itself (#834). With none kept, the phone offline had
+		// no list to show or to change but an empty one, and an empty sent from
+		// it wiped what other devices had added. Read at every fill, like the
+		// preferences, so the copy is the one last seen online.
+		await keep(() => this.#kamosu.getShoppingList({}));
 		// Home's shelves, asked as Home asks them (#812). Home's own first read
 		// on a first visit goes out before the service worker takes the page,
 		// so it is never kept, and offline Home would have nothing to show.

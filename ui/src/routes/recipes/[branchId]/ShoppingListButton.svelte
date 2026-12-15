@@ -12,7 +12,9 @@
 	surprise the UX audit's U12 rules out.
 
 	Whether the recipe is on the list is the recipe screen's to know, since the
-	list's amount is what the page opens at (#109); this only changes it.
+	list's amount is what the page opens at (#109); this only changes it. Until
+	the screen knows, the button waits, disabled: adding a recipe the list
+	already holds would move its amount (#834).
 -->
 <script lang="ts">
 	import { m } from '#lib/paraglide/messages.js';
@@ -25,7 +27,11 @@
 		branchId: string;
 		/** What the page is scaled to, or null where it is as written. */
 		scaledTo: Wanted;
-		onTheList: boolean;
+		/**
+		 * Whether the recipe is on the list, or undefined until that is known:
+		 * the button adds only once it knows the recipe is off it (#834).
+		 */
+		onTheList: boolean | undefined;
 		/**
 		 * It has just gone on the list from here, with how many of the list's
 		 * lines came from it, so the page can say what went. Counted off the
@@ -43,6 +49,15 @@
 	async function add() {
 		adding = true;
 		try {
+			// The list again, as the tap is made (#834): another device may have
+			// put the recipe on it since the page read it, and adding it here
+			// would move its amount, and Undo would take it off. Then nothing is
+			// added, and the button says it is on the list.
+			const now = await kamosu.getShoppingList({});
+			if (now.chosen.some((entry) => entry.branch_id === branchId)) {
+				onTheList = true;
+				return;
+			}
 			// At the amount on screen (#109): what the errands scaler is for.
 			const list = await kamosu.addToShoppingList(
 				scaledTo ? { branch_id: branchId, shopping_yield: scaledTo } : { branch_id: branchId },
@@ -66,8 +81,8 @@
 {:else}
 	<button
 		type="button"
-		disabled={adding}
-		aria-busy={adding ? 'true' : undefined}
+		disabled={adding || onTheList === undefined}
+		aria-busy={adding || onTheList === undefined ? 'true' : undefined}
 		class="second-button act-stack"
 		onclick={add}
 	>

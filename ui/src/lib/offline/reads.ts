@@ -148,6 +148,15 @@ const EXCEPTIONS: Partial<Record<OperationName, Policy>> = {
 	// just put on it. Found in live acceptance. Offline, the week last read is
 	// still worth reading.
 	get_meal_plan: 'server-first',
+	// The Shopping List (#834), for the same reason: it is written from more
+	// than one device, and the recipe page offers to add a recipe the list
+	// already holds when its copy is old. Offline, the list last read stands.
+	get_shopping_list: 'server-first',
+	// The list as text, copied and then offered to empty (#834). Never kept on
+	// its own: a kept text is older than the list the screen shows, and
+	// emptying after copying it took what the text never held. With no
+	// network the outbox writes it from the list the phone kept.
+	shopping_list_as_text: 'never',
 };
 
 /**

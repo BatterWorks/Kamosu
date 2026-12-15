@@ -70,6 +70,11 @@ Some things need Kamosu itself, so they wait until you are back online:
 changing a recipe, adding one, sharing, and anything sent to the AI agent.
 Their buttons say so, such as *Editing waits for the server*.
 
+Offline, **Shopping** shows the list as Kamosu last had it with a
+connection, which the copy on your phone keeps. A phone that has never had it
+says *Your list isn't on this phone yet*, and the list waits until you are
+back online.
+
 > [!CAUTION]
 > Signing out removes the copy, and anything still waiting to be sent. Kamosu
 > warns you first if something has not reached it yet.

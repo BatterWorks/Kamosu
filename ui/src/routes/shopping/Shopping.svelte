@@ -46,7 +46,7 @@
 	import { longest } from '#lib/longest.js';
 	import { useKamosu } from '#lib/kamosu.js';
 	import { OperationError } from '#lib/api/client.js';
-	import type { GetShoppingListOutput } from '#lib/api/catalogue.js';
+	import type { GetShoppingListOutput, ShoppingListAsTextOutput } from '#lib/api/catalogue.js';
 	import Screen from '#lib/shell/Screen.svelte';
 	import Section from '#lib/shell/Section.svelte';
 	import Empty from '#lib/shell/Empty.svelte';
@@ -62,7 +62,13 @@
 	type Chosen = List['chosen'][number];
 
 	let list = $state<List | undefined>(undefined);
-	let failed = $state(false);
+	/**
+	 * The last read or write failed: `'unreached'` where Kamosu could not be
+	 * reached and the phone holds no copy of the list to answer with (#834).
+	 */
+	let failed = $state<false | 'refused' | 'unreached'>(false);
+	/** Why an Operation failed, as `failed` says it. */
+	const failure = (error: OperationError) => (error.reached ? 'refused' : 'unreached');
 	/** The row whose written lines are open. One at a time: this is a shop. */
 	let opened = $state<string | null>(null);
 	let typing = $state(false);
@@ -80,6 +86,12 @@
 	/** The list as text, once it has been copied, and how that went. */
 	let sent = $state<'no' | 'yes' | 'failed'>('no');
 	let offering = $state(false);
+	/**
+	 * What the copied text was built from, which the offer to empty empties
+	 * and nothing else (#834): the list may have changed on another device
+	 * since, and what was added there never left in the text.
+	 */
+	let copied = $state<ShoppingListAsTextOutput['holds'] | undefined>(undefined);
 
 	/**
 	 * Read the list again once changes written with no network have reached
@@ -111,7 +123,7 @@
 			})
 			.catch((error: unknown) => {
 				if (!(error instanceof OperationError)) throw error;
-				if (current) failed = true;
+				if (current) failed = failure(error);
 			});
 		return () => {
 			current = false;
@@ -131,7 +143,7 @@
 			return true;
 		} catch (error: unknown) {
 			if (!(error instanceof OperationError)) throw error;
-			failed = true;
+			failed = failure(error);
 			return false;
 		}
 	}
@@ -240,8 +252,9 @@
 	 */
 	async function send() {
 		try {
-			const { text } = await kamosu.shoppingListAsText({});
+			const { text, holds } = await kamosu.shoppingListAsText({});
 			await navigator.clipboard.writeText(text);
+			copied = holds;
 			sent = 'yes';
 			offering = true;
 		} catch (error: unknown) {
@@ -259,7 +272,11 @@
 </script>
 
 <Screen title={m.shopping_title()} blurb={m.shopping_blurb()} columns>
-	{#if failed}
+	{#if failed === 'unreached' && list === undefined}
+		<p class="text-read text-support" role="alert">
+			{room.wide ? m.shopping_not_kept_device() : m.shopping_not_kept()}
+		</p>
+	{:else if failed}
 		<p class="text-read text-support" role="alert">{m.shopping_failed()}</p>
 	{/if}
 
@@ -654,7 +671,8 @@
 										onclick={() => {
 											offering = false;
 											sent = 'no';
-											void act(() => kamosu.emptyShoppingList({}));
+											const holds = copied;
+											void act(() => kamosu.emptyShoppingList(holds ? { holds } : {}));
 										}}
 									>
 										{m.shopping_empty_yes()}

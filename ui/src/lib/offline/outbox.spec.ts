@@ -567,6 +567,100 @@ describe('the Shopping List with no network', () => {
 	});
 });
 
+describe('the Shopping List on a phone whose copy may be old (#834)', () => {
+	const tart = {
+		branch_id: 'b_tart',
+		title: 'Tarte',
+		gone: false,
+		shopping_yield: null,
+		written_yield: { amount: '4', noun: 'servings' },
+		yield_nouns: { one: 'serving', many: 'servings' },
+	};
+	const loose = (id: string, name: string) => ({
+		id,
+		kind: 'loose',
+		name,
+		name_language: null,
+		parts: [],
+		lines: [],
+		said: null,
+	});
+
+	it('copies offline from the list it kept, and empties only what that copy held', async () => {
+		const at = world({
+			get_shopping_list: () => ({ chosen: [tart], rows: [loose('i_milk', 'milk')] }),
+			get_reading_preferences: () => ({ reading_language: 'en', reading_measures: 'metric' }),
+			shopping_basis: () => basis('b_tart', 'Tarte', 500),
+			empty_shopping_list: () => ({ chosen: [], rows: [] }),
+		});
+		for (const read of ['get_shopping_list', 'get_reading_preferences'] as const)
+			await at.call(read);
+		await at.call('shopping_basis', { branch_id: 'b_tart' });
+		at.offline();
+
+		const copied = await at.call('shopping_list_as_text');
+		expect(copied.text).toContain('Tarte');
+		expect(copied.text).toContain('- [ ] milk');
+		expect(copied.holds).toEqual({ branch_ids: ['b_tart'], item_ids: ['i_milk'] });
+
+		await at.call('empty_shopping_list', { holds: copied.holds });
+		at.online();
+		await at.outbox.flush();
+		expect(at.sent.at(-1)).toMatchObject({
+			operation: 'empty_shopping_list',
+			input: { holds: { branch_ids: ['b_tart'], item_ids: ['i_milk'] } },
+		});
+	});
+
+	it('empties on the phone only what the copy held, leaving a line typed after it', async () => {
+		const at = world({
+			get_shopping_list: () => ({ chosen: [tart], rows: [] }),
+			get_reading_preferences: () => ({ reading_language: 'en', reading_measures: 'metric' }),
+			shopping_basis: () => basis('b_tart', 'Tarte', 500),
+		});
+		for (const read of ['get_shopping_list', 'get_reading_preferences'] as const)
+			await at.call(read);
+		await at.call('shopping_basis', { branch_id: 'b_tart' });
+		at.offline();
+		const copied = await at.call('shopping_list_as_text');
+		await at.call('add_loose_item', { text: 'bin bags' });
+		const emptied = await at.call('empty_shopping_list', { holds: copied.holds });
+		expect(emptied.chosen).toEqual([]);
+		expect(emptied.rows.map((row: { name: string }) => row.name)).toEqual(['bin bags']);
+	});
+
+	it('names in what it copied only the recipes whose lines it could write out', async () => {
+		const cake = { ...tart, branch_id: 'b_cake', title: 'Cake' };
+		const at = world({
+			get_shopping_list: () => ({ chosen: [tart, cake], rows: [] }),
+			get_reading_preferences: () => ({ reading_language: 'en', reading_measures: 'metric' }),
+			shopping_basis: () => basis('b_tart', 'Tarte', 500),
+		});
+		for (const read of ['get_shopping_list', 'get_reading_preferences'] as const)
+			await at.call(read);
+		// The cake's lines were never read on this phone.
+		await at.call('shopping_basis', { branch_id: 'b_tart' });
+		at.offline();
+		const copied = await at.call('shopping_list_as_text');
+		expect(copied.holds.branch_ids).toEqual(['b_tart']);
+	});
+
+	it('refuses to write to a list it never kept, rather than to an empty one', async () => {
+		const at = world({
+			get_reading_preferences: () => ({ reading_language: 'en', reading_measures: 'metric' }),
+		});
+		await at.call('get_reading_preferences');
+		at.offline();
+		await expect(at.call('add_loose_item', { text: 'bin bags' })).rejects.toMatchObject({
+			reached: false,
+		});
+		await expect(at.call('empty_shopping_list')).rejects.toMatchObject({ reached: false });
+		await expect(at.call('shopping_list_as_text')).rejects.toMatchObject({ reached: false });
+		expect(at.kept()?.queue ?? []).toEqual([]);
+		expect(at.kept()?.shopping ?? null).toBeNull();
+	});
+});
+
 describe('the Meal Plan with no network (#486)', () => {
 	const meal = (over: Record<string, unknown>) => ({
 		planned_meal_id: 'pm_server0000000001',

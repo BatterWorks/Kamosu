@@ -32,6 +32,7 @@
 
 import { CATALOGUE } from '#lib/api/catalogue.js';
 import type {
+	EmptyShoppingListInput,
 	SendToShoppingListOutput,
 	GetCurrentAttemptOutput,
 	GetMealPlanOutput,
@@ -41,6 +42,7 @@ import type {
 	ListAttemptsOutput,
 	OperationName,
 	ShoppingBasisOutput,
+	ShoppingListAsTextOutput,
 	StartAttemptOutput,
 } from '#lib/api/catalogue.js';
 import { getContext, setContext } from 'svelte';
@@ -394,20 +396,23 @@ export class Outbox implements Keeping {
 				if (this.#waiting(kept).size > 0) return this.#diary(kept);
 				break;
 			case 'get_shopping_list':
-				if (kept.shopping) return this.#list(kept);
+				if (kept.shopping) return this.#list(kept.shopping);
 				break;
 			case 'get_meal_plan':
 				if (kept.plan) return this.#plan(kept, input);
 				break;
-			case 'shopping_list_as_text':
-				if (kept.shopping) {
-					const list = await this.#list(kept);
-					const { reading_language } = await this.#preferences();
-					// The server's date is the instance's day in UTC; so is this.
-					const today = this.#world.now().toISOString().slice(0, 10);
-					return { text: asText(list, today, reading_language) };
+			case 'shopping_list_as_text': {
+				if (kept.shopping) return this.#asText(kept.shopping);
+				// Never kept on its own (#834): with no network, the text is
+				// written from the list the phone kept, which is the list the
+				// screen shows, so a copy is never older than it.
+				try {
+					return await this.#world.inner(operation, input);
+				} catch (error) {
+					if (!isUnreached(error)) throw error;
+					return this.#asText(await this.#shoppingFromServer(() => error));
 				}
-				break;
+			}
 		}
 		const answer = await this.#world.inner(operation, input);
 		this.#notice(operation, answer, input);
@@ -728,7 +733,7 @@ export class Outbox implements Keeping {
 		input: Input,
 		cannot: () => OperationError,
 	): Promise<{ value: unknown; send?: Input }> {
-		const state = kept.shopping ?? (await this.#shoppingFromServer());
+		const state = kept.shopping ?? (await this.#shoppingFromServer(cannot));
 		const branchId = input.branch_id as string | undefined;
 		const wanted = (input.shopping_yield ?? null) as List['chosen'][number]['shopping_yield'];
 		switch (operation) {
@@ -772,13 +777,24 @@ export class Outbox implements Keeping {
 			case 'remove_loose_item':
 				state.loose = state.loose.filter((item) => item.id !== input.item_id);
 				break;
-			case 'empty_shopping_list':
-				state.chosen = [];
-				state.loose = [];
+			case 'empty_shopping_list': {
+				// Only what a copy of the list held, where the copy named it
+				// (#834): a line added since never left in the text.
+				const holds = input.holds as EmptyShoppingListInput['holds'];
+				if (holds) {
+					state.chosen = state.chosen.filter(
+						(entry) => !holds.branch_ids.includes(entry.branch_id),
+					);
+					state.loose = state.loose.filter((item) => !holds.item_ids.includes(item.id));
+				} else {
+					state.chosen = [];
+					state.loose = [];
+				}
 				break;
+			}
 		}
 		kept.shopping = state;
-		return { value: await this.#list(kept), send: input };
+		return { value: await this.#list(state), send: input };
 	}
 
 	/**
@@ -787,7 +803,7 @@ export class Outbox implements Keeping {
 	 */
 	async #holdSend(kept: Kept, input: Input): Promise<{ value: unknown; send?: Input }> {
 		const list: List = kept.shopping
-			? await this.#list(kept)
+			? await this.#list(kept.shopping)
 			: ((await this.#world
 					.inner('get_shopping_list', {})
 					.catch(() => ({ chosen: [], rows: [] }))) as List);
@@ -967,8 +983,12 @@ export class Outbox implements Keeping {
 		}
 	}
 
-	/** The list as the phone last read it, to change. Empty where it never read one. */
-	async #shoppingFromServer(): Promise<NonNullable<Kept['shopping']>> {
+	/**
+	 * The list as the phone last read it, to change. Where it never read one,
+	 * `cannot`: an empty list built from nothing would be shown as the list,
+	 * and an empty sent from it would wipe what other devices added (#834).
+	 */
+	async #shoppingFromServer(cannot: () => OperationError): Promise<NonNullable<Kept['shopping']>> {
 		try {
 			const list = (await this.#world.inner('get_shopping_list', {})) as GetShoppingListOutput;
 			return {
@@ -978,16 +998,36 @@ export class Outbox implements Keeping {
 					.map((row) => ({ id: row.id, text: row.name })),
 			};
 		} catch (error) {
-			if (!(error instanceof OperationError)) throw error;
-			return { chosen: [], loose: [] };
+			if (isUnreached(error)) throw cannot();
+			throw error;
 		}
 	}
 
 	// ---- reading, while something is held ------------------------------------
 
+	/**
+	 * The list as text, written on the phone, with what it was built from, as
+	 * the server answers it (#834).
+	 */
+	async #asText(state: NonNullable<Kept['shopping']>): Promise<ShoppingListAsTextOutput> {
+		const list = await this.#list(state);
+		const { reading_language } = await this.#preferences();
+		// The server's date is the instance's day in UTC; so is this.
+		const today = this.#world.now().toISOString().slice(0, 10);
+		// A recipe whose lines the phone does not hold puts no row in the text
+		// (`#list`), so the copy does not hold it either, and emptying after
+		// the copy leaves it on the list. One gone away holds no lines anywhere.
+		const branch_ids: string[] = [];
+		for (const entry of state.chosen)
+			if (entry.gone || (await this.#basis(entry.branch_id))) branch_ids.push(entry.branch_id);
+		return {
+			text: asText(list, today, reading_language),
+			holds: { branch_ids, item_ids: state.loose.map((item) => item.id) },
+		};
+	}
+
 	/** The phone's Shopping List: its choosing, and the rows added up here (`shopping.ts`). */
-	async #list(kept: Kept): Promise<List> {
-		const state = kept.shopping!;
+	async #list(state: NonNullable<Kept['shopping']>): Promise<List> {
 		const { reading_language, reading_measures } = await this.#preferences();
 		const chosen = [];
 		for (const entry of state.chosen) {

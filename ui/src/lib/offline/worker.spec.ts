@@ -151,6 +151,10 @@ describe('what the phone keeps', () => {
 		expect(policyFor('list_kitchens')).toBe('server-first');
 		// #486: a plan made on the phone must be on the iPad's Plan when it opens.
 		expect(policyFor('get_meal_plan')).toBe('server-first');
+		// #834: the list is changed on more than one device, and its text is
+		// never answered from a copy older than the list the screen shows.
+		expect(policyFor('get_shopping_list')).toBe('server-first');
+		expect(policyFor('shopping_list_as_text')).toBe('never');
 		expect(policyFor('get_job')).toBe('never');
 		expect(policyFor('promote_as_cooked')).toBeUndefined();
 	});

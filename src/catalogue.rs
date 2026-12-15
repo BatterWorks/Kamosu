@@ -4953,7 +4953,9 @@ pub static OPERATIONS: LazyLock<Vec<Operation>> = LazyLock::new(|| {
                       amounts could not be added stays on its one line, naming \
                       the dish behind each amount. This only reads: emptying \
                       the list afterwards is a separate Operation, offered and \
-                      never done on the way out.",
+                      never done on the way out. `holds` names the recipes \
+                      and typed lines the text was built from; hand it to \
+                      empty_shopping_list to empty only those.",
             permission: Permission::Person,
             kind: Kind::Immediate,
             write: false,
@@ -4965,8 +4967,11 @@ pub static OPERATIONS: LazyLock<Vec<Operation>> = LazyLock::new(|| {
             input_schema: empty_input(),
             output_schema: json!({
                 "type": "object",
-                "properties": { "text": { "type": "string" } },
-                "required": ["text"],
+                "properties": {
+                    "text": { "type": "string" },
+                    "holds": shopping_holds_schema(),
+                },
+                "required": ["text", "holds"],
                 "additionalProperties": false,
             }),
             handler: crate::operations::shopping_list_as_text,
@@ -4977,7 +4982,10 @@ pub static OPERATIONS: LazyLock<Vec<Operation>> = LazyLock::new(|| {
                       typed line goes at once. Offered after the list has left \
                       as text and never done on the way out: a list that \
                       emptied itself when it was sent would be silent and \
-                      unrecoverable. Answers the whole list.",
+                      unrecoverable. Given `holds`, as shopping_list_as_text \
+                      answers it, it empties only those recipes and typed \
+                      lines, so what was added since the copy stays. \
+                      Answers the whole list.",
             permission: Permission::Person,
             kind: Kind::Immediate,
             write: true,
@@ -4988,7 +4996,11 @@ pub static OPERATIONS: LazyLock<Vec<Operation>> = LazyLock::new(|| {
             job_lane: JobLane::ByCaller,
             input_schema: json!({
                 "type": "object",
-                "properties": { "written_at": written_at_schema(), },
+                "properties": {
+                    // What a copy of the list held (#834): only these go.
+                    "holds": shopping_holds_schema(),
+                    "written_at": written_at_schema(),
+                },
                 "additionalProperties": false,
             }),
             output_schema: shopping_list_schema(),
@@ -8973,6 +8985,21 @@ fn planned_meal_answer_schema() -> Value {
         "type": "object",
         "properties": { "planned_meal": meal },
         "required": ["planned_meal"],
+        "additionalProperties": false,
+    })
+}
+
+/// What a copy of the Shopping List was built from (#834): the Branches it
+/// chose and the ids of its typed lines. `empty_shopping_list` takes it back
+/// to empty only those.
+fn shopping_holds_schema() -> Value {
+    json!({
+        "type": "object",
+        "properties": {
+            "branch_ids": { "type": "array", "items": { "type": "string" } },
+            "item_ids": { "type": "array", "items": { "type": "string" } },
+        },
+        "required": ["branch_ids", "item_ids"],
         "additionalProperties": false,
     })
 }

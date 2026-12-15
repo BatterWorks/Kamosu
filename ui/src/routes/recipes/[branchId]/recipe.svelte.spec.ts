@@ -3394,6 +3394,50 @@ describe("the recipe's acts (#649)", () => {
 		expect(screen.queryByRole('button', { name: 'Undo' })).toBeNull();
 	});
 
+	it('offers to add only once it knows the recipe is off the list (#834)', async () => {
+		const { kamosu } = renderRecipe(
+			forked({ ...shopping(), get_shopping_list: { refuse: 'internal' } }),
+		);
+		const add = await screen.findByRole('button', { name: 'Shopping list' });
+		// Once the refused read has settled, not merely before it answers.
+		await vi.waitFor(() =>
+			expect(kamosu.calls.map((call) => call.operation)).toContain('get_shopping_list'),
+		);
+		await new Promise((resolve) => setTimeout(resolve, 0));
+		expect(add).toBeDisabled();
+	});
+
+	it('adds nothing when the list gained the recipe on another device since the page read it (#834)', async () => {
+		const onIt = {
+			chosen: [
+				{
+					branch_id: 'mine',
+					title: 'Korean Fried Chicken',
+					gone: false,
+					shopping_yield: { amount: '16', noun: 'servings' },
+					written_yield: { amount: '4', noun: 'servings' },
+					yield_nouns: { one: 'serving', many: 'servings' },
+				},
+			],
+			rows: [],
+		};
+		let reads = 0;
+		const { kamosu } = renderRecipe(
+			forked({
+				...shopping(),
+				// Off the list as the page opens; on it, at 16, by the tap.
+				get_shopping_list: () => (reads++ === 0 ? { chosen: [], rows: [] } : onIt),
+			}),
+		);
+		const add = await screen.findByRole('button', { name: 'Shopping list' });
+		await vi.waitFor(() => expect(add).toBeEnabled());
+		await fireEvent.click(add);
+
+		expect(await screen.findByRole('link', { name: 'On the list' })).toBeInTheDocument();
+		expect(kamosu.calls.map((call) => call.operation)).not.toContain('add_to_shopping_list');
+		expect(screen.queryByRole('button', { name: 'Undo' })).toBeNull();
+	});
+
 	it('says nothing was added when the recipe was on the list before the page opened', async () => {
 		renderRecipe(
 			forked({

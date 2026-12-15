@@ -67,7 +67,9 @@ says so under the button: paste it wherever you keep your shopping, such as a
 note or a message.
 
 Under that, Kamosu asks **Empty the list?** Tap **Empty it** to start the next
-list from nothing, or leave it as it is.
+list from nothing, or leave it as it is. **Empty it** takes off what you
+copied, and nothing else: a recipe or an item added on another device since
+stays on the list.
 
 ![Copied. Paste it wherever you keep your shopping, then Empty the list? with Empty it](../pictures/the-shopping-list/copied.png)
 

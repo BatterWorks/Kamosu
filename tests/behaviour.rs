@@ -30820,6 +30820,68 @@ async fn the_list_leaves_as_text_under_a_header_line_and_kamosu_lets_go_of_it() 
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn emptying_after_a_copy_takes_only_what_the_copy_held() {
+    // #834: a copy is made, then another device changes the list, then the
+    // offer to empty is taken. Emptying everything the server holds wiped
+    // what the other device added, which the copied text never held.
+    let app = support::spawn_app();
+    let (_person, key, _) = person_with_kitchen(&app, "Stéphane");
+    let (chicken, coq) = two_real_recipes(&app, &key);
+    app.post_op(
+        "add_to_shopping_list",
+        Some(&key),
+        &json!({ "branch_id": chicken }).to_string(),
+    );
+    app.post_op(
+        "add_loose_item",
+        Some(&key),
+        &json!({ "text": "bin bags", "item_id": "i_0000000000000b1b" }).to_string(),
+    );
+
+    // The text says what it was built from, for the empty to name.
+    let (status, sent) = app.post_op("shopping_list_as_text", Some(&key), "{}");
+    assert_eq!(status, 200, "{sent}");
+    assert_eq!(
+        sent["result"]["holds"],
+        json!({ "branch_ids": [chicken], "item_ids": ["i_0000000000000b1b"] }),
+        "{sent}"
+    );
+
+    // Another device adds a recipe and a line after the copy.
+    app.post_op(
+        "add_to_shopping_list",
+        Some(&key),
+        &json!({ "branch_id": coq }).to_string(),
+    );
+    app.post_op(
+        "add_loose_item",
+        Some(&key),
+        &json!({ "text": "milk", "item_id": "i_00000000000000a1" }).to_string(),
+    );
+
+    let (status, emptied) = app.post_op(
+        "empty_shopping_list",
+        Some(&key),
+        &json!({ "holds": sent["result"]["holds"] }).to_string(),
+    );
+    assert_eq!(status, 200, "{emptied}");
+    let chosen: Vec<&str> = emptied["result"]["chosen"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|entry| entry["branch_id"].as_str().unwrap())
+        .collect();
+    assert_eq!(chosen, vec![coq.as_str()], "{emptied}");
+    let loose: Vec<&str> = emptied["result"]["rows"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|row| row["kind"] == "loose")
+        .map(|row| row["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(loose, vec!["milk"], "{emptied}");
+}
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn choosing_a_recipe_already_on_the_list_moves_its_yield_rather_than_ignoring_it() {
     // The Catalogue promises "choose a recipe to shop for, at a Yield", and
     // that choosing one already on the list is not an error. Silently keeping
