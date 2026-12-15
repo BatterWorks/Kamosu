@@ -5788,15 +5788,23 @@ export type SetShoppingYieldOutput = {
 	}[];
 };
 
-/** Read your Shopping List as plain text. It is ready to be carried out of Kamosu. Nothing is ticked off here, because the list leaves and something else holds the ticks — Apple Notes, through a Shortcut. The text opens with a header line, the date and the recipes it was built from (and any that can no longer be read), because a note accumulates and three trips appended with no divider are a wall. Under it, one flat alphabetical list with one Markdown checklist line (`- [ ] `) per thing to buy, so each line becomes one checkbox; a row whose amounts could not be added stays on its one line, naming the dish behind each amount. This only reads: emptying the list afterwards is a separate Operation, offered and never done on the way out. */
+/** Read your Shopping List as plain text. It is ready to be carried out of Kamosu. Nothing is ticked off here, because the list leaves and something else holds the ticks — Apple Notes, through a Shortcut. The text opens with a header line, the date and the recipes it was built from (and any that can no longer be read), because a note accumulates and three trips appended with no divider are a wall. Under it, one flat alphabetical list with one Markdown checklist line (`- [ ] `) per thing to buy, so each line becomes one checkbox; a row whose amounts could not be added stays on its one line, naming the dish behind each amount. This only reads: emptying the list afterwards is a separate Operation, offered and never done on the way out. `holds` names the recipes and typed lines the text was built from; hand it to empty_shopping_list to empty only those. */
 export type ShoppingListAsTextInput = Record<string, never>;
 /** What shopping_list_as_text answers. */
 export type ShoppingListAsTextOutput = {
+	holds: {
+		branch_ids: string[];
+		item_ids: string[];
+	};
 	text: string;
 };
 
-/** Empty your Shopping List. Every recipe chosen and every typed line goes at once. Offered after the list has left as text and never done on the way out: a list that emptied itself when it was sent would be silent and unrecoverable. Answers the whole list. */
+/** Empty your Shopping List. Every recipe chosen and every typed line goes at once. Offered after the list has left as text and never done on the way out: a list that emptied itself when it was sent would be silent and unrecoverable. Given `holds`, as shopping_list_as_text answers it, it empties only those recipes and typed lines, so what was added since the copy stays. Answers the whole list. */
 export type EmptyShoppingListInput = {
+	holds?: {
+		branch_ids: string[];
+		item_ids: string[];
+	};
 	sent_at?: string;
 	written_at?: string;
 };
@@ -37178,7 +37186,7 @@ export const CATALOGUE = [
 	},
 	{
 		"name": "shopping_list_as_text",
-		"summary": "Read your Shopping List as plain text. It is ready to be carried out of Kamosu. Nothing is ticked off here, because the list leaves and something else holds the ticks — Apple Notes, through a Shortcut. The text opens with a header line, the date and the recipes it was built from (and any that can no longer be read), because a note accumulates and three trips appended with no divider are a wall. Under it, one flat alphabetical list with one Markdown checklist line (`- [ ] `) per thing to buy, so each line becomes one checkbox; a row whose amounts could not be added stays on its one line, naming the dish behind each amount. This only reads: emptying the list afterwards is a separate Operation, offered and never done on the way out.",
+		"summary": "Read your Shopping List as plain text. It is ready to be carried out of Kamosu. Nothing is ticked off here, because the list leaves and something else holds the ticks — Apple Notes, through a Shortcut. The text opens with a header line, the date and the recipes it was built from (and any that can no longer be read), because a note accumulates and three trips appended with no divider are a wall. Under it, one flat alphabetical list with one Markdown checklist line (`- [ ] `) per thing to buy, so each line becomes one checkbox; a row whose amounts could not be added stays on its one line, naming the dish behind each amount. This only reads: emptying the list afterwards is a separate Operation, offered and never done on the way out. `holds` names the recipes and typed lines the text was built from; hand it to empty_shopping_list to empty only those.",
 		"permission": "person",
 		"kind": "immediate",
 		"input_schema": {
@@ -37189,24 +37197,69 @@ export const CATALOGUE = [
 		"output_schema": {
 			"additionalProperties": false,
 			"properties": {
+				"holds": {
+					"additionalProperties": false,
+					"properties": {
+						"branch_ids": {
+							"items": {
+								"type": "string"
+							},
+							"type": "array"
+						},
+						"item_ids": {
+							"items": {
+								"type": "string"
+							},
+							"type": "array"
+						}
+					},
+					"required": [
+						"branch_ids",
+						"item_ids"
+					],
+					"type": "object"
+				},
 				"text": {
 					"type": "string"
 				}
 			},
 			"required": [
-				"text"
+				"text",
+				"holds"
 			],
 			"type": "object"
 		}
 	},
 	{
 		"name": "empty_shopping_list",
-		"summary": "Empty your Shopping List. Every recipe chosen and every typed line goes at once. Offered after the list has left as text and never done on the way out: a list that emptied itself when it was sent would be silent and unrecoverable. Answers the whole list.",
+		"summary": "Empty your Shopping List. Every recipe chosen and every typed line goes at once. Offered after the list has left as text and never done on the way out: a list that emptied itself when it was sent would be silent and unrecoverable. Given `holds`, as shopping_list_as_text answers it, it empties only those recipes and typed lines, so what was added since the copy stays. Answers the whole list.",
 		"permission": "person",
 		"kind": "immediate",
 		"input_schema": {
 			"additionalProperties": false,
 			"properties": {
+				"holds": {
+					"additionalProperties": false,
+					"properties": {
+						"branch_ids": {
+							"items": {
+								"type": "string"
+							},
+							"type": "array"
+						},
+						"item_ids": {
+							"items": {
+								"type": "string"
+							},
+							"type": "array"
+						}
+					},
+					"required": [
+						"branch_ids",
+						"item_ids"
+					],
+					"type": "object"
+				},
 				"sent_at": {
 					"description": "The sender's own clock at the moment it sent this, for a write it held with no network (#537), in the form written_at takes. Kamosu moves written_at, started_at and a held start's finished_at by the difference between this and its own clock, so a phone and a server whose clocks disagree still compare one write with another on one clock. Absent means the two clocks agree.",
 					"type": "string"
@@ -41526,9 +41579,9 @@ export interface KamosuClient {
 	removeFromShoppingList(input: RemoveFromShoppingListInput): Promise<Answer<'remove_from_shopping_list'>>;
 	/** Say how much of a chosen recipe you are shopping for. Send an amount and its noun, a multiplier (an amount with an empty noun: twice the recipe is `2`), or null for the recipe as written. Every amount it contributes moves with it. Answers the whole list. */
 	setShoppingYield(input: SetShoppingYieldInput): Promise<Answer<'set_shopping_yield'>>;
-	/** Read your Shopping List as plain text. It is ready to be carried out of Kamosu. Nothing is ticked off here, because the list leaves and something else holds the ticks — Apple Notes, through a Shortcut. The text opens with a header line, the date and the recipes it was built from (and any that can no longer be read), because a note accumulates and three trips appended with no divider are a wall. Under it, one flat alphabetical list with one Markdown checklist line (`- [ ] `) per thing to buy, so each line becomes one checkbox; a row whose amounts could not be added stays on its one line, naming the dish behind each amount. This only reads: emptying the list afterwards is a separate Operation, offered and never done on the way out. */
+	/** Read your Shopping List as plain text. It is ready to be carried out of Kamosu. Nothing is ticked off here, because the list leaves and something else holds the ticks — Apple Notes, through a Shortcut. The text opens with a header line, the date and the recipes it was built from (and any that can no longer be read), because a note accumulates and three trips appended with no divider are a wall. Under it, one flat alphabetical list with one Markdown checklist line (`- [ ] `) per thing to buy, so each line becomes one checkbox; a row whose amounts could not be added stays on its one line, naming the dish behind each amount. This only reads: emptying the list afterwards is a separate Operation, offered and never done on the way out. `holds` names the recipes and typed lines the text was built from; hand it to empty_shopping_list to empty only those. */
 	shoppingListAsText(input?: ShoppingListAsTextInput): Promise<Answer<'shopping_list_as_text'>>;
-	/** Empty your Shopping List. Every recipe chosen and every typed line goes at once. Offered after the list has left as text and never done on the way out: a list that emptied itself when it was sent would be silent and unrecoverable. Answers the whole list. */
+	/** Empty your Shopping List. Every recipe chosen and every typed line goes at once. Offered after the list has left as text and never done on the way out: a list that emptied itself when it was sent would be silent and unrecoverable. Given `holds`, as shopping_list_as_text answers it, it empties only those recipes and typed lines, so what was added since the copy stays. Answers the whole list. */
 	emptyShoppingList(input: EmptyShoppingListInput): Promise<Answer<'empty_shopping_list'>>;
 	/** Type a line straight onto your Shopping List. Think bin bags, coffee. Kept exactly as typed and never read, so it carries no amount and merges with nothing: typing flour beside a recipe that wants flour gives two lines. Answers the whole list. */
 	addLooseItem(input: AddLooseItemInput): Promise<Answer<'add_loose_item'>>;

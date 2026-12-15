@@ -3127,7 +3127,22 @@ pub fn empty_shopping_list(
     input: Value,
 ) -> Result<Value, OpError> {
     let caller = caller_of(invocation)?;
-    core.empty_shopping_list(&caller.person_id, written_at(&input))
+    // Shape is checked against the declaration before this runs (#85).
+    let holds = input.get("holds").map(|holds| {
+        let ids = |key: &str| -> Vec<String> {
+            holds[key]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|id| id.as_str().map(str::to_string))
+                .collect()
+        };
+        crate::core::Holds {
+            branch_ids: ids("branch_ids"),
+            item_ids: ids("item_ids"),
+        }
+    });
+    core.empty_shopping_list(&caller.person_id, holds.as_ref(), written_at(&input))
 }
 
 pub fn add_to_shopping_list(

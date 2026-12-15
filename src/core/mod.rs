@@ -105,6 +105,7 @@ pub(crate) use shared::*;
 pub use sharing::*;
 pub use sheets::*;
 use shelves::*;
+pub use shopping_list::Holds;
 use tags::*;
 use translation::*;
 

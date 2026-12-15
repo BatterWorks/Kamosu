@@ -21,6 +21,7 @@ import Page from './+page.svelte';
 import { renderScreen } from '../../testing/render';
 import type { GetShoppingListOutput } from '#lib/api/catalogue.js';
 import type { Answers } from '#lib/api/stand-in.js';
+import { OperationError } from '#lib/api/client.js';
 
 type Row = GetShoppingListOutput['rows'][number];
 type Chosen = GetShoppingListOutput['chosen'][number];
@@ -328,6 +329,7 @@ describe('Shopping', () => {
 			get_shopping_list: list(),
 			shopping_list_as_text: {
 				text: '2026-09-01 · Korean Fried Chicken\nsoy sauce — about 45 ml\n',
+				holds: { branch_ids: ['b_chicken'], item_ids: [] },
 			},
 		});
 		await screen.findByText('soy sauce');
@@ -350,7 +352,10 @@ describe('Shopping', () => {
 		Object.assign(navigator, { clipboard: { writeText: () => Promise.resolve() } });
 		const { kamosu } = show({
 			get_shopping_list: list(),
-			shopping_list_as_text: { text: 'a list' },
+			shopping_list_as_text: {
+				text: 'a list',
+				holds: { branch_ids: ['b_chicken'], item_ids: ['i_bags'] },
+			},
 			empty_shopping_list: { chosen: [], rows: [] },
 		});
 		await screen.findByText('soy sauce');
@@ -362,10 +367,14 @@ describe('Shopping', () => {
 		expect(screen.getByText('soy sauce')).toBeInTheDocument();
 		expect(kamosu.calls.at(-1)?.operation).toBe('shopping_list_as_text');
 
-		// Taking it empties the choosing and the typed lines together.
+		// Taking it empties the choosing and the typed lines together: those
+		// the copied text held, and nothing another device added since (#834).
 		await fireEvent.click(screen.getByRole('button', { name: /Copy the list/i }));
 		await fireEvent.click(await screen.findByRole('button', { name: 'Empty it' }));
-		expect(kamosu.calls.at(-1)).toEqual({ operation: 'empty_shopping_list', input: {} });
+		expect(kamosu.calls.at(-1)).toEqual({
+			operation: 'empty_shopping_list',
+			input: { holds: { branch_ids: ['b_chicken'], item_ids: ['i_bags'] } },
+		});
 		expect(await screen.findByText(/Choose the recipes you'll cook/)).toBeInTheDocument();
 	});
 
@@ -424,6 +433,21 @@ describe('Shopping', () => {
 	it('says so when the list cannot be read', async () => {
 		show({ get_shopping_list: { refuse: 'internal' } });
 		expect(await screen.findByRole('alert')).toHaveTextContent(/Couldn't load your list/i);
+	});
+
+	it('says the list is not on this phone, rather than showing an empty one, offline with none kept (#834)', async () => {
+		show({
+			get_shopping_list: () => {
+				throw new OperationError('get_shopping_list', 'internal', 'Kamosu could not be reached.', {
+					reached: false,
+				});
+			},
+		});
+		expect(await screen.findByRole('alert')).toHaveTextContent(
+			/Your list isn't on this phone yet/i,
+		);
+		expect(screen.queryByText(/Choose the recipes you'll cook/)).not.toBeInTheDocument();
+		expect(screen.queryByRole('button', { name: /Copy the list/i })).not.toBeInTheDocument();
 	});
 
 	it('has no recipes side on the phone until a recipe is chosen', async () => {

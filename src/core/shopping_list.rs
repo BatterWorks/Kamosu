@@ -79,7 +79,10 @@ impl Core {
             let today: String = conn
                 .query_row("SELECT strftime('%Y-%m-%d','now')", [], |row| row.get(0))
                 .map_err(|e| OpError::internal(format!("cannot read today's date: {e}")))?;
-            Ok(json!({ "text": shopping::as_text(&list, &today, &reader.language) }))
+            Ok(json!({
+                "text": shopping::as_text(&list, &today, &reader.language),
+                "holds": holds(&list),
+            }))
         })
     }
 
@@ -92,25 +95,54 @@ impl Core {
     ///
     /// It takes the choosing and the Loose Items together, because a half-empty
     /// list is not a state anybody asked for.
+    ///
+    /// Given `holds`, what a copy of the list was built from, it takes only
+    /// those (#834). The offer to empty follows a copy, and the list may have
+    /// changed on another device since: what was added there never left in
+    /// the copied text, and emptying it would lose it for good.
     pub fn empty_shopping_list(
         &self,
         person_id: &str,
+        holds: Option<&Holds>,
         written_at: Option<&str>,
     ) -> Result<Value, OpError> {
         self.db().with_conn(|conn| {
             if shopping_moment(conn, person_id, written_at)?.is_none() {
                 return shopping_list(conn, person_id);
             }
-            conn.execute(
-                "DELETE FROM shopping_choices WHERE person_id = ?1",
-                params![person_id],
-            )
-            .map_err(|e| OpError::internal(format!("cannot empty the Shopping List: {e}")))?;
-            conn.execute(
-                "DELETE FROM shopping_loose_items WHERE person_id = ?1",
-                params![person_id],
-            )
-            .map_err(|e| OpError::internal(format!("cannot empty the Shopping List: {e}")))?;
+            let cannot_empty = |e: rusqlite::Error| {
+                OpError::internal(format!("cannot empty the Shopping List: {e}"))
+            };
+            match holds {
+                None => {
+                    conn.execute(
+                        "DELETE FROM shopping_choices WHERE person_id = ?1",
+                        params![person_id],
+                    )
+                    .map_err(cannot_empty)?;
+                    conn.execute(
+                        "DELETE FROM shopping_loose_items WHERE person_id = ?1",
+                        params![person_id],
+                    )
+                    .map_err(cannot_empty)?;
+                }
+                Some(holds) => {
+                    for branch_id in &holds.branch_ids {
+                        conn.execute(
+                            "DELETE FROM shopping_choices WHERE person_id = ?1 AND branch_id = ?2",
+                            params![person_id, branch_id],
+                        )
+                        .map_err(cannot_empty)?;
+                    }
+                    for item_id in &holds.item_ids {
+                        conn.execute(
+                            "DELETE FROM shopping_loose_items WHERE person_id = ?1 AND id = ?2",
+                            params![person_id, item_id],
+                        )
+                        .map_err(cannot_empty)?;
+                    }
+                }
+            }
             shopping_list(conn, person_id)
         })
     }
@@ -472,6 +504,32 @@ struct Chosen {
     /// composing itself stops at the first repeat rather than unfolding for
     /// ever (ADR 0008).
     lineage_id: Option<String>,
+}
+
+/// What a list was built from: its chosen recipes and its Loose Items, by id
+/// (#834). A copy of the list answers it, and emptying after the copy takes
+/// only these.
+#[derive(Debug)]
+pub struct Holds {
+    pub branch_ids: Vec<String>,
+    pub item_ids: Vec<String>,
+}
+
+/// The `holds` of a list as `shopping_list` answers it.
+fn holds(list: &Value) -> Value {
+    let ids = |key: &str, id: &str, keep: &dyn Fn(&Value) -> bool| -> Vec<Value> {
+        list[key]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|each| keep(each))
+            .map(|each| each[id].clone())
+            .collect()
+    };
+    json!({
+        "branch_ids": ids("chosen", "branch_id", &|_| true),
+        "item_ids": ids("rows", "id", &|row| row["kind"] == "loose"),
+    })
 }
 
 /// **The whole Shopping List**: the choosing as stored, and the rows worked out

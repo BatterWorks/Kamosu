@@ -1169,6 +1169,8 @@
   "shopping_empty_offer": "Empty the list?",
   "shopping_empty_yes": "Empty it",
   "shopping_failed": "Couldn't load your list. Try again in a moment.",
+  "shopping_not_kept": "Your list isn't on this phone yet. It shows here once Kamosu can be reached.",
+  "shopping_not_kept_device": "Your list isn't on this device yet. It shows here once Kamosu can be reached.",
   "shopping_fewer_of": "One fewer of {recipe}",
   "shopping_gone": "can no longer be read",
   "shopping_lines_for": "The written lines behind {name}",

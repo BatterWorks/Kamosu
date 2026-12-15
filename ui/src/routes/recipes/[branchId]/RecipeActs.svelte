@@ -43,7 +43,8 @@
 		 */
 		plans: Plans | null;
 		scaledTo: Wanted;
-		onTheList: boolean;
+		/** Whether the recipe is on the list, or undefined until that is known. */
+		onTheList: boolean | undefined;
 		onMore: () => void;
 	}
 
@@ -83,6 +84,10 @@
 		try {
 			let undone: Said | null = null;
 			if (act.kind === 'listed') {
+				// Off the list is what it held before the tap, as far as this
+				// device knows: the button adds only after reading the list
+				// again and finding it off (#834). With no network that read
+				// is the list the phone last kept.
 				await kamosu.removeFromShoppingList({ branch_id: branchId });
 				onTheList = false;
 				undone = { kind: 'unlisted' };

@@ -140,6 +140,8 @@ const library = (): Answers => ({
 	get_reading_preferences: { reading_language: 'en', reading_measures: 'metric' },
 	// Home's shelves, which offline Home shows after a first visit's fill (#812).
 	home_shelves: { quick_tonight_minutes: 30, shelves: [] },
+	// The Shopping List, which offline Shopping shows (#834).
+	get_shopping_list: { chosen: [], rows: [] },
 });
 
 const device = (over: Partial<Device> = {}): Device => ({
@@ -248,6 +250,8 @@ describe('the first fill', () => {
 		expect(asked.filter((o) => o === 'get_thread').length).toBe(read.length);
 		// What each puts on a Shopping List, so the list adds up with no network (#77).
 		expect(asked.filter((o) => o === 'shopping_basis').length).toBe(read.length);
+		// And the list itself, so offline it is the list and not an empty one (#834).
+		expect(asked).toContain('get_shopping_list');
 		// The friend's version laid over the reader's own, which is what the
 		// switch compares every version against (#131, screen choice 1).
 		expect(

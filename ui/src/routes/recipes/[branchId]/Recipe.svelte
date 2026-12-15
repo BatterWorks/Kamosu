@@ -299,10 +299,11 @@
 	 * `note_recipe_opened` is its own Operation: a Shopping List is one
 	 * **Person's**, and a recipe is a Kitchen's, so a recipe reading its
 	 * reader's private list on the side would tie the two together. Nothing
-	 * waits on it; if it never answers, the button simply offers to add, and
-	 * adding twice makes no second entry.
+	 * waits on it. Undefined until it answers, and the button offers to add
+	 * only once it knows the recipe is off the list (#834): adding a recipe
+	 * already there moves its amount, and Undo would take it off.
 	 */
-	let onTheList = $state(false);
+	let onTheList = $state<boolean | undefined>(undefined);
 
 	/** The More sheet, holding the rarer acts, is open (#649). */
 	let more = $state(false);
@@ -586,6 +587,9 @@
 				divergent.reset();
 				choosingHowMuch = false;
 				howMuchFailed = false;
+				// Whether the last recipe was on the list says nothing of this
+				// one, and Add waits until this one's read says (#834).
+				onTheList = undefined;
 				// A Sheet being set was the last recipe's, and stops being
 				// waited on (#117); a Sheet ready to share was that recipe's
 				// too (#149).

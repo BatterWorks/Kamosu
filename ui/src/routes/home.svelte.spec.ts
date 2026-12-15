@@ -656,6 +656,8 @@ describe('Home offline, after a first visit filled the library', () => {
 			get_person: TOM,
 			get_reading_preferences: { reading_language: 'en', reading_measures: 'metric' },
 			home_shelves: shelves,
+			// The fill keeps the Shopping List too (#834).
+			get_shopping_list: { chosen: [], rows: [] },
 			...answers,
 		});
 		const library = new Library(online.client);
