@@ -1921,8 +1921,22 @@ pub(super) fn unfold_components(
         .collect::<Result<_, _>>()
         .map_err(|e| OpError::internal(format!("cannot read Components: {e}")))?;
 
+    // The lines themselves, read only where a Reading names no Unit (#840).
+    let lines = if rows.iter().any(|(_, _, unit, _)| unit.is_none()) {
+        version_content(conn, version_id)?["ingredients"].clone()
+    } else {
+        Value::Null
+    };
+    let line_language = written_language(conn, version_id)?;
+
     for (line_index, amount, unit, lineage_id) in rows {
         walk.path.push(line_index);
+        // A line counting whole recipes, `1 recipe pie crust`, unfolds the
+        // whole recipe per count, however its Reading was set (#840).
+        let unit = unit.or_else(|| {
+            let text = lines[line_index as usize]["text"].as_str()?;
+            units::whole_recipes_after(text, &line_language, amount.as_deref()?).map(str::to_string)
+        });
 
         // A repeat, met before anything is read: say so, and go no deeper.
         let stopped = walk.open.contains(&lineage_id);
@@ -1966,7 +1980,7 @@ pub(super) fn unfold_components(
         };
 
         let share = units::how_much_of_in(
-            &written_language(conn, version_id)?,
+            &line_language,
             &written_language(conn, &inner_version_id)?,
             amount.as_deref(),
             unit.as_deref(),

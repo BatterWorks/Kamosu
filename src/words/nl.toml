@@ -45,6 +45,9 @@ open_units = [
     "pond", "ons",
     # A length of ginger, as in the other files.
     "cm",
+    # A whole recipe counted, `1 recept kruimeldeeg`, as in `whole_recipes`
+    # (#840).
+    "recept", "recepten",
 ]
 # What a food is sold in, so a measure before one is its size (#708).
 containers = [
@@ -171,6 +174,12 @@ name_tails = ["voor", "zoals", "bijvoorbeeld", "om"]
 amount_ranges = ["tot", "of", "a"]
 approximately = ["ca", "circa", "ongeveer"]
 choices = ["of", "en/of"]
+# A second measure that adds to the first, `1 kg en 200 g` (#840). `en` joins
+# only where a measure of the same family follows a Unit.
+measure_adds = ["plus", "en"]
+# A count of a whole recipe, `1 recept kruimeldeeg` (#840). Each is an open
+# Unit too.
+whole_recipes = ["recept", "recepten"]
 food_ends = [
     "aan", "op", "in", "met", "bij", "voor", "tot", "en", "dan", "daarna", "toe",
     "door", "over", "uit", "onder", "naar", "tegen", "erbij", "erdoor", "erop",

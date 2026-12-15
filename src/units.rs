@@ -523,6 +523,22 @@ pub fn how_much_of_in(
     if wanted <= 0.0 {
         return None;
     }
+    // A count of whole recipes, `1 recipe pie crust`, is that many of the
+    // recipe, whatever it makes (#840), unless the recipe is counted in that
+    // word itself: `1 batch` of a recipe that yields `2 batches` is half.
+    let whole_recipes = &words::of(line_language).whole_recipes;
+    if unit.is_some_and(|unit| whole_recipes.has(unit)) {
+        let counted_alike = yield_noun
+            .and_then(|noun| noun.split_whitespace().next_back())
+            .is_some_and(|noun| whole_recipes.has(noun));
+        let made = yield_amount
+            .and_then(parse_amount)
+            .filter(|made| *made > 0.0);
+        return match made {
+            Some(made) if counted_alike => Some(wanted / made),
+            _ => Some(wanted),
+        };
+    }
     // An inner recipe with no Yield gives nothing to divide by.
     let made = parse_amount(yield_amount?)?;
     if made <= 0.0 {
@@ -552,6 +568,15 @@ pub fn how_much_of_in(
         // and inventing one would silently mis-scale a whole recipe.
         Some(_) => None,
     }
+}
+
+/// **The word counting whole recipes straight after a line's amount**, the
+/// `recipe` of `1 recipe pie crust` (#840), for a Reading that names no Unit,
+/// as one read before the word was one, or set by hand without it.
+pub fn whole_recipes_after<'a>(text: &'a str, language: &str, amount: &str) -> Option<&'a str> {
+    let at = amount_at(text, amount, None)?;
+    let word = text[at + amount.len()..].split_whitespace().next()?;
+    words::of(language).whole_recipes.has(word).then_some(word)
 }
 
 /// Whether a Reading's Unit word and a Yield's noun are the same noun.
@@ -800,6 +825,14 @@ pub fn scaled_line_in(
     cup_weight_grams: Option<f64>,
 ) -> Option<String> {
     let amount = amount?;
+    // The amount as written, before a measure that adds to it is folded in.
+    let amount_before_sum = parse_amount(amount);
+    // A measure that adds to the amount is scaled with it, as one (#840).
+    let summed = unit.and_then(|unit| with_the_sum(text, written_in_language, amount, unit));
+    let (text, amount) = match &summed {
+        Some(summed) => (summed.text.as_str(), summed.amount.as_str()),
+        None => (text, amount),
+    };
     let mut figure = figure_in(
         written_in_language,
         amount,
@@ -811,7 +844,10 @@ pub fn scaled_line_in(
     let number = figure.number(language);
     let english = written_in_language == "en";
     let now_plural = plural(figure.rounded_high(), written_in_language);
-    let was_plural = plural(figure.written_high, written_in_language);
+    let was_plural = plural(
+        amount_before_sum.unwrap_or(figure.written_high),
+        written_in_language,
+    );
     // A dot after the word stays after it: `1 pkg.` doubled is `2 pkgs.`
     // (#781).
     let recount = |written: &str| -> String {
@@ -964,6 +1000,18 @@ pub fn scaled_line_in(
     if figure.source.is_some() {
         rest = without_restated_measures(&rest, written_in_language);
     }
+    // Every other amount the line holds is scaled too, so none is left at
+    // the single batch's figure (#840).
+    rest = scaled_extras(
+        &rest,
+        &Extras {
+            written_in_language,
+            language,
+            unit,
+            target,
+            scale,
+        },
+    );
 
     // With no Unit, the Food is what is counted: `1 yellow onion`.
     if unit.is_none()
@@ -1306,17 +1354,23 @@ fn without_restated_measures(rest: &str, language: &str) -> String {
         let Some(close) = out[open..].find(')').map(|at| open + at) else {
             break;
         };
-        let inner: Vec<&str> = out[open + 1..close].split_whitespace().collect();
-        // `about` or `approx.` may come before the figure, and nothing else:
-        // `(plus 2 tbsp)` says something more.
-        let figure_starts = usize::from(
-            inner
-                .first()
-                .is_some_and(|word| words::of(language).approximately.has(word)),
-        );
-        let restates = inner.len() > figure_starts
-            && measure_words(language, &inner[figure_starts..])
-                == Some(inner.len() - figure_starts);
+        // A bracket may say the amount more than once, `(8 Tbsp; 113g)`
+        // (#840), and each part has to be a measure.
+        let restates = bracket_parts(&out[open + 1..close])
+            .into_iter()
+            .all(|part| {
+                let inner: Vec<&str> = part.split_whitespace().collect();
+                // `about` or `approx.` may come before the figure, and nothing
+                // else: `(plus 2 tbsp)` says something more.
+                let figure_starts = usize::from(
+                    inner
+                        .first()
+                        .is_some_and(|word| words::of(language).approximately.has(word)),
+                );
+                inner.len() > figure_starts
+                    && measure_words(language, &inner[figure_starts..])
+                        == Some(inner.len() - figure_starts)
+            });
         if restates {
             let start = out[..open].trim_end().len();
             out.replace_range(start..=close, "");
@@ -1326,6 +1380,464 @@ fn without_restated_measures(rest: &str, language: &str) -> String {
         }
     }
     out
+}
+
+/// **A second measure that adds to the first** (#840): the ` plus 2
+/// tablespoons` of `1 cup plus 2 tablespoons`, ` + 2 tbsp`, or the ` 8 oz` of
+/// `1 lb 8 oz`, at the start of `rest`, the text straight after a Unit `first`
+/// of the closed set. Joined by `+` or a [`Words::measure_adds`] word it may
+/// be any Unit of the same family. With nothing between, only a smaller Unit
+/// of the same system adds, so `100g 6Tbsp` is a restatement and no sum.
+///
+/// [`Words::measure_adds`]: crate::words::Words::measure_adds
+pub(crate) struct AddedOn {
+    /// Where it ends in `rest`, in bytes. It starts at the start of `rest`.
+    pub(crate) end: usize,
+    /// What it adds, in the base of its family.
+    pub(crate) base: f64,
+}
+
+pub(crate) fn added_on(rest: &str, language: &str, first: &Unit) -> Option<AddedOn> {
+    let lists = words::of(language);
+    let trimmed = rest.trim_start();
+    let (after, joined) = match trimmed.strip_prefix('+') {
+        Some(after) => (after, true),
+        // A word that opens a bracket, `(plus 2 tbsp for dusting)`, keeps
+        // its amount apart.
+        None => match trimmed.split_whitespace().next() {
+            Some(word) if word.starts_with(char::is_alphabetic) && lists.measure_adds.has(word) => {
+                (&trimmed[word.len()..], true)
+            }
+            _ => (trimmed, false),
+        },
+    };
+    let words = word_spans(after);
+    let texts: Vec<&str> = words.iter().map(|(_, word)| *word).collect();
+    let taken = measure_words(language, &texts)?;
+    let (from, _) = words[0];
+    let (last, word) = words[taken - 1];
+    let (amount, unit) = split_measure(language, &after[from..last + word.len()])?;
+    let quantity = parse_amount(amount).filter(|quantity| *quantity > 0.0)?;
+    let second = lists.unit(unit)?;
+    adds_to(first, second, joined).then(|| AddedOn {
+        end: unit.as_ptr() as usize - rest.as_ptr() as usize + unit.len(),
+        base: quantity * second.base,
+    })
+}
+
+/// Whether a measure in `second` adds to one in `first` (#840): any Unit of
+/// the same family where a word or `+` joins them, and with nothing between,
+/// only a smaller Unit of the same system, `1 lb 8 oz`.
+pub(crate) fn adds_to(first: &Unit, second: &Unit, joined: bool) -> bool {
+    second.family == first.family
+        && (joined || (second.system == first.system && second.base < first.base))
+}
+
+/// **The line with a measure that adds to its amount folded into it**
+/// (#840), and the sum: `1 cup plus 2 tablespoons flour` is `1.125 cup
+/// flour`, so a line scaled or converted says the whole and never the first
+/// part alone. Nothing where nothing adds to the amount.
+fn with_the_sum(text: &str, language: &str, amount: &str, unit: &str) -> Option<Summed> {
+    let source = words::of(language).unit(unit)?;
+    let quantity = parse_amount(amount)?;
+    let at = amount_at(text, amount, Some(unit))?;
+    let after = &text[at + amount.len()..];
+    let gap = after.len() - after.trim_start().len();
+    if !after[gap..].starts_with(unit) {
+        return None;
+    }
+    let rest_at = at + amount.len() + gap + whole_unit_word(&after[gap..], unit, language).len();
+    let added = added_on(&text[rest_at..], language, source)?;
+    // A container's size in two parts, `1 lb 8 oz jar`, is the container's
+    // and stays as written (#708).
+    if opens_with_a_container(&text[rest_at + added.end..], language) {
+        return None;
+    }
+    let sum = exact_decimal(quantity + added.base / source.base);
+    let folded = format!(
+        "{}{sum}{}{}",
+        &text[..at],
+        &text[at + amount.len()..rest_at],
+        &text[rest_at + added.end..]
+    );
+    Some(Summed {
+        text: folded,
+        amount: sum,
+    })
+}
+
+/// A line with a measure that adds to its amount folded in, and the amount
+/// it now says.
+struct Summed {
+    text: String,
+    amount: String,
+}
+
+/// A quantity as a decimal an amount is read back from, to six places.
+fn exact_decimal(quantity: f64) -> String {
+    trimmed(format!("{quantity:.6}"))
+}
+
+/// **Every other amount a scaled line holds, scaled as written** (#840):
+/// the `½ tsp` of `or ½ tsp Morton kosher salt`, the `2 tbsp` of `(plus 2
+/// tbsp)`, the `12 ounces` of `(about 12 ounces)` and the count of `(2
+/// sticks)` or `(about 2 medium)`, a range at both ends. A Unit stays the
+/// one written, as the line does, and the figure is said in the reader's
+/// `language`. `rest` is what follows the line's own amount, its
+/// restatements already gone.
+///
+/// Left as written: one piece's share, `(about 200 g each)`; the size of one
+/// piece, in brackets after an open Unit, `1 can (14 oz)` or `1 piece (2
+/// cm)`, or before the Food, `4 (6 oz) salmon fillets`; a container's size,
+/// the `14oz` of `or 1 14oz can`; and a number that is no amount, the `9` of
+/// `(9-inch)`, `(85 percent lean)` or `type 55 or 65`.
+fn scaled_extras(rest: &str, extras: &Extras<'_>) -> String {
+    let mut changes = measures_scaled(rest, extras);
+    changes.extend(counts_scaled(rest, extras, &changes));
+    changes.sort_by_key(|change| change.start);
+    // Each change is made on the text as written, so none may overlap.
+    let mut kept: Vec<Change> = Vec::new();
+    for change in changes {
+        if kept.last().is_none_or(|last| last.end <= change.start) {
+            kept.push(change);
+        }
+    }
+    let mut out = rest.to_string();
+    for change in kept.into_iter().rev() {
+        out.replace_range(change.start..change.end, &change.said);
+    }
+    out
+}
+
+/// What [`scaled_extras`] needs to know of the line around them.
+struct Extras<'a> {
+    written_in_language: &'a str,
+    /// The reader's, which says the figures.
+    language: &'a str,
+    /// The line's own Unit and Food, as its Reading has them.
+    unit: Option<&'a str>,
+    target: Option<&'a str>,
+    scale: f64,
+}
+
+impl Extras<'_> {
+    /// Whether a bracketed amount starting at `at` in `rest` is the size of
+    /// one piece: every bracket after an open Unit, `1 can (14 oz)`, and one
+    /// before the Food of a counted line, `4 (6 oz) salmon fillets`.
+    fn sizes_one_piece(&self, rest: &str, at: usize) -> bool {
+        let Some(open) = open_bracket_before(rest, at) else {
+            return false;
+        };
+        let lists = words::of(self.written_in_language);
+        match self.unit {
+            Some(unit) => lists.unit(unit).is_none(),
+            None => rest[..open].trim().is_empty(),
+        }
+    }
+
+    /// A figure said in the reader's Language, with "about" before it where
+    /// it was rounded and the line does not say so already.
+    fn said(&self, rest: &str, at: usize, figure: &Figure, said: String) -> String {
+        let lists = words::of(self.written_in_language);
+        let said_about = rest[..at]
+            .trim_end_matches(['(', ' '])
+            .split_whitespace()
+            .next_back()
+            .is_some_and(|word| lists.approximately.has(word));
+        if said_about {
+            said
+        } else {
+            figure.about_if_due(said, self.language)
+        }
+    }
+}
+
+/// One change to the text after a line's amount: what stands from `start`
+/// to `end` is to say `said`.
+struct Change {
+    start: usize,
+    end: usize,
+    said: String,
+}
+
+/// Where the innermost bracket open at `at` opens, or nothing.
+fn open_bracket_before(rest: &str, at: usize) -> Option<usize> {
+    let mut opens = Vec::new();
+    for (index, c) in rest[..at].char_indices() {
+        match c {
+            '(' | '[' => opens.push(index),
+            ')' | ']' => {
+                opens.pop();
+            }
+            _ => {}
+        }
+    }
+    opens.pop()
+}
+
+/// The amounts with a Unit of the closed set, scaled.
+fn measures_scaled(rest: &str, extras: &Extras<'_>) -> Vec<Change> {
+    let language = extras.written_in_language;
+    let english = language == "en";
+    let mut changes = Vec::new();
+    for found in crate::reading::amounts_in_step(rest, language) {
+        let written = found.written(rest);
+        if found.each
+            || extras.sizes_one_piece(rest, found.start)
+            || opens_with_a_container(&rest[found.end..], language)
+            || !written.starts_with(&found.amount)
+        {
+            continue;
+        }
+        // The low end of a range, `1 to` of `1 to 2 tablespoons`, is read
+        // with it.
+        let from = range_opened_before(rest, found.start, language).unwrap_or(found.start);
+        let amount = &rest[from..found.start + found.amount.len()];
+        let amount = if from == found.start {
+            found.amount.as_str()
+        } else {
+            amount
+        };
+        let Some(figure) = figure_in(
+            language,
+            amount,
+            Some(&found.unit),
+            extras.scale,
+            Measures::AsWritten,
+            None,
+        ) else {
+            continue;
+        };
+        let Some(unit_at) = written[found.amount.len()..]
+            .find(&found.unit)
+            .map(|at| found.amount.len() + at)
+        else {
+            continue;
+        };
+        let word = whole_unit_word(&written[unit_at..], &found.unit, language);
+        let unit_word = match figure.source {
+            Some(source) if english && spells_out(word, source) => {
+                counted_word(word, figure.rounded_high(), figure.written_high)
+            }
+            _ => word.to_string(),
+        };
+        let said = format!(
+            "{}{}{unit_word}",
+            figure.number(extras.language),
+            &written[found.amount.len()..unit_at]
+        );
+        // A restatement after it in the other system goes, as the line's
+        // own does.
+        let end = if found.restated.is_some() {
+            found.end
+        } else {
+            found.start + unit_at + word.len()
+        };
+        changes.push(Change {
+            start: from,
+            end,
+            said: extras.said(rest, from, &figure, said),
+        });
+    }
+    changes
+}
+
+/// Where a range ending in the amount at `at` starts: the `1` of `1 to 2`
+/// or of `1-2`. Nothing where the amount opens no range.
+fn range_opened_before(rest: &str, at: usize, language: &str) -> Option<usize> {
+    let lists = words::of(language);
+    let before = &rest[..at];
+    if let Some(dashed) = before.strip_suffix(['-', '\u{2013}']) {
+        let start = dashed
+            .rfind(|c: char| c.is_whitespace() || c == '(')
+            .map_or(0, |space| space + 1);
+        return parse_amount(&dashed[start..]).map(|_| start);
+    }
+    let spans = word_spans(before);
+    let [.., (low_at, low), (_, joining)] = spans.as_slice() else {
+        return None;
+    };
+    let low_at = low_at + low.len() - low.trim_start_matches('(').len();
+    (lists.amount_ranges.has(joining)
+        && parse_amount(&before[low_at..low_at + low.trim_start_matches('(').len()]).is_some())
+    .then_some(low_at)
+}
+
+/// The counts that open a bracket or follow a word offering a choice, `(2
+/// sticks)`, `(about 2 medium)`, `or 1 egg`, scaled, and the word each
+/// counts with it in English. `measured` are the changes already made.
+fn counts_scaled(rest: &str, extras: &Extras<'_>, measured: &[Change]) -> Vec<Change> {
+    let language = extras.written_in_language;
+    let lists = words::of(language);
+    let english = language == "en";
+    let spans = word_spans(rest);
+    let reads = |word: &str| parse_amount(word.trim_start_matches('(')).is_some();
+    let mut changes = Vec::new();
+    for (index, &(at, word)) in spans.iter().enumerate() {
+        let opens_a_bracket = word.starts_with('(');
+        // `or` between two numbers joins a range, `type 55 or 65`.
+        let after_a_choice = index > 0
+            && lists.choices.has(spans[index - 1].1)
+            && !(index > 1 && reads(spans[index - 2].1));
+        if !opens_a_bracket && !after_a_choice {
+            continue;
+        }
+        let mut next = index;
+        let mut start = at + usize::from(opens_a_bracket);
+        if lists.approximately.has(&rest[start..at + word.len()]) {
+            next += 1;
+            let Some(&(later, _)) = spans.get(next) else {
+                continue;
+            };
+            start = later;
+        }
+        let first = spans[next].1.trim_start_matches('(');
+        if measured
+            .iter()
+            .any(|change| (change.start..change.end).contains(&start))
+            || !first.starts_with(|c: char| c.is_ascii_digit() || is_fraction_glyph(c))
+            || extras.sizes_one_piece(rest, start)
+        {
+            continue;
+        }
+        // The count may run on: `1 1/2`, `2 to 3`.
+        let mut last = next;
+        let joined = |from: usize, to: usize| {
+            let end = spans[to].0 + spans[to].1.len();
+            rest[start.max(spans[from].0)..end].to_string()
+        };
+        if spans
+            .get(next + 1)
+            .is_some_and(|(_, word)| word.contains('/'))
+            && parse_amount(&joined(next, next + 1)).is_some()
+        {
+            last = next + 1;
+        } else if spans
+            .get(next + 1)
+            .is_some_and(|(_, word)| lists.amount_ranges.has(word))
+            && spans.get(next + 2).is_some_and(|(_, word)| reads(word))
+        {
+            last = next + 2;
+        }
+        let count = joined(next, last);
+        if count_ends_in_a_sign(&count) {
+            continue;
+        }
+        let Some(&(counted_at, counted)) = spans.get(last + 1) else {
+            continue;
+        };
+        let counted = counted.trim_end_matches([')', ',', ';', '.']);
+        // In a bracket the count is of something the line measures: an
+        // open Unit, a size of the Food, or the Food itself.
+        let counts_the_line = lists.open_units.has(counted)
+            || lists.sizes.has(counted)
+            || extras
+                .target
+                .and_then(|target| target.split_whitespace().next_back())
+                .is_some_and(|food| same_noun(counted, food));
+        if lists.unit(counted).is_some() || (opens_a_bracket && !counts_the_line) {
+            continue;
+        }
+        let Some(figure) = figure_in(
+            language,
+            &count,
+            None,
+            extras.scale,
+            Measures::AsWritten,
+            None,
+        ) else {
+            continue;
+        };
+        let said = figure.number(extras.language);
+        changes.push(Change {
+            start,
+            end: start + count.len(),
+            said: extras.said(rest, start, &figure, said),
+        });
+        // The word it counts follows the new number in English: an open
+        // Unit, `(2 sticks)`, or after a choice the last word of the Food
+        // before a comma, a bracket or another amount, `or 2 eggs`.
+        let counted_at = if lists.open_units.has(counted) {
+            Some((counted_at, counted))
+        } else if after_a_choice && !opens_a_bracket {
+            spans[last + 1..]
+                .iter()
+                .take_while(|(_, word)| {
+                    !word.starts_with(['(', '+'])
+                        && !word.starts_with(|c: char| c.is_ascii_digit())
+                        && !lists.measure_adds.has(word)
+                })
+                .scan(false, |ended, &(at, word)| {
+                    let taken = (!*ended).then_some((at, word));
+                    *ended = word.ends_with([',', ';', ')']);
+                    taken
+                })
+                .last()
+                .map(|(at, word)| (at, word.trim_end_matches([')', ',', ';', '.'])))
+                .filter(|(_, word)| !lists.sizes.has(word))
+        } else {
+            None
+        };
+        if english && let Some((at, word)) = counted_at {
+            changes.push(Change {
+                start: at,
+                end: at + word.len(),
+                said: counted_word(word, figure.rounded_high(), figure.written_high),
+            });
+        }
+    }
+    changes
+}
+
+/// Whether a count runs straight into a sign or a word that makes it no
+/// count: the `9-inch` of `(9-inch)`, `85%`, `2x`.
+fn count_ends_in_a_sign(count: &str) -> bool {
+    let last = count.split_whitespace().next_back().unwrap_or(count);
+    let figure_end = last
+        .find(|c: char| !(c.is_ascii_digit() || is_fraction_glyph(c) || "./,".contains(c)))
+        .unwrap_or(last.len());
+    !last[figure_end..]
+        .trim_end_matches([')', ',', ';'])
+        .is_empty()
+}
+
+/// An English word that counts, made plural or singular with its new number.
+fn counted_word(word: &str, now: f64, then: f64) -> String {
+    let (now_plural, was_plural) = (plural(now, "en"), plural(then, "en"));
+    if now_plural == was_plural {
+        word.to_string()
+    } else if now_plural {
+        english_plural(word)
+    } else {
+        english_singular(word)
+    }
+}
+
+/// The parts of a bracket's text that say an amount again each: split at
+/// `;`, `=`, a comma before a space, and a slash between two words, never
+/// inside `0,5` or `1/2`.
+fn bracket_parts(inner: &str) -> Vec<&str> {
+    let mut parts = Vec::new();
+    let mut from = 0;
+    for (at, c) in inner.char_indices() {
+        let next = inner[at + c.len_utf8()..].chars().next();
+        let before = inner[..at].chars().next_back();
+        let splits = match c {
+            ';' | '=' => true,
+            ',' => next.is_none_or(char::is_whitespace),
+            '/' => {
+                !(before.is_some_and(|c| c.is_ascii_digit())
+                    && next.is_some_and(|c| c.is_ascii_digit()))
+            }
+            _ => false,
+        };
+        if splits {
+            parts.push(&inner[from..at]);
+            from = at + c.len_utf8();
+        }
+    }
+    parts.push(&inner[from..]);
+    parts
 }
 
 /// Each word of `text` with the byte where it starts.
@@ -1392,12 +1904,29 @@ pub fn restated_after(
     let offset = |inner: &str| inner.as_ptr() as usize - rest.as_ptr() as usize;
     let (amount, unit, end) = if let Some(inside) = trimmed.strip_prefix('(') {
         let close = inside.find(')')?;
-        let inner = inside[..close].trim();
-        let figure = match inner.split_whitespace().next() {
-            Some(word) if lists.approximately.has(word) => inner[word.len()..].trim(),
-            _ => inner,
-        };
-        let (amount, unit) = split_measure(language, figure)?;
+        // A bracket may say the amount more than once, `(8 Tbsp; 113g)`:
+        // each part is a measure, and the first in the other system is the
+        // one restated (#840).
+        let measures: Vec<(&str, &str)> = bracket_parts(&inside[..close])
+            .into_iter()
+            .map(|part| {
+                let part = part.trim();
+                let figure = match part.split_whitespace().next() {
+                    Some(word) if lists.approximately.has(word) => part[word.len()..].trim(),
+                    _ => part,
+                };
+                split_measure(language, figure)
+            })
+            .collect::<Option<_>>()?;
+        let (amount, unit) = measures
+            .iter()
+            .find(|(_, unit)| {
+                lists
+                    .unit(unit)
+                    .is_some_and(|unit| unit.system != source.system)
+            })
+            .or(measures.first())
+            .copied()?;
         (amount, unit, offset(inside) + close + 1)
     } else if brackets_only {
         return None;
@@ -1418,9 +1947,23 @@ pub fn restated_after(
         (amount, unit, offset(unit) + unit.len())
     };
     let restated = lists.unit(unit)?;
-    (restated.system != source.system).then(|| Restated {
+    if restated.system == source.system {
+        return None;
+    }
+    // Said again in two parts, `/3lb 5oz` (#840), the whole is the amount.
+    let (amount, end) = match parse_amount(amount)
+        .zip(added_on(&rest[end..], language, restated))
+        .filter(|_| !trimmed.starts_with('('))
+    {
+        Some((quantity, added)) => (
+            exact_decimal(quantity + added.base / restated.base),
+            end + added.end,
+        ),
+        None => (amount.to_string(), end),
+    };
+    Some(Restated {
         end,
-        amount: amount.to_string(),
+        amount,
         unit: unit.to_string(),
         system: restated.system,
     })
@@ -1455,6 +1998,15 @@ pub fn measured_line_of(
     language: &str,
     cup_weight_grams: Option<f64>,
 ) -> Option<String> {
+    // A measure that adds to the amount is measured with it, so `1 lb 8 oz`
+    // is about 680 g and not the pound alone (#840).
+    let summed = amount
+        .zip(unit)
+        .and_then(|(amount, unit)| with_the_sum(text, written_in_language, amount, unit));
+    let (text, amount) = match &summed {
+        Some(summed) => (summed.text.as_str(), Some(summed.amount.as_str())),
+        None => (text, amount),
+    };
     let restated = amount.zip(unit).and_then(|(amount, unit)| {
         readers_own_in_line(text, written_in_language, amount, unit, measures)
     });
@@ -1699,6 +2251,25 @@ fn figure_in(
             unit: source,
             as_written: None,
         };
+    }
+    // Below one, a kilogram or a litre scaled for a metric reader is said in
+    // grams or millilitres, as a scale and a jug mark it (#840): an eighth of
+    // `1 l de lait` is about 130 ml, never `0,15 l`.
+    if scale != 1.0
+        && measures == Measures::Metric
+        && let Some(big) = measured.unit.filter(|unit| smaller_metric(unit).is_some())
+        && measured.quantity < 1.0
+    {
+        let base = measured.quantity * big.base;
+        let small = match big.family {
+            Family::Mass => in_metric_mass(base),
+            Family::Volume => in_metric_volume(base),
+        };
+        // Just under one rounds to a thousand of the smaller Unit, which
+        // the bigger one says.
+        if round_line(small.quantity, small.unit) < 1000.0 {
+            measured = small;
+        }
     }
     // Scaled, an American measure is said with the tool that measures it,
     // `6 tsp` as `2 tbsp` (#698). Read as written it is left as the cook
@@ -2409,10 +2980,29 @@ fn round_line(quantity: f64, unit: Option<&'static Unit>) -> f64 {
     round_on(quantity, unit, line_step(quantity, unit))
 }
 
+/// The metric Unit a thousandth of this one is, the gram of a kilogram and
+/// the millilitre of a litre, which below one says it as finely as a scale
+/// or a jug marks it (#840). Nothing for any other Unit.
+fn smaller_metric(unit: &Unit) -> Option<&'static Unit> {
+    match unit.id {
+        "kilogram" => Some(unit_by_id("gram")),
+        "litre" => Some(unit_by_id("millilitre")),
+        _ => None,
+    }
+}
+
 /// The mark [`round_line`] rounds to.
 fn line_step(quantity: f64, unit: Option<&'static Unit>) -> f64 {
     match unit {
         None => 0.25,
+        // Below one, a kilogram or a litre is rounded as finely as its grams
+        // or millilitres would be, not to the nearest 50 (#840).
+        Some(big)
+            if quantity < 1.0
+                && let Some(small) = smaller_metric(big) =>
+        {
+            step_of(quantity * 1000.0, Some(small)) / 1000.0
+        }
         Some(_) => step_of(quantity, unit),
     }
 }
@@ -2533,6 +3123,10 @@ fn number_for(quantity: f64, unit: Option<&'static Unit>, language: &str) -> Str
     let fractional = unit.is_none_or(|unit| unit.system == System::Customary);
     let number = if fractional {
         as_fraction(quantity)
+    } else if unit.and_then(smaller_metric).is_some() {
+        // A kilogram or a litre below one is rounded to its thousandths
+        // (#840), which two places would round again.
+        trimmed(format!("{quantity:.3}"))
     } else {
         as_decimal(quantity)
     };
@@ -2786,6 +3380,380 @@ mod tests {
         );
     }
 
+    /// A line read and scaled whole, as the cooking screen shows it.
+    fn read_and_scaled(text: &str, language: &str, scale: f64, measures: Measures) -> String {
+        let read = crate::reading::read_line(text, language).expect(text);
+        scaled_line_in(
+            text,
+            language,
+            read.amount.as_deref(),
+            read.unit.as_deref(),
+            read.target.as_deref(),
+            scale,
+            measures,
+            language,
+            None,
+        )
+        .expect(text)
+    }
+
+    /// Each line at ×2 and ×½, for an American and for a metric reader.
+    fn at_each_scale(text: &str, expected: [&str; 4]) {
+        let said = [
+            read_and_scaled(text, "en", 2.0, Measures::Us),
+            read_and_scaled(text, "en", 0.5, Measures::Us),
+            read_and_scaled(text, "en", 2.0, Measures::Metric),
+            read_and_scaled(text, "en", 0.5, Measures::Metric),
+        ];
+        assert_eq!(said, expected.map(str::to_string), "{text}");
+    }
+
+    /// A second measure that adds to the first is scaled with it, as one
+    /// amount, and the Food is what follows both (#840).
+    #[test]
+    fn a_measure_that_adds_is_scaled_with_the_first() {
+        at_each_scale(
+            "1 cup plus 2 tablespoons flour",
+            [
+                "2¼ cups flour",
+                "½ cup + 1 tbsp flour",
+                "about 530 ml flour",
+                "about 130 ml flour",
+            ],
+        );
+        at_each_scale(
+            "1 lb 8 oz ground beef",
+            [
+                "3 lb ground beef",
+                "12 oz ground beef",
+                "about 1.35 kg ground beef",
+                "about 340 g ground beef",
+            ],
+        );
+        at_each_scale(
+            "1 cup + 2 tbsp sugar",
+            [
+                "2¼ cups sugar",
+                "½ cup + 1 tbsp sugar",
+                "about 530 ml sugar",
+                "about 130 ml sugar",
+            ],
+        );
+        for (line, food) in [
+            ("1 cup plus 2 tablespoons flour", "flour"),
+            ("1 lb 8 oz ground beef", "ground beef"),
+            ("1 cup + 2 tbsp sugar", "sugar"),
+        ] {
+            let read = crate::reading::read_line(line, "en").unwrap();
+            assert_eq!(read.target.as_deref(), Some(food), "{line}");
+        }
+        // A container's size in two parts stays the container's (#708).
+        assert_eq!(
+            read_and_scaled("1 lb 8 oz jar passata", "en", 2.0, Measures::Us),
+            "2 × 1 lb 8 oz jar passata"
+        );
+    }
+
+    /// At the Yield as written, a metric reader is given the whole of a
+    /// measure that adds, never its first part (#840).
+    #[test]
+    fn the_short_line_measures_the_whole_of_a_measure_that_adds() {
+        let short = |text: &str, measures| {
+            let read = crate::reading::read_line(text, "en").unwrap();
+            measured_line_of(
+                text,
+                "en",
+                read.amount.as_deref(),
+                read.unit.as_deref(),
+                1.0,
+                measures,
+                "en",
+                None,
+            )
+        };
+        assert_eq!(
+            short("1 lb 8 oz ground beef", Measures::Metric),
+            Some("about 680 g".into())
+        );
+        assert_eq!(
+            short("1 cup plus 2 tablespoons flour", Measures::Metric),
+            Some("about 270 ml".into())
+        );
+        assert_eq!(
+            short("1 lb 8 oz ground beef", Measures::Us),
+            None,
+            "already in the reader's measures"
+        );
+    }
+
+    /// A line offering two amounts scales both (#840).
+    #[test]
+    fn a_line_offering_two_amounts_scales_both() {
+        at_each_scale(
+            "1 tsp Diamond Crystal or ½ tsp Morton kosher salt",
+            [
+                "2 tsp Diamond Crystal or 1 tsp Morton kosher salt",
+                "½ tsp Diamond Crystal or ¼ tsp Morton kosher salt",
+                "about 10 ml Diamond Crystal or 1 tsp Morton kosher salt",
+                "about 2 ml Diamond Crystal or ¼ tsp Morton kosher salt",
+            ],
+        );
+        at_each_scale(
+            "¼ cup butter or 1½ tbsp oil",
+            [
+                "½ cup butter or 3 tbsp oil",
+                "2 tbsp butter or ¾ tbsp oil",
+                "about 120 ml butter or 3 tbsp oil",
+                "about 30 ml butter or ¾ tbsp oil",
+            ],
+        );
+        at_each_scale(
+            "¼ cup applesauce or 1 egg",
+            [
+                "½ cup applesauce or 2 eggs",
+                "2 tbsp applesauce or ½ egg",
+                "about 120 ml applesauce or 2 eggs",
+                "about 30 ml applesauce or ½ egg",
+            ],
+        );
+    }
+
+    /// A measure restated in two parts goes whole, and leaves the Food its
+    /// own name (#840): the BBC Good Food shape.
+    #[test]
+    fn a_restatement_in_two_parts_goes_whole() {
+        at_each_scale(
+            "1.5kg/3lb 5oz pork belly",
+            [
+                "about 6¾ lb pork belly",
+                "about 1¾ lb pork belly",
+                "3 kg pork belly",
+                "750 g pork belly",
+            ],
+        );
+        let read = crate::reading::read_line("1.5kg/3lb 5oz pork belly", "en").unwrap();
+        assert_eq!(read.target.as_deref(), Some("pork belly"));
+        assert_eq!(read.amount.as_deref(), Some("1.5"));
+    }
+
+    /// A bracket that restates the amount more than once goes; one that
+    /// counts it in sticks is scaled (#840).
+    #[test]
+    fn a_bracket_restating_twice_goes_and_a_count_in_it_is_scaled() {
+        at_each_scale(
+            "½ cup (8 Tbsp; 113g) unsalted butter",
+            [
+                "1 cup unsalted butter",
+                "¼ cup unsalted butter",
+                "about 225 g unsalted butter",
+                "about 57 g unsalted butter",
+            ],
+        );
+        // A metric reader is given the grams the cook wrote, scaled.
+        at_each_scale(
+            "1 cup (2 sticks; 226g) butter",
+            [
+                "2 cups (4 sticks; about 450g) butter",
+                "½ cup (1 stick; about 115g) butter",
+                "about 470 ml (4 sticks; about 450g) butter",
+                "about 120 ml (1 stick; about 115g) butter",
+            ],
+        );
+        assert_eq!(
+            read_and_scaled(
+                "¾ cup (1 1/2 sticks) unsalted butter",
+                "en",
+                2.0,
+                Measures::Us
+            ),
+            "1½ cups (3 sticks) unsalted butter",
+            "a count in two words is one"
+        );
+        at_each_scale(
+            "1 cup (2 sticks) butter",
+            [
+                "2 cups (4 sticks) butter",
+                "½ cup (1 stick) butter",
+                "about 470 ml (4 sticks) butter",
+                "about 120 ml (1 stick) butter",
+            ],
+        );
+        // A French decimal comma or a fraction inside a bracket is no
+        // second part.
+        assert_eq!(
+            read_and_scaled("1 tasse (0,25 l) de lait", "fr", 2.0, Measures::Metric),
+            "500 ml de lait"
+        );
+    }
+
+    /// A counted line's bracketed weight or count is scaled with it; one
+    /// piece's weight, a container's size and a size in inches are not
+    /// (#840).
+    #[test]
+    fn a_counted_lines_bracketed_amount_is_scaled() {
+        at_each_scale(
+            "1 large onion (about 12 ounces), diced",
+            [
+                "2 large onions (about 24 ounces), diced",
+                "½ large onion (about 6 ounces), diced",
+                "2 large onions (about 24 ounces), diced",
+                "½ large onion (about 6 ounces), diced",
+            ],
+        );
+        at_each_scale(
+            "2 onions (about 150 g)",
+            [
+                "4 onions (about 300 g)",
+                "1 onion (about 75 g)",
+                "4 onions (about 300 g)",
+                "1 onion (about 75 g)",
+            ],
+        );
+        at_each_scale(
+            "2 cups chopped onion (about 2 medium)",
+            [
+                "4 cups chopped onion (about 4 medium)",
+                "1 cup chopped onion (about 1 medium)",
+                "about 950 ml chopped onion (about 4 medium)",
+                "about 240 ml chopped onion (about 1 medium)",
+            ],
+        );
+        let us = |text: &str| read_and_scaled(text, "en", 2.0, Measures::Us);
+        assert_eq!(
+            us("2 chicken breasts (about 200 g each)"),
+            "4 chicken breasts (about 200 g each)"
+        );
+        assert_eq!(us("1 can (14 oz) tomatoes"), "2 cans (14 oz) tomatoes");
+        assert_eq!(us("1 (9-inch) pie crust"), "2 (9-inch) pie crusts");
+        // The size of one piece, before the Food or after an open Unit.
+        assert_eq!(us("4 (6 oz) salmon fillets"), "8 (6 oz) salmon fillets");
+        assert_eq!(us("1 (9 inch) pie crust"), "2 (9 inch) pie crusts");
+        assert_eq!(us("1 piece ginger (2 cm)"), "2 pieces ginger (2 cm)");
+        // Numbers that are no amount of the line.
+        for line in [
+            "1 lb shrimp (21/25 count), peeled",
+            "1 lb ground beef (85 percent lean)",
+            "1 lb ground beef (80/20 blend)",
+        ] {
+            let bracket = &line[line.find('(').unwrap()..=line.find(')').unwrap()];
+            assert!(us(line).contains(bracket), "{line}: {}", us(line));
+        }
+        assert_eq!(
+            read_and_scaled("500 g farine (type 55 ou 65)", "fr", 2.0, Measures::Metric),
+            "1000 g farine (type 55 ou 65)"
+        );
+        // A range is scaled at both ends.
+        assert_eq!(
+            us("2 cups chopped onion (about 2 to 3 medium)"),
+            "4 cups chopped onion (about 4-6 medium)"
+        );
+        assert_eq!(
+            read_and_scaled(
+                "1 cup stock, plus 1 to 2 tablespoons",
+                "en",
+                2.0,
+                Measures::AsWritten
+            ),
+            "2 cups stock, plus 2-4 tablespoons"
+        );
+        // A count after a choice, and a measure after it, each scaled once.
+        assert_eq!(
+            us("¼ cup applesauce or 1 egg plus 1 tablespoon"),
+            "½ cup applesauce or 2 eggs plus 2 tablespoons"
+        );
+        // A bracket opening with a joining word keeps its amount apart.
+        assert_eq!(
+            us("1 cup (plus 2 tbsp for dusting) flour"),
+            "2 cups (plus 4 tbsp for dusting) flour"
+        );
+        // The second amount is said in the reader's Language, as the first.
+        assert_eq!(
+            scaled_line_in(
+                "2 oignons (150 g)",
+                "fr",
+                Some("2"),
+                None,
+                Some("oignons"),
+                0.33,
+                Measures::AsWritten,
+                "en",
+                None,
+            ),
+            Some("about ⅔ oignons (about 50 g)".into())
+        );
+    }
+
+    /// Below one, kilograms and litres are said in grams and millilitres
+    /// for a metric reader, and rounded as finely as those for a reader
+    /// who keeps the Unit written (#840). The line is the Sample Library's
+    /// Îles flottantes, written for 8.
+    #[test]
+    fn kilograms_and_litres_below_one_are_not_rounded_to_fifty() {
+        let lait = |scale, measures| read_and_scaled("1 l de lait", "fr", scale, measures);
+        assert_eq!(lait(0.125, Measures::Metric), "environ 130 ml de lait");
+        assert_eq!(lait(0.375, Measures::Metric), "environ 380 ml de lait");
+        assert_eq!(lait(0.25, Measures::Metric), "250 ml de lait");
+        assert_eq!(lait(0.125, Measures::AsWritten), "environ 0,13 l de lait");
+        assert_eq!(lait(2.0, Measures::Metric), "2 l de lait");
+        assert_eq!(lait(0.125, Measures::Us), "environ ½ tasse de lait");
+        assert_eq!(
+            lait(0.5, Measures::Us),
+            "environ 2 tasses + 2 c. à s. de lait"
+        );
+        assert_eq!(
+            read_and_scaled("1,2 l de lait", "fr", 0.83, Measures::Metric),
+            "environ 1 l de lait",
+            "just under one litre is a litre, never 1000 ml"
+        );
+        let farine = |scale| read_and_scaled("1 kg de farine", "fr", scale, Measures::Metric);
+        assert_eq!(farine(0.5), "500 g de farine");
+        assert_eq!(
+            read_and_scaled("1 kg de farine", "fr", 0.5, Measures::Us),
+            "environ 1 lb de farine"
+        );
+        assert_eq!(farine(0.03), "30 g de farine");
+        assert_eq!(
+            read_and_scaled("1 kg de farine", "fr", 0.03, Measures::AsWritten),
+            "0,03 kg de farine"
+        );
+    }
+
+    /// A line counted in recipes or batches is that many whole recipes,
+    /// whatever its recipe makes (#840).
+    #[test]
+    fn a_line_counted_in_recipes_is_the_whole_recipe() {
+        let share = |amount, unit| how_much_of(Some(amount), unit, Some("8"), Some("servings"));
+        assert_eq!(share("1", Some("recipe")), Some(1.0));
+        assert_eq!(share("2", Some("batches")), Some(2.0));
+        assert_eq!(share("1", None), Some(0.125), "a bare count is the Yield's");
+        assert_eq!(
+            how_much_of(Some("1"), Some("batch"), Some("2"), Some("batches")),
+            Some(0.5),
+            "a recipe counted in batches is counted in its own"
+        );
+        at_each_scale(
+            "1 recipe pie crust",
+            [
+                "2 recipes pie crust",
+                "½ recipe pie crust",
+                "2 recipes pie crust",
+                "½ recipe pie crust",
+            ],
+        );
+        let read = crate::reading::read_line("1 recipe pie crust", "en").unwrap();
+        assert_eq!(read.unit.as_deref(), Some("recipe"));
+        assert_eq!(read.target.as_deref(), Some("pie crust"));
+        assert_eq!(
+            whole_recipes_after("1 recipe pie crust", "en", "1"),
+            Some("recipe")
+        );
+        assert_eq!(whole_recipes_after("1 pie crust", "en", "1"), None);
+        assert_eq!(
+            whole_recipes_after("1 recette de pâte brisée", "fr", "1"),
+            Some("recette")
+        );
+    }
+
     /// A measure the line restates says the same amount scaled, so it goes
     /// rather than contradict the figure before it (#680). The size of an
     /// open Unit, `1 can (14 oz)`, is no restatement and stays.
@@ -2833,8 +3801,8 @@ mod tests {
         );
         assert_eq!(
             metric("1 cup (plus 2 tbsp) milk", "1", "cup", "milk"),
-            Some("about 470 ml (plus 2 tbsp) milk".into()),
-            "a measure that adds to the amount is no restatement"
+            Some("about 470 ml (plus 4 tbsp) milk".into()),
+            "a measure that adds to the amount is no restatement, and is scaled (#840)"
         );
     }
 

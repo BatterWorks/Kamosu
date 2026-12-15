@@ -22,6 +22,8 @@ open_units = [
     # (#207): `Gingembre : 1 à 3 cm`. It measures the Food and converts to
     # nothing, as a *gousse* does.
     "cm",
+    # A whole recipe counted, `1 recipe pie crust`, as in `whole_recipes` (#840).
+    "recipe", "recipes", "batch", "batches",
 ]
 # What a food is sold in, so a measure before one is its size (#708).
 containers = [
@@ -137,6 +139,14 @@ approximately = [
 ]
 choices = [
     "or", "and/or",
+]
+# A second measure that adds to the first, `1 cup plus 2 tablespoons` (#840).
+measure_adds = [
+    "plus", "and",
+]
+# A count of a whole recipe, `1 recipe pie crust` (#840). Each is an open Unit too.
+whole_recipes = [
+    "recipe", "recipes", "batch", "batches",
 ]
 food_ends = [
     "to", "into", "onto", "over", "with", "in", "on", "for", "from", "and",

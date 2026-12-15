@@ -493,6 +493,19 @@ word_lists! {
     /// The word that offers the cook a choice.
     choices: List,
 
+    /// The words that join a second measure adding to the first, `1 cup
+    /// **plus** 2 tablespoons`. `+` joins them in every Language, and so does
+    /// nothing at all between two Units of one system, the larger first, `1
+    /// lb 8 oz`. A scaled line scales the whole, and the second measure is no
+    /// part of the Food (#840).
+    measure_adds: List,
+
+    /// The words that count a whole recipe, `1 recipe pie crust` or `2
+    /// batches dough`, so a line linked to that recipe unfolds it whole per
+    /// count, whatever Yield it makes (#840). Each is one of the same file's
+    /// [`open_units`](Self::open_units) too.
+    whole_recipes: List,
+
     /// The [`choices`](Self::choices) words that offer a choice between two
     /// foods only before an *o* sound: Spanish writes *u* for *o* there,
     /// *albahaca u orégano* (#725). A timer's joining words
@@ -1022,6 +1035,25 @@ mod tests {
             assert!(
                 missing.is_empty(),
                 "{file} lists containers that are no open Unit: {missing:?}"
+            );
+        }
+    }
+
+    /// A line counted in whole recipes reads the word as its Unit, `1 recipe
+    /// pie crust`, so every such word is one of its file's open Units (#840).
+    #[test]
+    fn every_whole_recipe_word_is_an_open_unit_of_its_own_file() {
+        for (file, text) in [EN, FR, ES, NL] {
+            let words: Words = toml::from_str(text).expect(file);
+            let missing: Vec<&String> = words
+                .whole_recipes
+                .0
+                .iter()
+                .filter(|word| !words.open_units.has(word))
+                .collect();
+            assert!(
+                missing.is_empty(),
+                "{file} lists whole-recipe words that are no open Unit: {missing:?}"
             );
         }
     }

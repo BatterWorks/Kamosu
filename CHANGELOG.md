@@ -5,7 +5,7 @@
 ### After upgrading
 
 - The data folder now holds up to five Backups, each about the size of the library, where it held three: a second monthly, so one always reaches back a month, and the one you take by hand. Check the disk has room for two more. [#837]
-- An Operator presses *Read every line again* on the Operator page once, so an ingredient line already saved in one of the ways of writing an amount Kamosu now reads takes today's reading. A Reading somebody set by hand is left alone. [#839]
+- An Operator presses *Read every line again* on the Operator page once, so an ingredient line already saved in one of the ways of writing an amount Kamosu now reads takes today's reading, and one with a second measure, `1 lb 8 oz ground beef`, names its food without it. A Reading somebody set by hand is left alone. [#839] [#840]
 
 ### Added
 
@@ -26,6 +26,7 @@
 - A photo whose saving stopped half-way, on a full disk, is saved whole when you send it again, and a smaller copy of a photo or a link's picture is never kept half-drawn. A photo only the changes you wrote down for a cooking show stays, rather than being deleted a week later by the clean-up of unused photos. A Backup taken while a photo was being saved no longer carries it half-saved. Before, the half-saved photo was kept for good however often it was sent, and restoring such a Backup overwrote the good one. The first start after upgrading draws every smaller copy and link picture again. [#835]
 - The recipes kept on your phone stay as Kamosu has them. Each time Kamosu opens with a connection, the phone fetches again every recipe changed since it kept it, other people's versions and translations included, and *updated* in **Settings › This device** means that. After Kamosu is updated, the phone fetches its recipes again at once and, until it has, says only what you opened is on it. With no connection, a recipe opened from the Meal Plan at its planned amount opens as written and says scaling needs Kamosu. Before, a recipe changed on another device stayed as first kept while the phone said it was updated, an update left the phone with none of its recipes while it said the library was there, and a recipe planned at an amount could not be read offline. [#838]
 - An ingredient line scales however its amount is written: `1.000 g` and `1 000 g` in a French, Spanish or Dutch recipe, `1⁄2 cup`, `1-1/2 cups`, `2 and 1/2 cups`, `2 and a half cups`, `2 cuillères à soupe et demie`, `1 kg 500`, a number written as a word such as `deux oeufs`, `two eggs` or `un demi-litre`, a line opening with *about*, *environ* or *aprox.*, `Juice of 1 lemon`, and `Butter (100 g)`. A line holding a number Kamosu still could not use says *kept as written* at another amount, and agents read the same in `measured.not_scaled`. Before, each of these read no amount or the wrong one, and stood unscaled among the doubled lines with nothing to say so. [#839]
+- At another amount, every amount on an ingredient line is scaled: `1 cup plus 2 tablespoons` and `1 lb 8 oz` as one amount, the second choice of `1 tsp Diamond Crystal or ½ tsp Morton`, and a bracket such as `(2 sticks)`, `(about 12 ounces)` or `(about 2 medium)`. A bracket that only says the amount again, `(8 Tbsp; 113g)`, and a second measure in two parts, `1.5kg/3lb 5oz`, are left out, and someone cooking in grams is given the grams the recipe wrote. At the recipe's own amount, someone cooking in grams sees about 680 g beside `1 lb 8 oz`. Scaled for someone cooking in grams, kilograms and litres below one are said in grams and millilitres, so an eighth of `1 l de lait` is about 130 ml. A line such as `1 recipe pie crust`, linked to its recipe, brings the whole recipe. Before, the second amount stayed at the single batch's figure, `1 lb 8 oz` read as the pound alone, `0,15 l` stood for 125 ml, and `1 recipe pie crust` brought an eighth of an 8-serving crust. [#840]
 
 [#830]: https://github.com/BatterWorks/Kamosu/issues/830
 [#832]: https://github.com/BatterWorks/Kamosu/issues/832
@@ -35,6 +36,7 @@
 [#837]: https://github.com/BatterWorks/Kamosu/issues/837
 [#838]: https://github.com/BatterWorks/Kamosu/issues/838
 [#839]: https://github.com/BatterWorks/Kamosu/issues/839
+[#840]: https://github.com/BatterWorks/Kamosu/issues/840
 
 ## v0.7.0 - 2026-12-04
 
