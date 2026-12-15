@@ -38,6 +38,8 @@ type Shelf = HomeShelvesOutput['shelves'][number];
 const card = (over: Record<string, unknown> = {}) => ({
 	lineage_id: 'l_1',
 	branch_id: 'b_1',
+	head_version_id: 'v_1',
+	branches: [{ branch_id: 'b_1', head_version_id: 'v_1' }],
 	title: 'Miso Soup',
 	language: 'en',
 	language_fallback: false,

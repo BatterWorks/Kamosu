@@ -31,10 +31,23 @@ import { standing } from './standing.svelte';
 import { demo } from '#lib/demo.svelte.js';
 import { setLocale } from '#lib/paraglide/runtime.js';
 import { anInstallOffer, offerToInstall } from '../../testing/install';
+import { shelfAsk } from '#lib/search.svelte.js';
+import {
+	BEHIND_HEADER,
+	EMPTIED_NOTE,
+	KEPT_HEADER,
+	NOTES_CACHE,
+	PHOTOGRAPHS_CACHE,
+	READS_CACHE,
+	readKey,
+} from './reads';
 
-const entry = (branch_id: string, main_photo: string | null = null) => ({
+/** One shelf card; `others` are the other versions of it the shelf names (#838). */
+const entry = (branch_id: string, main_photo: string | null = null, others: string[] = []) => ({
 	lineage_id: `l_${branch_id}`,
 	branch_id,
+	head_version_id: `v_${branch_id}`,
+	branches: [branch_id, ...others].map((id) => ({ branch_id: id, head_version_id: `v_${id}` })),
 	title: `Recipe ${branch_id}`,
 	language: 'en',
 	language_fallback: false,
@@ -233,6 +246,11 @@ describe('the first fill', () => {
 	it('reads every recipe as its page would, with its pictures, when asked', async () => {
 		const kamosu = show({
 			...library(),
+			search_recipes: {
+				query: null,
+				closest: false,
+				recipes: [entry('b_1', 'p_1', ['b_friend']), entry('b_2')],
+			},
 			get_thread: () => thread('b_1', ['b_friend']),
 			divergence: { refuse: 'not_found' },
 		});
@@ -262,7 +280,7 @@ describe('the first fill', () => {
 		expect(fetched).toContain('/api/photographs/p_1/card');
 		expect(fetched).toContain('/api/photographs/p_b_1/page');
 		// Remembered, so the next start only tops it up.
-		expect(JSON.parse(localStorage.getItem('kamosu.library')!).held).toEqual([
+		expect(JSON.parse(localStorage.getItem('kamosu.library')!).held.sort()).toEqual([
 			'b_1',
 			'b_2',
 			'b_friend',
@@ -270,12 +288,11 @@ describe('the first fill', () => {
 	});
 
 	it('also fills every other version of a recipe the Thread names', async () => {
-		// The shelf shows one card per Lineage, so another Cookbook's version
-		// is only found through the Thread, which names only what this Person
-		// may see (#131).
+		// The shelf shows one card per Lineage, and names every other version
+		// of it this Person may see, as the Thread does (#131, #838).
 		const kamosu = show({
 			...library(),
-			search_recipes: { query: null, closest: false, recipes: [entry('b_1')] },
+			search_recipes: { query: null, closest: false, recipes: [entry('b_1', null, ['b_other'])] },
 			get_thread: () => thread('b_1', ['b_other']),
 		});
 		await fireEvent.click(await screen.findByRole('button', { name: 'Fetch it now' }));
@@ -379,10 +396,15 @@ describe('the first fill', () => {
 describe('counting the library (#809)', () => {
 	/**
 	 * Two recipes on the shelf, as Recipes counts them, and three versions to
-	 * keep: b_1's Thread names a friend's version the shelf never shows.
+	 * keep: b_1's card names a friend's version the shelf shows no card of.
 	 */
 	const withAFriendsVersion = (): Answers => ({
 		...library(),
+		search_recipes: {
+			query: null,
+			closest: false,
+			recipes: [entry('b_1', 'p_1', ['b_friend']), entry('b_2')],
+		},
 		get_thread: (input: unknown) =>
 			(input as { branch_id: string }).branch_id === 'b_1'
 				? thread('b_1', ['b_friend'])
@@ -504,6 +526,388 @@ describe('counting the library (#809)', () => {
 				'This device is signed out. Sign in again to bring your library up to date.',
 			),
 		).toHaveAttribute('role', 'status');
+	});
+});
+
+/**
+ * What the phone keeps, as the page sees it: the reads the worker kept, the
+ * pictures, and the worker's notes, standing in for the browser's caches.
+ */
+function aPhoneKeeping() {
+	const stores = new Map<string, Map<string, Response>>();
+	const keyOf = (request: RequestInfo | URL) =>
+		new URL(String(request instanceof Request ? request.url : request), location.origin).href;
+	const open = async (name: string) => {
+		if (!stores.has(name)) stores.set(name, new Map());
+		const store = stores.get(name)!;
+		return {
+			match: async (request: RequestInfo | URL) => store.get(keyOf(request))?.clone(),
+			put: async (request: RequestInfo | URL, response: Response) => {
+				store.set(keyOf(request), response.clone());
+			},
+			keys: async () => [...store.keys()].map((url) => new Request(url)),
+		} as unknown as Cache;
+	};
+	vi.stubGlobal('caches', {
+		open,
+		match: async (request: RequestInfo | URL, options?: { cacheName?: string }) =>
+			stores
+				.get(options?.cacheName ?? '')
+				?.get(keyOf(request))
+				?.clone(),
+	});
+	const keep = (operation: string, input: unknown, result: unknown) =>
+		open(READS_CACHE).then((store) =>
+			store.put(
+				readKey(location.origin, operation, input),
+				new Response(JSON.stringify({ ok: true, result }), {
+					headers: { [KEPT_HEADER]: '1000' },
+				}),
+			),
+		);
+	return {
+		/** A recipe kept whole at `head`, as a fill leaves it. */
+		recipe(branchId: string, head: string) {
+			return Promise.all([
+				keep('get_recipe', { branch_id: branchId }, { ...recipe(branchId), head_version_id: head }),
+				keep('shopping_basis', { branch_id: branchId }, {}),
+				keep('get_thread', { branch_id: branchId }, thread(branchId)),
+				open(PHOTOGRAPHS_CACHE).then((store) =>
+					store.put(`/api/photographs/p_${branchId}/card`, new Response('webp')),
+				),
+			]);
+		},
+		/** The Recipes shelf as the phone kept it, which the survey asks again. */
+		shelf: () => keep('search_recipes', shelfAsk(), { query: null, closest: false, recipes: [] }),
+		/** The worker's note that an upgrade emptied the reads at `at`. */
+		emptied(at: number) {
+			stores.delete(READS_CACHE);
+			void open(NOTES_CACHE).then((store) => store.put(EMPTIED_NOTE, new Response(String(at))));
+		},
+		behind: (operation: string, input: unknown) =>
+			stores
+				.get(READS_CACHE)
+				?.get(readKey(location.origin, operation, input))
+				?.headers.has(BEHIND_HEADER),
+	};
+}
+
+const recipesRead = (kamosu: ReturnType<typeof standIn>) =>
+	kamosu.calls
+		.filter((c) => c.operation === 'get_recipe')
+		.map((c) => (c.input as { branch_id: string }).branch_id);
+
+describe('keeping the library level with Kamosu (#838)', () => {
+	it('reads again a recipe saved since the phone kept it, and only that one', async () => {
+		const phone = aPhoneKeeping();
+		await phone.recipe('b_1', 'v_old');
+		await phone.recipe('b_2', 'v_b_2');
+		filled(['b_1', 'b_2']);
+		const marked: Record<string, boolean | undefined> = {};
+		const kamosu = show({
+			...library(),
+			search_recipes: {
+				query: null,
+				closest: false,
+				recipes: [{ ...entry('b_1', 'p_b_1'), head_version_id: 'v_new' }, entry('b_2', 'p_b_2')],
+			},
+			get_recipe: (input: unknown) => {
+				const { branch_id } = input as { branch_id: string };
+				marked.recipe = phone.behind('get_recipe', { branch_id });
+				marked.thread = phone.behind('get_thread', { branch_id });
+				marked.other = phone.behind('get_recipe', { branch_id: 'b_2' });
+				return recipe(branch_id);
+			},
+		});
+		await waitFor(() => expect(recipesRead(kamosu)).toEqual(['b_1']));
+		// Marked behind before it is read, so the worker asks Kamosu rather
+		// than answering with the copy being replaced; the other is left be.
+		expect(marked).toEqual({ recipe: true, thread: true, other: false });
+	});
+
+	it('reads nothing again when no recipe has moved', async () => {
+		const phone = aPhoneKeeping();
+		phone.recipe('b_1', 'v_b_1');
+		phone.recipe('b_2', 'v_b_2');
+		filled(['b_1', 'b_2']);
+		const kamosu = show({
+			...library(),
+			search_recipes: {
+				query: null,
+				closest: false,
+				recipes: [entry('b_1', 'p_b_1'), entry('b_2', 'p_b_2')],
+			},
+		});
+		const before = JSON.parse(localStorage.getItem('kamosu.library')!).filledAt;
+		await waitFor(() =>
+			expect(JSON.parse(localStorage.getItem('kamosu.library')!).filledAt).toBeGreaterThan(before),
+		);
+		expect(recipesRead(kamosu)).toEqual([]);
+	});
+
+	it('reads again another version saved on its own, with the rest of its recipe', async () => {
+		const phone = aPhoneKeeping();
+		await phone.recipe('b_1', 'v_b_1');
+		await phone.recipe('b_friend', 'v_old');
+		await phone.recipe('b_2', 'v_b_2');
+		filled(['b_1', 'b_friend', 'b_2']);
+		const kamosu = show({
+			...library(),
+			search_recipes: {
+				query: null,
+				closest: false,
+				recipes: [entry('b_1', 'p_b_1', ['b_friend']), entry('b_2', 'p_b_2')],
+			},
+			// Kamosu's answer replaces the copy, as the worker does.
+			get_recipe: async (input: unknown) => {
+				const { branch_id } = input as { branch_id: string };
+				await phone.recipe(branch_id, `v_${branch_id}`);
+				return recipe(branch_id);
+			},
+		});
+		await waitFor(() => expect(recipesRead(kamosu).sort()).toEqual(['b_1', 'b_friend']));
+		// The card's Thread too, which names the version that moved.
+		expect(
+			kamosu.calls
+				.filter((c) => c.operation === 'get_thread')
+				.map((c) => (c.input as { branch_id: string }).branch_id),
+		).toContain('b_1');
+	});
+
+	it('asks Kamosu what the library is, never the shelf the phone kept', async () => {
+		const phone = aPhoneKeeping();
+		await phone.shelf();
+		filled(['b_1', 'b_2']);
+		const was = JSON.parse(localStorage.getItem('kamosu.library')!).filledAt;
+		let markedWhenAsked: boolean | undefined;
+		show({
+			...library(),
+			// What the worker does with Kamosu reached: the new shelf replaces
+			// the copy, with no mark.
+			search_recipes: async () => {
+				markedWhenAsked = phone.behind('search_recipes', shelfAsk());
+				await phone.shelf();
+				return { query: null, closest: false, recipes: [entry('b_1'), entry('b_2')] };
+			},
+		});
+		await waitFor(() =>
+			expect(JSON.parse(localStorage.getItem('kamosu.library')!).filledAt).toBeGreaterThan(was),
+		);
+		// Marked behind before it was asked, so the worker asked Kamosu.
+		expect(markedWhenAsked).toBe(true);
+	});
+
+	it('says nothing is updated when the shelf the phone kept answered instead', async () => {
+		const phone = aPhoneKeeping();
+		await phone.shelf();
+		filled(['b_1', 'b_2']);
+		const was = JSON.parse(localStorage.getItem('kamosu.library')!).filledAt;
+		const kamosu = show(library(), device(), 'phone', ThisDevice);
+		await fireEvent.click(await screen.findByRole('button', { name: 'Bring it up to date' }));
+		expect(await screen.findByText('Kamosu could not be reached.')).toBeInTheDocument();
+		expect(JSON.parse(localStorage.getItem('kamosu.library')!).filledAt).toBe(was);
+		expect(recipesRead(kamosu)).toEqual([]);
+		// The mark comes off, so Recipes opens on its copy at once until Kamosu answers.
+		expect(phone.behind('search_recipes', shelfAsk())).toBe(false);
+	});
+
+	it('says "updated" only once a recipe saved since is the new one', async () => {
+		const phone = aPhoneKeeping();
+		await phone.recipe('b_1', 'v_old');
+		await phone.recipe('b_2', 'v_b_2');
+		filled(['b_1', 'b_2']);
+		const was = JSON.parse(localStorage.getItem('kamosu.library')!).filledAt;
+		let reachable = false;
+		const kamosu = show(
+			{
+				...library(),
+				search_recipes: {
+					query: null,
+					closest: false,
+					recipes: [{ ...entry('b_1', 'p_b_1'), head_version_id: 'v_new' }, entry('b_2', 'p_b_2')],
+				},
+				// What the worker does: Kamosu's answer replaces the copy, or,
+				// with Kamosu out of reach, the copy answers and stays behind.
+				get_recipe: async (input: unknown) => {
+					const { branch_id } = input as { branch_id: string };
+					if (reachable) await phone.recipe(branch_id, 'v_new');
+					return recipe(branch_id);
+				},
+			},
+			device(),
+			'phone',
+			ThisDevice,
+		);
+		await waitFor(() => expect(recipesRead(kamosu)).toEqual(['b_1']));
+		await new Promise((resolve) => setTimeout(resolve, 0));
+		expect(JSON.parse(localStorage.getItem('kamosu.library')!).filledAt).toBe(was);
+
+		reachable = true;
+		await fireEvent.click(await screen.findByRole('button', { name: 'Bring it up to date' }));
+		expect(
+			await screen.findByText('Checked just now: your library is up to date.'),
+		).toBeInTheDocument();
+		expect(JSON.parse(localStorage.getItem('kamosu.library')!).filledAt).toBeGreaterThan(was);
+	});
+
+	describe('after an update emptied what the phone kept', () => {
+		it('no longer says the library is here, and fetches it again at once, wifi or not', async () => {
+			const phone = aPhoneKeeping();
+			localStorage.setItem(
+				'kamosu.library',
+				JSON.stringify({ filledAt: Date.now() - 60_000, held: ['b_1', 'b_2'], recipes: 2 }),
+			);
+			phone.emptied(Date.now() - 1_000);
+			const kamosu = show(library(), device({ wifi: () => undefined }));
+			await waitFor(() => expect(recipesRead(kamosu).sort()).toEqual(['b_1', 'b_2']));
+			await waitFor(() =>
+				expect(JSON.parse(localStorage.getItem('kamosu.library')!).filledAt).toBeGreaterThan(
+					Date.now() - 1_000,
+				),
+			);
+		});
+
+		it('says only what was opened is here while it cannot fetch it', async () => {
+			const phone = aPhoneKeeping();
+			localStorage.setItem(
+				'kamosu.library',
+				JSON.stringify({ filledAt: Date.now() - 60_000, held: ['b_1', 'b_2'], recipes: 2 }),
+			);
+			phone.emptied(Date.now() - 1_000);
+			show({
+				...library(),
+				get_recipe: () => {
+					throw new OperationError('get_recipe', 'internal', 'gone', { reached: false });
+				},
+			});
+			await waitFor(() =>
+				expect(JSON.parse(localStorage.getItem('kamosu.library')!).filledAt).toBeUndefined(),
+			);
+			// Offered again, never called kept with nothing kept.
+			expect(await screen.findByText("Your library isn't on this phone yet")).toBeInTheDocument();
+			setOnline(false);
+			expect(await screen.findByText(/only what you've opened/)).toBeInTheDocument();
+		});
+
+		it('fetches it again once, even when the clock was put back since', async () => {
+			const phone = aPhoneKeeping();
+			localStorage.setItem(
+				'kamosu.library',
+				JSON.stringify({ filledAt: Date.now() - 60_000, held: ['b_1', 'b_2'], recipes: 2 }),
+			);
+			// Noted an hour ahead of this clock.
+			phone.emptied(Date.now() + 3_600_000);
+			const kamosu = show();
+			await waitFor(() =>
+				expect(JSON.parse(localStorage.getItem('kamosu.library')!).filledAt).toBeDefined(),
+			);
+			await new Promise((resolve) => setTimeout(resolve, 50));
+			expect(recipesRead(kamosu).sort()).toEqual(['b_1', 'b_2']);
+		});
+
+		it('looks once the new worker that took the page mid-visit has emptied it', async () => {
+			const phone = aPhoneKeeping();
+			await phone.recipe('b_1', 'v_b_1');
+			await phone.recipe('b_2', 'v_b_2');
+			localStorage.setItem(
+				'kamosu.library',
+				JSON.stringify({ filledAt: Date.now() - 1_000, held: ['b_1', 'b_2'], recipes: 2 }),
+			);
+			const workers = new EventTarget() as EventTarget & { controller: object | null };
+			workers.controller = { state: 'activated' };
+			Object.defineProperty(navigator, 'serviceWorker', { value: workers, configurable: true });
+			const kamosu = show({
+				...library(),
+				search_recipes: {
+					query: null,
+					closest: false,
+					recipes: [entry('b_1', 'p_b_1'), entry('b_2', 'p_b_2')],
+				},
+			});
+			await waitFor(() =>
+				expect(JSON.parse(localStorage.getItem('kamosu.library')!).filledAt).toBeGreaterThan(
+					Date.now() - 1_000,
+				),
+			);
+			expect(recipesRead(kamosu)).toEqual([]);
+
+			// The new worker takes the page as it starts, before it has emptied
+			// anything (#838): nothing is looked at yet.
+			const upgrade = Object.assign(new EventTarget(), { state: 'activating' });
+			workers.controller = upgrade;
+			workers.dispatchEvent(new Event('controllerchange'));
+			const searched = kamosu.calls.filter((c) => c.operation === 'search_recipes').length;
+			await new Promise((resolve) => setTimeout(resolve, 100));
+			expect(kamosu.calls.filter((c) => c.operation === 'search_recipes')).toHaveLength(searched);
+
+			phone.emptied(Date.now());
+			upgrade.state = 'activated';
+			upgrade.dispatchEvent(new Event('statechange'));
+			await waitFor(() => expect(recipesRead(kamosu).sort()).toEqual(['b_1', 'b_2']));
+		});
+
+		it('reads again what a fill running across the update read before it', async () => {
+			const phone = aPhoneKeeping();
+			await phone.recipe('b_1', 'v_b_1');
+			await phone.recipe('b_2', 'v_old');
+			localStorage.setItem(
+				'kamosu.library',
+				JSON.stringify({ filledAt: Date.now() - 1_000, held: ['b_1', 'b_2'], recipes: 2 }),
+			);
+			const workers = new EventTarget() as EventTarget & { controller: object | null };
+			workers.controller = { state: 'activated' };
+			Object.defineProperty(navigator, 'serviceWorker', { value: workers, configurable: true });
+			// b_2 was saved elsewhere, and its read hangs while the update lands.
+			let release = () => {};
+			const hanging = new Promise<void>((resolve) => (release = resolve));
+			const kamosu = show({
+				...library(),
+				search_recipes: {
+					query: null,
+					closest: false,
+					recipes: [entry('b_1', 'p_b_1'), { ...entry('b_2', 'p_b_2'), head_version_id: 'v_new' }],
+				},
+				get_recipe: async (input: unknown) => {
+					const { branch_id } = input as { branch_id: string };
+					if (branch_id === 'b_2') await hanging;
+					await phone.recipe(branch_id, branch_id === 'b_2' ? 'v_new' : 'v_b_1');
+					return recipe(branch_id);
+				},
+			});
+			await waitFor(() => expect(recipesRead(kamosu)).toEqual(['b_2']));
+
+			// b_1 was found kept and passed over; now the update empties it.
+			phone.emptied(Date.now());
+			workers.controller = { state: 'activated' };
+			workers.dispatchEvent(new Event('controllerchange'));
+			await waitFor(() =>
+				expect(kamosu.calls.filter((c) => c.operation === 'search_recipes').length).toBe(2),
+			);
+			release();
+			await waitFor(() => expect(recipesRead(kamosu)).toContain('b_1'));
+		});
+
+		it('fetches again every other version of a recipe the shelf names', async () => {
+			const phone = aPhoneKeeping();
+			localStorage.setItem(
+				'kamosu.library',
+				JSON.stringify({
+					filledAt: Date.now() - 60_000,
+					held: ['b_1', 'b_friend', 'b_2'],
+					recipes: 2,
+				}),
+			);
+			phone.emptied(Date.now() - 1_000);
+			const kamosu = show({
+				...library(),
+				search_recipes: {
+					query: null,
+					closest: false,
+					recipes: [entry('b_1', 'p_1', ['b_friend']), entry('b_2')],
+				},
+			});
+			await waitFor(() => expect(recipesRead(kamosu).sort()).toEqual(['b_1', 'b_2', 'b_friend']));
+		});
 	});
 });
 

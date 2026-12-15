@@ -1833,6 +1833,8 @@ describe('the recipe screen', () => {
 				{
 					lineage_id: 'l_brine',
 					branch_id: 'b_brine',
+					head_version_id: 'v_brine',
+					branches: [{ branch_id: 'b_brine', head_version_id: 'v_brine' }],
 					title: 'Overnight Brine',
 					language: 'en',
 					language_fallback: false,
@@ -2788,6 +2790,92 @@ describe('the recipe screen', () => {
 		expect(await screen.findByText('Amounts for 4 servings')).toBeInTheDocument();
 		expect(kamosu.calls.filter((call) => call.operation === 'get_recipe')).toHaveLength(2);
 	});
+
+	it('opens a recipe planned at an amount with no network, as written, saying scaling needs Kamosu (#838)', async () => {
+		// The phone keeps the recipe as written, never at the Plan's amount, so
+		// with no network the page reads that copy, as the Shopping List's
+		// amount does, rather than saying the recipe could not be read.
+		const plain = solo().get_recipe as GetRecipeOutput;
+		const { kamosu } = renderRecipe(
+			{
+				...solo(),
+				get_shopping_list: { chosen: [], rows: [] },
+				get_recipe: (input) => {
+					if (!('wanted_yield' in input)) return plain;
+					throw new OperationError('get_recipe', 'internal', 'Kamosu could not be reached.', {
+						reached: false,
+					});
+				},
+			},
+			'mine',
+			{ openAt: { amount: '6', noun: 'servings' } },
+		);
+		expect(await screen.findByText('Amounts for 4 servings')).toBeInTheDocument();
+		expect(screen.getByRole('alert')).toHaveTextContent('Scaling needs Kamosu to be reachable.');
+		expect(screen.queryByText('This recipe could not be read')).not.toBeInTheDocument();
+		expect(
+			kamosu.calls
+				.filter((call) => call.operation === 'get_recipe')
+				.map((call) => (call.input as { wanted_yield?: unknown }).wanted_yield),
+		).toEqual([{ amount: '6', noun: 'servings' }, undefined]);
+	});
+
+	it.each([
+		['as written', null],
+		['at an amount', { amount: '6', noun: 'servings' }],
+	])(
+		"opens a recipe planned %s with no network, never at the Shopping List's amount (#838)",
+		async (_, openAt) => {
+			const plain = solo().get_recipe as GetRecipeOutput;
+			const { kamosu } = renderRecipe(
+				{
+					...solo(),
+					get_shopping_list: {
+						chosen: [
+							{
+								branch_id: 'mine',
+								title: 'Katsu Curry',
+								gone: false,
+								shopping_yield: { amount: '8', noun: 'servings' },
+								written_yield: { amount: '4', noun: 'servings' },
+								yield_nouns: { one: 'serving', many: 'servings' },
+							},
+						],
+						rows: [],
+					},
+					// The phone kept the read at the list's amount, as it does once
+					// the recipe was opened online from the list.
+					get_recipe: (input) => {
+						if (!('wanted_yield' in input)) return plain;
+						const wanted = input.wanted_yield as { amount: string } | null;
+						if (wanted?.amount === '8')
+							return {
+								...plain,
+								versions: [{ ...plain.versions[0], scaled_to: { amount: '8', noun: 'servings' } }],
+							};
+						throw new OperationError('get_recipe', 'internal', 'Kamosu could not be reached.', {
+							reached: false,
+						});
+					},
+				},
+				'mine',
+				{ openAt },
+			);
+			expect(await screen.findByText('Amounts for 4 servings')).toBeInTheDocument();
+			await vi.waitFor(() =>
+				expect(kamosu.calls.some((call) => call.operation === 'get_shopping_list')).toBe(true),
+			);
+			await tick();
+			expect(screen.getByText('Amounts for 4 servings')).toBeInTheDocument();
+			expect(
+				kamosu.calls
+					.filter((call) => call.operation === 'get_recipe')
+					.map(
+						(call) => (call.input as { wanted_yield?: { amount: string } }).wanted_yield?.amount,
+					),
+			).not.toContain('8');
+		},
+	);
 
 	it('opens at the amount a planned recipe names (#486)', async () => {
 		const { kamosu } = scalable({}, { openAt: { amount: '8', noun: 'servings' } });

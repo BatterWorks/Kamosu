@@ -2957,6 +2957,10 @@ export type SearchRecipesOutput = {
 	query: string | null;
 	recipes: {
 		branch_id: string;
+		branches: {
+			branch_id: string;
+			head_version_id: string;
+		}[];
 		cookbook: {
 			authors: {
 				name: string;
@@ -2965,6 +2969,7 @@ export type SearchRecipesOutput = {
 			id: string;
 			name: string | null;
 		};
+		head_version_id: string;
 		language: string;
 		language_fallback: boolean;
 		lineage_id: string;
@@ -2994,6 +2999,10 @@ export type HomeShelvesOutput = {
 		name: "recently_added" | "cooked_most" | "quick_tonight" | "never_cooked" | "recently_opened";
 		recipes: {
 			branch_id: string;
+			branches: {
+				branch_id: string;
+				head_version_id: string;
+			}[];
 			cookbook: {
 				authors: {
 					name: string;
@@ -3002,6 +3011,7 @@ export type HomeShelvesOutput = {
 				id: string;
 				name: string | null;
 			};
+			head_version_id: string;
 			language: string;
 			language_fallback: boolean;
 			lineage_id: string;
@@ -22118,6 +22128,26 @@ export const CATALOGUE = [
 							"branch_id": {
 								"type": "string"
 							},
+							"branches": {
+								"description": "Every Branch of this recipe the reader may see on this shelf, the one this entry opens included, each at the Version it stands at. Unfiltered, these are the Branches get_thread names; a kitchen_id or cookbook_id narrows them to that Kitchen or Cookbook. A copy of one kept with another head is out of date.",
+								"items": {
+									"additionalProperties": false,
+									"properties": {
+										"branch_id": {
+											"type": "string"
+										},
+										"head_version_id": {
+											"type": "string"
+										}
+									},
+									"required": [
+										"branch_id",
+										"head_version_id"
+									],
+									"type": "object"
+								},
+								"type": "array"
+							},
 							"cookbook": {
 								"additionalProperties": false,
 								"properties": {
@@ -22156,6 +22186,10 @@ export const CATALOGUE = [
 									"authors"
 								],
 								"type": "object"
+							},
+							"head_version_id": {
+								"description": "The Version this Branch stands at, as get_recipe's head_version_id names it. It moves whenever the recipe is saved, so a copy kept with another head is out of date.",
+								"type": "string"
 							},
 							"language": {
 								"type": "string"
@@ -22248,6 +22282,8 @@ export const CATALOGUE = [
 						"required": [
 							"lineage_id",
 							"branch_id",
+							"head_version_id",
+							"branches",
 							"title",
 							"language",
 							"language_fallback",
@@ -22307,6 +22343,26 @@ export const CATALOGUE = [
 										"branch_id": {
 											"type": "string"
 										},
+										"branches": {
+											"description": "Every Branch of this recipe the reader may see on this shelf, the one this entry opens included, each at the Version it stands at. Unfiltered, these are the Branches get_thread names; a kitchen_id or cookbook_id narrows them to that Kitchen or Cookbook. A copy of one kept with another head is out of date.",
+											"items": {
+												"additionalProperties": false,
+												"properties": {
+													"branch_id": {
+														"type": "string"
+													},
+													"head_version_id": {
+														"type": "string"
+													}
+												},
+												"required": [
+													"branch_id",
+													"head_version_id"
+												],
+												"type": "object"
+											},
+											"type": "array"
+										},
 										"cookbook": {
 											"additionalProperties": false,
 											"properties": {
@@ -22345,6 +22401,10 @@ export const CATALOGUE = [
 												"authors"
 											],
 											"type": "object"
+										},
+										"head_version_id": {
+											"description": "The Version this Branch stands at, as get_recipe's head_version_id names it. It moves whenever the recipe is saved, so a copy kept with another head is out of date.",
+											"type": "string"
 										},
 										"language": {
 											"type": "string"
@@ -22437,6 +22497,8 @@ export const CATALOGUE = [
 									"required": [
 										"lineage_id",
 										"branch_id",
+										"head_version_id",
+										"branches",
 										"title",
 										"language",
 										"language_fallback",
