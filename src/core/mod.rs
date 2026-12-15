@@ -507,6 +507,9 @@ impl Core {
             tracing::warn!("cannot fail the Jobs a Demo refuses: {err}");
         }
         jobs::recover_at_startup(&db, &lanes);
+        if let Err(err) = keeping_photographs::throw_away_derived_pictures_once(&db) {
+            tracing::warn!("cannot throw away the Display Copies and cards from before: {err}");
+        }
         let meaning = Arc::new(crate::meaning::MeaningSearch::new(
             db.data_dir().to_path_buf(),
         ));

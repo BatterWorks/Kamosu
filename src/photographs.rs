@@ -96,6 +96,9 @@ pub enum DisplaySize {
 }
 
 impl DisplaySize {
+    /// Every size there is, for what is done to a picture's copies at once.
+    pub const ALL: [DisplaySize; 3] = [DisplaySize::Card, DisplaySize::Page, DisplaySize::Print];
+
     pub fn long_edge(self) -> u32 {
         match self {
             DisplaySize::Card => 600,
@@ -133,12 +136,93 @@ pub fn display_dir(data_dir: &Path) -> PathBuf {
     data_dir.join("display")
 }
 
+/// Where a Share Link's card is kept, by the Version it shows (#65).
+/// Rebuildable, as Display Copies are.
+pub fn cards_dir(data_dir: &Path) -> PathBuf {
+    data_dir.join("cards")
+}
+
 pub fn photograph_path(data_dir: &Path, hash: &str) -> PathBuf {
     photographs_dir(data_dir).join(format!("{hash}.webp"))
 }
 
 pub fn display_path(data_dir: &Path, hash: &str, size: DisplaySize) -> PathBuf {
     display_dir(data_dir).join(format!("{hash}-{}.webp", size.as_str()))
+}
+
+/// Write a file whole or not at all (#835): beside its name first, as a
+/// hidden `.part` file, flushed to the disk, then renamed into place. A rename
+/// within one directory either happened or did not, so a write a full disk
+/// stops half-way leaves nothing at the name, and a reader never meets a file
+/// still being written. A Photograph, a Display Copy and a Share Link's card
+/// are all written this way; a Backup leaves the `.part` files out.
+pub fn write_whole(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    use std::io::Write;
+    // Unique per writer: two threads of one process may write the same
+    // picture at once, so the process id alone would have them share a file.
+    static WRITER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let writer = WRITER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let name = path
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let beside = path.with_file_name(format!(".{name}.{}.{writer}.part", std::process::id()));
+    let written = (|| {
+        let mut file = std::fs::File::create(&beside)?;
+        file.write_all(bytes)?;
+        file.sync_all()?;
+        std::fs::rename(&beside, path)
+    })();
+    if written.is_err() {
+        let _ = std::fs::remove_file(&beside);
+    }
+    written
+}
+
+/// Whether a name is one [`write_whole`] writes beside a file, not a file.
+pub fn is_being_written(name: &str) -> bool {
+    name.starts_with('.') && name.ends_with(".part")
+}
+
+/// Remove what [`write_whole`] left beside a name and never renamed: a
+/// process stopped mid-write. A day old, it is no write in hand.
+pub fn remove_writes_left_behind(folder: &Path) {
+    const A_DAY: std::time::Duration = std::time::Duration::from_secs(24 * 60 * 60);
+    let Ok(entries) = std::fs::read_dir(folder) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        let old = entry
+            .metadata()
+            .and_then(|about| about.modified())
+            .ok()
+            .and_then(|at| at.elapsed().ok())
+            .is_some_and(|age| age > A_DAY);
+        if is_being_written(&name) && old {
+            let _ = std::fs::remove_file(entry.path());
+        }
+    }
+}
+
+/// Whether the file at `path` holds exactly the Photograph named `hash`.
+/// A file that cannot be read holds nothing.
+pub fn file_holds(path: &Path, hash: &str) -> bool {
+    use std::io::Read;
+    let Ok(file) = std::fs::File::open(path) else {
+        return false;
+    };
+    let mut file = std::io::BufReader::new(file);
+    let mut hashing = HashingBytes::default();
+    let mut piece = [0_u8; 64 * 1024];
+    loop {
+        match file.read(&mut piece) {
+            Ok(0) => break,
+            Ok(read) => hashing.add(&piece[..read]),
+            Err(_) => return false,
+        }
+    }
+    hashing.finish() == hash
 }
 
 /// A Photograph's identity: the contents alone (ADR 0017), distinguished from
@@ -664,6 +748,34 @@ mod tests {
     fn garbage_bytes_are_refused_rather_than_panicking() {
         let garbage = vec![0u8; 128];
         assert!(remake(&garbage).is_err());
+    }
+
+    /// A write a stopped process left beside its name is removed once a day
+    /// old; one in hand, and every finished file, stay (#835).
+    #[test]
+    fn a_write_left_behind_is_removed_once_a_day_old() {
+        let dir = tempfile::tempdir().unwrap();
+        let left = dir.path().join(".p_a.webp.7.0.part");
+        let in_hand = dir.path().join(".p_b.webp.7.1.part");
+        let finished = dir.path().join("p_c.webp");
+        for file in [&left, &in_hand, &finished] {
+            std::fs::write(file, b"bytes").unwrap();
+        }
+        let two_days_ago = std::time::SystemTime::now() - std::time::Duration::from_secs(48 * 3600);
+        for file in [&left, &finished] {
+            std::fs::File::options()
+                .write(true)
+                .open(file)
+                .unwrap()
+                .set_modified(two_days_ago)
+                .unwrap();
+        }
+
+        remove_writes_left_behind(dir.path());
+
+        assert!(!left.exists());
+        assert!(in_hand.exists());
+        assert!(finished.exists());
     }
 
     #[test]
