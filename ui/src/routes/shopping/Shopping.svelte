@@ -218,7 +218,9 @@
 		const wanted = entry.shopping_yield ?? entry.written_yield;
 		sizeAmount = wanted?.amount ?? '';
 		sizeNoun = wanted?.noun ?? '';
-		sizingTimes = isMultiplier(wanted);
+		// A recipe that states no Yield has no noun to count in, so an amount
+		// typed alone is a multiplier, as its page's chooser offers (#843).
+		sizingTimes = isMultiplier(wanted) || entry.written_yield === null;
 		sizing = entry.branch_id;
 	}
 

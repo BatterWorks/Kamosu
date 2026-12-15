@@ -2381,6 +2381,63 @@ pub const MIGRATIONS: &[Migration] = &[
         "#,
         ..Migration::SQL_ONLY
     },
+    Migration {
+        version: 78,
+        description: "a chosen Yield keeps the written Yield it was chosen against (#843)",
+        sql: r#"
+        -- The recipe's written Yield, {"amount", "noun"}, when a Yield was
+        -- chosen against it, so the choice is read in the recipe's terms
+        -- after its noun is edited: eight servings of a recipe for four is
+        -- eight people once it says four people. NULL with no Yield chosen,
+        -- or none written. Each is filled from the recipe as it stands now,
+        -- which is what every choice so far was read against.
+        ALTER TABLE shopping_choices ADD COLUMN yield_against TEXT;
+        UPDATE shopping_choices
+           SET yield_against = (SELECT json_extract(versions.content, '$.yield')
+                                  FROM branches JOIN versions ON versions.id = branches.head_version_id
+                                 WHERE branches.id = shopping_choices.branch_id)
+         WHERE shopping_yield IS NOT NULL;
+
+        ALTER TABLE planned_meals ADD COLUMN yield_against TEXT;
+        UPDATE planned_meals
+           SET yield_against = (SELECT json_extract(versions.content, '$.yield')
+                                  FROM branches JOIN versions ON versions.id = branches.head_version_id
+                                 WHERE branches.id = planned_meals.branch_id)
+         WHERE planned_yield IS NOT NULL;
+
+        -- What a Planned Meal last sent, as the Yield it sent and the written
+        -- Yield then, in place of a factor of the recipe as written, which an
+        -- edit to the written Yield moved (#843). A factor already stored
+        -- becomes the multiplier it was, so a meal sent before reads as it
+        -- did, unless it is the Yield planned now, in plain figures of the
+        -- noun the recipe writes: then what was sent is that Yield, against
+        -- the Yield written now, as a send from now on keeps it. `sent_at`
+        -- still says whether it was sent at all.
+        ALTER TABLE planned_meals ADD COLUMN sent_yield TEXT;
+        ALTER TABLE planned_meals ADD COLUMN sent_against TEXT;
+        UPDATE planned_meals
+           SET sent_yield = planned_meals.planned_yield, sent_against = now.written
+          FROM (SELECT branches.id AS branch_id,
+                       json_extract(versions.content, '$.yield') AS written,
+                       json_extract(versions.content, '$.yield.amount') AS amount,
+                       json_extract(versions.content, '$.yield.noun') AS noun
+                  FROM branches JOIN versions ON versions.id = branches.head_version_id) AS now
+         WHERE now.branch_id = planned_meals.branch_id
+           AND planned_meals.sent_factor IS NOT NULL
+           AND json_extract(planned_meals.planned_yield, '$.noun') = now.noun
+           AND json_extract(planned_meals.planned_yield, '$.amount') NOT GLOB '*[^0-9.]*'
+           AND now.amount NOT GLOB '*[^0-9.]*'
+           AND CAST(now.amount AS REAL) > 0
+           AND abs(planned_meals.sent_factor
+                   - CAST(json_extract(planned_meals.planned_yield, '$.amount') AS REAL)
+                     / CAST(now.amount AS REAL)) < 1e-9;
+        UPDATE planned_meals
+           SET sent_yield = json_object('amount', CAST(sent_factor AS TEXT), 'noun', '')
+         WHERE sent_factor IS NOT NULL AND sent_yield IS NULL;
+        ALTER TABLE planned_meals DROP COLUMN sent_factor;
+        "#,
+        ..Migration::SQL_ONLY
+    },
 ];
 
 /// Migration 41's Rust half: a correction carried forward by a later save.
@@ -2886,6 +2943,89 @@ mod tests {
                     Some(r#"{"amount":"2","noun":""}"#)
                 ),
             ]
+        );
+    }
+
+    /// **Migration 78 keeps the written Yield each choice was read against**
+    /// (#843): a chosen or planned Yield gains the recipe's Yield as it stands,
+    /// one with none chosen gains nothing, and a factor already sent becomes
+    /// the multiplier it was.
+    #[test]
+    fn migration_78_keeps_the_written_yield_a_choice_was_read_against() {
+        let dir = tempfile::tempdir().unwrap();
+        let before_78 = MIGRATIONS
+            .iter()
+            .position(|m| m.version == 78)
+            .expect("migration 78");
+        {
+            let old = Db::open_with_migrations(dir.path(), &MIGRATIONS[..before_78]).unwrap();
+            old.with_conn(|conn| {
+                conn.pragma_update(None, "foreign_keys", "OFF").unwrap();
+                conn.execute_batch(
+                    r#"
+                    INSERT INTO people (id, name, is_operator) VALUES ('p', 'Stéphane', 0);
+                    INSERT INTO versions (id, content) VALUES
+                      ('v1', '{"title":"Daube","yield":{"amount":"4","noun":"servings"}}');
+                    INSERT INTO branches (id, lineage_id, cookbook_id, hand_id, language, head_version_id)
+                      VALUES ('b1', 'l1', 'c1', 'h', 'en', 'v1');
+                    INSERT INTO shopping_choices (person_id, branch_id, shopping_yield, known_as) VALUES
+                      ('p', 'b1', '{"amount":"8","noun":"servings"}', 'Daube');
+                    INSERT INTO planned_meals
+                      (id, person_id, branch_id, week, day, position, planned_yield, known_as,
+                       sent_factor, sent_at) VALUES
+                      ('pm_a', 'p', 'b1', '2026-11-02', '2026-11-02', 0,
+                       '{"amount":"8","noun":"servings"}', 'Daube', 2.0, '2026-11-01T10:00:00Z'),
+                      ('pm_b', 'p', 'b1', '2026-11-02', '2026-11-03', 0, NULL, 'Daube', NULL, NULL),
+                      ('pm_c', 'p', 'b1', '2026-11-02', '2026-11-04', 0,
+                       '{"amount":"8","noun":"servings"}', 'Daube', 1.5, '2026-11-01T10:00:00Z');
+                    "#,
+                )
+                .map_err(|e| OpError::internal(e.to_string()))
+            })
+            .unwrap();
+        }
+        let db = Db::open(dir.path()).unwrap();
+        let read = |sql: &str| -> Vec<Option<String>> {
+            db.with_conn(|conn| {
+                let mut statement = conn.prepare(sql).unwrap();
+                Ok(statement
+                    .query_map([], |row| row.get(0))
+                    .unwrap()
+                    .collect::<Result<_, _>>()
+                    .unwrap())
+            })
+            .unwrap()
+        };
+        let against = Some(r#"{"amount":"4","noun":"servings"}"#.to_string());
+        assert_eq!(
+            read("SELECT yield_against FROM shopping_choices"),
+            std::slice::from_ref(&against)
+        );
+        assert_eq!(
+            read("SELECT yield_against FROM planned_meals ORDER BY id"),
+            [against.clone(), None, against.clone()]
+        );
+        // Sent at the Yield planned now: kept as that Yield, against the
+        // Yield written now.
+        assert_eq!(
+            read("SELECT sent_yield FROM planned_meals WHERE id = 'pm_a'"),
+            [Some(r#"{"amount":"8","noun":"servings"}"#.to_string())]
+        );
+        assert_eq!(
+            read("SELECT sent_against FROM planned_meals WHERE id = 'pm_a'"),
+            [against]
+        );
+        // Sent at another: the multiplier it was.
+        let sent = read("SELECT sent_yield FROM planned_meals WHERE id = 'pm_c'");
+        let sent: serde_json::Value = serde_json::from_str(sent[0].as_deref().unwrap()).unwrap();
+        assert_eq!(sent["noun"], "");
+        assert_eq!(
+            crate::units::parse_amount(sent["amount"].as_str().unwrap()),
+            Some(1.5)
+        );
+        assert_eq!(
+            read("SELECT sent_yield FROM planned_meals WHERE id = 'pm_b'"),
+            [None]
         );
     }
 

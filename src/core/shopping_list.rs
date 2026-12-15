@@ -26,6 +26,7 @@ impl Core {
             let head = branch_head(conn, branch_id)?;
             ensure_sees_or_absent(conn, &head.cookbook_id, person_id, no_such_branch)?;
             let title = branch_title(conn, &head.head_version_id)?;
+            let written = version_content(conn, &head.head_version_id)?["yield"].clone();
             let Some(moment) = shopping_moment(conn, person_id, written_at)? else {
                 return shopping_list(conn, person_id);
             };
@@ -38,17 +39,20 @@ impl Core {
                 // recipe as written. Keeping the old figure would shop for
                 // four while saying nothing, which is the one failure a
                 // shopping list must never have.
-                "INSERT INTO shopping_choices (person_id, branch_id, shopping_yield, known_as, chosen_at) \
-                 VALUES (?1, ?2, ?3, ?4, ?5) \
+                "INSERT INTO shopping_choices \
+                     (person_id, branch_id, shopping_yield, known_as, chosen_at, yield_against) \
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6) \
                  ON CONFLICT (person_id, branch_id) DO UPDATE SET \
                      known_as = excluded.known_as, \
-                     shopping_yield = excluded.shopping_yield",
+                     shopping_yield = excluded.shopping_yield, \
+                     yield_against = excluded.yield_against",
                 params![
                     person_id,
                     branch_id,
                     stored_yield(shopping_yield)?,
                     title.as_str(),
-                    moment
+                    moment,
+                    stored_against(&written)
                 ],
             )
             .map_err(|e| OpError::internal(format!("cannot choose a recipe to shop for: {e}")))?;
@@ -191,13 +195,15 @@ impl Core {
             }
             let changed = conn
                 .execute(
-                    "UPDATE shopping_choices SET shopping_yield = ?3, known_as = ?4 \
+                    "UPDATE shopping_choices SET shopping_yield = ?3, known_as = ?4, \
+                            yield_against = ?5 \
                       WHERE person_id = ?1 AND branch_id = ?2",
                     params![
                         person_id,
                         branch_id,
                         stored_yield(shopping_yield)?,
-                        branch_title(conn, &head.head_version_id)?
+                        branch_title(conn, &head.head_version_id)?,
+                        stored_against(&version_content(conn, &head.head_version_id)?["yield"])
                     ],
                 )
                 .map_err(|e| OpError::internal(format!("cannot set the Yield: {e}")))?;
@@ -397,20 +403,18 @@ pub(super) fn add_to_choosing(
     factor: f64,
     moment: &str,
 ) -> Result<Added, OpError> {
-    let held: Option<Option<String>> = conn
+    let held: Option<(Option<String>, Option<String>)> = conn
         .query_row(
-            "SELECT shopping_yield FROM shopping_choices WHERE person_id = ?1 AND branch_id = ?2",
+            "SELECT shopping_yield, yield_against FROM shopping_choices \
+              WHERE person_id = ?1 AND branch_id = ?2",
             params![person_id, branch_id],
-            |row| row.get(0),
+            |row| Ok((row.get(0)?, row.get(1)?)),
         )
         .optional()
         .map_err(|e| OpError::internal(format!("cannot read the Shopping List: {e}")))?;
-    let before = held.as_ref().map(|stored| {
-        let stored = stored
-            .as_deref()
-            .and_then(|stored| serde_json::from_str(stored).ok())
-            .unwrap_or(Value::Null);
-        yield_scale(&stored, written_yield)
+    let before = held.as_ref().map(|(stored, against)| {
+        let now = yield_now(&read_stored(stored), &read_stored(against), written_yield);
+        yield_scale(&now, written_yield)
     });
     let total = before.unwrap_or(0.0) + factor;
     let shopping_yield = if (total - 1.0).abs() < 1e-9 {
@@ -426,17 +430,20 @@ pub(super) fn add_to_choosing(
         }
     };
     conn.execute(
-        "INSERT INTO shopping_choices (person_id, branch_id, shopping_yield, known_as, chosen_at) \
-         VALUES (?1, ?2, ?3, ?4, ?5) \
+        "INSERT INTO shopping_choices \
+             (person_id, branch_id, shopping_yield, known_as, chosen_at, yield_against) \
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6) \
          ON CONFLICT (person_id, branch_id) DO UPDATE SET \
              known_as = excluded.known_as, \
-             shopping_yield = excluded.shopping_yield",
+             shopping_yield = excluded.shopping_yield, \
+             yield_against = excluded.yield_against",
         params![
             person_id,
             branch_id,
             stored_yield(Some(&shopping_yield))?,
             title,
-            moment
+            moment,
+            stored_against(written_yield)
         ],
     )
     .map_err(|e| OpError::internal(format!("cannot add to the Shopping List: {e}")))?;
@@ -456,6 +463,143 @@ fn figure(total: f64) -> String {
     } else {
         format!("{}", ((total * 100.0).round() / 100.0).max(0.01))
     }
+}
+
+/// **A chosen Yield said in the recipe's terms as it is written now** (#843).
+///
+/// `against` is the recipe's written Yield when the choice was made. A
+/// multiplier, and a Yield in the noun the recipe still writes, are what they
+/// were: an edit to the written amount moves neither, so four servings
+/// planned of a recipe rewritten for four instead of six are still four
+/// servings. A Yield chosen in the recipe's own noun before that noun was
+/// edited keeps its share of the recipe in the new one: eight servings of a
+/// recipe for four servings is eight people once it says four people, and a
+/// multiplier once it says no amount, or none at all. Anything else, a noun
+/// that was never the recipe's, stays as it was, and scales nothing.
+pub(super) fn yield_now(chosen: &Value, against: &Value, written: &Value) -> Value {
+    if chosen.is_null() || is_multiplier(chosen) || chosen["noun"] == written["noun"] {
+        return chosen.clone();
+    }
+    if chosen["noun"] != against["noun"] {
+        return chosen.clone();
+    }
+    let amount = |yielded: &Value| {
+        yielded["amount"]
+            .as_str()
+            .and_then(units::parse_amount)
+            .filter(|amount| *amount > 0.0)
+    };
+    let (Some(wanted), Some(then)) = (amount(chosen), amount(against)) else {
+        return chosen.clone();
+    };
+    let times = wanted / then;
+    match (amount(written), written["noun"].as_str()) {
+        (Some(now), Some(noun)) => json!({ "amount": figure(times * now), "noun": noun }),
+        _ => json!({ "amount": figure(times), "noun": "" }),
+    }
+}
+
+/// **Carry every Yield chosen of a Branch into its new written Yield** (#843),
+/// once its head has moved to `version_id`: the Shopping List's choices, each
+/// Planned Meal's, and what each sent, by [`yield_now`], each then held
+/// against the Yield written now. Done at each move, so a choice is never
+/// read against a written Yield two edits old: the amount edited and then
+/// its noun keeps eight servings of a recipe for eight as eight people, not
+/// a share of the four it said before.
+pub(super) fn follow_written_yield(
+    conn: &Connection,
+    branch_id: &str,
+    version_id: &str,
+) -> Result<(), OpError> {
+    let written = version_content(conn, version_id)?["yield"].clone();
+    let fail = |e: rusqlite::Error| OpError::internal(format!("cannot carry a chosen Yield: {e}"));
+    let carried = |chosen: &Option<String>, against: &Option<String>| {
+        chosen
+            .as_ref()
+            .map(|_| yield_now(&read_stored(chosen), &read_stored(against), &written).to_string())
+    };
+    let against = stored_against(&written);
+    let choices: Vec<(String, Option<String>, Option<String>)> = conn
+        .prepare(
+            "SELECT person_id, shopping_yield, yield_against FROM shopping_choices \
+              WHERE branch_id = ?1 AND shopping_yield IS NOT NULL",
+        )
+        .and_then(|mut statement| {
+            statement
+                .query_map(params![branch_id], |row| {
+                    Ok((row.get(0)?, row.get(1)?, row.get(2)?))
+                })?
+                .collect()
+        })
+        .map_err(fail)?;
+    for (person_id, chosen, held_against) in choices {
+        conn.execute(
+            "UPDATE shopping_choices SET shopping_yield = ?3, yield_against = ?4 \
+              WHERE person_id = ?1 AND branch_id = ?2",
+            params![
+                person_id,
+                branch_id,
+                carried(&chosen, &held_against),
+                against
+            ],
+        )
+        .map_err(fail)?;
+    }
+    type Meal = (
+        String,
+        Option<String>,
+        Option<String>,
+        Option<String>,
+        Option<String>,
+    );
+    let meals: Vec<Meal> = conn
+        .prepare(
+            "SELECT id, planned_yield, yield_against, sent_yield, sent_against \
+               FROM planned_meals WHERE branch_id = ?1",
+        )
+        .and_then(|mut statement| {
+            statement
+                .query_map(params![branch_id], |row| {
+                    Ok((
+                        row.get(0)?,
+                        row.get(1)?,
+                        row.get(2)?,
+                        row.get(3)?,
+                        row.get(4)?,
+                    ))
+                })?
+                .collect()
+        })
+        .map_err(fail)?;
+    for (id, planned, planned_against, sent, sent_against) in meals {
+        conn.execute(
+            "UPDATE planned_meals SET planned_yield = ?2, yield_against = ?3, \
+                    sent_yield = ?4, sent_against = ?5 WHERE id = ?1",
+            params![
+                id,
+                carried(&planned, &planned_against),
+                planned.as_ref().and(against.clone()),
+                carried(&sent, &sent_against),
+                sent.as_ref().and(against.clone())
+            ],
+        )
+        .map_err(fail)?;
+    }
+    Ok(())
+}
+
+/// A stored Yield column read back: the JSON it holds, or null.
+pub(super) fn read_stored(stored: &Option<String>) -> Value {
+    stored
+        .as_deref()
+        .and_then(|stored| serde_json::from_str(stored).ok())
+        .unwrap_or(Value::Null)
+}
+
+/// What is stored for the written Yield a choice was made against (#843):
+/// the recipe's own two fields, or nothing where it states no Yield.
+pub(super) fn stored_against(written: &Value) -> Option<String> {
+    (!written.is_null()).then(|| written.to_string())
 }
 
 /// Whether a Loose Item id is one a phone may mint: the shape the server
@@ -898,24 +1042,22 @@ fn version_basis_lines(
 fn chosen_recipes(conn: &Connection, person_id: &str) -> Result<Vec<Chosen>, OpError> {
     let mut statement = conn
         .prepare(
-            "SELECT branch_id, shopping_yield, known_as FROM shopping_choices \
+            "SELECT branch_id, shopping_yield, known_as, yield_against FROM shopping_choices \
               WHERE person_id = ?1 ORDER BY chosen_at ASC, branch_id ASC",
         )
         .map_err(|e| OpError::internal(format!("cannot read the Shopping List: {e}")))?;
-    let stored: Vec<(String, Option<String>, String)> = statement
+    type Row = (String, Option<String>, String, Option<String>);
+    let stored: Vec<Row> = statement
         .query_map(params![person_id], |row| {
-            Ok((row.get(0)?, row.get(1)?, row.get(2)?))
+            Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
         })
         .map_err(|e| OpError::internal(format!("cannot read the Shopping List: {e}")))?
         .collect::<Result<_, _>>()
         .map_err(|e| OpError::internal(format!("cannot read the Shopping List: {e}")))?;
 
     let mut chosen = Vec::with_capacity(stored.len());
-    for (branch_id, shopping_yield, known_as) in stored {
-        let shopping_yield = shopping_yield
-            .as_deref()
-            .and_then(|stored| serde_json::from_str(stored).ok())
-            .unwrap_or(Value::Null);
+    for (branch_id, shopping_yield, known_as, against) in stored {
+        let shopping_yield = read_stored(&shopping_yield);
         // A Branch always at its latest Version, never pinned (ADR 0024): a
         // list describes what is about to be bought, so a recipe edited
         // between Sunday and Tuesday is right on Tuesday.
@@ -932,6 +1074,16 @@ fn chosen_recipes(conn: &Connection, person_id: &str) -> Result<Vec<Chosen>, OpE
             (Some(head), Some(content)) => head_yield_nouns(conn, head, content)?,
             _ => Value::Null,
         };
+        let written_yield = content
+            .as_ref()
+            .map(|content| content["yield"].clone())
+            .unwrap_or(Value::Null);
+        // Said in the recipe's terms as written now (#843). A recipe that can
+        // no longer be read keeps what was chosen, as it keeps its name.
+        let shopping_yield = match &content {
+            Some(_) => yield_now(&shopping_yield, &read_stored(&against), &written_yield),
+            None => shopping_yield,
+        };
         chosen.push(Chosen {
             title: content
                 .as_ref()
@@ -940,10 +1092,7 @@ fn chosen_recipes(conn: &Connection, person_id: &str) -> Result<Vec<Chosen>, OpE
                 // storing one (ADR 0024).
                 .unwrap_or(&known_as)
                 .to_string(),
-            written_yield: content
-                .as_ref()
-                .map(|content| content["yield"].clone())
-                .unwrap_or(Value::Null),
+            written_yield,
             yield_nouns,
             head_version_id: head.as_ref().map(|head| head.head_version_id.clone()),
             lineage_id: head.as_ref().map(|head| head.lineage_id.clone()),

@@ -81,7 +81,8 @@ weeks you are shopping for, then tap the button at the foot.
 ![What are you shopping for? on a phone: This week with Any day, today and the days after, each with its recipe and amount, then Next week and The week after, and Choose what to send and Cancel](../pictures/plan-the-week/send.png)
 
 Each recipe goes on the Shopping List at the amount planned. A meal already
-sent says *Sent to shopping* on the Plan, and is not sent twice.
+sent says *Sent to shopping* on the Plan, and is not sent twice, even when
+the recipe's own amount is changed afterwards.
 [The Shopping List](/en/cook/the-shopping-list/) says what happens there.
 
 ## See the plan in your phone's calendar

@@ -30709,6 +30709,172 @@ async fn a_second_send_adds_only_what_was_raised_since_and_takes_nothing_off() {
     );
 }
 
+/// **Editing a planned recipe's written Yield sends nothing more** (#843):
+/// what a meal sent is kept as the Yield it sent, so the recipe being
+/// rewritten for four instead of six moves neither what was planned nor what
+/// went, and the plan does not say it was planned for more.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn editing_the_written_yield_sends_the_same_dinner_no_second_time() {
+    let app = support::spawn_app();
+    let (_, key) = someone(&app, "Stéphane");
+    let bourguignon = yielding(&app, &key, "Beef bourguignon", "6", "servings");
+    let four = json!({ "amount": "4", "noun": "servings" });
+    let dinner = plan(
+        &app,
+        &key,
+        json!({ "branch_id": bourguignon, "day": "2026-11-02", "planned_yield": four }),
+    );
+    let day = json!({ "days": ["2026-11-02"] });
+    let first = send_plan(&app, &key, day.clone());
+    assert_eq!(
+        on_list(&first["shopping_list"], &bourguignon)["shopping_yield"],
+        four
+    );
+
+    let (status, edited) = app.post_op(
+        "edit_recipe",
+        Some(&key),
+        &json!({ "branch_id": bourguignon, "yield": four }).to_string(),
+    );
+    assert_eq!(status, 200, "{edited}");
+
+    let meal = read_meal(&app, &key, &dinner);
+    assert_eq!(meal["planned_yield"], four, "{meal}");
+    assert_eq!(meal["sent_factor"], json!(1.0), "{meal}");
+    let again = send_plan(&app, &key, day);
+    assert_eq!(again["sent"], json!([]), "{again}");
+    assert_eq!(
+        again["already_sent"],
+        json!([{ "planned_meal_id": dinner, "branch_id": bourguignon, "title": "Beef bourguignon", "planned_fewer": false }])
+    );
+    assert_eq!(
+        on_list(&again["shopping_list"], &bourguignon)["shopping_yield"],
+        four,
+        "the list still shops for four"
+    );
+}
+
+/// **A Yield chosen in the recipe's own noun keeps its meaning when the noun
+/// is edited** (#843): twice a recipe for four servings is twice the recipe
+/// for four people, on the list and on the plan, and the amounts follow.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_chosen_yield_follows_the_recipes_noun_when_it_is_edited() {
+    let app = support::spawn_app();
+    let (_, key) = someone(&app, "Stéphane");
+    let (status, made) = app.post_op(
+        "create_recipe",
+        Some(&key),
+        &json!({
+            "title": "Daube",
+            "yield": { "amount": "4", "noun": "servings" },
+            "ingredients": [{ "kind": "ingredient", "text": "400 g beef" }],
+        })
+        .to_string(),
+    );
+    assert_eq!(status, 200, "{made}");
+    let daube = made["result"]["branch_id"].as_str().unwrap().to_string();
+    let eight = json!({ "amount": "8", "noun": "servings" });
+    let (status, _) = plan_op(
+        &app,
+        &key,
+        "add_to_shopping_list",
+        json!({ "branch_id": daube, "shopping_yield": eight }),
+    );
+    assert_eq!(status, 200);
+    let dinner = plan(
+        &app,
+        &key,
+        json!({ "branch_id": daube, "day": "2026-11-02", "planned_yield": eight }),
+    );
+    send_plan(&app, &key, json!({ "days": ["2026-11-02"] }));
+
+    let (status, edited) = app.post_op(
+        "edit_recipe",
+        Some(&key),
+        &json!({ "branch_id": daube, "yield": { "amount": "4", "noun": "people" } }).to_string(),
+    );
+    assert_eq!(status, 200, "{edited}");
+
+    let (status, list) = plan_op(&app, &key, "get_shopping_list", json!({}));
+    assert_eq!(status, 200, "{list}");
+    // Planned for eight servings and sent, on top of the eight chosen.
+    let sixteen = json!({ "amount": "16", "noun": "people" });
+    assert_eq!(on_list(&list, &daube)["shopping_yield"], sixteen, "{list}");
+    // 1.6 kg, four times the 400 g written, in American measures.
+    assert_eq!(amounts(row(&list, "beef")), ["about 3½ lb"], "{list}");
+
+    let meal = read_meal(&app, &key, &dinner);
+    assert_eq!(
+        meal["planned_yield"],
+        json!({ "amount": "8", "noun": "people" }),
+        "{meal}"
+    );
+    assert_eq!(meal["sent_factor"], json!(2.0), "{meal}");
+    let again = send_plan(&app, &key, json!({ "days": ["2026-11-02"] }));
+    assert_eq!(again["sent"], json!([]), "{again}");
+}
+
+/// **Two edits one after the other move no chosen Yield** (#843): the
+/// written amount edited, then its noun, or the noun and then the amount,
+/// keep the list and the plan at what was chosen, and send nothing more.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn editing_the_yield_twice_keeps_what_was_chosen_and_sent() {
+    let app = support::spawn_app();
+    let (_, key) = someone(&app, "Stéphane");
+    let edit = |branch: &str, amount: &str, noun: &str| {
+        let (status, edited) = app.post_op(
+            "edit_recipe",
+            Some(&key),
+            &json!({ "branch_id": branch, "yield": { "amount": amount, "noun": noun } })
+                .to_string(),
+        );
+        assert_eq!(status, 200, "{edited}");
+    };
+
+    // On the list: the amount, then the noun.
+    let gratin = yielding(&app, &key, "Gratin", "4", "servings");
+    let (status, _) = plan_op(
+        &app,
+        &key,
+        "add_to_shopping_list",
+        json!({ "branch_id": gratin, "shopping_yield": { "amount": "8", "noun": "servings" } }),
+    );
+    assert_eq!(status, 200);
+    edit(&gratin, "8", "servings");
+    edit(&gratin, "8", "people");
+    let (_, list) = plan_op(&app, &key, "get_shopping_list", json!({}));
+    assert_eq!(
+        on_list(&list, &gratin)["shopping_yield"],
+        json!({ "amount": "8", "noun": "people" }),
+        "{list}"
+    );
+
+    // On the plan: the noun, a send, then the amount.
+    let soupe = yielding(&app, &key, "Soupe", "6", "servings");
+    let dinner = plan(
+        &app,
+        &key,
+        json!({ "branch_id": soupe, "day": "2026-11-02", "planned_yield": { "amount": "4", "noun": "servings" } }),
+    );
+    edit(&soupe, "6", "people");
+    let day = json!({ "days": ["2026-11-02"] });
+    send_plan(&app, &key, day.clone());
+    edit(&soupe, "12", "people");
+    let meal = read_meal(&app, &key, &dinner);
+    assert_eq!(
+        meal["planned_yield"],
+        json!({ "amount": "4", "noun": "people" }),
+        "{meal}"
+    );
+    let again = send_plan(&app, &key, day);
+    assert_eq!(again["sent"], json!([]), "{again}");
+    assert_eq!(
+        again["already_sent"][0]["planned_fewer"],
+        json!(false),
+        "{again}"
+    );
+}
+
 /// **Yields add as factors of the recipe as written** (#488): the sum is
 /// held in the recipe's own noun where its amount can be read, and as a
 /// multiplier where it cannot or where the recipe states none. A sum of the

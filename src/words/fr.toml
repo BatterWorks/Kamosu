@@ -477,3 +477,8 @@ onze = 11
 douze = 12
 demi = 0.5
 demie = 0.5
+
+# --- The plurals no rule of `shopping::unit_key` reaches, each with its singular (#843) ---
+
+[irregular]
+"bocaux" = "bocal"
