@@ -64,7 +64,11 @@ impl Core {
             ));
         }
         self.db().with_conn(|conn| {
-            let (lineage_id, pinned_version_id) = match recipe_in_sight(conn, person_id, branch_id)? {
+            let in_sight = recipe_in_sight(conn, person_id, branch_id)?;
+            // A held start for a recipe gone from sight has no chain to read
+            // a Branch's cookings by (#847), and goes on as it always did.
+            let has_a_chain = in_sight.is_some();
+            let (lineage_id, pinned_version_id) = match in_sight {
                 Some((lineage_id, head_version_id)) => {
                     let pinned = match version_id {
                         None => head_version_id,
@@ -124,25 +128,42 @@ impl Core {
             if let Some(existing) = in_progress_attempt(conn, &lineage_id, person_id)? {
                 let id = existing["id"].as_str().expect("id is always a string");
                 let begun = existing["created_at"].as_str().unwrap_or_default();
-                match &finished {
+                // A cooking of another Branch (#847): handed back, the screen
+                // would show this recipe and record against that one.
+                let of_another_branch = has_a_chain
+                    && !cooks_branch(
+                        conn,
+                        existing["version_id"].as_str().unwrap_or_default(),
+                        branch_id,
+                    )?;
+                let over_by = match &finished {
                     // Over before the other device began: a cooking of its own.
-                    Some(finished) if finished.as_str() < begun => {
-                        let id = attempt_id.expect("finished_at is read only with attempt_id");
-                        conn.execute(
-                            "INSERT INTO attempts (id, lineage_id, person_id, version_id, \
-                                                   created_at, last_action_at, finished_at, \
-                                                   finish_awaited_at) \
-                             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6, ?6)",
-                            params![id, lineage_id, person_id, pinned_version_id, moment, finished],
-                        )
-                        .map_err(|e| OpError::internal(format!("cannot start Attempt: {e}")))?;
-                        return attempt_by_id(conn, id);
-                    }
-                    _ => {
-                        touch_attempt_at(conn, id, &moment)?;
-                        return attempt_by_id(conn, id);
-                    }
+                    Some(finished) if finished.as_str() < begun => Some(finished.clone()),
+                    // Begun on a phone before the other Branch's cooking began
+                    // elsewhere: the cook had gone on to that one by then.
+                    _ if of_another_branch && moment.as_str() < begun => Some(begun.to_string()),
+                    _ => None,
+                };
+                if let Some(finished) = over_by {
+                    let id = attempt_id.expect("an earlier start is read only with attempt_id");
+                    conn.execute(
+                        "INSERT INTO attempts (id, lineage_id, person_id, version_id, \
+                                               created_at, last_action_at, finished_at, \
+                                               finish_awaited_at) \
+                         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6, ?6)",
+                        params![id, lineage_id, person_id, pinned_version_id, moment, finished],
+                    )
+                    .map_err(|e| OpError::internal(format!("cannot start Attempt: {e}")))?;
+                    return attempt_by_id(conn, id);
                 }
+                if !of_another_branch {
+                    touch_attempt_at(conn, id, &moment)?;
+                    return attempt_by_id(conn, id);
+                }
+                // The other Branch's cooking ends where its cook last left it,
+                // a cooking like any other in the diary, and this one starts
+                // below, so one cooking of the dish stays In Progress (ADR 0010).
+                end_where_left(conn, id)?;
             }
 
             let id = attempt_id
@@ -1726,6 +1747,35 @@ fn diary_unkept(
         "mine": cookbook_id == own_cookbook_id,
         "arrived": arrived,
     }))
+}
+
+/// **End a cooking where its cook last left it** (#847): the last moment
+/// it was begun, moved on, or written on. Opening it is not cooking it, so
+/// the moment it was merely taken up again does not count.
+fn end_where_left(conn: &Connection, id: &str) -> Result<(), OpError> {
+    conn.execute(
+        "UPDATE attempts SET finished_at = max(created_at, coalesce(moved_at, ''), \
+                    coalesce(note_written_at, ''), coalesce(rating_written_at, ''), \
+                    coalesce(photographs_written_at, ''), coalesce(as_cooked_written_at, '')) \
+          WHERE id = ?1",
+        params![id],
+    )
+    .map_err(|e| OpError::internal(format!("cannot end Attempt: {e}")))?;
+    Ok(())
+}
+
+/// **Whether a cooking pinned to `version_id` cooks this Branch** (#847): the
+/// Version stands in the Branch's chain, or was folded into one that does.
+/// An Attempt names its Lineage and its Version, never a Branch, so this is
+/// how a Branch knows its own cookings from a variation's or a Translation's.
+/// A variation not yet changed holds the Version it began from, and a
+/// cooking of that Version cooks both, which read the same.
+pub(super) fn cooks_branch(
+    conn: &Connection,
+    version_id: &str,
+    branch_id: &str,
+) -> Result<bool, OpError> {
+    Ok(version_standing_for(conn, branch_id, version_id)?.is_some())
 }
 
 /// The one Attempt a Person may have In Progress on a Lineage at a time

@@ -659,13 +659,33 @@ export class Outbox implements Keeping {
 		// to offline first, or one it was answered with online before the
 		// network went, which is the usual way a cook ends up here.
 		const waiting = this.#waiting(kept);
+		// Of this recipe's Branch (#847): begun on it, or pinned to a Version
+		// of the chain the phone holds for it, as the Core tells by the chain.
+		// A cooking of a variation or a Translation is over, and the server
+		// ends it too when this start reaches it, so the cooking on screen is
+		// the one written to. The phone cannot see a Version folded into the
+		// chain, and its copy of the chain may be older than a cooking begun
+		// elsewhere; the server's answer to this start settles either.
+		const chainVersions = new Set(recipe.versions.map((version) => version.version_id));
+		const ofThisBranch = (attempt: Attempt, begunOn?: string | null) =>
+			begunOn === recipe.branch_id || chainVersions.has(attempt.version_id);
 		const inProgress = Object.values(kept.attempts).filter(
 			(held) =>
 				held.attempt.lineage_id === recipe.lineage_id &&
 				live(held) &&
 				(!held.unheard || waiting.has(held.attempt.id)),
 		);
-		const known = inProgress.find((held) => waiting.has(held.attempt.id)) ?? inProgress[0];
+		const thisBranchCookings = inProgress.filter((held) =>
+			ofThisBranch(held.attempt, held.recipe.branch_id),
+		);
+		for (const held of inProgress.filter((each) => !thisBranchCookings.includes(each)))
+			held.attempt = {
+				...held.attempt,
+				finished_at: held.attempt.last_action_at,
+				resumable: false,
+			};
+		const known =
+			thisBranchCookings.find((held) => waiting.has(held.attempt.id)) ?? thisBranchCookings[0];
 		if (known) {
 			// Which recipe it is, for sending it again should the server no
 			// longer hold it (#833): a cooking answered online came with none.
@@ -680,7 +700,7 @@ export class Outbox implements Keeping {
 		// those over, or it would have been resumed above: however the server
 		// described it before the network went, it is not one to resume.
 		const onPhone = current.attempt && kept.attempts[this.#renamed(kept, current.attempt.id)];
-		if (current.attempt && !onPhone) {
+		if (current.attempt && !onPhone && ofThisBranch(current.attempt)) {
 			kept.attempts[current.attempt.id] = {
 				attempt: current.attempt,
 				recipe: {

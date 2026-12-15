@@ -426,7 +426,7 @@ impl Core {
                 line_index,
                 line["text"].as_str(),
                 &Reader::of(conn, person_id)?,
-                cooking_scale(conn, &of_this_branch, person_id, &content)?,
+                cooking_scale(conn, &of_this_branch, branch_id, person_id, &content)?,
             )?;
 
             Ok(json!({
@@ -2511,18 +2511,22 @@ pub(super) struct AsCookedMeasured {
 pub(super) fn cooking_scale(
     conn: &Connection,
     lineage_id: &str,
+    branch_id: &str,
     person_id: &str,
     content: &Value,
 ) -> Result<f64, OpError> {
     Ok(yield_scale(
-        &wanted_yield(conn, lineage_id, person_id, None)?,
+        &wanted_yield(conn, lineage_id, branch_id, person_id, None)?,
         &content["yield"],
     ))
 }
 
 /// **How much of this recipe the reader means**, or null for the recipe as
 /// written: the Yield they named, where they named one, and otherwise the one
-/// their own In Progress Attempt is cooking to.
+/// their own In Progress Attempt is cooking to, while it can be resumed and
+/// only where it cooks this Branch (#847). A cooking for eight walked away
+/// from a fortnight ago is not tonight's amount, and a variation's cooking is
+/// not the recipe's.
 ///
 /// Named is the recipe page's scaler (#109) — a view, asked for on a read and
 /// stored nowhere, which is why it wins over the cooking: somebody working out
@@ -2531,14 +2535,21 @@ pub(super) fn cooking_scale(
 pub(super) fn wanted_yield(
     conn: &Connection,
     lineage_id: &str,
+    branch_id: &str,
     person_id: &str,
     named: Option<&Value>,
 ) -> Result<Value, OpError> {
     if let Some(named) = named {
         return Ok(named.clone());
     }
-    Ok(in_progress_attempt(conn, lineage_id, person_id)?
-        .map_or(Value::Null, |attempt| attempt["cooking_yield"].clone()))
+    let Some(attempt) = in_progress_attempt(conn, lineage_id, person_id)? else {
+        return Ok(Value::Null);
+    };
+    let version_id = attempt["version_id"].as_str().unwrap_or_default();
+    if attempt["resumable"] != json!(true) || !cooks_branch(conn, version_id, branch_id)? {
+        return Ok(Value::Null);
+    }
+    Ok(attempt["cooking_yield"].clone())
 }
 
 /// **How far a Yield somebody means is from the Yield as written**, or 1.0.
