@@ -101,20 +101,46 @@ a database being written to can be broken.
 
 Restoring puts the whole instance back as it was when the Backup was taken.
 Everything saved since is lost, and a device signed in since the Backup must
-sign in again. Run these in Kamosu's folder (`cd ~/kamosu`), with the Backup's
-zip there as `kamosu-backup.zip`. With Docker, put `sudo` in front of `docker`
-if your user may not run it, as on the install page.
+sign in again. That includes who may get in:
 
-1. Stop Kamosu: `docker compose down` with Docker Compose,
+> [!CAUTION]
+> - **What was ended or changed since the Backup comes back**: a device
+>   signed out, a key ended, a Share Link or calendar link ended, an old
+>   password, an account disabled or deleted. The Security Record goes back
+>   too, so it no longer shows those endings.
+> - **What was made since the Backup is gone**: Runner Keys, Access Keys and
+>   Add-only keys, Share Links, calendar links and passkeys. Whatever held
+>   one is refused from then on: the Runner, an agent, the phone's Shortcut,
+>   someone opening a Share Link, a calendar app.
+>
+> *After restoring*, below, puts both right.
+
+Run these in Kamosu's folder (`cd ~/kamosu`), with the Backup's zip there as
+`kamosu-backup.zip`. With Docker, put `sudo` in front of `docker` if your user
+may not run it, as on the install page.
+
+1. Keep Kamosu's log, while the container is still there. Removing it removes
+   its log, and the log names what was ended since the Backup (`podman` for
+   `docker` if that is your engine):
+
+   ```sh
+   docker logs kamosu > kamosu-log-before-restore.txt 2>&1
+   ```
+
+   **You should see** nothing. The file holds the log as far back as this
+   container goes. On a new machine with no container yet, skip this step.
+
+2. Stop Kamosu: `docker compose down` with Docker Compose,
    `docker rm -f kamosu` with Docker, `podman rm -f kamosu` with Podman.
-2. Remove the database and the two files beside it. Those two would be
+3. Remove the database and the two files beside it. Those two would be
    replayed over the restored database:
 
    ```sh
    sudo rm -f kamosu-data/kamosu.db kamosu-data/kamosu.db-wal kamosu-data/kamosu.db-shm
    ```
 
-3. Unzip the Backup over the folder, and give what it wrote to user 65532:
+4. Unzip the Backup over the folder, and give what it wrote to user 65532
+   (`sudo apt-get install -y unzip` if `unzip` is missing):
 
    ```sh
    sudo unzip -o kamosu-backup.zip -d kamosu-data
@@ -122,9 +148,9 @@ if your user may not run it, as on the install page.
    ```
 
    With rootless Podman, write `podman unshare` in place of `sudo`, here and
-   in step 2.
+   in step 3.
 
-4. Start Kamosu again: `docker compose up -d` with Docker Compose, or the
+5. Start Kamosu again: `docker compose up -d` with Docker Compose, or the
    `docker run` or `podman run` command you started it with.
 
 **You should see** Kamosu serving in `docker logs kamosu`, and your recipes
@@ -134,6 +160,48 @@ which was being taken when the copy was made, and does no harm.
 
 A Backup from an older release restores the same way. The release you start
 moves its database forward, as an upgrade does.
+
+### After restoring
+
+**End again what was ended since the Backup.** The log you kept in step 1
+says what kind of thing was ended, when, and in whose account. It reaches
+back only to when the container last started, so also ask each person what
+they ended since the Backup:
+
+```sh
+grep -E '^kamosu-security event=(session_ended|access_key_ended|runner_key_revoked|calendar_link_ended|password_changed|passkey_removed|account_disabled|account_deleted)' kamosu-log-before-restore.txt
+```
+
+**You should see** one line for each, or nothing when none was. Read the
+ones whose time, after `at=`, comes after the Backup's moment: `event=` says
+what was ended, and `person=` whose account it was, or who did it. Then:
+
+- Each person ends again, in their own **Settings**, what they ended since:
+  a device in **Settings › Signing in**, a key in **Settings › Keys**, their
+  calendar link in **Settings › Calendar**. A password changed since is the
+  old one again: they change it again in **Settings › Signing in**.
+- An Operator revokes again a Runner Key in
+  **Settings › Runner and House Notes**, and disables or deletes an account
+  again in **Settings › People**.
+- Someone who recovered their password since the Backup gets a new recovery
+  link, as [The first account and inviting people](/en/run/first-account/#looking-after-accounts)
+  says: the old password works again, and so does everything the recovery
+  ended. The log does not show a recovery: you know of it from the link you
+  sent, or from the person.
+- A Share Link leaves no line. Whoever ended one since the Backup ends it
+  again, as [Share a recipe](/en/cook/share-a-recipe/#stop-sharing) says.
+
+**Make again what was made since the Backup**, and give each to whatever held
+it:
+
+| What was made | Made again in | Given to |
+| --- | --- | --- |
+| A Runner Key | **Settings › Runner and House Notes** | The Runner's file, as [Set up a Runner](/en/run/runner/) says, then start the Runner again |
+| An Access Key | **Settings › Keys** | The agent it was for, as [Connecting an agent](/en/run/agents/) says |
+| An Add-only key | **Settings › Save from your phone** | The phone's Shortcut |
+| A Share Link | The recipe's **Share** | Whoever had the old link |
+| A calendar link | **Settings › Calendar** | The calendar app, in place of the old link |
+| A passkey | **Settings › Signing in** | The device it signs in on |
 
 ## Taking a recipe elsewhere
 
