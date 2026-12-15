@@ -439,6 +439,7 @@ impl Core {
                     &content,
                     Some(&lines_this_save_wrote(&kept)),
                     renders_anew,
+                    Some(&caller.person_id),
                 )
                 .foods_created,
             );
@@ -3482,6 +3483,7 @@ pub(super) fn insert_new_lineage_and_branch(
         &content,
         lines.as_ref(),
         None,
+        Some(&writer.person_id),
     )
     .foods_created)
 }

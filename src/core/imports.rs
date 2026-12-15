@@ -1701,6 +1701,7 @@ fn point_line(
                 &content,
                 Some(&HashSet::from([line])),
                 None,
+                None,
             );
         }
         return Ok(());

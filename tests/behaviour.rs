@@ -5494,6 +5494,237 @@ async fn a_merge_asks_which_cup_weight_survives_only_when_the_two_disagree() {
     );
 }
 
+/// The figures a merge weighs are the ones each Food's lines use, Kamosu's
+/// shipped figures among them (#844): icing sugar and sugar disagree though
+/// nobody set either, and the figure the Operator chooses is the one both
+/// lines read afterwards, whatever order the names fall in.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_merge_weighs_the_cup_weights_the_lines_use_shipped_ones_included() {
+    let app = support::spawn_app();
+    let (key, _) = operator_with_kitchen(&app);
+    reads_in(&app, &key, "en", "metric");
+    let (status, created) = app.post_op(
+        "create_recipe",
+        Some(&key),
+        &json!({
+            "language": "en",
+            "title": "Two sugars",
+            "ingredients": [
+                { "kind": "ingredient", "text": "1 cup icing sugar" },
+                { "kind": "ingredient", "text": "1 cup sugar" },
+            ],
+        })
+        .to_string(),
+    );
+    assert_eq!(status, 200, "{created}");
+    let branch_id = created["result"]["branch_id"].as_str().unwrap().to_string();
+    assert_eq!(
+        measured_ingredients(&app, &key, &branch_id),
+        json!(["about 120 g", "about 200 g"])
+    );
+    let icing = food_named(&app, &key, "en", "icing sugar");
+    let sugar = food_named(&app, &key, "en", "sugar");
+
+    let (status, preview) = app.post_op(
+        "preview_food_merge",
+        Some(&key),
+        &json!({ "survivor_food_id": sugar, "absorbed_food_id": icing }).to_string(),
+    );
+    assert_eq!(status, 200, "{preview}");
+    assert_eq!(preview["result"]["cup_weight_conflict"], json!(true));
+    assert_eq!(preview["result"]["survivor_cup_weight_grams"], json!(200.0));
+    assert_eq!(preview["result"]["absorbed_cup_weight_grams"], json!(120.0));
+
+    let (status, refused) = app.post_op(
+        "merge_food",
+        Some(&key),
+        &json!({
+            "survivor_food_id": sugar,
+            "absorbed_food_id": icing,
+            "ingredient_lines": 1,
+        })
+        .to_string(),
+    );
+    assert_eq!(status, 400, "{refused}");
+
+    let (status, merged) = app.post_op(
+        "merge_food",
+        Some(&key),
+        &json!({
+            "survivor_food_id": sugar,
+            "absorbed_food_id": icing,
+            "ingredient_lines": 1,
+            "cup_weight_grams": 120.0,
+        })
+        .to_string(),
+    );
+    assert_eq!(status, 200, "{merged}");
+    assert_eq!(
+        measured_ingredients(&app, &key, &branch_id),
+        json!(["about 120 g", "about 120 g"]),
+        "both lines read the figure the Operator chose, though the survivor's own name gives another"
+    );
+}
+
+/// A line whose Food's names give no figure reads one by its own word, and a
+/// merge weighs that figure too (#844): renaming the sugar to a word Kamosu
+/// has no figure for leaves its lines at about 200 g a cup.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_merge_weighs_the_figure_a_line_reads_by_its_own_word() {
+    let app = support::spawn_app();
+    let (key, _) = operator_with_kitchen(&app);
+    reads_in(&app, &key, "en", "metric");
+    let (status, created) = app.post_op(
+        "create_recipe",
+        Some(&key),
+        &json!({
+            "language": "en",
+            "title": "Two sugars, one renamed",
+            "ingredients": [
+                { "kind": "ingredient", "text": "1 cup icing sugar" },
+                { "kind": "ingredient", "text": "1 cup sugar" },
+            ],
+        })
+        .to_string(),
+    );
+    assert_eq!(status, 200, "{created}");
+    let branch_id = created["result"]["branch_id"].as_str().unwrap().to_string();
+    let icing = food_named(&app, &key, "en", "icing sugar");
+    let sugar = food_named(&app, &key, "en", "sugar");
+    let (status, renamed) = app.post_op(
+        "set_food_names",
+        Some(&key),
+        &json!({ "food_id": sugar, "language": "en", "names": ["white grains"] }).to_string(),
+    );
+    assert_eq!(status, 200, "{renamed}");
+    assert_eq!(
+        measured_ingredients(&app, &key, &branch_id)[1],
+        json!("about 200 g")
+    );
+
+    let (_, preview) = app.post_op(
+        "preview_food_merge",
+        Some(&key),
+        &json!({ "survivor_food_id": icing, "absorbed_food_id": sugar }).to_string(),
+    );
+    assert_eq!(
+        preview["result"]["cup_weight_conflict"],
+        json!(true),
+        "{preview}"
+    );
+    assert_eq!(preview["result"]["absorbed_cup_weight_grams"], json!(200.0));
+}
+
+/// Where only one of two Foods has a figure its lines use, that figure is the
+/// survivor's afterwards, and the preview says so with nothing to choose.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_merge_keeps_the_one_figure_either_food_uses() {
+    let app = support::spawn_app();
+    let (key, _) = operator_with_kitchen(&app);
+    reads_in(&app, &key, "en", "metric");
+    let (status, created) = app.post_op(
+        "create_recipe",
+        Some(&key),
+        &json!({
+            "language": "en",
+            "title": "Sugar and a stranger",
+            "ingredients": [
+                { "kind": "ingredient", "text": "1 cup sugar" },
+                { "kind": "ingredient", "text": "1 cup zuckerli" },
+            ],
+        })
+        .to_string(),
+    );
+    assert_eq!(status, 200, "{created}");
+    let branch_id = created["result"]["branch_id"].as_str().unwrap().to_string();
+    let sugar = food_named(&app, &key, "en", "sugar");
+    let stranger = food_named(&app, &key, "en", "zuckerli");
+
+    let (_, preview) = app.post_op(
+        "preview_food_merge",
+        Some(&key),
+        &json!({ "survivor_food_id": stranger, "absorbed_food_id": sugar }).to_string(),
+    );
+    assert_eq!(preview["result"]["cup_weight_conflict"], json!(false));
+    assert_eq!(preview["result"]["survivor_cup_weight_grams"], json!(null));
+    assert_eq!(preview["result"]["absorbed_cup_weight_grams"], json!(200.0));
+
+    let (status, merged) = app.post_op(
+        "merge_food",
+        Some(&key),
+        &json!({
+            "survivor_food_id": stranger,
+            "absorbed_food_id": sugar,
+            "ingredient_lines": 1,
+        })
+        .to_string(),
+    );
+    assert_eq!(status, 200, "{merged}");
+    assert_eq!(
+        measured_ingredients(&app, &key, &branch_id)[1],
+        json!("about 200 g")
+    );
+}
+
+/// A recipe in Unknown Language reads its lines into the Foods every other
+/// recipe uses, by a name in any Language, and a word no Food answers to
+/// makes a Food named in the saving cook's Reading Language (#844). No Food
+/// is ever left with no name a reader can be shown.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_unknown_language_recipe_adds_up_with_the_others_and_names_its_foods() {
+    let app = support::spawn_app();
+    let (key, _) = operator_with_kitchen(&app);
+    reads_in(&app, &key, "fr", "metric");
+    for (language, title) in [("en", "Bread"), ("unknown", "Pain bread")] {
+        let (status, created) = app.post_op(
+            "create_recipe",
+            Some(&key),
+            &json!({
+                "language": language,
+                "title": title,
+                "ingredients": [
+                    { "kind": "ingredient", "text": "1.2 kg flour" },
+                    { "kind": "ingredient", "text": "4 eggs" },
+                ],
+            })
+            .to_string(),
+        );
+        assert_eq!(status, 200, "{created}");
+    }
+    let (_, listed) = app.post_op("list_foods", Some(&key), "{}");
+    let foods = listed["result"]["foods"].as_array().unwrap();
+    assert_eq!(foods.len(), 2, "flour and eggs, once each: {listed}");
+    assert!(
+        foods.iter().all(|food| food["reading_count"] == json!(2)),
+        "each Food is read by both recipes: {listed}"
+    );
+
+    let unknown = read_a_word(&app, &key, "unknown", "zuckerli");
+    let (_, listed) = app.post_op("list_foods", Some(&key), "{}");
+    let foods = listed["result"]["foods"].as_array().unwrap();
+    assert_eq!(foods.len(), 3, "{listed}");
+    assert!(
+        foods.iter().all(|food| food["name"].is_string()),
+        "every Food has a name to show: {listed}"
+    );
+    food_named(&app, &key, "fr", "zuckerli");
+
+    // Corrected by hand onto a word an English recipe already reads.
+    let (status, set) = app.post_op(
+        "set_reading",
+        Some(&key),
+        &json!({ "branch_id": unknown, "line_index": 0, "target": "flour" }).to_string(),
+    );
+    assert_eq!(status, 200, "{set}");
+    let flour = food_named(&app, &key, "en", "flour");
+    let (_, food) = app.post_op(
+        "get_food",
+        Some(&key),
+        &json!({ "food_id": flour }).to_string(),
+    );
+    assert_eq!(food["result"]["reading_count"], json!(3), "{food}");
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_merge_clears_every_suggestion_naming_either_food() {
     let app = support::spawn_app();
@@ -39062,6 +39293,40 @@ async fn a_food_whose_names_hit_two_foods_here_arrives_as_a_third_and_a_suggesti
         Some(third_id),
         "the Reading points at the third"
     );
+}
+
+/// **A Food a Bundle carries named only in Unknown is matched as an Unknown
+/// recipe's word is** (#844): an instance from before #844 writes the nameless
+/// Foods it made into its Bundles, and receiving one must not make another.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_food_carried_with_a_name_only_in_unknown_lands_on_a_named_food() {
+    let there = support::spawn_app();
+    let (_marc, marc_key, _) = person_with_kitchen(&there, "Marc");
+    let bread = read_a_word(&there, &marc_key, "en", "flour");
+    // What a Kamosu before #844 held for a word an Unknown recipe read.
+    there
+        .core
+        .db()
+        .with_conn(|conn| {
+            conn.execute("UPDATE food_names SET language = 'unknown'", [])
+                .map_err(|e| kamosu::core::OpError::internal(e.to_string()))
+        })
+        .unwrap();
+    let bytes = bundle_of(&there, &marc_key, &bread);
+
+    let here = support::spawn_app();
+    let (key, _) = operator_with_kitchen(&here);
+    read_a_word(&here, &key, "en", "flour");
+    let report = receive(&here, &key, &bytes);
+    assert_eq!(
+        arrived_row(&report, &bread)["status"],
+        json!("created"),
+        "{report}"
+    );
+    let (_, listed) = here.post_op("list_foods", Some(&key), "{}");
+    let foods = listed["result"]["foods"].as_array().unwrap();
+    assert_eq!(foods.len(), 1, "one flour, named: {listed}");
+    assert_eq!(foods[0]["name"], json!("flour"));
 }
 
 /// **One import makes the third Food once** (#292). The same colliding line

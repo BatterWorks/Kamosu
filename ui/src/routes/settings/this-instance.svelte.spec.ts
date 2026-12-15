@@ -212,6 +212,8 @@ describe("This instance's pages", () => {
 				ingredient_lines: 14,
 				readings: 20,
 				cup_weight_conflict: false,
+				survivor_cup_weight_grams: 125,
+				absorbed_cup_weight_grams: null,
 			},
 			merge_food: { food: flour, ingredient_lines: 14, readings: 20 },
 		});
@@ -239,6 +241,66 @@ describe("This instance's pages", () => {
 			// formality. Recomputing it here would defeat what it is for.
 			ingredient_lines: 14,
 		});
+	});
+
+	it('lets the Operator choose which Cup Weight survives when the two disagree', async () => {
+		// #844: the preview said they disagreed and the screen sent no figure,
+		// so the Core refused every such merge.
+		const { kamosu } = renderScreen(Upkeep, {
+			...withSuggestion,
+			preview_food_merge: {
+				survivor: flour,
+				absorbed: farine,
+				ingredient_lines: 3,
+				readings: 3,
+				cup_weight_conflict: true,
+				survivor_cup_weight_grams: 120,
+				absorbed_cup_weight_grams: 125,
+			},
+			merge_food: { food: flour, ingredient_lines: 3, readings: 3 },
+		});
+
+		await openPairs();
+		await fireEvent.click(await screen.findByRole('button', { name: 'Keep flour' }));
+		const sheet = await screen.findByRole('dialog');
+		const kept = within(sheet).getByRole('radio', { name: '120 g, as flour has it' });
+		const theirs = within(sheet).getByRole('radio', { name: '125 g, as farine has it' });
+		expect(kept).toBeChecked();
+		expect(theirs).not.toBeChecked();
+
+		await fireEvent.click(theirs);
+		await fireEvent.click(within(sheet).getByRole('button', { name: 'Join them' }));
+		const merge = kamosu.calls.find((call) => call.operation === 'merge_food');
+		expect(merge?.input).toMatchObject({
+			survivor_food_id: 'f_flour',
+			absorbed_food_id: 'f_farine',
+			ingredient_lines: 3,
+			cup_weight_grams: 125,
+		});
+	});
+
+	it('sends no Cup Weight when the two agree', async () => {
+		const { kamosu } = renderScreen(Upkeep, {
+			...withSuggestion,
+			preview_food_merge: {
+				survivor: flour,
+				absorbed: farine,
+				ingredient_lines: 3,
+				readings: 3,
+				cup_weight_conflict: false,
+				survivor_cup_weight_grams: 125,
+				absorbed_cup_weight_grams: 125,
+			},
+			merge_food: { food: flour, ingredient_lines: 3, readings: 3 },
+		});
+
+		await openPairs();
+		await fireEvent.click(await screen.findByRole('button', { name: 'Keep flour' }));
+		const sheet = await screen.findByRole('dialog');
+		expect(within(sheet).queryByRole('radio')).toBeNull();
+		await fireEvent.click(within(sheet).getByRole('button', { name: 'Join them' }));
+		const merge = kamosu.calls.find((call) => call.operation === 'merge_food');
+		expect(merge?.input).not.toHaveProperty('cup_weight_grams');
 	});
 
 	it('tells two Foods apart when they carry the same name', async () => {

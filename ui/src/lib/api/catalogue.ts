@@ -6491,7 +6491,7 @@ export type ListMergeSuggestionsOutput = {
 	}[];
 };
 
-/** Count what a Food Merge would move, moving nothing. It says how many Ingredient Lines a Merge would move, and how many Reading rows, without moving any of them. A Merge cannot be undone and refuses to run until this figure is said back to it, so this saying is its safety net rather than a courtesy. */
+/** Count what a Food Merge would move, moving nothing. It says how many Ingredient Lines a Merge would move, and how many Reading rows, without moving any of them. A Merge cannot be undone and refuses to run until this figure is said back to it, so this saying is its safety net rather than a courtesy. It gives the Cup Weight each Food's lines use, a figure Kamosu ships included, and cup_weight_conflict when the two differ. */
 export type PreviewFoodMergeInput = {
 	absorbed_food_id: string;
 	survivor_food_id: string;
@@ -6510,6 +6510,7 @@ export type PreviewFoodMergeOutput = {
 		nutrition: null;
 		reading_count: number;
 	};
+	absorbed_cup_weight_grams: number | null;
 	cup_weight_conflict: boolean;
 	ingredient_lines: number;
 	readings: number;
@@ -6525,6 +6526,7 @@ export type PreviewFoodMergeOutput = {
 		nutrition: null;
 		reading_count: number;
 	};
+	survivor_cup_weight_grams: number | null;
 };
 
 /** Join two Foods into one. The survivor keeps its own names and answers to every one of the other's as well, after its own in each Language. Every Reading pointing at the other points at it instead, and every Merge Suggestion naming either is cleared. ingredient_lines is the figure preview_food_merge announced, said back — a Merge that does not match it is refused. Where the two disagree about Cup Weight, cup_weight_grams says which of the two figures survives. There is no un-merge in v1. */
@@ -40716,7 +40718,7 @@ export const CATALOGUE = [
 	},
 	{
 		"name": "preview_food_merge",
-		"summary": "Count what a Food Merge would move, moving nothing. It says how many Ingredient Lines a Merge would move, and how many Reading rows, without moving any of them. A Merge cannot be undone and refuses to run until this figure is said back to it, so this saying is its safety net rather than a courtesy.",
+		"summary": "Count what a Food Merge would move, moving nothing. It says how many Ingredient Lines a Merge would move, and how many Reading rows, without moving any of them. A Merge cannot be undone and refuses to run until this figure is said back to it, so this saying is its safety net rather than a courtesy. It gives the Cup Weight each Food's lines use, a figure Kamosu ships included, and cup_weight_conflict when the two differ.",
 		"permission": "operator",
 		"kind": "immediate",
 		"input_schema": {
@@ -40800,6 +40802,12 @@ export const CATALOGUE = [
 					],
 					"type": "object"
 				},
+				"absorbed_cup_weight_grams": {
+					"type": [
+						"number",
+						"null"
+					]
+				},
 				"cup_weight_conflict": {
 					"type": "boolean"
 				},
@@ -40872,6 +40880,12 @@ export const CATALOGUE = [
 						"reading_count"
 					],
 					"type": "object"
+				},
+				"survivor_cup_weight_grams": {
+					"type": [
+						"number",
+						"null"
+					]
 				}
 			},
 			"required": [
@@ -40879,7 +40893,9 @@ export const CATALOGUE = [
 				"absorbed",
 				"ingredient_lines",
 				"readings",
-				"cup_weight_conflict"
+				"cup_weight_conflict",
+				"survivor_cup_weight_grams",
+				"absorbed_cup_weight_grams"
 			],
 			"type": "object"
 		}
@@ -42004,7 +42020,7 @@ export interface KamosuClient {
 	setFoodCupWeight(input: SetFoodCupWeightInput): Promise<Answer<'set_food_cup_weight'>>;
 	/** List the notes that two Foods are probably one thing. It is the Operator's worklist: every such note, with the words that said so. Evidence, never an instruction — nothing merges itself. */
 	listMergeSuggestions(input?: ListMergeSuggestionsInput): Promise<Answer<'list_merge_suggestions'>>;
-	/** Count what a Food Merge would move, moving nothing. It says how many Ingredient Lines a Merge would move, and how many Reading rows, without moving any of them. A Merge cannot be undone and refuses to run until this figure is said back to it, so this saying is its safety net rather than a courtesy. */
+	/** Count what a Food Merge would move, moving nothing. It says how many Ingredient Lines a Merge would move, and how many Reading rows, without moving any of them. A Merge cannot be undone and refuses to run until this figure is said back to it, so this saying is its safety net rather than a courtesy. It gives the Cup Weight each Food's lines use, a figure Kamosu ships included, and cup_weight_conflict when the two differ. */
 	previewFoodMerge(input: PreviewFoodMergeInput): Promise<Answer<'preview_food_merge'>>;
 	/** Join two Foods into one. The survivor keeps its own names and answers to every one of the other's as well, after its own in each Language. Every Reading pointing at the other points at it instead, and every Merge Suggestion naming either is cleared. ingredient_lines is the figure preview_food_merge announced, said back — a Merge that does not match it is refused. Where the two disagree about Cup Weight, cup_weight_grams says which of the two figures survives. There is no un-merge in v1. */
 	mergeFood(input: MergeFoodInput): Promise<Answer<'merge_food'>>;

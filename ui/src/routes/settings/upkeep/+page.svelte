@@ -75,7 +75,15 @@
 	type Asking =
 		| { kind: 'delete-food'; food: Food }
 		| { kind: 'sweep' }
-		| { kind: 'merge'; preview: PreviewFoodMergeOutput };
+		| {
+				kind: 'merge';
+				preview: PreviewFoodMergeOutput;
+				/**
+				 * The Cup Weight chosen to survive, where the two Foods' lines use
+				 * different ones (#844): the survivor's to start with.
+				 */
+				keeping: number | null;
+		  };
 
 	let asking = $state<Asking | undefined>(undefined);
 
@@ -108,16 +116,14 @@
 
 	const askMerge = (survivor: Food, absorbed: Food) =>
 		acting.act(async () => {
-			asking = {
-				kind: 'merge',
-				preview: await kamosu.previewFoodMerge({
-					survivor_food_id: survivor.id,
-					absorbed_food_id: absorbed.id,
-				}),
-			};
+			const preview = await kamosu.previewFoodMerge({
+				survivor_food_id: survivor.id,
+				absorbed_food_id: absorbed.id,
+			});
+			asking = { kind: 'merge', preview, keeping: preview.survivor_cup_weight_grams };
 		});
 
-	const merge = (preview: PreviewFoodMergeOutput) =>
+	const merge = (preview: PreviewFoodMergeOutput, keeping: number | null) =>
 		acting.act(
 			async () => {
 				await kamosu.mergeFood({
@@ -127,6 +133,9 @@
 					// not match it is refused: that is the safety net, so it is sent
 					// from the preview and never recomputed.
 					ingredient_lines: preview.ingredient_lines,
+					// Said only where the two disagree: the Core refuses a figure
+					// with nothing in dispute.
+					...(preview.cup_weight_conflict && keeping !== null ? { cup_weight_grams: keeping } : {}),
 				});
 			},
 			async () => {
@@ -409,11 +418,42 @@
 		act={m.operator_merge_do()}
 		busy={acting.working}
 		failed={acting.said}
-		run={() => merge(preview)}
+		run={() => merge(preview, asking?.kind === 'merge' ? asking.keeping : null)}
 		cancel={close}
 	>
 		{#if preview.cup_weight_conflict}
-			<p class="text-read text-ink-2">{m.operator_merge_cup_weight()}</p>
+			{@const choices = [
+				{
+					grams: preview.survivor_cup_weight_grams,
+					name: telling(preview.survivor, preview.absorbed),
+				},
+				{
+					grams: preview.absorbed_cup_weight_grams,
+					name: telling(preview.absorbed, preview.survivor),
+				},
+			]}
+			<fieldset>
+				<legend class="mb-1 text-body text-ink">{m.operator_merge_cup_weight()}</legend>
+				<div class="border-t border-rule">
+					{#each choices as choice (choice.name)}
+						<label class="flex min-h-12 items-center gap-3 border-b border-rule py-2 break-words">
+							<input
+								type="radio"
+								name="cup-weight"
+								value={choice.grams}
+								bind:group={asking.keeping}
+								class="h-[22px] w-[22px] shrink-0 accent-accent"
+							/>
+							<span class="min-w-0 text-body text-ink"
+								>{m.operator_merge_cup_weight_figure({
+									grams: choice.grams ?? 0,
+									food: choice.name,
+								})}</span
+							>
+						</label>
+					{/each}
+				</div>
+			</fieldset>
 		{/if}
 	</Confirm>
 {:else if asking?.kind === 'sweep'}
