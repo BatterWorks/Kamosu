@@ -599,11 +599,20 @@ fn read_clauses(lists: &Words, line: &str) -> (Option<Reading>, bool) {
             .as_deref()
             .and_then(|unit| lists.unit(unit))
             .is_some_and(units::sizes_containers);
+        // The last Unit said, which a measure adding to it follows (#840).
+        let mut last_unit = reading.unit.as_deref().and_then(|unit| lists.unit(unit));
         // A measure restated may stand before the container or after it.
         loop {
             if let Some(taken) = restated(lists, named) {
+                last_unit = unit_ending(lists, &named[..taken]).or(last_unit);
                 named = &named[taken..];
                 restating = true;
+            } else if let Some(first) = last_unit
+                && let Some(taken) = added_measure(lists, named, first)
+            {
+                // `1 lb 8 oz ground beef` and `3lb 5oz pork belly` name
+                // ground beef and pork belly (#840).
+                named = &named[taken..];
             } else if sizes_containers && let Some(inside) = past_a_container(lists, named) {
                 named = inside;
             } else {
@@ -1068,6 +1077,47 @@ fn restated(lists: &Words, words: &[&str]) -> Option<usize> {
         unit => unit,
     };
     (unit > 0).then_some(1 + amount + unit)
+}
+
+/// **How many words a measure adding to the one before it takes** (#840):
+/// `plus 2 tablespoons` after `1 cup`, `+ 2 tbsp`, or `8 oz` after `1 lb`,
+/// as [`units::added_on`] reads it in a scaled line.
+fn added_measure(lists: &Words, words: &[&str], first: &units::Unit) -> Option<usize> {
+    let joined = words.first().is_some_and(|word| {
+        *word == "+" || word.starts_with(char::is_alphabetic) && lists.measure_adds.has(word)
+    });
+    let after = &words[usize::from(joined)..];
+    let (amount, unit, taken) = match after.first().and_then(|word| against_its_unit(lists, word)) {
+        Some((amount, unit)) => (amount.to_string(), unit.to_string(), 1),
+        None => {
+            let amount = amount_words(lists, after)?;
+            let unit = closed_unit_at(lists, &after[amount..]);
+            (unit > 0).then_some(())?;
+            (
+                after[..amount].join(" "),
+                after[amount..amount + unit].join(" "),
+                amount + unit,
+            )
+        }
+    };
+    let second = lists.unit(&unit)?;
+    (units::parse_amount(&amount).is_some_and(|quantity| quantity > 0.0)
+        && units::adds_to(first, second, joined))
+    .then_some(usize::from(joined) + taken)
+}
+
+/// The Unit of the closed set a run of words ends with: the `lb` of `/ 3lb`
+/// or of `/ 0.9 lb`.
+fn unit_ending(lists: &Words, words: &[&str]) -> Option<&'static units::Unit> {
+    (1..=words.len().min(3)).find_map(|take| {
+        let last = &words[words.len() - take..];
+        lists.unit(&last.join(" ")).or_else(|| {
+            (take == 1)
+                .then(|| against_its_unit(lists, last[0]))
+                .flatten()
+                .and_then(|(_, unit)| lists.unit(unit))
+        })
+    })
 }
 
 /// How many words at the start of `words` are a Unit of the closed set: the

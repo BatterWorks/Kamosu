@@ -32395,6 +32395,55 @@ async fn a_component_whose_recipe_has_no_yield_is_shown_as_written_and_admits_it
     );
 }
 
+/// **A line counted in recipes unfolds the whole recipe per count**, linked
+/// by hand with the Unit or without it, whatever Yield the recipe makes
+/// (#840).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_line_counted_in_recipes_unfolds_the_whole_recipe() {
+    let app = support::spawn_app();
+    let (_person, key, _) = person_with_kitchen(&app, "Stéphane");
+    let (_crust, crust_lineage) = recipe_with(
+        &app,
+        &key,
+        "Pie crust",
+        Some(("8", "servings")),
+        json!([{ "kind": "ingredient", "text": "200 g flour" }]),
+        json!([]),
+    );
+    for (title, line, unit) in [
+        ("Apple pie", "1 recipe pie crust", Some("recipe")),
+        ("Pear pie", "1 recipe pie crust", None),
+        ("Two pies", "2 batches pie crust", None),
+    ] {
+        let (pie, _) = recipe_with(
+            &app,
+            &key,
+            title,
+            Some(("8", "servings")),
+            json!([{ "kind": "ingredient", "text": line }]),
+            json!([]),
+        );
+        let amount = line.split_whitespace().next();
+        make_component(&app, &key, &pie, 0, amount, unit, &crust_lineage);
+        let crust = &components_of(&app, &key, &pie)[0];
+        let count: f64 = amount.unwrap().parse().unwrap();
+        assert_eq!(crust["share"], json!(count), "{title}: {crust}");
+    }
+    let (pie, _) = recipe_with(
+        &app,
+        &key,
+        "Cherry pie",
+        Some(("8", "servings")),
+        json!([{ "kind": "ingredient", "text": "1 recipe pie crust" }]),
+        json!([]),
+    );
+    make_component(&app, &key, &pie, 0, Some("1"), None, &crust_lineage);
+    assert_eq!(
+        components_of(&app, &key, &pie)[0]["said"],
+        json!("Pie crust · the whole recipe")
+    );
+}
+
 /// **A cycle is never refused; unfolding stops at the first repeat and says
 /// so** (ADR 0008).
 ///

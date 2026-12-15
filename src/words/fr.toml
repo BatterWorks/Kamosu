@@ -21,6 +21,9 @@ open_units = [
     # cornichons` is one bocal of *cornichons* (#781).
     "bocal", "bocaux", "briquette", "briquettes", "flacon", "flacons",
     "sachet", "sachets", "tube", "tubes",
+    # Une recette entière comptée, `1 recette de pâte brisée`, as in
+    # `whole_recipes` (#840).
+    "recette", "recettes", "fournée", "fournées",
 ]
 # What a food is sold in, so a measure before one is its size (#708).
 containers = [
@@ -128,6 +131,16 @@ approximately = [
 ]
 choices = [
     "ou", "et/ou",
+]
+# A second measure that adds to the first, `1 tasse plus 2 c. à soupe`
+# (#840). `et` joins only where a measure of the same family follows a Unit.
+measure_adds = [
+    "plus", "et",
+]
+# A count of a whole recipe, `1 recette de pâte brisée` (#840). Each is an
+# open Unit too.
+whole_recipes = [
+    "recette", "recettes", "fournée", "fournées",
 ]
 spoon_after_c = [
     "à", "soupe", "café", "thé", "dessert", "moka", "de", "d'",
