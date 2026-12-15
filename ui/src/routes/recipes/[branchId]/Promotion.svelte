@@ -71,7 +71,7 @@
 		branchId: string;
 		/** Whether keeping lands on this Branch, or starts the cook's own Copy, and why (#132). */
 		whose: Whose;
-		/** Every Attempt on this Lineage, whatever Branch it cooked. */
+		/** Every Attempt on this Lineage, whatever Branch it cooked; only this Branch's is offered. */
 		attempts: Attempt[];
 		/** This Branch's chain, which says what has already been kept. */
 		versions: GetRecipeOutput['versions'];
@@ -101,16 +101,22 @@
 	const online = new Online();
 
 	/**
-	 * The cooking being offered: the most recent one that departed from the
-	 * recipe and whose words are not already in this Branch. There is at most
-	 * one band, because being asked about four afternoons at once is a list to
-	 * work through rather than a question to answer.
+	 * The cooking being offered: the most recent one of this Branch that
+	 * departed from the recipe and whose words are not already in it. There is
+	 * at most one band, because being asked about four afternoons at once is a
+	 * list to work through rather than a question to answer.
+	 *
+	 * Of this Branch (#847): cooked from a Version in its chain, which is how
+	 * the Core tells a Branch's cookings from a variation's or a Translation's.
+	 * A variation's cooking kept here would write the variation's whole text
+	 * over this recipe; it is offered on the variation, and in the diary.
 	 */
 	const kept = $derived(new Set(versions.map((version) => version.version_id)));
 	const pending = $derived(
 		attempts
 			.filter(
 				(attempt) =>
+					kept.has(attempt.version_id) &&
 					attempt.as_cooked &&
 					!attempt.as_cooked.promotion_declined &&
 					!declinedHere.has(attempt.id) &&

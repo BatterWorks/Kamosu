@@ -36,6 +36,10 @@
 - A recipe whose language is set to *unknown* reads its ingredients as the Foods your other recipes use, so they add up on the Shopping List, and a new ingredient takes a name in the language you read in. Before, each of its lines made a Food with no name, which added up with nothing. Upgrading joins each of those to the Food of the same name, or gives it its name. [#844]
 - Changing a recipe someone else wrote, or one you received, moves it on your Shopping List and Meal Plan to your changed version, and you open your version from Home, search and the recipe's Tags. Before, the list and plan kept the version you changed, and a recipe you received kept opening as it arrived. [#846]
 - When someone leaves or is removed from a shared Cookbook, each person's Shopping List and Meal Plan stay on a version of each recipe they can still open. Before, a cook who saw the Cookbook only through the leaver's Kitchen found its recipes gone from their list and plan. [#846]
+- A planned dinner shows as cooked when you finish it, or go on to its next step, on its day. Before, picking up a cooking of that recipe you never finished, then finishing it tonight, left tonight's dinner looking missed. [#847]
+- A recipe opened or printed without choosing how much is scaled to your cooking of it only while that cooking can still be resumed, and only when it is a cooking of the version on screen. Before, a cooking for eight left weeks ago, or one of a variation, scaled the recipe, its Sheet and what it added to the Shopping List. [#847]
+- The recipe page offers to keep a cooking's changes only on the version that was cooked. Before, it offered to keep a variation's cooking on the recipe itself, which wrote the variation over it. [#847]
+- **Start cooking** on a recipe while a cooking of one of its variations or translations is open starts a cooking of that recipe, and ends the other where you left it. Before, it took up the other cooking while showing this recipe, so the steps and ticks went to the wrong one. [#847]
 
 [#830]: https://github.com/BatterWorks/Kamosu/issues/830
 [#832]: https://github.com/BatterWorks/Kamosu/issues/832
@@ -51,6 +55,7 @@
 [#843]: https://github.com/BatterWorks/Kamosu/issues/843
 [#844]: https://github.com/BatterWorks/Kamosu/issues/844
 [#846]: https://github.com/BatterWorks/Kamosu/issues/846
+[#847]: https://github.com/BatterWorks/Kamosu/issues/847
 
 ## v0.7.0 - 2026-12-04
 

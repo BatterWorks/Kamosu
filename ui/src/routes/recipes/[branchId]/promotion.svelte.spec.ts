@@ -197,6 +197,27 @@ describe('promotion, on the recipe', () => {
 		expect(screen.queryByText(/cooked this differently/i)).not.toBeInTheDocument();
 	});
 
+	it('is not drawn for a cooking of another Branch of the recipe (#847)', async () => {
+		// A variation's cooking kept here would write the variation's whole
+		// text over this recipe. It is offered on the variation.
+		show([attempt({ version_id: 'v_pear' })], ['v_1']);
+		expect(screen.queryByText(/cooked this differently/i)).not.toBeInTheDocument();
+	});
+
+	it('offers this Branch’s own cooking past a newer one of another Branch (#847)', async () => {
+		const kamosu = show(
+			[
+				attempt({ id: 'at_pear', version_id: 'v_pear', created_at: '2026-09-05T18:00:00Z' }),
+				attempt(),
+			],
+			['v_1'],
+		);
+		await fireEvent.click(await screen.findByRole('button', { name: /keep it as a new version/i }));
+		await fireEvent.click(await screen.findByRole('button', { name: /save as a new version/i }));
+		const promoted = kamosu.calls.find((call) => call.operation === 'promote_as_cooked');
+		expect(promoted?.input).toEqual({ attempt_id: 'at_1', branch_id: 'b_1' });
+	});
+
 	it('says a cooking departed from these words, and offers to keep them', async () => {
 		show([attempt()], ['v_1']);
 		expect(await screen.findByText(/you cooked this differently/i)).toBeInTheDocument();

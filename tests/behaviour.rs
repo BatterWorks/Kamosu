@@ -29727,6 +29727,423 @@ async fn a_planned_recipe_was_cooked_when_its_cook_began_cooking_it_that_day() {
     assert!(refused.to_string().contains("time_zone"), "{refused}");
 }
 
+/// The day as SQLite's clock reads it, moved by `shift` (such as `-10 days`).
+fn sqlite_day(app: &support::TestApp, shift: &str) -> String {
+    app.core
+        .db()
+        .with_conn(|conn| {
+            conn.query_row("SELECT date('now', ?1)", rusqlite::params![shift], |row| {
+                row.get(0)
+            })
+            .map_err(|e| kamosu::core::OpError::internal(e.to_string()))
+        })
+        .expect("read the day")
+}
+
+/// A cooking left as it stood on a day long gone: begun, and last touched,
+/// then (#847).
+fn cooking_left(app: &support::TestApp, attempt_id: &str, moment: &str) {
+    app.core
+        .db()
+        .with_conn(|conn| {
+            conn.execute(
+                "UPDATE attempts SET created_at = ?2, last_action_at = ?2, \
+                        moved_at = CASE WHEN moved_at IS NULL THEN NULL ELSE ?2 END \
+                  WHERE id = ?1",
+                rusqlite::params![attempt_id, moment],
+            )
+            .map_err(|e| kamosu::core::OpError::internal(e.to_string()))?;
+            Ok(())
+        })
+        .expect("leave the cooking where it was");
+}
+
+/// **A planned dinner cooked on its day is cooked** (#847), however old the
+/// unfinished cooking that pressing Cook handed back: finishing it, or moving
+/// on in it, that day is cooking it that day. Merely opening it is not.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_planned_recipe_was_cooked_when_an_old_cooking_was_finished_on_its_day() {
+    let app = support::spawn_app();
+    let (_, stephane) = someone(&app, "Stéphane");
+    let kogelbiefstuk = written(&app, &stephane, "Kogelbiefstuk");
+    let today = sqlite_day(&app, "+0 days");
+    let long_ago = sqlite_day(&app, "-10 days");
+    let tonight = plan(
+        &app,
+        &stephane,
+        json!({ "branch_id": kogelbiefstuk, "day": today }),
+    );
+    let back_then = plan(
+        &app,
+        &stephane,
+        json!({ "branch_id": kogelbiefstuk, "day": long_ago }),
+    );
+
+    let start = |app: &support::TestApp| -> String {
+        let (status, started) = app.post_op(
+            "start_attempt",
+            Some(&stephane),
+            &json!({ "branch_id": kogelbiefstuk }).to_string(),
+        );
+        assert_eq!(status, 200, "{started}");
+        started["result"]["id"].as_str().unwrap().to_string()
+    };
+    let old = start(&app);
+    cooking_left(&app, &old, &format!("{long_ago}T18:00:00.000Z"));
+    let cooked = |app: &support::TestApp| -> Vec<(String, bool)> {
+        planned(app, &stephane, &long_ago, &today)
+            .iter()
+            .map(|meal| {
+                (
+                    meal["planned_meal_id"].as_str().unwrap().to_string(),
+                    meal["cooked"].as_bool().unwrap(),
+                )
+            })
+            .collect()
+    };
+    assert_eq!(
+        cooked(&app),
+        [(back_then.clone(), true), (tonight.clone(), false)]
+    );
+
+    // Pressing Cook tonight hands back the cooking of ten days ago (ADR
+    // 0010). Opened and no more, tonight's dinner is not cooked yet.
+    assert_eq!(start(&app), old, "the old cooking is handed back");
+    assert_eq!(
+        cooked(&app),
+        [(back_then.clone(), true), (tonight.clone(), false)]
+    );
+
+    // Moving on in it tonight is cooking it tonight.
+    let (status, moved) = app.post_op(
+        "advance_attempt",
+        Some(&stephane),
+        &json!({ "attempt_id": old, "ticked_ingredients": [] }).to_string(),
+    );
+    assert_eq!(status, 200, "{moved}");
+    assert_eq!(
+        cooked(&app),
+        [(back_then.clone(), true), (tonight.clone(), true)]
+    );
+
+    // And so is finishing it, with no move at all.
+    cooking_left(&app, &old, &format!("{long_ago}T18:00:00.000Z"));
+    app.core
+        .db()
+        .with_conn(|conn| {
+            conn.execute(
+                "UPDATE attempts SET moved_at = NULL WHERE id = ?1",
+                rusqlite::params![old],
+            )
+            .map_err(|e| kamosu::core::OpError::internal(e.to_string()))?;
+            Ok(())
+        })
+        .unwrap();
+    assert_eq!(
+        cooked(&app),
+        [(back_then.clone(), true), (tonight.clone(), false)]
+    );
+    let (status, finished) = app.post_op(
+        "finish_attempt",
+        Some(&stephane),
+        &json!({ "attempt_id": old }).to_string(),
+    );
+    assert_eq!(status, 200, "{finished}");
+    assert_eq!(cooked(&app), [(back_then, true), (tonight, true)]);
+}
+
+/// The Yield a recipe page reads at with none named, or null as written.
+fn scaled_to(app: &support::TestApp, key: &str, branch_id: &str) -> Value {
+    recipe_of(app, key, branch_id)["versions"]
+        .as_array()
+        .unwrap()
+        .last()
+        .unwrap()["scaled_to"]
+        .clone()
+}
+
+/// **A recipe read or printed with no Yield named follows a cooking only
+/// while it can be resumed, and only one of the Branch read** (#847). A
+/// cooking for eight walked away from a fortnight ago, or a variation's
+/// cooking tonight, is no reason to buy eight onions for the recipe itself.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_recipe_with_no_yield_named_follows_only_a_resumable_cooking_of_its_own_branch() {
+    let app = support::spawn_app();
+    let (_person, key, _kitchen) = person_with_kitchen(&app, "Stéphane");
+    let (status, created) = app.post_op(
+        "create_recipe",
+        Some(&key),
+        &json!({
+            "title": "Soupe à l'oignon",
+            "yield": { "amount": "4", "noun": "servings" },
+            "ingredients": [{ "kind": "ingredient", "text": "2 onions" }],
+            "steps": [
+                { "kind": "step", "text": "Slice the onions." },
+                { "kind": "step", "text": "Cook them slowly." },
+            ],
+        })
+        .to_string(),
+    );
+    assert_eq!(status, 200, "{created}");
+    let soupe = created["result"]["branch_id"].as_str().unwrap().to_string();
+    let eight = json!({ "amount": "8", "noun": "servings" });
+    let printed = |app: &support::TestApp, branch_id: &str| -> String {
+        let (_result, _type, text) = a_sheet(
+            app,
+            "make_sheet",
+            Some(&key),
+            json!({ "branch_id": branch_id }),
+        );
+        text
+    };
+    let cook_for_eight = |app: &support::TestApp, branch_id: &str| -> String {
+        let (status, started) = app.post_op(
+            "start_attempt",
+            Some(&key),
+            &json!({ "branch_id": branch_id }).to_string(),
+        );
+        assert_eq!(status, 200, "{started}");
+        let id = started["result"]["id"].as_str().unwrap().to_string();
+        let (status, advanced) = app.post_op(
+            "advance_attempt",
+            Some(&key),
+            &json!({ "attempt_id": id, "cooking_yield": eight }).to_string(),
+        );
+        assert_eq!(status, 200, "{advanced}");
+        id
+    };
+
+    // Set to eight on the first of November and left.
+    let left = cook_for_eight(&app, &soupe);
+    assert_eq!(
+        scaled_to(&app, &key, &soupe),
+        eight,
+        "followed while cooking"
+    );
+    cooking_left(&app, &left, "2026-11-01T18:00:00.000Z");
+    let (status, current) = app.post_op(
+        "get_current_attempt",
+        Some(&key),
+        &json!({ "lineage_id": created["result"]["lineage_id"] }).to_string(),
+    );
+    assert_eq!(status, 200, "{current}");
+    assert_eq!(current["result"]["attempt"]["resumable"], json!(false));
+    assert_eq!(scaled_to(&app, &key, &soupe), Value::Null);
+    assert!(!printed(&app, &soupe).contains("Scaled"));
+
+    // Taken up again, it is the cooking under way, and the page follows it.
+    let (status, again) = app.post_op(
+        "start_attempt",
+        Some(&key),
+        &json!({ "branch_id": soupe }).to_string(),
+    );
+    assert_eq!(status, 200, "{again}");
+    assert_eq!(scaled_to(&app, &key, &soupe), eight);
+    assert!(printed(&app, &soupe).contains("Scaled to 8 servings"));
+    let (status, finished) = app.post_op(
+        "finish_attempt",
+        Some(&key),
+        &json!({ "attempt_id": left }).to_string(),
+    );
+    assert_eq!(status, 200, "{finished}");
+
+    // A variation of it cooked for eight tonight scales the variation alone.
+    let (status, varied) = app.post_op(
+        "start_variation",
+        Some(&key),
+        &json!({ "branch_id": soupe, "name": "Gratinée" }).to_string(),
+    );
+    assert_eq!(status, 200, "{varied}");
+    let gratinee = varied["result"]["branch_id"].as_str().unwrap().to_string();
+    let (status, edited) = app.post_op(
+        "edit_recipe",
+        Some(&key),
+        &json!({
+            "branch_id": gratinee,
+            "ingredients": [
+                { "kind": "ingredient", "text": "2 onions" },
+                { "kind": "ingredient", "text": "100 g gruyère" },
+            ],
+        })
+        .to_string(),
+    );
+    assert_eq!(status, 200, "{edited}");
+    cook_for_eight(&app, &gratinee);
+    assert_eq!(scaled_to(&app, &key, &gratinee), eight);
+    assert!(printed(&app, &gratinee).contains("Scaled to 8 servings"));
+    assert_eq!(scaled_to(&app, &key, &soupe), Value::Null);
+    assert!(!printed(&app, &soupe).contains("Scaled"));
+}
+
+/// **Cook on a recipe while its variation's cooking is open starts a cooking
+/// of the recipe** (#847): the screen shows the recipe, so the moves are
+/// checked against it. The variation's cooking ends where it was last
+/// touched, a cooking like any other in the diary, and one cooking of the
+/// dish stays In Progress (ADR 0010).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn cook_on_a_recipe_ends_its_variations_open_cooking_and_starts_its_own() {
+    let app = support::spawn_app();
+    let (_person, key, _kitchen) = person_with_kitchen(&app, "Stéphane");
+    let (status, created) = app.post_op(
+        "create_recipe",
+        Some(&key),
+        &json!({
+            "title": "Beef bourguignon",
+            "ingredients": [{ "kind": "ingredient", "text": "1 kg beef" }],
+            "steps": [
+                { "kind": "step", "text": "Brown the beef." },
+                { "kind": "step", "text": "Add the wine." },
+                { "kind": "step", "text": "Simmer three hours." },
+            ],
+        })
+        .to_string(),
+    );
+    assert_eq!(status, 200, "{created}");
+    let bourguignon = created["result"]["branch_id"].as_str().unwrap().to_string();
+    let head = created["result"]["head_version_id"].clone();
+    let (status, varied) = app.post_op(
+        "start_variation",
+        Some(&key),
+        &json!({ "branch_id": bourguignon, "name": "Quick" }).to_string(),
+    );
+    assert_eq!(status, 200, "{varied}");
+    let quick = varied["result"]["branch_id"].as_str().unwrap().to_string();
+    let (status, edited) = app.post_op(
+        "edit_recipe",
+        Some(&key),
+        &json!({
+            "branch_id": quick,
+            "steps": [
+                { "kind": "step", "text": "Brown the beef." },
+                { "kind": "step", "text": "Pressure-cook with the wine." },
+            ],
+        })
+        .to_string(),
+    );
+    assert_eq!(status, 200, "{edited}");
+
+    let start = |branch_id: &str| -> Value {
+        let (status, started) = app.post_op(
+            "start_attempt",
+            Some(&key),
+            &json!({ "branch_id": branch_id }).to_string(),
+        );
+        assert_eq!(status, 200, "{started}");
+        started["result"].clone()
+    };
+    let variations = start(&quick);
+    let (status, moved) = app.post_op(
+        "advance_attempt",
+        Some(&key),
+        &json!({ "attempt_id": variations["id"], "current_step_index": 1 }).to_string(),
+    );
+    assert_eq!(status, 200, "{moved}");
+    let left = moved["result"]["last_action_at"].clone();
+    // Pressing Cook on the same Branch hands the same cooking back. Opened
+    // and no more, it was still left where it was moved on.
+    assert_eq!(start(&quick)["id"], variations["id"]);
+
+    let recipes = start(&bourguignon);
+    assert_ne!(recipes["id"], variations["id"], "a cooking of its own");
+    assert_eq!(recipes["version_id"], head, "of the recipe on screen");
+    assert_eq!(recipes["finished_at"], Value::Null);
+    let (status, moved) = app.post_op(
+        "advance_attempt",
+        Some(&key),
+        &json!({ "attempt_id": recipes["id"], "current_step_index": 2 }).to_string(),
+    );
+    assert_eq!(
+        status, 200,
+        "the recipe's last Step is a place to stand: {moved}"
+    );
+
+    let (status, diary) = app.post_op("list_attempts", Some(&key), &json!({}).to_string());
+    assert_eq!(status, 200, "{diary}");
+    let ended = diary["result"]["attempts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|entry| entry["id"] == variations["id"])
+        .expect("the variation's cooking is still in the diary")
+        .clone();
+    assert_eq!(
+        ended["finished_at"], left,
+        "ended where the cook last left it"
+    );
+
+    // The recipe's cooking is of the Version the variation began from, which
+    // the variation holds too: it reads the same there, so Cook on the
+    // variation hands it back rather than ending it.
+    assert_eq!(start(&quick)["id"], recipes["id"]);
+}
+
+/// **A phone's start that waited for a network never ends a cooking begun
+/// since on another device** (#847, #833). Cook pressed on the recipe with no
+/// signal, then the variation started on the iPad: by the time the iPad began,
+/// the cook had gone on to the variation, so the phone's cooking lands over
+/// and the iPad's goes on.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_held_start_older_than_a_variations_cooking_lands_over() {
+    let app = support::spawn_app();
+    let (_person, key, _kitchen) = person_with_kitchen(&app, "Stéphane");
+    let (status, created) = app.post_op(
+        "create_recipe",
+        Some(&key),
+        &json!({
+            "title": "Beef bourguignon",
+            "ingredients": [{ "kind": "ingredient", "text": "1 kg beef" }],
+            "steps": [{ "kind": "step", "text": "Brown the beef." }],
+        })
+        .to_string(),
+    );
+    assert_eq!(status, 200, "{created}");
+    let bourguignon = created["result"]["branch_id"].as_str().unwrap().to_string();
+    let (status, varied) = app.post_op(
+        "start_variation",
+        Some(&key),
+        &json!({ "branch_id": bourguignon, "name": "Quick" }).to_string(),
+    );
+    assert_eq!(status, 200, "{varied}");
+    let quick = varied["result"]["branch_id"].as_str().unwrap().to_string();
+    let (status, edited) = app.post_op(
+        "edit_recipe",
+        Some(&key),
+        &json!({ "branch_id": quick, "title": "Quick bourguignon" }).to_string(),
+    );
+    assert_eq!(status, 200, "{edited}");
+
+    let (status, ipad) = app.post_op(
+        "start_attempt",
+        Some(&key),
+        &json!({ "branch_id": quick }).to_string(),
+    );
+    assert_eq!(status, 200, "{ipad}");
+    let begun = ipad["result"]["created_at"].as_str().unwrap().to_string();
+    let yesterday = sqlite_day(&app, "-1 days") + "T00:00:00.000Z";
+    let (status, phone) = app.post_op(
+        "start_attempt",
+        Some(&key),
+        &json!({
+            "branch_id": bourguignon,
+            "attempt_id": "at_0000000000000847",
+            "started_at": yesterday,
+            "version_id": created["result"]["head_version_id"],
+            "lineage_id": created["result"]["lineage_id"],
+        })
+        .to_string(),
+    );
+    assert_eq!(status, 200, "{phone}");
+    assert_eq!(phone["result"]["id"], json!("at_0000000000000847"));
+    assert_eq!(phone["result"]["finished_at"], json!(begun));
+    let (status, current) = app.post_op(
+        "get_current_attempt",
+        Some(&key),
+        &json!({ "lineage_id": created["result"]["lineage_id"] }).to_string(),
+    );
+    assert_eq!(status, 200, "{current}");
+    assert_eq!(current["result"]["attempt"]["id"], ipad["result"]["id"]);
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_planned_recipe_is_its_branch_at_its_newest_version() {
     let app = support::spawn_app();

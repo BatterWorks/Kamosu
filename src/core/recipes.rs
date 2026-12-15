@@ -983,7 +983,7 @@ impl Core {
             // Versions.
             let reader = Reader::of(conn, person_id)?;
             let named = wanted.map(parse_named_yield).transpose()?;
-            let wanted = wanted_yield(conn, &lineage_id, person_id, named.as_ref())?;
+            let wanted = wanted_yield(conn, &lineage_id, branch_id, person_id, named.as_ref())?;
             for version in &mut versions {
                 let scale = yield_scale(&wanted, &version["content"]["yield"]);
                 // Which Yield this Version's amounts were scaled to, or null
@@ -1633,13 +1633,13 @@ fn two_whole_recipes(
             conn,
             &content_mine,
             person_id,
-            cooking_scale(conn, &mine.lineage_id, person_id, &content_mine)?,
+            cooking_scale(conn, &mine.lineage_id, &mine.branch_id, person_id, &content_mine)?,
         )?,
         "theirs": theirs.to_json(
             conn,
             &content_theirs,
             person_id,
-            cooking_scale(conn, &theirs.lineage_id, person_id, &content_theirs)?,
+            cooking_scale(conn, &theirs.lineage_id, &theirs.branch_id, person_id, &content_theirs)?,
         )?,
         "ingredients": rows("ingredients"),
         "steps": rows("steps"),

@@ -790,11 +790,14 @@ fn planned_meal(conn: &Connection, person_id: &str, id: &str) -> Result<Option<V
 
 /// **Whether a planned recipe was cooked** (#489): this Person began an
 /// Attempt of its Lineage on its day, or on any day of its week where it has
-/// no day, In Progress included. Any Branch of the Lineage counts, since an
-/// Attempt belongs to the Lineage. The day is the cook's, in `time_zone`, as
-/// the Cooked diary shows it, so a dinner late in the evening is not
-/// tomorrow's. Written words are never cooked, nor is a recipe that can no
-/// longer be read.
+/// no day, In Progress included. Moving on in one that day, or finishing it,
+/// counts as well (#847): pressing Cook hands back an unfinished cooking
+/// however old it is (ADR 0010), and the dinner cooked with it tonight was
+/// cooked tonight. Merely opening it is not cooking. Any Branch of the
+/// Lineage counts, since an Attempt belongs to the Lineage. The day is the
+/// cook's, in `time_zone`, as the Cooked diary shows it, so a dinner late in
+/// the evening is not tomorrow's. Written words are never cooked, nor is a
+/// recipe that can no longer be read.
 fn was_cooked(
     conn: &Connection,
     person_id: &str,
@@ -822,19 +825,25 @@ fn was_cooked(
     // are those, and each is then put on the cook's calendar.
     let mut statement = conn
         .prepare(
-            "SELECT attempts.created_at FROM attempts \
+            "SELECT attempts.created_at, attempts.moved_at, attempts.finished_at \
+               FROM attempts \
                JOIN branches ON branches.lineage_id = attempts.lineage_id \
               WHERE branches.id = ?1 AND attempts.person_id = ?2 \
-                AND attempts.created_at >= date(?3, '-1 day') \
-                AND attempts.created_at < date(?4, '+2 days')",
+                AND (attempts.created_at BETWEEN date(?3, '-1 day') AND date(?4, '+2 days') \
+                  OR attempts.moved_at BETWEEN date(?3, '-1 day') AND date(?4, '+2 days') \
+                  OR attempts.finished_at BETWEEN date(?3, '-1 day') AND date(?4, '+2 days'))",
         )
         .map_err(|e| OpError::internal(format!("cannot read the cookings: {e}")))?;
-    let moments: Vec<String> = statement
-        .query_map(params![branch_id, person_id, first, last], |row| row.get(0))
+    // Each cooking's three moments: begun, last moved on, finished.
+    let rows: Vec<[Option<String>; 3]> = statement
+        .query_map(params![branch_id, person_id, first, last], |row| {
+            Ok([row.get(0)?, row.get(1)?, row.get(2)?])
+        })
         .map_err(|e| OpError::internal(format!("cannot read the cookings: {e}")))?
         .collect::<Result<_, _>>()
         .map_err(|e| OpError::internal(format!("cannot read the cookings: {e}")))?;
-    Ok(moments.iter().any(|moment| {
+    let mut moments = rows.into_iter().flatten().flatten();
+    Ok(moments.any(|moment| {
         moment
             .parse::<jiff::Timestamp>()
             .map(|moment| {

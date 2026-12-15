@@ -318,7 +318,7 @@ fn gather_sheet(
             wanted,
         } => (
             yield_scale(
-                &wanted_yield(conn, &lineage_id, person_id, *wanted)?,
+                &wanted_yield(conn, &lineage_id, branch_id, person_id, *wanted)?,
                 &content["yield"],
             ),
             Unfolds::ForReader { person_id, reader },
@@ -354,7 +354,7 @@ fn gather_sheet(
                         .map(|slot| slot.as_str().map(str::to_string))
                         .collect()
                 });
-            let wanted = wanted_yield(conn, &lineage_id, person_id, *wanted)?;
+            let wanted = wanted_yield(conn, &lineage_id, branch_id, person_id, *wanted)?;
             (about, Some((wanted, content["yield"].clone())))
         }
         _ => (Vec::new(), None),

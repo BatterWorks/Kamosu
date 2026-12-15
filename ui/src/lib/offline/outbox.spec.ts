@@ -34,16 +34,18 @@ const attempt = (over: Partial<StartAttemptOutput> = {}): StartAttemptOutput => 
 	...over,
 });
 
+const katsu = (version_id: string) => ({
+	version_id,
+	content: { title: 'Katsu Curry', yield: { amount: '4', noun: 'servings' } },
+	yield_nouns: { one: 'serving', many: 'servings' },
+});
+
+/** A recipe of two Versions, the older one the cookings below are pinned to. */
 const recipe = {
 	branch_id: 'b_1',
 	lineage_id: 'l_1',
 	head_version_id: 'v_2',
-	versions: [
-		{
-			content: { title: 'Katsu Curry', yield: { amount: '4', noun: 'servings' } },
-			yield_nouns: { one: 'serving', many: 'servings' },
-		},
-	],
+	versions: [katsu('v_1'), katsu('v_2')],
 } as unknown as GetRecipeOutput;
 
 const basis = (branch_id: string, title: string, grams: number): ShoppingBasisOutput => ({
@@ -1007,6 +1009,44 @@ describe('starting a dish again', () => {
 		expect(again.current_step_index).toBe(1);
 		const current = await at.call('get_current_attempt', { lineage_id: 'l_1' });
 		expect(current.attempt?.id).toBe(second.id);
+	});
+});
+
+describe('starting a dish while a variation of it is cooking (#847)', () => {
+	it('ends the variation’s cooking and starts one of the recipe on screen', async () => {
+		const pear = attempt({ version_id: 'v_pear', last_action_at: '2026-09-19T10:30:00.000Z' });
+		const at = world({
+			get_recipe: () => recipe,
+			start_attempt: () => pear,
+			get_current_attempt: () => ({ attempt: pear }),
+		});
+		await at.call('get_recipe', { branch_id: 'b_1' });
+		await at.call('get_current_attempt', { lineage_id: 'l_1' });
+		// Begun online on the variation, then the network went.
+		await at.call('start_attempt', { branch_id: 'b_pear' });
+		at.offline();
+
+		const started = await at.call('start_attempt', { branch_id: 'b_1' });
+		expect(started.id).not.toBe(pear.id);
+		expect(started.version_id).toBe('v_2');
+		const ended = at.kept()!.attempts[pear.id].attempt;
+		expect(ended.finished_at).toBe('2026-09-19T10:30:00.000Z');
+		expect(ended.resumable).toBe(false);
+		// And Cook on the recipe again is that same cooking of the recipe.
+		expect((await at.call('start_attempt', { branch_id: 'b_1' })).id).toBe(started.id);
+	});
+
+	it('never takes up a variation’s cooking it last read of online', async () => {
+		const at = world({
+			get_recipe: () => recipe,
+			get_current_attempt: () => ({ attempt: attempt({ version_id: 'v_pear' }) }),
+		});
+		await at.call('get_recipe', { branch_id: 'b_1' });
+		await at.call('get_current_attempt', { lineage_id: 'l_1' });
+		at.offline();
+		const started = await at.call('start_attempt', { branch_id: 'b_1' });
+		expect(started.id).not.toBe('at_server000000001');
+		expect(started.version_id).toBe('v_2');
 	});
 });
 
