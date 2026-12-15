@@ -125,6 +125,8 @@ const SHELF = {
 			{
 				lineage_id: 'l_chilli',
 				branch_id: 'b_chilli',
+				head_version_id: 'v_chilli',
+				branches: [{ branch_id: 'b_chilli', head_version_id: 'v_chilli' }],
 				title: 'Chilli Oil',
 				language: 'en',
 				language_fallback: false,

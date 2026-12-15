@@ -6498,7 +6498,9 @@ async fn a_shelf_entry_says_whose_recipe_it_is_and_what_the_reader_may_do() {
                 &json!({ "branch_id": branch_id }).to_string(),
             );
             assert_eq!(status, 200, "{read}");
-            for field in ["cookbook", "writes", "mine"] {
+            // The head too, so a phone that kept the recipe can tell from the
+            // shelf alone whether its copy is behind (#838).
+            for field in ["cookbook", "writes", "mine", "head_version_id"] {
                 assert_eq!(
                     entry[field], read["result"][field],
                     "{answer}'s {field} for {title} is get_recipe's"
@@ -6522,6 +6524,48 @@ async fn a_shelf_entry_says_whose_recipe_it_is_and_what_the_reader_may_do() {
             "tagging {title}: {answer}"
         );
     }
+}
+
+/// A shelf entry names every version of its recipe the reader may see, each
+/// at the Version it stands at, as the Thread names them (#838). A phone that
+/// keeps the library learns from the shelf alone which of its copies are
+/// behind, the other versions' included, without reading every Thread.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_shelf_entry_names_every_version_of_its_recipe_at_its_head() {
+    let app = support::spawn_app();
+    let (key, _, branch, first, _) = a_recipe_with_an_older_version(&app);
+    let (status, started) = app.post_op(
+        "start_variation",
+        Some(&key),
+        &json!({ "branch_id": branch, "name": "Comme avant", "version_id": first }).to_string(),
+    );
+    assert_eq!(status, 200, "{started}");
+
+    let (status, thread) = app.post_op(
+        "get_thread",
+        Some(&key),
+        &json!({ "branch_id": branch }).to_string(),
+    );
+    assert_eq!(status, 200, "{thread}");
+    let mut threaded: Vec<(Value, Value)> = thread["result"]["branches"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|each| (each["branch_id"].clone(), each["head_version_id"].clone()))
+        .collect();
+    threaded.sort_by_key(|(id, _)| id.to_string());
+    assert_eq!(threaded.len(), 2, "{thread}");
+
+    let entries = shelf(&app, &key, json!({}));
+    assert_eq!(entries.len(), 1, "one card for the recipe: {entries:?}");
+    let mut named: Vec<(Value, Value)> = entries[0]["branches"]
+        .as_array()
+        .unwrap_or_else(|| panic!("the entry names its versions: {}", entries[0]))
+        .iter()
+        .map(|each| (each["branch_id"].clone(), each["head_version_id"].clone()))
+        .collect();
+    named.sort_by_key(|(id, _)| id.to_string());
+    assert_eq!(named, threaded);
 }
 
 /// A Tag says how many recipes carry it, counted the way the shelf counts

@@ -612,21 +612,35 @@
 				// A planned recipe opens at its planned Yield (#486), which the
 				// Plan's link names as the cooking's does (`toSearch`).
 				const at = untrack(() => named) ?? untrack(() => openAt);
+				/** Read as written in place of `at`, with no network. */
+				let fellBack = false;
 				const read = await kamosu
 					.getRecipe(
 						at === undefined ? { branch_id: branchId } : { branch_id: branchId, wanted_yield: at },
 					)
 					.catch((error: unknown) => {
-						// As written, with no network: the phone holds the recipe
-						// as it was read unasked, which is the same text.
-						if (at === null && error instanceof OperationError && !error.reached)
+						// With no network the phone holds the recipe as written, as
+						// it was read unasked. Asked as written, that is the same
+						// text. Asked at an amount, as the Plan's link asks (#838),
+						// the page opens as written and says scaling needs Kamosu,
+						// as it does when the Shopping List's amount cannot be read.
+						if (at !== undefined && error instanceof OperationError && !error.reached) {
+							fellBack = true;
 							return kamosu.getRecipe({ branch_id: branchId });
+						}
 						throw error;
 					});
 				if (!current) return;
 				recipe = read;
 				readFor = asked;
-				if (at !== undefined && untrack(() => named) === undefined) named = at;
+				// The page says scaling needs Kamosu only while it could not be
+				// read at the amount asked for (#838). Read as written in its
+				// place, it is not at that amount, so the amount is not named
+				// and the page's next read asks for it again. As written was
+				// what was asked, so it is named whichever way it was read.
+				if (at !== undefined && at !== null) howMuchFailed = fellBack;
+				if (at !== undefined && (!fellBack || at === null) && untrack(() => named) === undefined)
+					named = at;
 
 				// Home's *recently opened* shelf, and the whole of what feeds it
 				// (#64, ADR 0027). It is a separate Operation rather than
@@ -658,8 +672,11 @@
 						// as written included, where an open cooking would otherwise
 						// have scaled the page to its own.
 						const onScreen = read.versions.at(-1)?.scaled_to ?? null;
+						// Never over a planned amount the page could not be read at
+						// (#838): the Plan's amount is the one asked for.
 						if (
 							entry &&
+							!fellBack &&
 							untrack(() => named) === undefined &&
 							!same(entry.shopping_yield, onScreen)
 						)

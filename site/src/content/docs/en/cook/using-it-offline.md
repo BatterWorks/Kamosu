@@ -42,10 +42,16 @@ people's copies.
 ![This device on a phone: Offline copy with how many recipes are on this phone and when it was updated, Bring it up to date, then Home screen](../pictures/using-it-offline/device.png)
 
 Kamosu keeps the copy up to date by itself whenever you open it with a
-connection. **Bring it up to date** does it now, such as just before you go
-somewhere with no signal. It looks for recipes added since, then says
-*Checked just now: your library is up to date*, or that Kamosu could not be
-reached.
+connection, fetching each recipe added or changed since. **Bring it up to
+date** does it now, such as just before you go somewhere with no signal. It
+then says *Checked just now: your library is up to date*, or that Kamosu
+could not be reached.
+
+When Kamosu itself is updated, the phone lets go of its copy of the recipes
+and fetches it again at once, wifi or not. The pictures stay, so it is
+quick. Until it is back, the box at the top says *Fetching your library*,
+and offline Kamosu says *Your library isn't on this phone yet, only what
+you've opened*.
 
 ## Cook with no connection
 
@@ -53,6 +59,9 @@ When the connection goes, Kamosu says *You're offline* at the top, and goes
 on working from the copy. **Got it** puts the box away. Open a recipe from
 **Home** and cook it as usual: the amounts,
 ticking off ingredients, timers and the steps all work.
+
+A recipe planned for more or fewer people opens as written, and says
+*Scaling needs Kamosu to be reachable*.
 
 What you do while offline is kept on the phone and sent once you are back:
 your cookings, your notes and photos in the diary, your Plan and your

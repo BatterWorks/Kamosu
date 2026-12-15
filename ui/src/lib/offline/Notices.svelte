@@ -30,7 +30,7 @@
 	import Notice from './Notice.svelte';
 	import InstallSteps from './InstallSteps.svelte';
 	import { Online, install, onNetworkChange, thisDevice, type Device } from './device.svelte';
-	import { readableSize, sessions, useLibrary } from './library.svelte';
+	import { readableSize, sessions, useLibrary, whenAnUpgradeTakesThePage } from './library.svelte';
 	import { standing } from './standing.svelte';
 	import { justChangedWords, putAway, wasPutAway } from './put-away';
 
@@ -65,10 +65,18 @@
 		// Looked at again whenever a Session begins here.
 		void sessions.began;
 		untrack(() => void startLibrary());
+		// And when an upgrade's worker takes the page, which empties what the
+		// phone kept (#838): the library says so and comes back at once.
+		// Nothing reloads the page, which may be a cooking under way.
+		const stopWatching = whenAnUpgradeTakesThePage(() => void startLibrary());
 		// Where the phone says when it reaches wifi, a waiting library starts then.
-		return onNetworkChange(() => {
+		const stopListening = onNetworkChange(() => {
 			if (library.phase === 'absent' && !demo.is && device.wifi() === true) void library.fill();
 		});
+		return () => {
+			stopWatching();
+			stopListening();
+		};
 	});
 
 	/**

@@ -222,6 +222,8 @@ export const writtenByMe = () => ({ cookbook: cookbookLabel(), writes: true, min
 /** One entry as `search_recipes` answers it, with everything the Catalogue requires. */
 export const searchEntry = (id: string, title: string) => ({
 	branch_id: `b_${id}`,
+	head_version_id: `v_${id}`,
+	branches: [{ branch_id: `b_${id}`, head_version_id: `v_${id}` }],
 	lineage_id: `l_${id}`,
 	title,
 	language: 'en',

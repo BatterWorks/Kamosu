@@ -9,6 +9,7 @@
 ### Added
 
 - Agents get what the copied Shopping List holds from `shopping_list_as_text` as `holds`, and can send it to `empty_shopping_list` to empty only that, leaving what was added since. [#834]
+- Agents read where each recipe stands in `search_recipes` and `home_shelves`: `head_version_id` for the version an entry opens, and `branches` for every version of it they may see, each with its `head_version_id`. [#838]
 
 ### Fixed
 
@@ -18,6 +19,7 @@
 - The Shopping List is read from Kamosu each time it opens, and copying it copies the list as Kamosu has it then. *Empty it*, after a copy, takes off what was copied and leaves a recipe or an item added on another device since. With no connection, the phone shows the list it last read, which its offline copy now keeps, or says the list isn't on this phone yet, and *Shopping list* on a recipe waits until it knows whether the recipe is on the list. Before, the phone could copy an older list, emptying it then took off what another device had added, a phone with no list kept showed an empty one and emptying it from there wiped the whole list, and adding a recipe another device had just put on the list moved its amount back and *Undo* took it off. [#834]
 - Backups no longer delete the one you need. *Take one now* keeps its own Backup, *taken by hand*, beside the daily, weekly and monthly ones. After a restore or a return to the release before, Kamosu takes and deletes no Backup on its own, and **Settings › Backups** says so until an Operator presses *Carry on taking Backups* (`resume_backups` for agents). Two monthly Backups are kept, so one always reaches back a month. **Settings › Backups** says when the last Backup failed and why, and a Backup is listed only once it is whole on disk. Before, *Take one now* replaced yesterday's daily, the rotation replaced the newer Backups within a day of a restore, for about a week after each monthly nothing reached back past a few days, and a failed or half-written Backup was one log line. [#837]
 - A photo whose saving stopped half-way, on a full disk, is saved whole when you send it again, and a smaller copy of a photo or a link's picture is never kept half-drawn. A photo only the changes you wrote down for a cooking show stays, rather than being deleted a week later by the clean-up of unused photos. A Backup taken while a photo was being saved no longer carries it half-saved. Before, the half-saved photo was kept for good however often it was sent, and restoring such a Backup overwrote the good one. The first start after upgrading draws every smaller copy and link picture again. [#835]
+- The recipes kept on your phone stay as Kamosu has them. Each time Kamosu opens with a connection, the phone fetches again every recipe changed since it kept it, other people's versions and translations included, and *updated* in **Settings › This device** means that. After Kamosu is updated, the phone fetches its recipes again at once and, until it has, says only what you opened is on it. With no connection, a recipe opened from the Meal Plan at its planned amount opens as written and says scaling needs Kamosu. Before, a recipe changed on another device stayed as first kept while the phone said it was updated, an update left the phone with none of its recipes while it said the library was there, and a recipe planned at an amount could not be read offline. [#838]
 
 [#830]: https://github.com/BatterWorks/Kamosu/issues/830
 [#832]: https://github.com/BatterWorks/Kamosu/issues/832
@@ -25,6 +27,7 @@
 [#834]: https://github.com/BatterWorks/Kamosu/issues/834
 [#835]: https://github.com/BatterWorks/Kamosu/issues/835
 [#837]: https://github.com/BatterWorks/Kamosu/issues/837
+[#838]: https://github.com/BatterWorks/Kamosu/issues/838
 
 ## v0.7.0 - 2026-12-04
 

@@ -25,6 +25,14 @@ export const ASSETS_CACHE = 'kamosu-assets';
 export const NOTES_CACHE = 'kamosu-notes';
 /** The header a kept answer carries: when it was kept, in milliseconds. */
 export const KEPT_HEADER = 'x-kamosu-kept';
+/**
+ * The header on a kept answer the library knows is behind the server, its
+ * recipe saved since (#838). The worker asks the server first for it, and
+ * answers with it only when there is no network.
+ */
+export const BEHIND_HEADER = 'x-kamosu-behind';
+/** Where the worker notes when an upgrade emptied the kept reads (#838), in `NOTES_CACHE`. */
+export const EMPTIED_NOTE = '/__kamosu/reads-emptied';
 
 /**
  * How a read is answered.
@@ -226,6 +234,138 @@ export async function keptAt(operation: OperationName, input: unknown): Promise<
 		});
 		const at = Number(kept?.headers.get(KEPT_HEADER));
 		return at ? new Date(at) : undefined;
+	} catch {
+		return undefined;
+	}
+}
+
+/** Whether the kept read under this key was asked about this recipe. */
+export function namesBranch(keyUrl: string, branchId: string): boolean {
+	try {
+		const input = JSON.parse(decodeURIComponent(new URL(keyUrl).search.slice(1))) as Record<
+			string,
+			unknown
+		>;
+		return input.branch_id === branchId || input.other_branch_id === branchId;
+	} catch {
+		return false;
+	}
+}
+
+/** The page's caches, or none outside a secure page. */
+const pageCaches = (): CacheStorage | undefined =>
+	typeof caches === 'undefined' ? undefined : caches;
+
+/**
+ * The Version the kept recipe stood at when it was kept, if the phone keeps
+ * it. The library compares it with the shelf's to know the copy is behind.
+ */
+export async function keptHead(
+	branchId: string,
+	storage = pageCaches(),
+): Promise<string | undefined> {
+	if (!storage) return undefined;
+	try {
+		const store = await storage.open(READS_CACHE);
+		const kept = await store.match(readKey(location.origin, 'get_recipe', { branch_id: branchId }));
+		const envelope = (await kept?.json()) as { result?: { head_version_id?: unknown } } | undefined;
+		const head = envelope?.result?.head_version_id;
+		return typeof head === 'string' ? head : undefined;
+	} catch {
+		return undefined;
+	}
+}
+
+/**
+ * Put `header` on every kept read whose key `matches`, or take it off with
+ * `on: false`, keeping its body and every other header. The worker marks
+ * reads a write changed this way, and the library reads it knows are behind.
+ */
+export async function markKept(
+	store: Cache,
+	matches: (keyUrl: string) => boolean,
+	header: string,
+	on = true,
+): Promise<void> {
+	for (const request of await store.keys()) {
+		if (!matches(request.url)) continue;
+		const kept = await store.match(request);
+		if (!kept || kept.headers.has(header) === on) continue;
+		const headers = new Headers(kept.headers);
+		if (on) headers.set(header, '1');
+		else headers.delete(header);
+		await store.put(request, new Response(await kept.text(), { headers }));
+	}
+}
+
+/**
+ * Mark every kept read about this recipe as behind (#838): its own answer,
+ * its Thread, what it puts on a Shopping List, and every comparison naming
+ * it. Each is then asked of the server first, and the old copy answers only
+ * with no network, so it is never thrown away before a new one arrives.
+ *
+ * Done as well as the phone can: storage refusing the mark leaves the copy as
+ * it was, which the next start finds behind again.
+ */
+export async function markBehind(
+	branchId: string,
+	{ on = true, storage = pageCaches() } = {},
+): Promise<void> {
+	if (!storage) return;
+	try {
+		const store = await storage.open(READS_CACHE);
+		await markKept(store, (keyUrl) => namesBranch(keyUrl, branchId), BEHIND_HEADER, on);
+	} catch {
+		// Not marked: see above.
+	}
+}
+
+/**
+ * Mark the one kept answer to this read as behind (#838), as `markBehind`
+ * marks a recipe's. `on: false` takes the mark off again: Kamosu was not
+ * reached, and until it is, the copy answers at once as it always did, rather
+ * than after the network fails, which on a hanging connection is a long wait.
+ */
+export async function markReadBehind(
+	operation: OperationName,
+	input: unknown,
+	{ on = true, storage = pageCaches() } = {},
+): Promise<void> {
+	if (!storage) return;
+	try {
+		const store = await storage.open(READS_CACHE);
+		const key = readKey(location.origin, operation, input);
+		await markKept(store, (keyUrl) => keyUrl === key, BEHIND_HEADER, on);
+	} catch {
+		// Not marked: the read is answered as it would have been.
+	}
+}
+
+/**
+ * Whether the kept answer to this read still carries the behind mark: asked
+ * again, the server did not answer, and the old copy did (#838).
+ */
+export async function stillBehind(
+	operation: OperationName,
+	input: unknown,
+	storage = pageCaches(),
+): Promise<boolean> {
+	if (!storage) return false;
+	try {
+		const store = await storage.open(READS_CACHE);
+		const kept = await store.match(readKey(location.origin, operation, input));
+		return kept?.headers.has(BEHIND_HEADER) ?? false;
+	} catch {
+		return false;
+	}
+}
+
+/** When an upgrade last emptied the kept reads on this device, if one has (#838). */
+export async function readsEmptiedAt(storage = pageCaches()): Promise<number | undefined> {
+	if (!storage) return undefined;
+	try {
+		const noted = await (await storage.open(NOTES_CACHE)).match(EMPTIED_NOTE);
+		return Number((await noted?.text()) ?? 0) || undefined;
 	} catch {
 		return undefined;
 	}

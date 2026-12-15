@@ -32,10 +32,14 @@
 import { SHARED_PATH, receiveShare } from './shared';
 import {
 	ASSETS_CACHE,
+	BEHIND_HEADER,
+	EMPTIED_NOTE,
 	KEPT_HEADER,
 	NOTES_CACHE,
 	PHOTOGRAPHS_CACHE,
 	READS_CACHE,
+	markKept,
+	namesBranch,
 	readsChangedBy,
 	policyFor,
 	readKey,
@@ -118,17 +122,28 @@ const JUST_KEPT_MS = 10_000;
 /** A kept answer a write changed, refreshed behind on its next ask however young. */
 const OWED_HEADER = 'x-kamosu-owed';
 
-/** Whether the kept read under this key was asked about this recipe. */
-function namesBranch(keyUrl: string, branchId: string): boolean {
-	try {
-		const input = JSON.parse(decodeURIComponent(new URL(keyUrl).search.slice(1))) as Record<
-			string,
-			unknown
-		>;
-		return input.branch_id === branchId || input.other_branch_id === branchId;
-	} catch {
-		return false;
-	}
+/**
+ * **An upgrade throws the kept reads away**, and notes when (#838).
+ *
+ * A kept read is a copy of an answer the Catalogue of *that* build described,
+ * and an upgrade is free to change an Operation's shape: #86 moved a Shopping
+ * List's lines from an index to a path. Code written for the new shape
+ * reading a copy in the old one is the crash that cannot be caught, because
+ * nothing about the copy says which build wrote it. Discarding them costs
+ * almost nothing, and the alternative is a shim per changed field, carried
+ * for ever. The database is the truth and this was only ever a copy (ADR
+ * 0003). Photographs are a separate cache and are untouched.
+ *
+ * The note is what tells the library its recipes went, so it stops saying
+ * they are on the phone and fetches them again at once (#838). Nothing else
+ * would: the library looks at the phone once a visit, and on the visit that
+ * brought the upgrade it has usually looked already.
+ */
+export async function emptyKeptReads(storage: CacheStorage, now: number): Promise<void> {
+	// Noted before the reads go, so a fill that ends while they go finds the
+	// note, and fills again.
+	await (await storage.open(NOTES_CACHE)).put(EMPTIED_NOTE, new Response(String(now)));
+	await storage.delete(READS_CACHE);
 }
 
 export function createWorker(world: WorkerWorld) {
@@ -189,14 +204,7 @@ export function createWorker(world: WorkerWorld) {
 	async function aged(operations: readonly string[]): Promise<void> {
 		const store = await world.caches.open(READS_CACHE);
 		const paths = new Set(operations.map((operation) => `/__kamosu/read/${operation}`));
-		for (const request of await store.keys()) {
-			if (!paths.has(new URL(request.url).pathname)) continue;
-			const kept = await store.match(request);
-			if (!kept) continue;
-			const headers = new Headers(kept.headers);
-			headers.set(OWED_HEADER, '1');
-			await store.put(request, new Response(await kept.text(), { headers }));
-		}
+		await markKept(store, (keyUrl) => paths.has(new URL(keyUrl).pathname), OWED_HEADER);
 	}
 
 	/** Everything this Session's reads put on the phone, its pictures included. */
@@ -347,7 +355,10 @@ export function createWorker(world: WorkerWorld) {
 		}
 
 		const keptAt = Number(kept?.headers.get(KEPT_HEADER) ?? 0);
-		const current = kept !== undefined && keptAt >= (await lastWritten());
+		// A copy the library marked behind is the server's to answer first
+		// (#838), as one kept before this phone's last write is.
+		const current =
+			kept !== undefined && !kept.headers.has(BEHIND_HEADER) && keptAt >= (await lastWritten());
 		if (policy === 'phone-first' && current) {
 			if (world.now() - keptAt >= JUST_KEPT_MS || kept.headers.has(OWED_HEADER)) {
 				waitUntil(refresh().catch(() => undefined));

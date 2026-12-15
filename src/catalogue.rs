@@ -6546,6 +6546,23 @@ fn shelf_entry_schema() -> Value {
             // The Branch this entry opens: the one in the reader's
             // own Language where the Lineage has one.
             "branch_id": { "type": "string" },
+            "head_version_id": {
+                "type": "string",
+                "description": "The Version this Branch stands at, as get_recipe's head_version_id names it. It moves whenever the recipe is saved, so a copy kept with another head is out of date.",
+            },
+            "branches": {
+                "type": "array",
+                "description": "Every Branch of this recipe the reader may see on this shelf, the one this entry opens included, each at the Version it stands at. Unfiltered, these are the Branches get_thread names; a kitchen_id or cookbook_id narrows them to that Kitchen or Cookbook. A copy of one kept with another head is out of date.",
+                "items": {
+                    "type": "object",
+                    "properties": {
+                        "branch_id": { "type": "string" },
+                        "head_version_id": { "type": "string" },
+                    },
+                    "required": ["branch_id", "head_version_id"],
+                    "additionalProperties": false,
+                },
+            },
             "title": { "type": "string" },
             "language": { "type": "string" },
             // True where the reader is being shown a Language they
@@ -6606,7 +6623,7 @@ fn shelf_entry_schema() -> Value {
             },
         },
         "required": [
-            "lineage_id", "branch_id", "title", "language",
+            "lineage_id", "branch_id", "head_version_id", "branches", "title", "language",
             "language_fallback", "main_photo", "yield", "matched",
             "cookbook", "writes", "mine"
         ],

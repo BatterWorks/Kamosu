@@ -448,7 +448,7 @@ impl Core {
                         shelf_entry(
                             conn,
                             &own_cookbook_id,
-                            shown,
+                            of_lineage,
                             &title,
                             &reading_language,
                             &content,
@@ -481,7 +481,7 @@ impl Core {
                                 shelf_entry(
                                     conn,
                                     &own_cookbook_id,
-                                    shown,
+                                    of_lineage,
                                     &title,
                                     &reading_language,
                                     &content,
@@ -512,7 +512,7 @@ impl Core {
                     shelf_entry(
                         conn,
                         &own_cookbook_id,
-                        shown,
+                        of_lineage,
                         &title,
                         &reading_language,
                         &content,

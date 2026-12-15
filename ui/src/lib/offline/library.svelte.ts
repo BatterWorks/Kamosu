@@ -9,14 +9,23 @@
  * The first fill waits: a library arriving over mobile data by surprise is
  * the thing ADR 0013 rules out. Where the browser can tell it is on wifi it
  * starts by itself; an iPhone cannot tell, so there it waits for a tap. After
- * that, each start only fetches what the phone does not hold yet.
+ * that, each start only fetches what the phone does not hold yet, and every
+ * recipe saved since the phone kept it (#838).
  */
 
 import { getContext, setContext } from 'svelte';
 import { SvelteSet } from 'svelte/reactivity';
 import type { KamosuClient } from '#lib/api/catalogue.js';
 import { OperationError } from '#lib/api/client.js';
-import { PHOTOGRAPHS_CACHE, keptAt } from './reads';
+import {
+	PHOTOGRAPHS_CACHE,
+	keptAt,
+	keptHead,
+	markBehind,
+	markReadBehind,
+	readsEmptiedAt,
+	stillBehind,
+} from './reads';
 import { forgetEverythingHeld } from './outbox';
 import { recipeGone } from './device.svelte';
 import { yoursAmong } from '#lib/cookbook.js';
@@ -50,6 +59,18 @@ interface Kept {
 	 * offline. Absent where a device kept its library before it saved this.
 	 */
 	recipes?: number;
+	/**
+	 * An upgrade emptied what the library had kept (#838), and it has not
+	 * all come back yet. It comes back by itself at the next start, wifi or
+	 * not: the cook chose to keep it once, and only the reads went, the
+	 * pictures staying.
+	 */
+	refill?: boolean;
+	/**
+	 * The upgrade, by when its worker noted it, the library has already let
+	 * go of (#838), so a clock put back never lets it go of the same one again.
+	 */
+	emptiedSeen?: number;
 }
 
 const KEY = 'kamosu.library';
@@ -90,7 +111,23 @@ export type Phase = 'unknown' | 'unavailable' | 'absent' | 'filling' | 'kept';
  */
 export type Checked = 'done' | 'unreached' | 'signed-out';
 
-type Entry = { branch_id: string; main_photo: string | null };
+/**
+ * One version of a recipe the library keeps, with where the server says it
+ * stands. Only the shelf's card carries a picture: the shelf shows one card
+ * per Lineage, and it is that one's.
+ */
+type Entry = { branch_id: string; main_photo: string | null; head_version_id: string };
+
+/** A shelf card, as the survey reads it: every version of the recipe, with its heads (#838). */
+type Card = Entry & { branches: { branch_id: string; head_version_id: string }[] };
+
+/** Every version of the recipe this card stands for, the card's own first. */
+const versionsOf = (card: Card): Entry[] => [
+	card,
+	...card.branches
+		.filter((each) => each.branch_id !== card.branch_id)
+		.map((each) => ({ ...each, main_photo: null })),
+];
 
 export class Library {
 	phase = $state<Phase>('unknown');
@@ -113,10 +150,14 @@ export class Library {
 	known = $state(false);
 
 	#kamosu: KamosuClient;
-	#entries: Entry[] = [];
+	#entries: Card[] = [];
 	#running: Promise<Checked> | undefined;
 	/** Counts starts, so one overtaken while it waited for the worker can tell. */
 	#latestStart = 0;
+	/** An upgrade emptied the library and it is owed back whole (#838). */
+	#refill = false;
+	/** See `Kept.emptiedSeen`. */
+	#emptiedSeen: number | undefined;
 
 	constructor(kamosu: KamosuClient) {
 		this.#kamosu = kamosu;
@@ -154,6 +195,8 @@ export class Library {
 	#recall(): void {
 		const kept = load();
 		this.filledAt = kept?.filledAt ? new Date(kept.filledAt) : undefined;
+		this.#refill = kept?.refill ?? false;
+		this.#emptiedSeen = kept?.emptiedSeen;
 		this.known = kept !== undefined;
 		// A device that kept its library before it saved the count says how
 		// many versions it holds until it next reaches the server.
@@ -163,8 +206,29 @@ export class Library {
 	}
 
 	#remember(): void {
-		save({ filledAt: this.filledAt?.getTime(), held: [...this.held], recipes: this.count });
+		save({
+			filledAt: this.filledAt?.getTime(),
+			held: [...this.held],
+			recipes: this.count,
+			...(this.#refill ? { refill: true } : {}),
+			...(this.#emptiedSeen !== undefined ? { emptiedSeen: this.#emptiedSeen } : {}),
+		});
 		this.known = true;
+	}
+
+	/**
+	 * If an upgrade emptied what the phone kept since the library last
+	 * arrived (#838), the library is not on the phone any more: forget that it
+	 * was, so nothing says it is until it is back, and owe it back whole.
+	 */
+	async #forgetIfEmptied(): Promise<void> {
+		const emptied = await readsEmptiedAt();
+		if (emptied === undefined || emptied === this.#emptiedSeen) return;
+		if (!this.filledAt || emptied < this.filledAt.getTime()) return;
+		this.#emptiedSeen = emptied;
+		this.filledAt = undefined;
+		this.#refill = true;
+		this.#remember();
 	}
 
 	/**
@@ -205,7 +269,11 @@ export class Library {
 				})
 				.catch(() => {});
 		}
-		if ((await this.#survey()) !== 'done') {
+		const surveyed = await this.#survey();
+		// Looked at after the survey, so a start that waited on Kamosu sees a
+		// note an upgrade wrote meanwhile (#838).
+		await this.#forgetIfEmptied();
+		if (surveyed !== 'done') {
 			// Signed out, or no server: nothing to fill, and nothing to offer.
 			this.phase = this.filledAt ? 'kept' : 'unavailable';
 			return;
@@ -214,7 +282,8 @@ export class Library {
 		if (this.filledAt) {
 			this.phase = 'kept';
 			if (byItself) await this.fill({ owed: true });
-		} else if (wifi === true && byItself) {
+		} else if ((wifi === true || this.#refill) && byItself) {
+			// An upgrade emptied it (#838): back at once, as it was.
 			await this.fill();
 		} else {
 			this.phase = 'absent';
@@ -226,24 +295,35 @@ export class Library {
 	 * count it as that shelf does. Answers how the asking ended.
 	 */
 	async #survey(): Promise<Checked> {
+		// Exactly what the Recipes shelf asks on first open, written by the
+		// shelf's own function, so surveying the library is also what puts
+		// that shelf on the phone (#808).
+		const asked = shelfAsk();
+		// Asked of Kamosu, not answered from the shelf the phone kept, whose
+		// heads are the old copies' own and would find nothing behind (#838).
+		await markReadBehind('search_recipes', asked);
 		try {
-			// Exactly what the Recipes shelf asks on first open, written by the
-			// shelf's own function, so surveying the library is also what puts
-			// that shelf on the phone (#808).
-			const found = await this.#kamosu.searchRecipes(shelfAsk());
+			const found = await this.#kamosu.searchRecipes(asked);
 			this.#entries = found.recipes;
 		} catch (error) {
 			if (!(error instanceof OperationError)) throw error;
 			return error.sessionEnded ? 'signed-out' : 'unreached';
 		}
+		// Answered from the kept shelf after all: Kamosu was not reached.
+		if (await stillBehind('search_recipes', asked)) {
+			await markReadBehind('search_recipes', asked, { on: false });
+			return 'unreached';
+		}
 		this.count = this.#entries.length;
 		const photographs = new Set(this.#entries.flatMap((e) => (e.main_photo ? [e.main_photo] : [])));
 		this.bytes = photographs.size * BYTES_PER_PHOTOGRAPH + this.count * BYTES_PER_RECIPE;
-		// The shelf shows one entry per Lineage; a second Branch of it in another
-		// of the Person's Kitchens joins `held` when the fill reads its Thread.
-		// Added to rather than replaced, because a top-up reads no Thread and
-		// would otherwise forget those; a new Session starts it afresh.
-		for (const entry of this.#entries) this.held.add(entry.branch_id);
+		// The shelf shows one entry per Lineage, and names every version of it
+		// the Person may see, which are what the library holds (#838).
+		this.held.clear();
+		for (const card of this.#entries) {
+			for (const each of card.branches) this.held.add(each.branch_id);
+			this.held.add(card.branch_id);
+		}
 		this.#remember();
 		return 'done';
 	}
@@ -272,8 +352,10 @@ export class Library {
 		return this.#running;
 	}
 
-	async #fill(owed: boolean): Promise<Checked> {
+	/** `again`: this is the one fill again after an upgrade emptied the last (#838). */
+	async #fill(owed: boolean, again = false): Promise<Checked> {
 		const was = this.phase;
+		const began = Date.now();
 		const queue = [...this.#entries];
 		// Counted as Recipes counts: one per shelf card, each done once every
 		// version of it is in, so the total never moves under the cook (#809).
@@ -321,18 +403,31 @@ export class Library {
 		if (!(await keptAt('home_shelves', {}))) await keep(() => this.#kamosu.homeShelves({}));
 		const reader = async () => {
 			for (let card = queue.shift(); card && !stopped; card = queue.shift()) {
-				// The shelf's card, then every other version of it its Thread
-				// names, which the shelf's one-entry-per-Lineage never shows.
-				const versions = [card];
-				for (let entry = versions.shift(); entry && !stopped; entry = versions.shift()) {
+				// The shelf's card, then every other version of it the shelf
+				// names, which its one-entry-per-Lineage never shows.
+				const versions = versionsOf(card);
+				const owes: Awaited<ReturnType<typeof owing>>[] = [];
+				for (const entry of versions) owes.push(await owing(entry));
+				// One version saved since the phone kept it, and the copies of
+				// every version are behind: each one's Thread names the others,
+				// and each comparison two of them. The worker answers a read from
+				// the copy it holds, so they are marked behind first, and the
+				// worker asks Kamosu (#838).
+				const behind = owes.includes('behind');
+				if (behind) for (const entry of versions) await markBehind(entry.branch_id);
+				// Kamosu not reached: the marks come off, so each copy answers at
+				// once as it did, and the next start finds them behind again.
+				const unmark = async () => {
+					if (behind)
+						for (const entry of versions) await markBehind(entry.branch_id, { on: false });
+				};
+				for (const [at, entry] of versions.entries()) {
+					if (stopped) break;
+					if (owed && !behind && owes[at] === 'nothing') continue;
 					try {
-						if (!owed || (await missing(entry))) {
-							for (const sibling of await this.#read(entry)) {
-								if (this.held.has(sibling.branch_id)) continue;
-								this.held.add(sibling.branch_id);
-								versions.push(sibling);
-							}
-						}
+						await this.#read(entry);
+						// Kamosu did not answer, and the old copy did.
+						if (behind && (await answeredFromTheCopy(entry.branch_id))) stopped ??= 'unreached';
 					} catch (error) {
 						if (!(error instanceof OperationError) && !(error instanceof TypeError)) throw error;
 						// The network went, or the Session did: stop, and let the next
@@ -342,15 +437,29 @@ export class Library {
 						stopped ??= stopping(error);
 					}
 				}
+				if (stopped) await unmark();
 				if (!stopped) this.done += 1;
 			}
 		};
 		await Promise.all(Array.from({ length: AT_ONCE }, reader));
 
 		if (stopped) {
-			this.phase = was === 'kept' ? 'kept' : 'absent';
+			// Kept only where it still is: an upgrade's refill stopped part
+			// way leaves nothing to call kept, and offers it again (#838).
+			this.phase = was === 'kept' && this.filledAt ? 'kept' : 'absent';
 			return stopped;
 		}
+		// An upgrade emptied the reads while this ran (#838): what it read
+		// before that went with them, so it is not all here. Read it again.
+		// Whether or not a start has seen the note since: a start meanwhile
+		// is handed this fill, not a new one. Only a note from while it ran,
+		// so a clock put back never has it fill again, and once only.
+		const emptied = await readsEmptiedAt();
+		if (!again && emptied !== undefined && emptied >= began && emptied <= Date.now()) {
+			this.#emptiedSeen = emptied;
+			return this.#fill(false, true);
+		}
+		this.#refill = false;
 		this.filledAt = new Date();
 		this.#remember();
 		this.phase = 'kept';
@@ -363,12 +472,8 @@ export class Library {
 	 * and every other version of it laid over the reader's own, which is what
 	 * the switch compares against (#131) — so that opening any of them with no
 	 * network finds every answer that screen asks for.
-	 *
-	 * Answers the other versions of the recipe the Person may see, which the
-	 * shelf's one-entry-per-Lineage never named. The Thread answers only what
-	 * they may see, so every one it names is theirs to keep.
 	 */
-	async #read(entry: Entry): Promise<Entry[]> {
+	async #read(entry: Entry): Promise<void> {
 		const recipe = await this.#kamosu.getRecipe({ branch_id: entry.branch_id });
 		// What it puts on a Shopping List, so the list's rows can be worked out
 		// here with no network (#77, ADR 0024).
@@ -397,9 +502,6 @@ export class Library {
 		);
 		// The page's own rule for which is yours (#136).
 		const yours = yoursAmong(family);
-		// Every version is filled, Translations included: the Thread names only
-		// what this Person may see, and the page's language switch opens those.
-		const others = thread.branches.filter((each) => each.branch_id !== entry.branch_id);
 		for (const other of family) {
 			if (!yours || other.branch_id === yours.branch_id) continue;
 			try {
@@ -413,20 +515,66 @@ export class Library {
 				if (!(error instanceof OperationError) || unreachable(error)) throw error;
 			}
 		}
-		// No card picture: the shelf shows one card per Lineage, and it is this one's.
-		return others.map((each) => ({ branch_id: each.branch_id, main_photo: null }));
 	}
 }
 
 /** The network is gone, or the Session is: no point asking for the next recipe. */
 const unreachable = (error: OperationError) => !error.reached || error.sessionEnded;
 
+/** The page's service workers, where it can have any: a secure page in a browser with them. */
+function serviceWorkers(): ServiceWorkerContainer | undefined {
+	if (typeof navigator === 'undefined' || !('serviceWorker' in navigator) || !isSecureContext) {
+		return undefined;
+	}
+	return navigator.serviceWorker;
+}
+
+/**
+ * Call `then` each time an upgrade's service worker has taken this page and
+ * emptied what the phone kept (#838). A first visit's worker taking the page
+ * is no upgrade: `controlled()` already waits for that. Answers how to stop.
+ *
+ * The new worker takes the page as it starts, before it has emptied the
+ * reads, and the page's reads are answered meanwhile: a library looked at
+ * then finds every recipe still there, and the reads go a moment later. Seen
+ * in live acceptance. So `then` waits for the worker to have finished
+ * starting, `activated`, by when the reads are gone and the note says so.
+ */
+export function whenAnUpgradeTakesThePage(then: () => void): () => void {
+	const workers = serviceWorkers();
+	if (!workers) return () => {};
+	let nextChangeIsAnUpgrade = Boolean(workers.controller);
+	const changed = () => {
+		const upgrade = nextChangeIsAnUpgrade;
+		nextChangeIsAnUpgrade = true;
+		if (!upgrade) return;
+		const worker = workers.controller;
+		if (!worker || worker.state === 'activated') {
+			then();
+			return;
+		}
+		const settled = () => {
+			if (worker.state !== 'activated' && worker.state !== 'redundant') return;
+			stopWaiting();
+			if (worker.state === 'activated') then();
+		};
+		stopWaiting();
+		worker.addEventListener('statechange', settled);
+		stopWaiting = () => worker.removeEventListener('statechange', settled);
+	};
+	/** Stops waiting on a worker still starting, if one is. */
+	let stopWaiting = () => {};
+	workers.addEventListener('controllerchange', changed);
+	return () => {
+		workers.removeEventListener('controllerchange', changed);
+		stopWaiting();
+	};
+}
+
 /** Whether a service worker is answering this page's requests, so reading is keeping. */
 async function controlled(): Promise<boolean> {
-	if (typeof navigator === 'undefined' || !('serviceWorker' in navigator) || !isSecureContext) {
-		return false;
-	}
-	const workers = navigator.serviceWorker;
+	const workers = serviceWorkers();
+	if (!workers) return false;
 	if (workers.controller) return true;
 	// A first visit: the worker installs, then takes this page (`clients.claim`),
 	// however long that takes on a slow phone (#820). Until then the library
@@ -436,15 +584,33 @@ async function controlled(): Promise<boolean> {
 	});
 }
 
-/** Whether the phone still owes this recipe. */
-async function missing(entry: Entry): Promise<boolean> {
-	if (!(await keptAt('get_recipe', { branch_id: entry.branch_id }))) return true;
-	if (!(await keptAt('shopping_basis', { branch_id: entry.branch_id }))) return true;
-	if (!entry.main_photo) return false;
+/**
+ * Whether a read of this version marked behind was answered by the old copy
+ * after all, its own or its Thread or what it puts on a Shopping List: the
+ * worker answers with the copy when Kamosu is not reached (#838).
+ */
+async function answeredFromTheCopy(branchId: string): Promise<boolean> {
+	for (const operation of ['get_recipe', 'get_thread', 'shopping_basis'] as const) {
+		if (await stillBehind(operation, { branch_id: branchId })) return true;
+	}
+	return false;
+}
+
+/**
+ * What the phone still owes of this recipe: `nothing`; some of it,
+ * `missing`; or all of it again, `behind`, because the recipe was saved since
+ * the phone kept it (#838).
+ */
+async function owing(entry: Entry): Promise<'nothing' | 'missing' | 'behind'> {
+	if (!(await keptAt('get_recipe', { branch_id: entry.branch_id }))) return 'missing';
+	const head = await keptHead(entry.branch_id);
+	if (head !== undefined && head !== entry.head_version_id) return 'behind';
+	if (!(await keptAt('shopping_basis', { branch_id: entry.branch_id }))) return 'missing';
+	if (!entry.main_photo) return 'nothing';
 	const cached = await caches.match(`/api/photographs/${entry.main_photo}/card`, {
 		cacheName: PHOTOGRAPHS_CACHE,
 	});
-	return cached === undefined;
+	return cached === undefined ? 'missing' : 'nothing';
 }
 
 async function picture(url: string): Promise<void> {

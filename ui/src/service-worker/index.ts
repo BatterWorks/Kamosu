@@ -16,8 +16,8 @@
 import { self } from '$app/service-worker';
 import { version } from '$app/env';
 import { assets, immutable } from '$app/manifest';
-import { createWorker } from '#lib/offline/worker.js';
-import { ASSETS_CACHE, READS_CACHE } from '#lib/offline/reads.js';
+import { createWorker, emptyKeptReads } from '#lib/offline/worker.js';
+import { ASSETS_CACHE } from '#lib/offline/reads.js';
 
 /** This build's own files. Named by version, so an upgrade replaces them whole. */
 const SHELL = `kamosu-shell-${version}`;
@@ -81,21 +81,9 @@ self.addEventListener('activate', (event) => {
 					upgraded = true;
 				}
 			}
-			// **An upgrade throws the kept reads away.** A kept read is a copy
-			// of an answer the Catalogue of *that* build described, and an
-			// upgrade is free to change an Operation's shape — #86 moved a
-			// Shopping List's lines from an index to a path. Code written for
-			// the new shape reading a copy in the old one is the crash that
-			// cannot be caught, because nothing about the copy says which
-			// build wrote it.
-			//
-			// Discarding them costs almost nothing and the alternative is a
-			// shim per changed field, carried for ever. The database is the
-			// truth and this was only ever a copy (ADR 0003); the phone
-			// downloaded this worker moments ago, so it has a network, and
-			// `missing()` fetches back whatever the library still owes.
-			// Photographs are a separate cache and are untouched.
-			if (upgraded) await caches.delete(READS_CACHE);
+			// An upgrade throws the kept reads away, and notes when, so the
+			// library fetches them again at once (#838): `emptyKeptReads` says why.
+			if (upgraded) await emptyKeptReads(caches, Date.now());
 			// Take the page that installed this at once, so a first visit's reads
 			// start being kept without waiting for a second one.
 			await self.clients.claim();

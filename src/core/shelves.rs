@@ -113,7 +113,7 @@ impl Core {
                 let card = shelf_entry(
                     conn,
                     &own_cookbook_id,
-                    shown,
+                    of_lineage,
                     &title,
                     &reading_language,
                     &content,
@@ -415,19 +415,35 @@ const HOME_SHELF_SHOWN: usize = 12;
 /// unsearched shelf cannot drift into describing the same recipe differently.
 ///
 /// `own_cookbook_id` is the reader's own Cookbook, read once by the caller
-/// rather than once per entry.
+/// rather than once per entry. `of_lineage` is every Branch of the recipe the
+/// reader may see, the one the card opens first, as `shelf_of` answers it.
 pub(super) fn shelf_entry(
     conn: &Connection,
     own_cookbook_id: &str,
-    shown: &ShelfBranch,
+    of_lineage: &[ShelfBranch],
     title: &str,
     reading_language: &str,
     content: &Value,
     matched: Option<Value>,
 ) -> Result<Value, OpError> {
+    let shown = &of_lineage[0];
     Ok(json!({
         "lineage_id": shown.lineage_id,
         "branch_id": shown.branch_id,
+        // The Version this entry's Branch stands at, as `get_recipe` names
+        // it, so a phone that kept the recipe learns from the shelf alone
+        // whether its copy is behind (#838).
+        "head_version_id": shown.head_version_id,
+        // Every version of the recipe the reader may see, the one above
+        // included, each at its head, so that phone learns which of the
+        // other versions it keeps are behind without reading a Thread (#838).
+        "branches": of_lineage
+            .iter()
+            .map(|branch| json!({
+                "branch_id": branch.branch_id,
+                "head_version_id": branch.head_version_id,
+            }))
+            .collect::<Vec<_>>(),
         "title": title,
         "language": shown.language,
         // Whether this entry is being read in a Language the reader did not ask

@@ -1261,7 +1261,14 @@ describe('the Shopping List with no network, on a phone that kept the library (#
 		let preferences = { reading_language: 'fr', reading_measures: 'metric' };
 		const at = world({
 			search_recipes: () => ({
-				recipes: [{ branch_id: 'b_tart', main_photo: null }],
+				recipes: [
+					{
+						branch_id: 'b_tart',
+						main_photo: null,
+						head_version_id: 'v_tart',
+						branches: [{ branch_id: 'b_tart', head_version_id: 'v_tart' }],
+					},
+				],
 			}),
 			get_person: () => ({ person_id: 'p_1', name: 'Carl', is_operator: false }),
 			get_recipe: () => ({ ...recipe, branch_id: 'b_tart' }),

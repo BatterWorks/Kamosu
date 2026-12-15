@@ -8,9 +8,11 @@
  */
 
 import { describe, expect, it } from 'vitest';
-import { createWorker } from './worker';
+import { createWorker, emptyKeptReads } from './worker';
 import {
 	KEPT_HEADER,
+	markBehind,
+	readsEmptiedAt,
 	PHOTOGRAPHS_CACHE,
 	READS_CACHE,
 	canonical,
@@ -127,7 +129,19 @@ function world(
 	const later = () => {
 		clock.at += 60_000;
 	};
-	return { worker, stores, server, announced, reached, gone, call, settle, restarted, later };
+	return {
+		worker,
+		stores,
+		caches,
+		server,
+		announced,
+		reached,
+		gone,
+		call,
+		settle,
+		restarted,
+		later,
+	};
 }
 
 const ok = (result: unknown): Answer => ({ body: { ok: true, result } });
@@ -657,6 +671,55 @@ describe('what was kept', () => {
 	it('leaves another origin’s requests to the browser', () => {
 		const w = world(() => ok({}));
 		expect(w.worker.handle(new Request('https://example.com/x'), () => undefined)).toBe(undefined);
+	});
+});
+
+describe('a copy the library knows is behind (#838)', () => {
+	it("is asked of the server first, and the server's answer kept in its place", async () => {
+		let title = 'Tarte Tatin';
+		const w = world(() => ok({ title }));
+		await w.call('get_recipe', { branch_id: 'b_1' });
+		await w.call('get_thread', { branch_id: 'b_1' });
+		await w.call('get_recipe', { branch_id: 'b_2' });
+		await w.settle();
+
+		title = 'Tarte Tatin, more butter';
+		await markBehind('b_1', { storage: w.caches });
+		// Read again at once: a copy only marked owing would be answered from
+		// the phone, so the library would keep the copy it meant to replace.
+		expect((await w.call('get_recipe', { branch_id: 'b_1' })).result).toEqual({ title });
+		expect((await w.call('get_thread', { branch_id: 'b_1' })).result).toEqual({ title });
+		// Another recipe's copy is not behind, and is answered from the phone.
+		expect((await w.call('get_recipe', { branch_id: 'b_2' })).result).toEqual({
+			title: 'Tarte Tatin',
+		});
+		expect(w.server.asked).toHaveLength(5);
+		// The new copy carries no mark: the next ask is phone-first again.
+		await w.call('get_recipe', { branch_id: 'b_1' });
+		expect(w.server.asked).toHaveLength(5);
+	});
+
+	it('still answers with no network, the copy being the only one', async () => {
+		let reachable = true;
+		const w = world(() => (reachable ? ok({ title: 'Tarte Tatin' }) : 'unreachable'));
+		await w.call('get_recipe', { branch_id: 'b_1' });
+		await markBehind('b_1', { storage: w.caches });
+		reachable = false;
+		expect((await w.call('get_recipe', { branch_id: 'b_1' })).result).toEqual({
+			title: 'Tarte Tatin',
+		});
+	});
+});
+
+describe('an upgrade (#838)', () => {
+	it('empties the kept reads and notes when, so the library knows to fill again', async () => {
+		const w = world(() => ok({ title: 'Tarte Tatin' }));
+		await w.call('get_recipe', { branch_id: 'b_1' });
+		expect(await readsEmptiedAt(w.caches)).toBeUndefined();
+
+		await emptyKeptReads(w.caches, 5_000);
+		expect(w.stores.has(READS_CACHE)).toBe(false);
+		expect(await readsEmptiedAt(w.caches)).toBe(5_000);
 	});
 });
 
