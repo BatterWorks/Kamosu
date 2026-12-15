@@ -2099,7 +2099,8 @@ impl StepAmount {
 /// A sentence is not: *2 minutes*, *step 3* and *28–35 minutes* are numbers
 /// too, and the one test that tells an amount from any other number in prose
 /// is a Unit Kamosu can convert standing right after it. A range, `1–1½
-/// cups`, reads as nothing, exactly as it does on an Ingredient Line.
+/// cups` or `1 to 2 tbsp`, is one amount from its low end, as on an
+/// Ingredient Line, so both ends scale (#841).
 ///
 /// `language` is the Branch's Language, as for [`read_line`]: in English
 /// `1,020 g` is a thousand and twenty grams (#397). Only the amount is read
@@ -2155,36 +2156,170 @@ fn amount_at(
     let first = word(index)?;
     let opened = first.len() - first.trim_start_matches(['(', '[']).len();
 
-    // The amount: `1 1/2` before `1`, as on an Ingredient Line, and `680g`
-    // with its Unit written against it (#698).
-    let (amount, amount_words, glued) = [2, 1].into_iter().find_map(|take| {
+    // The amount: a range before anything else, then `1 and 1/2`, then `1
+    // 1/2` before `1`, as on an Ingredient Line, and `680g` with its Unit
+    // written against it (#698). The first one a Unit follows is the amount.
+    let start = words[index].0 + opened;
+    spelt_amount(lists, text, words, index, opened, language)
+        .into_iter()
+        .chain(figure_amount(lists, text, words, index, opened, language))
+        .find_map(|read| amount_with_unit(lists, text, words, index, start, read, language))
+}
+
+/// One reading of the amount at a word of a Step: the amount as Kamosu
+/// stores it, how many words it takes, and where its Unit sits when it is
+/// written against the last of them, `680g` or `1-2tbsp`.
+struct AmountRead {
+    amount: String,
+    words: usize,
+    glued: Option<(usize, usize)>,
+}
+
+/// The Unit of the closed set written against the end of the figures
+/// `text[from..to]` hold, `g` of `680g`, as where it starts and ends, and
+/// the figures before it. Nothing where no Unit is written against them.
+fn unit_against<'t>(
+    lists: &Words,
+    text: &'t str,
+    from: usize,
+    to: usize,
+    last_word_from: usize,
+) -> Option<(&'t str, (usize, usize))> {
+    // The Unit is against the last word's figures, so `to 2tbsp` of a
+    // range is looked for in `2tbsp` (#841).
+    let last = &text[last_word_from..to];
+    let (cut, _) = last.char_indices().find(|(_, c)| c.is_alphabetic())?;
+    if cut == 0 {
+        return None;
+    }
+    let unit_start = last_word_from + cut;
+    let unit_end = unit_start
+        + text[unit_start..to]
+            .trim_end_matches(|c: char| !c.is_alphanumeric() && c != '.')
+            .len();
+    let unit = &text[unit_start..unit_end];
+    // `180C` is an oven and `2t` too short to trust in a sentence.
+    if units::lone_letter(unit) {
+        return None;
+    }
+    lists.unit(unit)?;
+    Some((&text[from..unit_start], (unit_start, unit_end)))
+}
+
+/// **An amount a Step spells out over several words** (#841): a range,
+/// `1 to 2`, `2 or 3`, `1 - 2` or `1-2`, joined by a hyphen, a dash or one
+/// of the Language's [`Words::amount_ranges`], as [`range_words`] reads it
+/// on an Ingredient Line, and a whole number joined to a fraction, `1 and
+/// 1/2`, as [`spoken_amount`] reads it. Each opens with a figure: a Step's
+/// number said as a word is read nowhere.
+///
+/// A range's low end must be no higher than its high end, so `1-1/2` is the
+/// mixed number it is.
+fn spelt_amount(
+    lists: &Words,
+    text: &str,
+    words: &[(usize, usize)],
+    index: usize,
+    opened: usize,
+    language: &str,
+) -> Vec<AmountRead> {
+    let from = words[index].0 + opened;
+    let opening: Vec<&str> = words[index..words.len().min(index + LONGEST_RANGE)]
+        .iter()
+        .map(|(start, end)| &text[(*start).max(from)..*end])
+        .collect();
+    if !opening.first().is_some_and(|word| in_figures(word)) {
+        return Vec::new();
+    }
+    let a_range = |figures: &str| {
+        let read = with_thousands_read(figures, language);
+        units::parse_range_in(language, &read).map(|_| read)
+    };
+    let mut found = Vec::new();
+    for take in (1..=opening.len()).rev() {
+        let to = words[index + take - 1].1;
+        let range = range_words(lists, &opening[..take]) == Some(take);
+        if let Some(read) = range.then(|| a_range(&text[from..to])).flatten() {
+            found.push(AmountRead {
+                amount: read,
+                words: take,
+                glued: None,
+            });
+        } else if let Some((figures, glued)) =
+            unit_against(lists, text, from, to, words[index + take - 1].0)
+            && let Some(read) = a_range(figures)
+        {
+            found.push(AmountRead {
+                amount: read,
+                words: take,
+                glued: Some(glued),
+            });
+        }
+    }
+    if let Some((taken, digits)) = spoken_amount(lists, &opening)
+        && taken > 1
+        && units::parse_amount(&digits).is_some()
+    {
+        found.push(AmountRead {
+            amount: digits,
+            words: taken,
+            glued: None,
+        });
+    }
+    found
+}
+
+/// **The amount a Step writes in one or two words**: `1 1/2` before `1`, as
+/// on an Ingredient Line, and `680g` with its Unit written against it
+/// (#698).
+fn figure_amount(
+    lists: &Words,
+    text: &str,
+    words: &[(usize, usize)],
+    index: usize,
+    opened: usize,
+    language: &str,
+) -> Option<AmountRead> {
+    [2, 1].into_iter().find_map(|take| {
         let last = index + take - 1;
         let from = words[index].0 + opened;
         let to = words.get(last)?.1;
         let candidate = &text[from..to];
         let read = with_thousands_read(candidate, language);
         if units::parse_amount(&read).is_some() {
-            return Some((read, take, None));
+            return Some(AmountRead {
+                amount: read,
+                words: take,
+                glued: None,
+            });
         }
-        let (cut, _) = candidate.char_indices().find(|(_, c)| c.is_alphabetic())?;
-        let unit_start = from + cut;
-        if unit_start <= words[last].0 {
-            return None;
-        }
-        let figure = with_thousands_read(&candidate[..cut], language);
+        let (figures, glued) = unit_against(lists, text, from, to, words[last].0)?;
+        let figure = with_thousands_read(figures, language);
         units::parse_amount(&figure)?;
-        let unit_end = unit_start
-            + text[unit_start..to]
-                .trim_end_matches(|c: char| !c.is_alphanumeric() && c != '.')
-                .len();
-        let unit = &text[unit_start..unit_end];
-        // `180C` is an oven and `2t` too short to trust in a sentence.
-        if units::lone_letter(unit) {
-            return None;
-        }
-        lists.unit(unit)?;
-        Some((figure, take, Some((unit_start, unit_end))))
-    })?;
+        Some(AmountRead {
+            amount: figure,
+            words: take,
+            glued: Some(glued),
+        })
+    })
+}
+
+/// The amount `read` found at word `index` of a Step with the Unit that
+/// follows it, or nothing where no Unit of the closed set does.
+fn amount_with_unit(
+    lists: &Words,
+    text: &str,
+    words: &[(usize, usize)],
+    index: usize,
+    start: usize,
+    read: AmountRead,
+    language: &str,
+) -> Option<(StepAmount, usize)> {
+    let AmountRead {
+        amount,
+        words: amount_words,
+        glued,
+    } = read;
 
     // The Unit: the longest window the closed set recognises, `c. à s.` being
     // three words. Only its last word can carry the sentence's punctuation.
@@ -2225,7 +2360,6 @@ fn amount_at(
         after += 1;
     }
     let food = food_after(lists, &text[end..]);
-    let start = words[index].0 + opened;
     let each = one_pieces_share(lists, text, start, end);
     Some((
         StepAmount {
@@ -2242,8 +2376,9 @@ fn amount_at(
 }
 
 /// Whether the amount at `start..end` is one piece's share: a
-/// [`Words::step_each`] word before it in its clause, or straight after it,
-/// and not one that counts times, *each time* (#698).
+/// [`Words::step_each`] word before it in its clause, or after it as the
+/// code below says, or a [`Words::step_per`] word after it, and not one that
+/// counts times, *each time* (#698, #841).
 fn one_pieces_share(lists: &Words, text: &str, start: usize, end: usize) -> bool {
     let (from, to) = clause_around(text, start, end);
     let words = |part: &str| -> Vec<String> {
@@ -2260,8 +2395,30 @@ fn one_pieces_share(lists: &Words, text: &str, start: usize, end: usize) -> bool
                 .get(at + 1)
                 .is_some_and(|next| lists.step_each_time.has(next))
     };
+    // After the amount, a share is said with `per`, never `por el tamiz` nor
+    // `por 10 minutos` (#841).
+    let per_at = |words: &[String], at: usize| {
+        words.get(at).is_some_and(|word| lists.step_per.has(word))
+            && words.get(at + 1).is_some_and(|next| {
+                !lists.step_per_not.has(next) && !next.starts_with(|c: char| c.is_ascii_digit())
+            })
+    };
+    // Or with `each` straight after the amount, `280g each`, or after a word
+    // that gives it to each piece, `for each cookie`, `into each mould` (#841),
+    // and never `each of`: *1 tsp each of salt and pepper* is a teaspoon of
+    // each, and scales. Nor before a number, `cada 5 minutos`.
+    let after_each_at = |at: usize| {
+        each_at(&after, at)
+            && (at == 0
+                || at
+                    .checked_sub(1)
+                    .is_some_and(|given| lists.step_each_given.has(&after[given])))
+            && !after
+                .get(at + 1)
+                .is_some_and(|next| next == "of" || next.starts_with(|c: char| c.is_ascii_digit()))
+    };
     (0..before.len()).any(|at| each_at(&before, at))
-        || (each_at(&after, 0) && !after.get(1).is_some_and(|next| next == "of"))
+        || (0..after.len()).any(|at| after_each_at(at) || per_at(&after, at))
 }
 
 /// Where the clause of `text` that `start..end` sits in begins and ends: back to the mark before
@@ -2895,6 +3052,207 @@ mod tests {
         assert_eq!(found.len(), 2);
         assert_eq!(found[0].written(more), "1 cup");
         assert!(found[0].restated.is_none());
+    }
+
+    /// A range in a Step is one amount from its low end, as on an
+    /// Ingredient Line, so both ends scale (#841): `1 to 2 tbsp` read as
+    /// `2 tbsp` alone, and was drawn `1 to ¼ cup` doubled.
+    #[test]
+    fn a_step_range_is_one_amount_from_its_low_end() {
+        let range = |text: &str, language: &str| {
+            amounts_in_step(text, language)
+                .iter()
+                .map(|found| {
+                    (
+                        found.written(text).to_string(),
+                        found.amount.clone(),
+                        found.unit.clone(),
+                    )
+                })
+                .collect::<Vec<_>>()
+        };
+        let one = |written: &str, amount: &str, unit: &str| {
+            vec![(written.to_string(), amount.to_string(), unit.to_string())]
+        };
+        assert_eq!(
+            range("Add 1 to 2 tbsp water.", "en"),
+            one("1 to 2 tbsp", "1 to 2", "tbsp")
+        );
+        assert_eq!(
+            range("Add 2 or 3 tbsp water.", "en"),
+            one("2 or 3 tbsp", "2 or 3", "tbsp")
+        );
+        assert_eq!(
+            range("Add 1 - 2 tbsp water.", "en"),
+            one("1 - 2 tbsp", "1 - 2", "tbsp")
+        );
+        assert_eq!(
+            range("Add 1-2 tbsp water.", "en"),
+            one("1-2 tbsp", "1-2", "tbsp")
+        );
+        assert_eq!(
+            range("Add 1 1/2 to 2 cups stock.", "en"),
+            one("1 1/2 to 2 cups", "1 1/2 to 2", "cups")
+        );
+        assert_eq!(
+            range("Add 100-150g sugar.", "en"),
+            one("100-150g", "100-150", "g")
+        );
+        assert_eq!(
+            range("Add 1 to 2tbsp water.", "en"),
+            one("1 to 2tbsp", "1 to 2", "tbsp")
+        );
+        assert_eq!(
+            range("Ajouter 100 à 150g de sucre.", "fr"),
+            one("100 à 150g", "100 à 150", "g")
+        );
+        assert_eq!(
+            range("Ajouter 1 - 2 c. à s. d'eau.", "fr"),
+            one("1 - 2 c. à s.", "1 - 2", "c. à s.")
+        );
+        assert_eq!(
+            range("Añadir 1 – 2 cucharadas de agua.", "es"),
+            one("1 – 2 cucharadas", "1 – 2", "cucharadas")
+        );
+        assert_eq!(
+            range("Voeg 1 - 2 el water toe.", "nl"),
+            one("1 - 2 el", "1 - 2", "el")
+        );
+        assert_eq!(
+            range("Ajouter 1 à 2 c. à s. d'eau.", "fr"),
+            one("1 à 2 c. à s.", "1 à 2", "c. à s.")
+        );
+        assert_eq!(
+            range("Ajouter 100 ou 150 g de sucre.", "fr"),
+            one("100 ou 150 g", "100 ou 150", "g")
+        );
+        assert_eq!(
+            range("Añadir 1 a 2 cucharadas de agua.", "es"),
+            one("1 a 2 cucharadas", "1 a 2", "cucharadas")
+        );
+        assert_eq!(
+            range("Voeg 1 tot 2 el water toe.", "nl"),
+            one("1 tot 2 el", "1 tot 2", "el")
+        );
+        // A mixed number with a hyphen is one amount, not a range.
+        assert_eq!(
+            range("Add 1-1/2 cups milk.", "en"),
+            one("1-1/2 cups", "1-1/2", "cups")
+        );
+        // A range of minutes is still no amount.
+        assert!(amounts_in_step("Bake 28 to 35 minutes.", "en").is_empty());
+        // Scaled, both ends move, worded as an Ingredient Line's are.
+        let found = &amounts_in_step("Add 1 to 2 tbsp water.", "en")[0];
+        assert_eq!(
+            units::measured_line_in(
+                "en",
+                Some(&found.amount),
+                Some(&found.unit),
+                2.0,
+                units::Measures::AsWritten,
+                "en",
+                None,
+            )
+            .as_deref(),
+            Some("2-4 tbsp")
+        );
+    }
+
+    /// `1 and 1/2 cups` in a Step is one amount, as on an Ingredient Line
+    /// (#841): the `1/2 cups` alone was scaled.
+    #[test]
+    fn a_step_reads_a_mixed_number_joined_by_and_whole() {
+        let mixed = |text: &str, language: &str| {
+            let found = amounts_in_step(text, language);
+            assert_eq!(found.len(), 1, "{text}: {found:?}");
+            (
+                found[0].written(text).to_string(),
+                found[0].amount.clone(),
+                found[0].unit.clone(),
+            )
+        };
+        assert_eq!(
+            mixed("Add 1 and 1/2 cups flour.", "en"),
+            ("1 and 1/2 cups".into(), "1 1/2".into(), "cups".into())
+        );
+        assert_eq!(
+            mixed("Ajouter 1 et 1/2 tasse de lait.", "fr"),
+            ("1 et 1/2 tasse".into(), "1 1/2".into(), "tasse".into())
+        );
+        assert_eq!(
+            mixed("Añadir 1 y 1/2 tazas de leche.", "es"),
+            ("1 y 1/2 tazas".into(), "1 1/2".into(), "tazas".into())
+        );
+        assert_eq!(
+            mixed("Voeg 1 en 1/2 kopje melk toe.", "nl"),
+            ("1 en 1/2 kopje".into(), "1 1/2".into(), "kopje".into())
+        );
+        // Two amounts joined by `and` are still two.
+        let two = amounts_in_step("Add 1 cup flour and 2 cups milk.", "en");
+        assert_eq!(two.len(), 2);
+    }
+
+    /// A per-piece amount written with `per` or with `each` after the Food
+    /// keeps its amount at any Yield (#841).
+    #[test]
+    fn a_step_amount_per_piece_is_one_pieces_share() {
+        let each = |text: &str, language: &str| {
+            let found = amounts_in_step(text, language);
+            assert_eq!(found.len(), 1, "{text}: {found:?}");
+            found[0].each
+        };
+        assert!(each("Use ¼ cup batter per pancake.", "en"));
+        assert!(each("Roll 2 tbsp dough for each cookie.", "en"));
+        assert!(each("Pour 1 cup sauce over each.", "en"));
+        assert!(each("Verser 50 ml de pâte par crêpe.", "fr"));
+        assert!(each("Mettre 1 c. à s. de pâte dans chaque moule.", "fr"));
+        assert!(each("Usar 50 ml de masa por tortita.", "es"));
+        assert!(each("Poner 1 cucharada de masa por cada galleta.", "es"));
+        assert!(each("Gebruik 50 ml beslag per pannenkoek.", "nl"));
+        assert!(each("Doe 1 el beslag in elke vorm.", "nl"));
+        // `par`, `por` and `per` before what is no piece are no share.
+        assert!(!each("Remplacer 100 g de beurre par de l'huile.", "fr"));
+        assert!(!each("Ajouter 100 g de sucre par petites quantités.", "fr"));
+        assert!(!each("Pasar 200 g de harina por el tamiz.", "es"));
+        assert!(!each(
+            "Espolvorear 2 cucharadas de azúcar por encima.",
+            "es"
+        ));
+        assert!(!each("Añadir 200 ml de leche por tandas.", "es"));
+        // `each` after the Food gives the amount to each piece only after a
+        // word that says so, and never before a number.
+        assert!(!each(
+            "Add 1 cup flour and beat well after each addition.",
+            "en"
+        ));
+        assert!(!each("Add 1 cup flour and beat in each egg.", "en"));
+        assert!(!each(
+            "Incorporer 300 g de farine en battant après chaque ajout.",
+            "fr"
+        ));
+        assert!(!each("Añadir 1 l de caldo y remover cada 5 minutos.", "es"));
+        assert!(!each("Voeg 1 l bouillon toe en roer elke 2 minuten.", "nl"));
+        // `por` before a number is a time, and before the amount no share.
+        assert!(!each(
+            "Agregar 2 tazas de agua y cocinar por 10 minutos.",
+            "es"
+        ));
+        assert!(!each(
+            "Calentar por 2 minutos y añadir 200 ml de leche.",
+            "es"
+        ));
+        assert!(!each(
+            "Sear 3 minutes per side and add 2 tbsp butter.",
+            "en"
+        ));
+        assert!(!each(
+            "Bring 4 qt water to a boil and cook per package directions.",
+            "en"
+        ));
+        // An amount added each time still scales, after the Food too.
+        assert!(!each("Add 120 ml stock, stirring each time.", "en"));
+        assert!(!each("Add 120 ml stock each time the pan is dry.", "en"));
+        assert!(!each("Añade 50 ml de caldo cada vez.", "es"));
     }
 
     #[test]
@@ -3895,11 +4253,14 @@ mod tests {
     #[test]
     fn a_number_without_a_convertible_unit_is_not_an_amount() {
         let text = "Place 1 lb. ground chicken on it, leaving 1\"–2\" border. Bake 28–35 minutes, then 2 more minutes; scatter 8 oz. mozzarella, coarsely grated (1–1½ cups), on top at 425°.";
+        // The range in brackets is one amount, and scales at both ends
+        // (#841).
         assert_eq!(
             written(text),
             vec![
                 ("1 lb.", Some("ground chicken".into())),
                 ("8 oz.", Some("mozzarella".into())),
+                ("1–1½ cups", None),
             ]
         );
     }

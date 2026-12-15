@@ -23843,6 +23843,8 @@ async fn a_steps_amounts_reach_the_reader_converted_and_scaled_beside_the_text()
         json!([
             { "written": "1½ cups", "measured": ingredients[5] },
             { "written": "8 oz.", "measured": "about 225 g" },
+            // A range is one amount, converted at both ends (#841).
+            { "written": "1–1½ cups", "measured": "about 240-350 ml" },
         ])
     );
     assert_eq!(
@@ -23885,6 +23887,7 @@ async fn a_steps_amounts_reach_the_reader_converted_and_scaled_beside_the_text()
         json!([
             { "written": "1½ cups", "measured": "about 710 ml" },
             { "written": "8 oz.", "measured": "about 455 g" },
+            { "written": "1–1½ cups", "measured": "about 470-710 ml" },
         ])
     );
     assert_eq!(
@@ -23929,6 +23932,84 @@ async fn a_steps_amounts_reach_the_reader_converted_and_scaled_beside_the_text()
     assert_eq!(
         sifted["steps"][1],
         json!([{ "written": "1 cup", "measured": "about 240 ml" }])
+    );
+
+    // A Step naming the Food more shortly than its line does, `flour` of
+    // `all-purpose flour`, finds no line by name, and weighs its cup by
+    // the shipped Cup Weight of the Food it names, as the list does (#841).
+    let (_, short) = app.post_op(
+        "create_recipe",
+        Some(&key),
+        &json!({
+            "title": "Shortly named",
+            "ingredients": [{ "kind": "ingredient", "text": "2 cups all-purpose flour" }],
+            "steps": [{ "kind": "step", "text": "Whisk in 1 cup flour, then the rest." }],
+        })
+        .to_string(),
+    );
+    let short = &short["result"]["versions"][0]["measured"];
+    assert_eq!(short["ingredients"][0], json!("about 250 g"));
+    assert_eq!(
+        short["steps"][0],
+        json!([{ "written": "1 cup", "measured": "about 125 g" }])
+    );
+    // A figure set on that line's Food weighs the Step's cup as it weighs
+    // the list's, though the shipped table knows no cake flour.
+    let (_, cake) = app.post_op(
+        "create_recipe",
+        Some(&key),
+        &json!({
+            "title": "Cake flour",
+            "ingredients": [{ "kind": "ingredient", "text": "2 cups cake flour" }],
+            "steps": [{ "kind": "step", "text": "Whisk in 1 cup flour, then the rest." }],
+        })
+        .to_string(),
+    );
+    let cake_branch = cake["result"]["branch_id"].as_str().unwrap().to_string();
+    let (_, foods) = app.post_op("list_foods", Some(&key), "{}");
+    let cake_id = foods["result"]["foods"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|food| food["name"] == "cake flour")
+        .unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let (status, set) = app.post_op(
+        "set_food_cup_weight",
+        Some(&key),
+        &json!({ "food_id": cake_id, "cup_weight_grams": 150.0 }).to_string(),
+    );
+    assert_eq!(status, 200, "{set}");
+    let (_, reread) = app.post_op(
+        "get_recipe",
+        Some(&key),
+        &json!({ "branch_id": cake_branch }).to_string(),
+    );
+    let reread = &reread["result"]["versions"][0]["measured"];
+    assert_eq!(reread["ingredients"][0], json!("about 300 g"));
+    assert_eq!(
+        reread["steps"][0],
+        json!([{ "written": "1 cup", "measured": "about 150 g" }])
+    );
+    // In French, the line `farine de blé` ends in no `farine`: the Step's
+    // cup takes flour's shipped figure.
+    let (_, farine) = app.post_op(
+        "create_recipe",
+        Some(&key),
+        &json!({
+            "title": "Farine nommée court",
+            "language": "fr",
+            "ingredients": [{ "kind": "ingredient", "text": "2 tasses de farine de blé" }],
+            "steps": [{ "kind": "step", "text": "Ajouter 1 tasse de farine." }],
+        })
+        .to_string(),
+    );
+    assert_eq!(
+        farine["result"]["versions"][0]["measured"]["steps"][0],
+        json!([{ "written": "1 tasse", "measured": "about 125 g" }]),
+        "{farine}"
     );
 
     // A step already in the reader's measures is left alone as written, and

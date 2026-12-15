@@ -73,6 +73,7 @@ use crate::core::folded_for_search;
 use crate::dutch;
 use crate::language::UNKNOWN;
 use crate::reading::{self, ChoiceOption};
+use crate::units;
 use crate::words::{self, Grammar, Words};
 
 /// Whether a folded word is one of [`Words::step_for`] on a Branch in `language`.
@@ -217,8 +218,8 @@ fn words_of(lists: &Words, text: &str) -> Vec<Word> {
     marked
 }
 
-/// Two folded words are one word here if they differ by at most one trailing
-/// `s` — the plural tolerance a Step has always had. An accent
+/// Two folded words are one word here if they differ by a plural's ending,
+/// as [`same_to_the_accent`] reads it. An accent
 /// [`folded_word`] kept is not looked at, so *the vert* typed without it is
 /// still *thé vert*.
 fn same_word(lists: &Words, a: &str, b: &str) -> bool {
@@ -231,17 +232,44 @@ fn same_word(lists: &Words, a: &str, b: &str) -> bool {
             && same_to_the_accent(&folded_for_search(a), &folded_for_search(b)))
 }
 
-/// Two folded words that differ by at most one trailing `s`, an accent
-/// [`folded_word`] kept counting as a difference: *thé* and *thés* are one
-/// word here, and *the* is another.
+/// Two folded words that differ by at most one trailing `s`, or by a
+/// plural's `-es` or `-x`, an accent [`folded_word`] kept counting as a
+/// difference: *thé* and *thés* are one word here, and *the* is another.
 fn same_to_the_accent(a: &str, b: &str) -> bool {
-    a == b || singular(a) == b || singular(b) == a || plural_in_oes(a, b) || plural_in_oes(b, a)
+    a == b
+        || singular(a) == b
+        || singular(b) == a
+        || plural_in_es(a, b)
+        || plural_in_es(b, a)
+        || plural_in_x(a, b)
+        || plural_in_x(b, a)
 }
 
-/// Whether `plural` is `word` written with English's `-oes`: *tomatoes* is
-/// *tomato*, though *sloes* is still *sloe* by its `s` (#439).
-fn plural_in_oes(plural: &str, word: &str) -> bool {
-    word.ends_with('o') && plural.strip_suffix("es") == Some(word)
+/// Whether `plural` is `word` written with `-es`: English's *tomatoes* and
+/// *peaches* (#439), and Spanish's *limones*, *limón* folded, and *nueces*
+/// of *nuez* (#841). English, French and Spanish read one word file, so the
+/// ending is forgiven only after what takes it: an `o`, a `ch`, `sh` or `x`,
+/// and a Spanish `n`, `r` or `d`. After any other letter it would join
+/// French *ail* to *ailes* and *frais* to *fraises*.
+fn plural_in_es(plural: &str, word: &str) -> bool {
+    if let Some(stem) = plural.strip_suffix("ces")
+        && word.strip_suffix('z') == Some(stem)
+        && !stem.is_empty()
+    {
+        return true;
+    }
+    word.chars().count() > 2
+        && plural.strip_suffix("es") == Some(word)
+        && ["o", "ch", "sh", "x", "n", "r", "d"]
+            .iter()
+            .any(|end| word.ends_with(end))
+}
+
+/// Whether `plural` is `word` written with French's `-x`, after the `au`,
+/// `eu` or `ou` that takes it: *poireaux*, *choux* (#841).
+fn plural_in_x(plural: &str, word: &str) -> bool {
+    ["au", "eu", "ou"].iter().any(|end| word.ends_with(end))
+        && plural.strip_suffix('x') == Some(word)
 }
 
 /// A word with one trailing `s` taken off, for telling whether two lines hold
@@ -264,6 +292,17 @@ struct Line {
     one_food: bool,
     /// Whether the line offers a choice and is named by its options (#697).
     choice: bool,
+    /// The amount and Unit the line's Reading holds, which a Step writing
+    /// the same picks it by among lines of one Food (#841).
+    measure: Option<(String, String)>,
+}
+
+/// An amount a Step writes, and the folded words of what it measures: the
+/// `2 tbsp` and `soy sauce` of *marinate in 2 tbsp soy sauce* (#841).
+struct StepMeasure {
+    amount: String,
+    unit: String,
+    food: Vec<String>,
 }
 
 /// A run of a name's words that may stand for the line: whether it is the
@@ -778,6 +817,10 @@ pub fn step_uses(
                     section: sections[index],
                     one_food,
                     choice,
+                    measure: reading["amount"]
+                        .as_str()
+                        .zip(reading["unit"].as_str())
+                        .map(|(amount, unit)| (amount.to_string(), unit.to_string())),
                 })
             })
             .collect(),
@@ -792,7 +835,30 @@ pub fn step_uses(
                 return None;
             }
             let text = row["text"].as_str()?;
-            let uses = recipe.uses_of(&words_of(lists, text), &earlier, &mut own_section);
+            let measures: Vec<StepMeasure> =
+                reading::amounts_in_step(text, language.unwrap_or(UNKNOWN))
+                    .into_iter()
+                    .map(|amount| StepMeasure {
+                        food: amount
+                            .food
+                            .as_deref()
+                            .map(|food| {
+                                split_words(lists, food, &[])
+                                    .into_iter()
+                                    .map(|(word, _)| word)
+                                    .collect()
+                            })
+                            .unwrap_or_default(),
+                        amount: amount.amount,
+                        unit: amount.unit,
+                    })
+                    .collect();
+            let uses = recipe.uses_of(
+                &words_of(lists, text),
+                &measures,
+                &earlier,
+                &mut own_section,
+            );
             earlier.used.extend(&uses.lines);
             earlier.cooked.extend(&uses.cooked);
             Some(uses.lines)
@@ -1394,12 +1460,13 @@ impl Recipe<'_> {
         found
     }
 
-    /// The lines one Step uses, given the lines earlier Steps already used
-    /// and the section the Step before worked in, which this updates to the
-    /// section this Step works in.
+    /// The lines one Step uses, given the amounts it writes, the lines
+    /// earlier Steps already used and the section the Step before worked in,
+    /// which this updates to the section this Step works in.
     fn uses_of(
         &self,
         step: &[Word],
+        measures: &[StepMeasure],
         earlier: &Earlier,
         own_section: &mut Option<usize>,
     ) -> StepUses {
@@ -1635,9 +1702,27 @@ impl Recipe<'_> {
                     place.lines.retain(|&line| self.line(line).section == own);
                 }
             }
-            // One food on several lines: the first no earlier Step used. Two
-            // lines this place names in full are one food, *butter* and
-            // *butter or oil* (#695).
+            // One food on several lines: the one whose amount the Step
+            // writes for it (#841), and otherwise the first no earlier Step
+            // used. Two lines this place names in full are one food, *butter*
+            // and *butter or oil* (#695).
+            let named = &step[at.0..at.0 + at.1];
+            let writes_amount_of = |line: usize| {
+                let Some((amount, unit)) = &self.line(line).measure else {
+                    return false;
+                };
+                measures.iter().any(|measure| {
+                    measure.food.windows(named.len()).any(|run| {
+                        run.iter()
+                            .zip(named)
+                            .all(|(word, named)| same_word(lists, word, &named.text))
+                    }) && units::same_measure(
+                        self.language.unwrap_or(UNKNOWN),
+                        (&measure.amount, &measure.unit),
+                        (amount, unit),
+                    )
+                })
+            };
             let in_full = |line: usize| {
                 kept.iter().any(|(mention, _)| {
                     mention.line == line
@@ -1655,11 +1740,19 @@ impl Recipe<'_> {
                         self.line(other).food == *food || (in_full(index) && in_full(other))
                     })
                     .collect();
-                let chosen = same
+                let by_amount: Vec<usize> = same
                     .iter()
                     .copied()
-                    .find(|line| !used_before.contains(line))
-                    .unwrap_or(same[0]);
+                    .filter(|&line| writes_amount_of(line))
+                    .collect();
+                let chosen = match by_amount[..] {
+                    [only] => only,
+                    _ => same
+                        .iter()
+                        .copied()
+                        .find(|line| !used_before.contains(line))
+                        .unwrap_or(same[0]),
+                };
                 if chosen == index {
                     uses.push(index);
                 }
@@ -2283,6 +2376,162 @@ mod tests {
                 &["salt", "salt", "water"]
             ),
             [step(&[0, 2]), step(&[1]), step(&[0])],
+        );
+    }
+
+    /// [`uses_in`], each line read as an amount, a Unit and a target.
+    fn uses_measured(
+        language: Option<&str>,
+        steps: &[&str],
+        lines: &[(&str, &str, &str)],
+    ) -> Vec<Option<Vec<usize>>> {
+        let steps: Vec<Value> = steps
+            .iter()
+            .map(|text| json!({ "kind": "step", "text": text }))
+            .collect();
+        let ingredients: Vec<Value> = lines
+            .iter()
+            .map(|(amount, unit, target)| {
+                json!({ "kind": "ingredient", "text": format!("{amount} {unit} {target}") })
+            })
+            .collect();
+        let readings: Vec<Value> = lines
+            .iter()
+            .map(|(amount, unit, target)| {
+                json!({ "amount": amount, "unit": unit, "target": target })
+            })
+            .collect();
+        step_uses(&steps, &ingredients, &readings, language, NO_DISH)
+    }
+
+    /// Of two lines of one Food, a Step writing the amount of one shows that
+    /// one, whichever no earlier Step used (#841).
+    #[test]
+    fn a_step_writing_a_lines_amount_shows_that_line() {
+        let soy = [
+            ("1", "tbsp", "soy sauce"),
+            ("2", "tbsp", "soy sauce"),
+            ("1", "lb", "chicken"),
+        ];
+        assert_eq!(
+            uses_measured(
+                Some("en"),
+                &[
+                    "Marinate the chicken in 2 tbsp soy sauce.",
+                    "Stir in the soy sauce to serve.",
+                ],
+                &soy
+            ),
+            [step(&[1, 2]), step(&[0])],
+        );
+        // A Step writing no amount still takes the first no Step used.
+        assert_eq!(
+            uses_measured(
+                Some("en"),
+                &[
+                    "Marinate the chicken in the soy sauce.",
+                    "Stir in the soy sauce to serve.",
+                ],
+                &soy
+            ),
+            [step(&[0, 2]), step(&[1])],
+        );
+        // An amount neither line holds says nothing.
+        assert_eq!(
+            uses_measured(
+                Some("en"),
+                &["Marinate the chicken in 3 tbsp soy sauce."],
+                &soy
+            ),
+            [step(&[0, 2])],
+        );
+        assert_eq!(
+            uses_measured(
+                Some("fr"),
+                &["Mariner le poulet dans 2 c. à s. de sauce soja."],
+                &[
+                    ("1", "c. à s.", "sauce soja"),
+                    ("2", "c. à s.", "sauce soja"),
+                    ("500", "g", "poulet"),
+                ]
+            ),
+            [step(&[1, 2])],
+        );
+    }
+
+    /// A French `-x` and a Spanish `-es` plural are the word, as an `s` is
+    /// (#841).
+    #[test]
+    fn a_spanish_or_dutch_step_writing_a_lines_amount_shows_that_line() {
+        assert_eq!(
+            uses_measured(
+                Some("es"),
+                &["Marinar el pollo con 2 cucharadas de salsa de soja."],
+                &[
+                    ("1", "cucharada", "salsa de soja"),
+                    ("2", "cucharadas", "salsa de soja"),
+                    ("500", "g", "pollo"),
+                ]
+            ),
+            [step(&[1, 2])],
+        );
+        assert_eq!(
+            uses_measured(
+                Some("nl"),
+                &["Marineer de kip in 2 el sojasaus."],
+                &[
+                    ("1", "el", "sojasaus"),
+                    ("2", "el", "sojasaus"),
+                    ("500", "g", "kip"),
+                ]
+            ),
+            [step(&[1, 2])],
+        );
+    }
+
+    #[test]
+    fn a_french_or_spanish_plural_links_its_line() {
+        assert_eq!(
+            uses_in(
+                Some("fr"),
+                &["Émincer les poireaux et les faire revenir."],
+                &["poireau"]
+            ),
+            [step(&[0])],
+        );
+        assert_eq!(
+            uses_in(
+                Some("fr"),
+                &["Ajouter les choux de Bruxelles."],
+                &["chou de Bruxelles"]
+            ),
+            [step(&[0])],
+        );
+        assert_eq!(
+            uses_in(Some("es"), &["Exprimir los limones."], &["limón"]),
+            [step(&[0])],
+        );
+        assert_eq!(
+            uses_in(Some("es"), &["Picar los pimientos."], &["pimiento"]),
+            [step(&[0])],
+        );
+        assert_eq!(
+            uses_in(Some("es"), &["Picar las nueces."], &["nuez"]),
+            [step(&[0])],
+        );
+        assert_eq!(
+            uses_in(Some("en"), &["Slice the peaches."], &["peach"]),
+            [step(&[0])],
+        );
+        // The ending is forgiven only after what takes it: wings are no
+        // garlic, and strawberries no fresh cheese.
+        assert_eq!(
+            uses_in(Some("fr"), &["Enfourner les ailes."], &["ail"]),
+            [step(&[])],
+        );
+        assert_eq!(
+            uses_in(Some("fr"), &["Laver les fraises."], &["frais"]),
+            [step(&[])],
         );
     }
 

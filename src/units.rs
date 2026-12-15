@@ -2487,7 +2487,7 @@ fn in_tools(millilitres: f64) -> Option<Carried> {
 /// **A range written as an amount**, `500-700` or `2 to 3`, as its two ends
 /// (ADR 0060). The same test the line reader makes: two amounts joined by a
 /// hyphen, a dash or one of the Language's range words.
-fn parse_range_in(language: &str, text: &str) -> Option<(f64, f64)> {
+pub(crate) fn parse_range_in(language: &str, text: &str) -> Option<(f64, f64)> {
     let lists = words::of(language);
     let parts: Vec<&str> = text.split_whitespace().collect();
     let joined = parts

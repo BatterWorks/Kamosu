@@ -1719,7 +1719,13 @@ pub(super) fn measured_for_version(
                         .food
                         .as_deref()
                         .and_then(|food| line_named_first(&readings, food));
-                    let cup_weight = line.and_then(|reading| reading.cup_weight);
+                    let cup_weight = match line {
+                        Some(reading) => reading.cup_weight,
+                        None => amount
+                            .food
+                            .as_deref()
+                            .and_then(|food| unnamed_cup_weight(&readings, food)),
+                    };
                     let a_cans_size =
                         units::opens_with_a_container(&text[amount.end..], written_in_language)
                             && container_sizes.iter().any(|(size, unit)| {
@@ -1906,7 +1912,31 @@ fn line_named_first<'a>(readings: &'a [Measurable], food: &str) -> Option<&'a Me
         .map(|(_, reading)| reading)
 }
 
-/// Every Reading on a Version that could carry a measurement, with the/// Every Reading on a Version that could carry a measurement, with the
+/// **The Cup Weight of a Step's amount no line is named by** (#841): `1 cup
+/// flour` beside the line `2 cups all-purpose flour`. The Cup Weight of the
+/// line whose name ends in the words the Step names, as the list gives it, a
+/// figure set on its Food included, and otherwise the shipped one of the Food
+/// the Step names. Two such lines that disagree give no line's figure.
+fn unnamed_cup_weight(readings: &[Measurable], food: &str) -> Option<f64> {
+    let food = folded_for_search(food);
+    let weights: Vec<f64> = readings
+        .iter()
+        .filter(|reading| {
+            reading.target.as_deref().is_some_and(|target| {
+                folded_for_search(target.trim())
+                    .strip_suffix(food.as_str())
+                    .is_some_and(|before| before.ends_with([' ', '-']))
+            })
+        })
+        .filter_map(|reading| reading.cup_weight)
+        .collect();
+    match weights[..] {
+        [first, ..] if weights.iter().all(|weight| *weight == first) => Some(first),
+        _ => units::shipped_cup_weight([food.as_str()]),
+    }
+}
+
+/// Every Reading on a Version that could carry a measurement, with the
 /// effective Cup Weight of the Food it points at.
 ///
 /// **Effective** is the whole point: the figure somebody set on the Food wins,

@@ -279,10 +279,27 @@ step_other_forms = [
     "granulés", "semoule",
 ]
 step_each = [
-    "chacun", "chacune", "chacuns", "chacunes",
+    "chacun", "chacune", "chacuns", "chacunes", "chaque",
 ]
 step_each_time = [
     "fois",
+]
+# Before `chaque` after a Step's amount, the words that give the amount to
+# each piece (#841). `à` is left out: *à chaque ajout* is after each addition.
+step_each_given = [
+    "dans", "sur", "pour",
+]
+# `par` is a share unless an article follows it, *remplacer par de l'huile*,
+# or a word for how or in what portions, *par petites quantités*.
+step_per = [
+    "par",
+]
+step_per_not = [
+    "le", "la", "les", "l", "un", "une", "des", "du", "de", "d", "dessus",
+    "dessous", "petites", "petits", "petite", "petit", "exemple", "contre",
+    "rapport", "endroits", "moments", "fois", "cuillerées", "poignées",
+    "portions", "morceaux", "tranches", "couches", "étapes", "ailleurs",
+    "ici", "là", "dedans", "dehors", "terre", "moitié",
 ]
 
 # --- Reading a paste ---

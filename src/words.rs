@@ -771,6 +771,26 @@ word_lists! {
     /// rather than a piece: *add 120 ml each **time***, *cada **vez***.
     step_each_time: Loose,
 
+    /// The words before a [`step_each`](Self::step_each) word after a Step's
+    /// amount that give the amount to each piece: *2 tbsp dough **for** each
+    /// cookie*, *1 c. à s. de pâte **dans** chaque moule* (#841). After any
+    /// other, *beat well after each addition*, the amount still scales.
+    step_each_given: Loose,
+
+    /// The words that make an amount in a Step one piece's share as
+    /// [`step_each`](Self::step_each) does, *¼ cup batter **per** pancake*,
+    /// read after the amount in its clause (#841). Each is also a word for
+    /// *by* or *through*, so it is a share only when what follows it is no
+    /// number, *por 10 minutos*, and none of [`step_per_not`](Self::step_per_not).
+    step_per: Loose,
+
+    /// What after a [`step_per`](Self::step_per) word makes it something
+    /// else than a share: an article, *par **de** l'huile*, *por **el**
+    /// tamiz*, a word saying how or where, *por **encima***, or the
+    /// portions a food goes in by, *par **petites** quantités*, *por
+    /// **tandas***, *por **cucharadas***.
+    step_per_not: Loose,
+
     /// What a Step may call a food by that its name never holds, each with
     /// the names it stands for: *the mince* is the *ground pork* (#697). Beside
     /// a stock in a choice, a food named here is what the stock is of (#725).
