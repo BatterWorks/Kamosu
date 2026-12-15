@@ -751,7 +751,9 @@ src/units.rs        Units, scaling and conversion: the closed set of Units,
                     the one subordinate line beside an Ingredient Line,
                     rounded and worded (ADR 0016)
   durations.rs      the timer a Step offers, read out of its text (#157)
-  temperatures.rs   the oven a Step offers in the other system (#150)
+  temperatures.rs   each temperature a Step offers in the other system:
+                    an oven on the ladder (#150), and one the Step reads on
+                    a thermometer by arithmetic (#842)
 src/video_link.rs   a link to an Instagram, YouTube or TikTok post told
                     apart from the code each share adds: what two links are
                     matched by, also as `link_identity` in SQL, and what a

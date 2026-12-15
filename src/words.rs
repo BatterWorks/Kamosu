@@ -141,8 +141,9 @@ pub struct Durations {
     minute: Loose,
     hour: Loose,
     quarter_hour: Loose,
-    /// The duration words above that are shortened, `hr`, `min`: a full stop
-    /// after one ends no sentence, so *1 hr. 15 min.* is one duration (#842).
+    /// The short spellings of the duration words above, `hr`, `min`: a full
+    /// stop after one ends no sentence, so *1 hr. 15 min.* is one duration
+    /// (#842).
     abbreviated: Loose,
 }
 
@@ -540,16 +541,32 @@ word_lists! {
     degrees: Exact,
 
     /// The words that tie a temperature to a thermometer rather than an
-    /// oven's dial (#842): the thermometer itself, a sugar syrup and its
-    /// stages, and oil and frying. A temperature whose nearest such word in
-    /// its sentence is nearer than any of [`oven_ties`](Self::oven_ties)
-    /// converts by arithmetic. See `units::temperatures::read_on`.
+    /// oven's dial wherever they sit in its sentence (#842): the thermometer
+    /// itself, a sugar syrup's stages, frying, and a joint's inside. A
+    /// temperature whose nearest such word is nearer than any of
+    /// [`oven_ties`](Self::oven_ties) converts by arithmetic. See
+    /// `units::temperatures::read_on`.
     thermometer_ties: Loose,
 
     /// The words that tie a temperature to an oven's dial, which keeps the
     /// ladder however near a thermometer word sits: *oven*, *bake*, *roast*,
     /// *preheat* (#842).
     oven_ties: Loose,
+
+    /// The word before a tie that undoes it (#842): an *air fryer* has a dial
+    /// and a *Dutch oven* is a pot.
+    ties_undone_by: Loose,
+
+    /// What is heated to a temperature on a thermometer, oil, sugar or syrup,
+    /// which ties it there only when named right before it, at most two
+    /// words before one of [`heated_to`](Self::heated_to): *heat the oil to
+    /// 180 °C* (#842). Anywhere else it is an ingredient, *tossed in olive
+    /// oil at 200 °C*.
+    heated_to_it: Loose,
+
+    /// The word straight before a temperature that something is heated to:
+    /// *to*, *à*, *tot* (#842).
+    heated_to: Loose,
 
     /// The word that adds a duration's smaller unit to it, *1 hour **and** 15
     /// minutes* (#842). It counts only where the smaller unit is named after

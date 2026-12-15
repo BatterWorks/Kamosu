@@ -169,9 +169,18 @@ degrees = [
 # A temperature read on a thermometer, which converts by arithmetic, and one
 # set on an oven's dial, which keeps the ladder (#842).
 thermometer_ties = [
-    "thermometer", "thermometers", "probe", "candy", "sugar", "syrup",
-    "caramel", "stage", "ball", "crack", "thread", "oil", "fry", "frying",
-    "fryer", "registers", "register", "reads", "internal",
+    "thermometer", "thermometers", "probe", "candy", "stage", "ball", "crack",
+    "thread", "fry", "frying", "fried", "fryer", "internal", "registers",
+    "register", "reads",
+]
+heated_to_it = [
+    "oil", "sugar", "syrup", "caramel", "fat", "lard",
+]
+heated_to = [
+    "to", "reaches", "reach",
+]
+ties_undone_by = [
+    "air", "dutch",
 ]
 oven_ties = [
     "oven", "ovens", "bake", "baking", "baked", "roast", "roasting",

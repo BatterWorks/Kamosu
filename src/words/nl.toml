@@ -197,8 +197,14 @@ taken_from = ["sap", "rasp", "schil"]
 # --- Timers and ovens in a Step's text ---
 degrees = ["graden", "graad"]
 thermometer_ties = [
-    "thermometer", "suikerthermometer", "kernthermometer", "suiker", "siroop",
-    "karamel", "olie", "frituurolie", "frituur", "frituren", "frituurpan",
+    "thermometer", "suikerthermometer", "kernthermometer", "kerntemperatuur",
+    "frituren", "frituur", "frituurpan", "frituurolie", "frituurvet",
+]
+heated_to_it = [
+    "olie", "suiker", "siroop", "karamel", "vet",
+]
+heated_to = [
+    "tot", "op",
 ]
 oven_ties = ["oven", "heteluchtoven", "voorverwarmen", "voorverwarmde"]
 timer_adds = ["en"]

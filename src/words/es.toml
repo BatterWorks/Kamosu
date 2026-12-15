@@ -129,8 +129,13 @@ degrees = [
     "grados",
 ]
 thermometer_ties = [
-    "termómetro", "sonda", "azúcar", "almíbar", "caramelo", "aceite",
-    "freír", "fríe", "fritura", "freidora",
+    "termómetro", "sonda", "freír", "fríe", "fritura", "interna",
+]
+heated_to_it = [
+    "aceite", "azúcar", "almíbar", "caramelo",
+]
+heated_to = [
+    "a", "hasta", "alcance",
 ]
 oven_ties = [
     "horno", "hornear", "hornea", "hornee", "precalentar", "precalienta",

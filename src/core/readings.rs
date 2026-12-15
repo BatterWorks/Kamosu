@@ -1702,13 +1702,14 @@ pub(super) fn measured_for_version(
             let Some(text) = line["text"].as_str() else {
                 return Value::Null;
             };
-            let oven = units::step_temperature_in(
+            let ovens = units::step_temperature_in(
                 written_in_language,
                 text,
                 measures,
                 language,
                 written_in,
             )
+            .into_iter()
             .map(|oven| (oven.start, oven.written(text), oven.measured));
             // The Step is read in the Language it is written in, and the
             // additions worded in the reader's (#397).
@@ -1799,7 +1800,7 @@ pub(super) fn measured_for_version(
                     }?;
                     Some((amount.start, amount.written(text), measured))
                 });
-            let mut conversions: Vec<_> = oven.into_iter().chain(amounts).collect();
+            let mut conversions: Vec<_> = ovens.chain(amounts).collect();
             if conversions.is_empty() {
                 return Value::Null;
             }
