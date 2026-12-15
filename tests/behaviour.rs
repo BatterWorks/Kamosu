@@ -34225,11 +34225,10 @@ async fn an_as_cooked_is_read_against_the_version_cooked_by_the_one_pairing() {
 async fn promotion_keeps_the_name_a_version_was_given_and_never_un_names_it() {
     let app = support::spawn_app();
     let (key, branch_id, _lineage, _kitchen) = recipe_ready_to_cook(&app, "Stéphane");
-    let attempt_id = cooking_katsu(&app, &key, &branch_id);
 
-    // A Version somebody named. Promoting inside the collapse window folds into
-    // this very Version, and a save naming nothing writes the name away — the
-    // trap `promote_attempt_photograph` records next door.
+    // A Version somebody named, and then cooked. Keeping the cooking folds
+    // into this very Version (#209), and a save naming nothing must not
+    // write the name away.
     let mut named = katsu_as_written();
     named["branch_id"] = json!(branch_id);
     named["name"] = json!("Sunday version");
@@ -34238,22 +34237,11 @@ async fn promotion_keeps_the_name_a_version_was_given_and_never_un_names_it() {
     named["steps"][2]["text"] = json!("Servir avec le riz, bien chaud");
     let (status, saved) = app.post_op("save_recipe_version", Some(&key), &named.to_string());
     assert_eq!(status, 200, "{saved}");
-    let (_, before) = app.post_op(
-        "get_thread",
-        Some(&key),
-        &json!({ "branch_id": branch_id }).to_string(),
-    );
-    assert_eq!(
-        before["result"]["versions"]
-            .as_array()
-            .unwrap()
-            .last()
-            .unwrap()["name"],
-        json!("Sunday version"),
-        "the Version is named before anything is promoted: {before}"
-    );
+    let attempt_id = cooking_katsu(&app, &key, &branch_id);
 
-    let mut cooked = katsu_as_written();
+    let mut cooked = named.clone();
+    cooked.as_object_mut().unwrap().remove("branch_id");
+    cooked.as_object_mut().unwrap().remove("name");
     cooked["ingredients"][1]["text"] = json!("150 g de riz");
     let (_, deviated) = app.post_op(
         "set_as_cooked",
@@ -34271,7 +34259,7 @@ async fn promotion_keeps_the_name_a_version_was_given_and_never_un_names_it() {
     assert_eq!(
         promoted["result"]["collapsed"],
         json!(true),
-        "this promotion is inside the collapse window, which is what makes the name losable"
+        "a promotion onto the Version cooked folds into it, which is what makes the name losable"
     );
 
     let (_, thread) = app.post_op(
@@ -34288,6 +34276,209 @@ async fn promotion_keeps_the_name_a_version_was_given_and_never_un_names_it() {
         head["name"],
         json!("Sunday version"),
         "promoting a cooking must not quietly un-name the Version it folds into"
+    );
+}
+
+/// **Keeping a cooking never folds away the edit made since** (#832). The cook
+/// starts cooking, then adds a Note to the recipe, all inside the hour, then
+/// keeps what they cooked. The promotion starts from the Version cooked, not
+/// the head, so it is a Version of its own and the Note's Version stays in
+/// the chain. No ageing: the window is the point.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn keeping_a_cooking_inside_the_hour_keeps_the_edit_made_since() {
+    let app = support::spawn_app();
+    let (key, branch_id, _lineage, _kitchen) = recipe_ready_to_cook(&app, "Stéphane");
+    let attempt_id = cooking_katsu(&app, &key, &branch_id);
+
+    let mut cooked = katsu_as_written();
+    cooked["ingredients"][1]["text"] = json!("150 g de riz");
+    let (_, deviated) = app.post_op(
+        "set_as_cooked",
+        Some(&key),
+        &json!({ "attempt_id": attempt_id, "as_cooked": cooked }).to_string(),
+    );
+    assert_ne!(deviated["result"]["as_cooked"], json!(null), "{deviated}");
+
+    let (status, edited) = app.post_op(
+        "edit_recipe",
+        Some(&key),
+        &json!({ "branch_id": branch_id, "note": "Riz japonais de préférence." }).to_string(),
+    );
+    assert_eq!(status, 200, "{edited}");
+    let with_the_note = edited["result"]["version_id"].as_str().unwrap().to_string();
+
+    let (status, promoted) = app.post_op(
+        "promote_as_cooked",
+        Some(&key),
+        &json!({ "attempt_id": attempt_id, "branch_id": branch_id }).to_string(),
+    );
+    assert_eq!(status, 200, "{promoted}");
+    assert_eq!(promoted["result"]["collapsed"], json!(false), "{promoted}");
+    assert_eq!(
+        promoted["result"]["parent_version_id"],
+        json!(with_the_note),
+        "the cooking lands on top of the edit, never in place of it"
+    );
+
+    let (_, thread) = app.post_op(
+        "get_thread",
+        Some(&key),
+        &json!({ "branch_id": branch_id }).to_string(),
+    );
+    assert!(
+        thread["result"]["versions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|v| v["version_id"] == json!(with_the_note)),
+        "the Version with the Note is still in the chain: {thread}"
+    );
+}
+
+/// **Keeping a cooking keeps the recipe's pictures** (#832). The cooking
+/// screen sends the Steps as kind and text only, and the Main Photo of the
+/// Version cooked. The Main Photo, and the photo of each Step the cooking's
+/// Step pairs with, come from the recipe as it stands when the cooking is
+/// kept; every word comes from the cooking.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn keeping_a_cooking_keeps_every_step_photo_and_the_main_photo() {
+    let app = support::spawn_app();
+    let (key, branch_id, _lineage, _kitchen) = recipe_ready_to_cook(&app, "Stéphane");
+    let main = upload_a_picture(&app, &key, 10);
+    let breading = upload_a_picture(&app, &key, 20);
+    let frying = upload_a_picture(&app, &key, 30);
+    let serving = upload_a_picture(&app, &key, 50);
+    let mut pictured = katsu_as_written();
+    pictured["branch_id"] = json!(branch_id);
+    pictured["main_photo"] = json!(main);
+    pictured["steps"][0]["photo"] = json!(breading);
+    pictured["steps"][1]["photo"] = json!(frying);
+    pictured["steps"][2]["photo"] = json!(serving);
+    let (status, saved) = app.post_op("save_recipe_version", Some(&key), &pictured.to_string());
+    assert_eq!(status, 200, "{saved}");
+    let attempt_id = cooking_katsu(&app, &key, &branch_id);
+
+    // The recipe sent back word for word, as the screen sends it, is a
+    // cooking as written: its pictures left off are no change.
+    let mut as_written = katsu_as_written();
+    as_written["main_photo"] = json!(main);
+    let (_, unchanged) = app.post_op(
+        "set_as_cooked",
+        Some(&key),
+        &json!({ "attempt_id": attempt_id, "as_cooked": as_written }).to_string(),
+    );
+    assert_eq!(unchanged["result"]["as_cooked"], json!(null), "{unchanged}");
+
+    // As the screen sends it: no Step photo, and one Step reworded, one added.
+    let mut cooked = katsu_as_written();
+    cooked["main_photo"] = json!(main);
+    cooked["steps"][1]["text"] = json!("Frire jusqu'à bien dorer");
+    cooked["steps"].as_array_mut().unwrap().insert(
+        2,
+        json!({ "kind": "step", "text": "Égoutter sur du papier" }),
+    );
+    let (_, deviated) = app.post_op(
+        "set_as_cooked",
+        Some(&key),
+        &json!({ "attempt_id": attempt_id, "as_cooked": cooked }).to_string(),
+    );
+    assert_ne!(deviated["result"]["as_cooked"], json!(null), "{deviated}");
+
+    let (status, promoted) = app.post_op(
+        "promote_as_cooked",
+        Some(&key),
+        &json!({ "attempt_id": attempt_id, "branch_id": branch_id }).to_string(),
+    );
+    assert_eq!(status, 200, "{promoted}");
+
+    let head = head_content(&app, &key, &branch_id);
+    assert_eq!(head["main_photo"], json!(main), "{head}");
+    let steps = head["steps"].as_array().unwrap();
+    let photo_of = |text: &str| {
+        steps
+            .iter()
+            .find(|step| step["text"] == json!(text))
+            .unwrap_or_else(|| panic!("no Step {text}: {head}"))["photo"]
+            .clone()
+    };
+    assert_eq!(photo_of("Paner les escalopes"), json!(breading));
+    assert_eq!(
+        photo_of("Frire jusqu'à bien dorer"),
+        json!(frying),
+        "a reworded Step is the same Step, and keeps its picture"
+    );
+    assert_eq!(photo_of("Égoutter sur du papier"), Value::Null);
+    assert_eq!(photo_of("Servir avec le riz"), json!(serving));
+
+    // The kept cooking is known as kept, its As Cooked standing in the
+    // chain, and so is another cooking of the same Version with the same
+    // words: the promotion band offers neither again.
+    let second = cooking_katsu(&app, &key, &branch_id);
+    let (_, again) = app.post_op(
+        "set_as_cooked",
+        Some(&key),
+        &json!({ "attempt_id": second, "as_cooked": cooked }).to_string(),
+    );
+    let (_, attempts) = app.post_op("list_attempts", Some(&key), &json!({}).to_string());
+    for entry in attempts["result"]["attempts"].as_array().unwrap() {
+        assert_eq!(
+            entry["as_cooked"]["version_id"], promoted["result"]["version_id"],
+            "{entry} {again}"
+        );
+    }
+}
+
+/// **Keeping a cooking leaves the picture it gave the recipe** (#832). The
+/// diary offers both on one entry: make its photo the recipe's picture, then
+/// keep its changes. The cooking's own Main Photo is the one it was cooked
+/// with, and the recipe's newer one wins.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn keeping_a_cooking_after_promoting_its_photo_keeps_the_picture() {
+    let app = support::spawn_app();
+    let (key, branch_id, _lineage, _kitchen) = recipe_ready_to_cook(&app, "Stéphane");
+    let plated = upload_a_picture(&app, &key, 60);
+    let attempt_id = cooking_katsu(&app, &key, &branch_id);
+    let mut cooked = katsu_as_written();
+    cooked["ingredients"][1]["text"] = json!("150 g de riz");
+    let (_, deviated) = app.post_op(
+        "set_as_cooked",
+        Some(&key),
+        &json!({ "attempt_id": attempt_id, "as_cooked": cooked }).to_string(),
+    );
+    assert_ne!(deviated["result"]["as_cooked"], json!(null), "{deviated}");
+    let (status, finished) = app.post_op(
+        "finish_attempt",
+        Some(&key),
+        &json!({ "attempt_id": attempt_id, "photographs": [plated] }).to_string(),
+    );
+    assert_eq!(status, 200, "{finished}");
+
+    let (status, pictured) = app.post_op(
+        "promote_attempt_photograph",
+        Some(&key),
+        &json!({ "attempt_id": attempt_id, "photograph_id": plated, "branch_id": branch_id })
+            .to_string(),
+    );
+    assert_eq!(status, 200, "{pictured}");
+    let (status, promoted) = app.post_op(
+        "promote_as_cooked",
+        Some(&key),
+        &json!({ "attempt_id": attempt_id, "branch_id": branch_id }).to_string(),
+    );
+    assert_eq!(status, 200, "{promoted}");
+
+    let head = head_content(&app, &key, &branch_id);
+    assert_eq!(head["main_photo"], json!(plated), "{head}");
+    assert_eq!(head["ingredients"][1]["text"], json!("150 g de riz"));
+
+    // Its As Cooked gained the recipe's picture, and names the Version kept,
+    // so the cooking reads as kept.
+    let (_, attempts) = app.post_op("list_attempts", Some(&key), &json!({}).to_string());
+    let entry = &attempts["result"]["attempts"][0];
+    assert_eq!(entry["id"], json!(attempt_id));
+    assert_eq!(
+        entry["as_cooked"]["version_id"], promoted["result"]["version_id"],
+        "{entry}"
     );
 }
 
