@@ -2364,6 +2364,23 @@ pub const MIGRATIONS: &[Migration] = &[
         "#,
         ..Migration::SQL_ONLY
     },
+    Migration {
+        version: 77,
+        description: "the database remembers the newest Backup it took (#837)",
+        sql: r#"
+        -- The moment of the newest Backup this database took, written before
+        -- each archive's snapshot so the archive holds its own moment. A
+        -- database put back from a Backup or a Snapshot remembers less than
+        -- the backups/ folder holds, and the rotation deletes nothing until
+        -- an Operator says the restore is settled (ADR 0064). One row or none:
+        -- none until the first Backup this release takes.
+        CREATE TABLE backup_record (
+            id            INTEGER PRIMARY KEY CHECK (id = 1),
+            newest_stamp  TEXT NOT NULL
+        );
+        "#,
+        ..Migration::SQL_ONLY
+    },
 ];
 
 /// Migration 41's Rust half: a correction carried forward by a later save.

@@ -561,7 +561,9 @@ src/admission.rs    what a request must meet before a Door reads it: the
                     deadline, the cap on requests at once, a stranger's
                     small body, and which Origin is the instance's own (#368)
 src/backups.rs      a Backup: one archive of the database and the
-                    Photographs, three kept at three distances (ADR 0039)
+                    Photographs, a daily, a weekly, two monthly and one
+                    taken by hand, the rotation paused after a restore
+                    (ADR 0039, ADR 0064)
 src/bundles.rs      a Bundle: one recipe's worth of Vault, written as a zip of
                     readable notes and a .kamosu/ sidecar (ADR 0020)
 src/calendar_file.rs
@@ -655,7 +657,8 @@ src/core/           the Core, one file per area, all adding to one `Core`:
                     one `kamosu-security` log line (#371, the
                     docs site's /en/run/security/)
   keeping_backups.rs
-                    taking and listing Backups
+                    taking and listing Backups, the last failure, and
+                    carrying on after a restore (#837)
   shared.rs         the few helpers several areas call and none owns
 src/cookbook_migration.rs
                     migration 36's Rust half: every recipe moved from the

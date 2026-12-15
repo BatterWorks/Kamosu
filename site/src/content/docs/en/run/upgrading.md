@@ -215,6 +215,13 @@ With a Snapshot put back, anything saved since the upgrade is gone from
 Kamosu: the Snapshot is the database as it was just before it. The copy from
 step 3 still holds it.
 
+The Backups the newer release took stay in `backups/`. Kamosu takes and
+deletes none on its own until you say you are done with them, as
+[After restoring](/en/run/backups/#after-restoring) says. A release from
+before this pause came in does not wait: it replaces them as they come due,
+the daily within a day. Copy any you need out of `kamosu-data/backups/` before
+starting it.
+
 ## What next
 
 The Snapshot covers an upgrade. For everything else, see

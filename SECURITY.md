@@ -30,7 +30,7 @@ not a company with a response time.
 - **Make an Operator key only for an agent that looks after the instance.** An
   Operator's other keys act as an ordinary cook's, so an agent tricked by what
   it reads cannot rewrite the House Notes every later agent follows.
-- **Back up `/data`.** Kamosu keeps three Backups under `/data/backups` and
+- **Back up `/data`.** Kamosu keeps its Backups under `/data/backups` and
   never sends one anywhere. Getting them off the machine is your job.
 - **Read the Security Record now and then, or watch its log lines.**
   Settings › Sign-in history lists each sign-in, wrong passwords at your

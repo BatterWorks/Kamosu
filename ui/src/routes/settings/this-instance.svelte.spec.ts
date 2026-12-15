@@ -21,7 +21,11 @@ import Upkeep from './upkeep/+page.svelte';
 import { renderScreen, type ScreenComponent } from '../../testing/render';
 import type { Answers } from '#lib/api/stand-in.js';
 import { setLocale } from '#lib/paraglide/runtime.js';
-import type { ListFoodsOutput, RereadIngredientLinesOutput } from '#lib/api/catalogue.js';
+import type {
+	ListBackupsOutput,
+	ListFoodsOutput,
+	RereadIngredientLinesOutput,
+} from '#lib/api/catalogue.js';
 
 type Food = ListFoodsOutput['foods'][number];
 
@@ -71,6 +75,8 @@ const quiet: Answers = {
 				size_bytes: 21_895_835,
 			},
 		],
+		paused: false,
+		last_failure: null,
 	},
 	list_merge_suggestions: { suggestions: [] },
 	list_foods: { foods: [flour, farine] },
@@ -905,6 +911,52 @@ describe("This instance's pages", () => {
 		expect(screen.getByRole('link', { name: 'Get' })).toHaveAttribute(
 			'href',
 			'/api/backups/kamosu-backup-daily-20260920T175418Z.zip',
+		);
+	});
+
+	it('names the archive an Operator took apart from the rotation’s (#837)', async () => {
+		renderScreen(Backups, {
+			...quiet,
+			list_backups: {
+				backups: [
+					{
+						name: 'kamosu-backup-manual-20260921T091500Z.zip',
+						slot: 'manual',
+						taken_at: '2026-09-21T09:15:00Z',
+						size_bytes: 21_900_000,
+					},
+				],
+				paused: false,
+				last_failure: null,
+			},
+		});
+		expect(await screen.findByText(/taken by hand · 21\.9 MB/)).toBeInTheDocument();
+	});
+
+	it('says the rotation is paused after a restore, and carries on when asked (#837)', async () => {
+		const { kamosu } = renderScreen(Backups, {
+			...quiet,
+			list_backups: { ...(quiet.list_backups as ListBackupsOutput), paused: true },
+			resume_backups: { backups: [] },
+		});
+		expect(await screen.findByText(/Paused after a restore/)).toBeInTheDocument();
+		kamosu.answer('list_backups', { ...(quiet.list_backups as ListBackupsOutput), paused: false });
+		await fireEvent.click(screen.getByRole('button', { name: 'Carry on taking Backups' }));
+		expect(await screen.findByText(/Backups carry on/)).toHaveAttribute('role', 'status');
+		expect(screen.queryByText(/Paused after a restore/)).not.toBeInTheDocument();
+		expect(kamosu.calls.filter((call) => call.operation === 'resume_backups')).toHaveLength(1);
+	});
+
+	it('says when the last Backup failed and why (#837)', async () => {
+		renderScreen(Backups, {
+			...quiet,
+			list_backups: {
+				...(quiet.list_backups as ListBackupsOutput),
+				last_failure: { at: '2026-09-21T03:00:00Z', why: 'cannot write the Backup: No space left' },
+			},
+		});
+		expect(await screen.findByRole('alert')).toHaveTextContent(
+			/The last Backup failed .*cannot write the Backup: No space left/,
 		);
 	});
 

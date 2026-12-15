@@ -63,6 +63,7 @@ pub const SECURITY_EVENTS: &[&str] = &[
     "runner_key_minted",
     "runner_key_revoked",
     "backup_fetched",
+    "backups_resumed",
     "invite_revoked",
     "recovery_link_revoked",
 ];

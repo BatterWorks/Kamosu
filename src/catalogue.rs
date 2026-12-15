@@ -655,11 +655,12 @@ pub static OPERATIONS: LazyLock<Vec<Operation>> = LazyLock::new(|| {
             summary: "Take a Backup now, as a Job. A Backup is one archive \
                       holding a consistent copy of the database and every \
                       Photograph, written beside the database under /data. \
-                      Kamosu keeps three — one taken daily, one weekly, one \
-                      monthly — and takes them on its own; this asks for one \
-                      now. A Job because an archive is the size of the \
-                      library. It is never sent anywhere: fetch the bytes at \
-                      GET /api/backups/<name>.",
+                      Kamosu takes its own on a rotation: a daily, a weekly \
+                      and two monthly ones. This writes a `manual` one, \
+                      which replaces only the previous `manual` one and never \
+                      one of the rotation's. A Job because an archive is the \
+                      size of the library. It is never sent anywhere: fetch \
+                      the bytes at GET /api/backups/<name>.",
             permission: Permission::Operator,
             kind: Kind::Job,
             write: true,
@@ -674,7 +675,7 @@ pub static OPERATIONS: LazyLock<Vec<Operation>> = LazyLock::new(|| {
         },
         Operation {
             name: "list_backups",
-            summary: "The Backups this instance holds, newest first. Each can be fetched at GET /api/backups/<name>, under the same Credential as any Operation.",
+            summary: "The Backups this instance holds, newest first. Each can be fetched at GET /api/backups/<name>, under the same Credential as any Operation. `paused` is true after a restore or a return to the release before: the folder holds a Backup newer than the database, and Kamosu takes and deletes none on its own until resume_backups says the restore is settled. `last_failure` says when the last Backup failed and why, until one succeeds.",
             permission: Permission::Operator,
             kind: Kind::Immediate,
             write: false,
@@ -684,8 +685,49 @@ pub static OPERATIONS: LazyLock<Vec<Operation>> = LazyLock::new(|| {
             in_demo: InDemo::GoesThrough,
             job_lane: JobLane::ByCaller,
             input_schema: empty_input(),
-            output_schema: json!({ "type": "object", "properties": { "backups": backups_schema() }, "required": ["backups"], "additionalProperties": false }),
+            output_schema: json!({
+                "type": "object",
+                "properties": {
+                    "backups": backups_schema(),
+                    "paused": { "type": "boolean" },
+                    "last_failure": {
+                        "type": ["object", "null"],
+                        "properties": {
+                            "at": { "type": "string" },
+                            "why": { "type": "string" },
+                        },
+                        "required": ["at", "why"],
+                        "additionalProperties": false,
+                    },
+                },
+                "required": ["backups", "paused", "last_failure"],
+                "additionalProperties": false,
+            }),
             handler: crate::operations::list_backups,
+        },
+        Operation {
+            name: "resume_backups",
+            summary: "Say a restore is settled, so the Backups carry on. \
+                      After a restore or a return to the \
+                      release before, list_backups says `paused`: Kamosu \
+                      takes and deletes no Backup on its own, so the newer \
+                      ones stay to pick work back out of. Once this is \
+                      called, each place drops back to what it keeps (of the \
+                      Backups taken by hand while paused, only the newest \
+                      stays) and the rotation replaces the newer ones as they \
+                      come due. Does nothing when the rotation is not paused. \
+                      Refused as busy while a Backup is being taken.",
+            permission: Permission::Operator,
+            kind: Kind::Immediate,
+            write: true,
+            session_only: false,
+            job_key: JobKey::Never,
+            add_only_key: false,
+            in_demo: InDemo::Refused,
+            job_lane: JobLane::ByCaller,
+            input_schema: empty_input(),
+            output_schema: json!({ "type": "object", "properties": { "backups": backups_schema() }, "required": ["backups"], "additionalProperties": false }),
+            handler: crate::operations::resume_backups,
         },
         Operation {
             name: "mint_runner_key",
@@ -9441,7 +9483,7 @@ fn backups_schema() -> Value {
                 // promised a field the server has never sent — a Backup list
                 // would have rendered a blank where "daily" belongs, while a
                 // stand-in test built on the declaration passed.
-                "slot": { "enum": ["daily", "weekly", "monthly"] },
+                "slot": { "enum": ["daily", "weekly", "monthly", "manual"] },
                 "taken_at": { "type": "string" },
                 "size_bytes": { "type": "integer" },
             },

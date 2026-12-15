@@ -1,5 +1,7 @@
 # A Backup is three archives at three distances
 
+_(Changed by [ADR 0064](./0064-backups-pause-after-a-restore-and-keep-two-monthlies.md), 2026-12-15: the monthly place keeps two archives, "Take one now" writes a `manual` archive of its own rather than the daily, the database remembers the newest Backup it took so that after a restore or a return to the release before the rotation takes and deletes nothing until an Operator says the restore is settled, and every archive is synced before it takes its name. "Kamosu keeps exactly three", "`take_backup` asks for the daily slot by name" and the overlap that "lasts a day" below no longer hold as written. What is owed is still read off the files; whether the rotation is paused is read from the database.)_
+
 A **Backup** is one archive holding a consistent copy of the database and every **Photograph** ([#78](https://github.com/BatterWorks/Kamosu/issues/78)). Kamosu keeps exactly **three** of them under `/data/backups`, and what distinguishes the three is not which is newest but **how far back each one reaches**:
 
 | Slot | Replaced | Reaches back |

@@ -184,6 +184,12 @@ export function say(event: SecurityEvent): Said {
 				under: under(saidBy(event)),
 				warn: false,
 			};
+		case 'backups_resumed':
+			return {
+				line: m.security_backups_resumed(),
+				under: under(saidBy(event)),
+				warn: false,
+			};
 		case 'invite_revoked':
 			return {
 				line: detail.operator ? m.security_operator_invite_revoked() : m.security_invite_revoked(),

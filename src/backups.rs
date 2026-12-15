@@ -1,9 +1,17 @@
 //! A **Backup**: one archive an instance can be restored from — a consistent
-//! database snapshot together with the Photographs (#78, ADR 0039).
+//! database snapshot together with the Photographs (#78, ADR 0039, ADR 0064).
 //!
-//! Three archives are kept, on three cadences: one taken every day, one every
-//! week, one every month. Each place holds exactly one file, and taking a new
-//! one is what prunes the old one, so the directory settles at three.
+//! The rotation keeps archives on three cadences: one taken every day, one
+//! every week, and two monthly ones, so some archive always reaches back a
+//! month (#837). "Take one now" writes an archive of its own, `manual`, which
+//! the rotation never touches. A fresh archive in a place is what lets the one
+//! it replaces go, and it goes only once the new one is whole on disk.
+//!
+//! **A database put back stops the deleting.** Each Backup writes its own
+//! moment into the database before the snapshot, so a database restored from
+//! a Backup or a Snapshot remembers less than the folder holds. While it does,
+//! the rotation takes nothing and deletes nothing, until an Operator says the
+//! restore is settled ([`resume`]).
 //!
 //! Restoring one is stopping Kamosu, deleting `kamosu.db` and its `-wal` and
 //! `-shm` neighbours, and unzipping the archive over `/data`. Deleting the
@@ -25,32 +33,45 @@
 
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
-use rusqlite::Connection;
+use rusqlite::{Connection, OptionalExtension};
 use serde_json::{Value, json};
 
 use crate::core::OpError;
-use crate::db::DATABASE_FILE;
+use crate::db::{DATABASE_FILE, Db};
 use crate::photographs;
 
-/// **Exactly one Backup is taken at a time**, the same rule Meaning Search's
-/// index build holds itself to and for the same two reasons. Two runs in one
-/// second would write each other's working file; two runs a minute apart would
-/// each have read the directory before the other placed anything, so neither
-/// could prune what the other left, and the ceiling of three would break.
-static TAKING_ONE: Mutex<()> = Mutex::new(());
+/// **Exactly one Backup is taken at a time** in one data folder, the same rule
+/// Meaning Search's index build holds itself to and for the same two reasons.
+/// Two runs in one second would write each other's working file; two runs a
+/// minute apart would each have read the directory before the other placed
+/// anything, so neither could prune what the other left, and the count kept
+/// would break. One lock per folder, so instances in one process (tests run
+/// many) never wait on each other.
+static TAKING_ONE: Mutex<Vec<(PathBuf, Arc<Mutex<()>>)>> = Mutex::new(Vec::new());
 
-/// Whether a run takes a Backup only where one is owed, or takes the daily one
-/// regardless. Written as a choice rather than a `bool` so the call site says
-/// which it means.
+/// The lock that holds Backups in `data_dir` to one at a time.
+fn taking_one(data_dir: &Path) -> Arc<Mutex<()>> {
+    let mut locks = TAKING_ONE
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if let Some((_, lock)) = locks.iter().find(|(dir, _)| dir == data_dir) {
+        return lock.clone();
+    }
+    let lock = Arc::new(Mutex::new(()));
+    locks.push((data_dir.to_path_buf(), lock.clone()));
+    lock
+}
+
+/// Whether a run is the rotation's or an Operator's. Written as a choice
+/// rather than a `bool` so the call site says which it means.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Ask {
     /// The hourly tick: take only what the calendar owes.
     WhenDue,
-    /// An Operator asking by name: take the daily one whether it is owed or
-    /// not, because somebody asking for a Backup is usually about to do
-    /// something to the server.
+    /// An Operator asking by name: one `manual` archive, whatever the
+    /// calendar says, and never in a place the rotation keeps (#837).
     Now,
 }
 
@@ -63,54 +84,71 @@ const WORKING_PREFIX: &str = ".taking-";
 /// "leave it alone", so the present moment is written as a zero-sized step.
 const THIS_MOMENT: &str = "+0 days";
 
+/// How long saying a restore is settled waits for a Backup being taken.
+const RESUME_WAITS: std::time::Duration = std::time::Duration::from_secs(10);
+
 /// Where Backups live under `/data` — a directory of their own, as every other
 /// kind of file Kamosu keeps has, so listing them never means sieving `/data`.
 pub fn backups_dir(data_dir: &Path) -> PathBuf {
     data_dir.join("backups")
 }
 
-/// Which of the three places an archive holds, and therefore how long it holds
-/// it before a fresh one takes it (ADR 0039).
+/// Which place an archive holds, and therefore how long it holds it before a
+/// fresh one takes it (ADR 0039, ADR 0064).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Slot {
     /// Yesterday: replaced every day.
     Daily,
     /// The past week: replaced every seventh day.
     Weekly,
-    /// The past month: replaced every thirtieth day.
+    /// The past month: a new one every thirtieth day, and the one before
+    /// kept beside it until the new one is a month old.
     Monthly,
+    /// The last one an Operator asked for. The rotation never takes it.
+    Manual,
 }
 
 impl Slot {
-    /// Newest cadence first, which is also the order slots are filled in — the
-    /// daily archive is written first and the others are copied from it.
-    pub const ALL: [Slot; 3] = [Slot::Daily, Slot::Weekly, Slot::Monthly];
+    /// Every place, in the order a run fills them: the first is written and
+    /// the others are copied from it.
+    pub const ALL: [Slot; 4] = [Slot::Daily, Slot::Weekly, Slot::Monthly, Slot::Manual];
+
+    /// The places the hourly tick keeps.
+    const ROTATION: [Slot; 3] = [Slot::Daily, Slot::Weekly, Slot::Monthly];
 
     pub fn as_str(self) -> &'static str {
         match self {
             Slot::Daily => "daily",
             Slot::Weekly => "weekly",
             Slot::Monthly => "monthly",
+            Slot::Manual => "manual",
         }
     }
 
     fn parse(name: &str) -> Option<Self> {
-        match name {
-            "daily" => Some(Slot::Daily),
-            "weekly" => Some(Slot::Weekly),
-            "monthly" => Some(Slot::Monthly),
-            _ => None,
+        Slot::ALL.into_iter().find(|slot| slot.as_str() == name)
+    }
+
+    /// How old this place's newest archive is allowed to get, written as
+    /// SQLite reads a date modifier, so the ages are measured on the same
+    /// clock and in the same calendar as every other timestamp in Kamosu.
+    /// The manual place is never owed one.
+    fn age_allowed(self) -> Option<&'static str> {
+        match self {
+            Slot::Daily => Some("-1 day"),
+            Slot::Weekly => Some("-7 days"),
+            Slot::Monthly => Some("-30 days"),
+            Slot::Manual => None,
         }
     }
 
-    /// How old this place's archive is allowed to get, written as SQLite reads
-    /// a date modifier — so the ages are measured on the same clock and in the
-    /// same calendar as every other timestamp in Kamosu.
-    fn age_allowed(self) -> &'static str {
+    /// How many archives this place keeps. Two monthly ones, because one
+    /// alone is retaken beside a weekly of two days before, and then nothing
+    /// reaches back further than that for a week (#837).
+    fn kept(self) -> usize {
         match self {
-            Slot::Daily => "-1 day",
-            Slot::Weekly => "-7 days",
-            Slot::Monthly => "-30 days",
+            Slot::Monthly => 2,
+            Slot::Daily | Slot::Weekly | Slot::Manual => 1,
         }
     }
 }
@@ -181,6 +219,10 @@ fn archive_name(slot: Slot, stamp: &str) -> String {
 }
 
 /// Every Backup this instance holds, newest first.
+///
+/// Only a file under an archive's own name is one. A run writes under a
+/// working name and renames the file only once it is whole and on disk, so
+/// nothing part-written ever carries an archive's name (#837).
 pub fn list(data_dir: &Path) -> Result<Vec<Archive>, OpError> {
     let dir = backups_dir(data_dir);
     let entries = match std::fs::read_dir(&dir) {
@@ -223,17 +265,63 @@ pub fn archive_path(data_dir: &Path, name: &str) -> Result<PathBuf, OpError> {
     Ok(backups_dir(data_dir).join(name))
 }
 
-/// Take a Backup if any of the three places is due for one, and answer what
-/// the instance holds afterwards.
+/// The moment of the newest Backup this database took, or nothing before the
+/// first one this release takes.
+fn recorded(conn: &Connection) -> Result<Option<String>, OpError> {
+    conn.query_row(
+        "SELECT newest_stamp FROM backup_record WHERE id = 1",
+        [],
+        |row| row.get(0),
+    )
+    .optional()
+    .map_err(|e| OpError::internal(format!("cannot read the newest Backup's moment: {e}")))
+}
+
+fn write_record(conn: &Connection, stamp: &str) -> Result<(), OpError> {
+    conn.execute(
+        "INSERT INTO backup_record (id, newest_stamp) VALUES (1, ?1) \
+         ON CONFLICT (id) DO UPDATE SET newest_stamp = excluded.newest_stamp",
+        [stamp],
+    )
+    .map(|_| ())
+    .map_err(|e| OpError::internal(format!("cannot write the newest Backup's moment: {e}")))
+}
+
+/// Whether the rotation is paused: the folder holds an archive newer than
+/// any this database took, which is what a database put back from a Backup
+/// or a Snapshot looks like (#837). A database that has taken none under
+/// this release is not paused, because it cannot tell.
+pub fn is_paused(conn: &Connection, held: &[Archive]) -> Result<bool, OpError> {
+    Ok(recorded(conn)?.is_some_and(|newest| held.iter().any(|archive| archive.stamp > newest)))
+}
+
+/// A second connection to the database, for the snapshot alone, which WAL is
+/// what makes safe (ADR 0028). The Core's stays free the whole time, so a
+/// Backup never stops the instance answering. It only ever reads: the moment
+/// a Backup takes is written through the Core's own connection, so it never
+/// commits between another transaction's read and its write (#837).
+fn open_for_the_snapshot(data_dir: &Path) -> Result<Connection, OpError> {
+    Connection::open(data_dir.join(DATABASE_FILE))
+        .map_err(|e| OpError::internal(format!("cannot open the database to back it up: {e}")))
+}
+
+/// Take what is owed, and answer what the instance holds afterwards.
 ///
-/// An empty place counts as due, so the first run of a new instance fills all
-/// three at once. That is deliberate: an instance with no past has nothing
-/// further back to reach for, and the three pull apart from there as each
-/// comes due.
-pub fn run(data_dir: &Path, ask: Ask) -> Result<Value, OpError> {
+/// For the tick, an empty place counts as due, so the first run of a new
+/// instance fills the daily, the weekly and a monthly at once. That is
+/// deliberate: an instance with no past has nothing further back to reach
+/// for, and the places pull apart from there as each comes due. While the
+/// rotation is paused, the tick takes nothing.
+///
+/// Asked by name, a run takes one `manual` archive whatever else holds.
+///
+/// Nothing is deleted while the rotation is paused.
+pub fn run(db: &Db, ask: Ask) -> Result<Value, OpError> {
+    let data_dir = db.data_dir();
     // Nothing here is re-entrant, and the lock guards `()`, so a run that
     // panicked left nothing for the next one to be confused by.
-    let _taking = TAKING_ONE
+    let lock = taking_one(data_dir);
+    let _taking = lock
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
 
@@ -252,51 +340,111 @@ pub fn run(data_dir: &Path, ask: Ask) -> Result<Value, OpError> {
     sweep_working_files(&dir);
 
     let held = list(data_dir)?;
-    // A second connection to the same file, which WAL is what makes safe
-    // (ADR 0028). The Core's own connection stays free the whole time, so a
-    // Backup never stops the instance answering.
-    let conn = Connection::open(data_dir.join(DATABASE_FILE))
-        .map_err(|e| OpError::internal(format!("cannot open the database to back it up: {e}")))?;
-
+    let conn = open_for_the_snapshot(data_dir)?;
     let stamp = clock(&conn, THIS_MOMENT)?;
-    let mut due: Vec<Slot> = Vec::new();
-    for slot in Slot::ALL {
-        let standing = held.iter().find(|archive| archive.slot == slot);
-        let is_due = match standing {
-            None => true,
-            Some(archive) => archive.stamp <= clock(&conn, slot.age_allowed())?,
-        };
-        if is_due || (ask == Ask::Now && slot == Slot::Daily) {
-            due.push(slot);
+    let paused = db.with_conn(|conn| is_paused(conn, &held))?;
+
+    let due: Vec<Slot> = match ask {
+        Ask::Now => vec![Slot::Manual],
+        Ask::WhenDue if paused => Vec::new(),
+        Ask::WhenDue => {
+            let mut due = Vec::new();
+            for slot in Slot::ROTATION {
+                // `held` is newest first, so the first is the one that ages.
+                let newest = held.iter().find(|archive| archive.slot == slot);
+                let is_due = match (newest, slot.age_allowed()) {
+                    (None, _) => true,
+                    (Some(archive), Some(age)) => archive.stamp <= clock(&conn, age)?,
+                    (Some(_), None) => false,
+                };
+                if is_due {
+                    due.push(slot);
+                }
+            }
+            due
         }
-    }
+    };
 
     if due.is_empty() {
-        return Ok(json!({ "taken": [], "backups": as_json(&held) }));
+        if !paused {
+            // An Operator's earlier archives, kept while the rotation was
+            // paused, go once it carries on.
+            prune(&dir, &held);
+        }
+        return Ok(json!({ "taken": [], "backups": as_json(&list(data_dir)?) }));
     }
 
-    // One archive, however many places are due: the three are copies of the
-    // same moment, so taking it once and placing it is both cheaper and more
-    // honest than backing the database up three times in a row.
+    // Written before the snapshot, so the archive holds its own moment: a
+    // database restored from it knows it is as new as this archive and no
+    // newer. Never while paused, which would read as settled. Always this
+    // run's moment, even when the clock went back: a clock read once far
+    // ahead would otherwise stay in every archive after it and turn the pause
+    // off for good, where a clock gone back only pauses when it need not,
+    // which loses nothing.
+    if !paused {
+        db.with_conn(|conn| write_record(conn, &stamp))?;
+    }
+
+    // One archive, however many places are due: they are copies of the same
+    // moment, so taking it once and placing it is both cheaper and more
+    // honest than backing the database up several times in a row.
     let working = dir.join(format!("{WORKING_PREFIX}{stamp}.zip"));
     let built = build(&conn, data_dir, &working).and_then(|()| place(&dir, &working, &due, &stamp));
     // Whatever happened, nothing of the working shape is left lying about.
     let _ = std::fs::remove_file(&working);
     let taken = built?;
 
-    for slot in &due {
-        let name = archive_name(*slot, &stamp);
-        for old in held.iter().filter(|a| a.slot == *slot && a.name != name) {
-            let _ = std::fs::remove_file(dir.join(&old.name));
-        }
+    if !paused {
+        prune(&dir, &list(data_dir)?);
     }
 
     Ok(json!({ "taken": taken, "backups": as_json(&list(data_dir)?) }))
 }
 
+/// Say a restore is settled: the database takes the newest archive the
+/// folder holds as its own, the rotation carries on, and every place drops
+/// back to what it keeps, so the archives taken by hand while paused go but
+/// the newest (#837). Answers what the instance holds afterwards, and whether
+/// the rotation was paused.
+///
+/// Waits a few seconds for a Backup being taken, then is refused rather than
+/// waiting on: one taken by hand can take minutes, longer than a request may.
+pub fn resume(db: &Db) -> Result<(Value, bool), OpError> {
+    let given_up_at = std::time::Instant::now() + RESUME_WAITS;
+    let lock = taking_one(db.data_dir());
+    let _taking = loop {
+        match lock.try_lock() {
+            Ok(taking) => break taking,
+            Err(std::sync::TryLockError::Poisoned(poisoned)) => break poisoned.into_inner(),
+            Err(std::sync::TryLockError::WouldBlock) if std::time::Instant::now() < given_up_at => {
+                std::thread::sleep(std::time::Duration::from_millis(100));
+            }
+            Err(std::sync::TryLockError::WouldBlock) => {
+                return Err(OpError::wait(
+                    60,
+                    "a Backup is being taken: carry on once it has finished",
+                ));
+            }
+        }
+    };
+    let data_dir = db.data_dir();
+    let held = list(data_dir)?;
+    let paused = db.with_conn(|conn| is_paused(conn, &held))?;
+    if paused && let Some(newest) = held.first() {
+        db.with_conn(|conn| write_record(conn, &newest.stamp))?;
+        prune(&backups_dir(data_dir), &held);
+    }
+    Ok((json!({ "backups": as_json(&list(data_dir)?) }), paused))
+}
+
 /// Put the finished archive into every place that is owed one, and answer what
 /// they are called. The first takes the working file itself; the rest are
 /// copies of it, because a second archive of the same moment is the same bytes.
+///
+/// Each copy is written under a working name, synced, and only then renamed,
+/// so a full disk or a power cut never leaves a part-written file under an
+/// archive's name. The folder is synced last, so every rename is on disk
+/// before anything is pruned (#837).
 ///
 /// Nothing is pruned here. Placing before pruning is the order that matters: a
 /// failure part-way leaves every old archive exactly where it was.
@@ -308,7 +456,16 @@ fn place(dir: &Path, working: &Path, due: &[Slot], stamp: &str) -> Result<Vec<St
         let destination = dir.join(&name);
         let put = match &placed {
             None => std::fs::rename(working, &destination),
-            Some(source) => std::fs::copy(source, &destination).map(|_| ()),
+            Some(source) => {
+                let copy = dir.join(format!("{WORKING_PREFIX}{stamp}-{}.zip", slot.as_str()));
+                let copied = std::fs::copy(source, &copy)
+                    .and_then(|_| std::fs::File::open(&copy)?.sync_all())
+                    .and_then(|()| std::fs::rename(&copy, &destination));
+                if copied.is_err() {
+                    let _ = std::fs::remove_file(&copy);
+                }
+                copied
+            }
         };
         put.map_err(|e| {
             OpError::internal(format!(
@@ -319,7 +476,29 @@ fn place(dir: &Path, working: &Path, due: &[Slot], stamp: &str) -> Result<Vec<St
         placed.get_or_insert(destination);
         taken.push(name);
     }
+    std::fs::File::open(dir)
+        .and_then(|folder| folder.sync_all())
+        .map_err(|e| {
+            OpError::internal(format!(
+                "cannot write the Backups directory {} to disk: {e}",
+                dir.display()
+            ))
+        })?;
     Ok(taken)
+}
+
+/// Let every place drop back to the archives it keeps, newest first. `held`
+/// is newest first, as [`list`] answers it.
+fn prune(dir: &Path, held: &[Archive]) {
+    for slot in Slot::ALL {
+        for old in held
+            .iter()
+            .filter(|archive| archive.slot == slot)
+            .skip(slot.kept())
+        {
+            let _ = std::fs::remove_file(dir.join(&old.name));
+        }
+    }
 }
 
 /// Take away anything of the working shape. Called under the lock, so nothing
@@ -413,32 +592,42 @@ fn write_zip(snapshot: &Path, data_dir: &Path, destination: &Path) -> Result<(),
         .file_name()
         .map(|name| name.to_string_lossy().to_string())
         .unwrap_or_else(|| "photographs".to_string());
-    if let Ok(entries) = std::fs::read_dir(&photographs) {
-        for entry in entries.flatten() {
-            if !entry.file_type().is_ok_and(|kind| kind.is_file()) {
-                continue;
-            }
-            let name = entry.file_name().to_string_lossy().to_string();
-            // A picture still being written beside its name is not one yet
-            // (#835): restored, it would be litter.
-            if photographs::is_being_written(&name) {
-                continue;
-            }
-            archive
-                .start_file(format!("{inside}/{name}"), stored)
-                .map_err(|e| {
-                    OpError::internal(format!("cannot start the entry for {name}: {e}"))
-                })?;
-            let picture = std::fs::File::open(entry.path()).map_err(|e| {
-                OpError::internal(format!("cannot read the Photograph {name}: {e}"))
-            })?;
-            let mut picture = std::io::BufReader::new(picture);
-            std::io::copy(&mut picture, &mut archive).map_err(|e| {
-                OpError::internal(format!(
-                    "cannot write the Photograph {name} into the Backup: {e}"
-                ))
-            })?;
+    // No folder yet is no Photographs yet. A folder that is there and cannot
+    // be read is a Backup without its pictures, which is a failure and says
+    // so rather than a success missing half the library (#837).
+    let cannot_list = |e: std::io::Error| {
+        OpError::internal(format!(
+            "cannot list the Photographs in {}: {e}",
+            photographs.display()
+        ))
+    };
+    let entries = match std::fs::read_dir(&photographs) {
+        Ok(entries) => Some(entries),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+        Err(e) => return Err(cannot_list(e)),
+    };
+    for entry in entries.into_iter().flatten() {
+        let entry = entry.map_err(cannot_list)?;
+        if !entry.file_type().map_err(cannot_list)?.is_file() {
+            continue;
         }
+        let name = entry.file_name().to_string_lossy().to_string();
+        // A picture still being written beside its name is not one yet
+        // (#835): restored, it would be litter.
+        if photographs::is_being_written(&name) {
+            continue;
+        }
+        archive
+            .start_file(format!("{inside}/{name}"), stored)
+            .map_err(|e| OpError::internal(format!("cannot start the entry for {name}: {e}")))?;
+        let picture = std::fs::File::open(entry.path())
+            .map_err(|e| OpError::internal(format!("cannot read the Photograph {name}: {e}")))?;
+        let mut picture = std::io::BufReader::new(picture);
+        std::io::copy(&mut picture, &mut archive).map_err(|e| {
+            OpError::internal(format!(
+                "cannot write the Photograph {name} into the Backup: {e}"
+            ))
+        })?;
     }
 
     let mut finished = archive
@@ -447,6 +636,13 @@ fn write_zip(snapshot: &Path, data_dir: &Path, destination: &Path) -> Result<(),
     finished
         .flush()
         .map_err(|e| OpError::internal(format!("cannot flush the Backup archive: {e}")))?;
+    // On disk before it takes an archive's name: the rename that follows is
+    // what lets the one it replaces be deleted (#837).
+    finished
+        .into_inner()
+        .map_err(|e| OpError::internal(format!("cannot flush the Backup archive: {e}")))?
+        .sync_all()
+        .map_err(|e| OpError::internal(format!("cannot write the Backup archive to disk: {e}")))?;
     Ok(())
 }
 
@@ -496,6 +692,8 @@ mod tests {
             parse_name("kamosu-backup-weekly-20260908T141500Z.zip").expect("parses");
         assert_eq!(slot, Slot::Weekly);
         assert_eq!(stamp, "20260908T141500Z");
+        let (slot, _) = parse_name("kamosu-backup-manual-20260908T141500Z.zip").expect("parses");
+        assert_eq!(slot, Slot::Manual);
     }
 
     #[test]
@@ -574,5 +772,37 @@ mod tests {
             .collect();
         names.sort();
         assert_eq!(names, [DATABASE_FILE, "photographs/p_whole.webp"]);
+    }
+
+    /// A `photographs/` folder that is there and cannot be listed is a
+    /// Backup missing its pictures: it fails and says so (#837). No folder
+    /// at all is an instance with no pictures yet, and backs up as before.
+    #[test]
+    fn a_photographs_folder_that_cannot_be_listed_fails_the_backup() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let snapshot = dir.path().join("snapshot.db");
+        std::fs::write(&snapshot, b"a database").unwrap();
+
+        write_zip(&snapshot, dir.path(), &dir.path().join("none-yet.zip"))
+            .expect("no photographs folder yet is no pictures yet");
+
+        let pictures = photographs::photographs_dir(dir.path());
+        std::fs::create_dir_all(&pictures).unwrap();
+        std::fs::write(pictures.join("p_whole.webp"), b"whole").unwrap();
+        std::fs::set_permissions(&pictures, std::fs::Permissions::from_mode(0o000)).unwrap();
+        let readable = std::fs::read_dir(&pictures).is_ok();
+        let refused = write_zip(&snapshot, dir.path(), &dir.path().join("unlisted.zip"));
+        std::fs::set_permissions(&pictures, std::fs::Permissions::from_mode(0o755)).unwrap();
+        if readable {
+            // Running as root, which reads every folder: nothing to show.
+            return;
+        }
+        let error = refused.expect_err("a folder that cannot be listed must fail the Backup");
+        assert!(
+            error.message.contains("cannot list the Photographs"),
+            "{}",
+            error.message
+        );
     }
 }

@@ -99,7 +99,7 @@ Read https://docs-kamosu.battercloud.cc/en/run/install.md and install Kamosu for
 
 ## Your data and its safety
 
-Everything Kamosu keeps is in the one folder mounted at `/data`, and it sends none of it anywhere. It takes its own Backups, three at a time, which you copy off the machine ([Backups](https://docs-kamosu.battercloud.cc/en/run/backups/)). Pin a version tag to choose when you [upgrade](https://docs-kamosu.battercloud.cc/en/run/upgrading/): migrations only go forward. No environment variable is required; [Settings](https://docs-kamosu.battercloud.cc/en/run/settings/) lists the ones there are.
+Everything Kamosu keeps is in the one folder mounted at `/data`, and it sends none of it anywhere. It takes its own Backups, reaching back a day, a week and a month, which you copy off the machine ([Backups](https://docs-kamosu.battercloud.cc/en/run/backups/)). Pin a version tag to choose when you [upgrade](https://docs-kamosu.battercloud.cc/en/run/upgrading/): migrations only go forward. No environment variable is required; [Settings](https://docs-kamosu.battercloud.cc/en/run/settings/) lists the ones there are.
 
 Authorisation happens in one place, every secret can be revoked on its own, and links Kamosu fetches for you reach public addresses only. [Security and the Security Record](https://docs-kamosu.battercloud.cc/en/run/security/) says how to run it safely.
 

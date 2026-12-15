@@ -1957,6 +1957,15 @@ pub fn list_backups(
     core.list_backups()
 }
 
+/// Say a restore is settled, so the rotation of Backups carries on (#837).
+pub fn resume_backups(
+    core: &Core,
+    invocation: &Invocation,
+    _input: Value,
+) -> Result<Value, OpError> {
+    core.resume_backups(caller_of(invocation)?)
+}
+
 pub fn search_recipes(
     core: &Core,
     invocation: &Invocation,

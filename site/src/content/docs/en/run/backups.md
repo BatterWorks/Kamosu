@@ -1,6 +1,6 @@
 ---
 title: Backups and where the data lives
-description: What Kamosu keeps in its data folder, the three Backups it takes by itself, how to carry one off the machine, and how to restore one.
+description: What Kamosu keeps in its data folder, the Backups it takes by itself, how to carry one off the machine, and how to restore one.
 describes:
   - src/backups.rs
   - src/core/keeping_backups.rs
@@ -11,8 +11,8 @@ sidebar:
 
 Everything Kamosu keeps is in its one data folder, `kamosu-data` on the
 install page, which the container sees as `/data`. Kamosu takes its own
-Backups of it, and keeps three. It never sends one anywhere: carrying a copy
-off the machine is up to you, and this page shows how.
+Backups of it. It never sends one anywhere: carrying a copy off the machine is
+up to you, and this page shows how.
 
 ## What the data folder holds
 
@@ -20,7 +20,7 @@ off the machine is up to you, and this page shows how.
 | --- | --- |
 | `kamosu.db`, `kamosu.db-wal`, `kamosu.db-shm` | **The database: the truth.** Every account, recipe and its history, cooking, plan and shopping list. The two files beside it are part of it while Kamosu runs |
 | `photographs/` | Every photograph, as it was uploaded |
-| `backups/` | The three Backups |
+| `backups/` | The Backups |
 | `kamosu-snapshot-v…-to-v….db` | The database as it was before an upgrade, kept for going back. See [Upgrading](/en/run/upgrading/) |
 | `display/`, `cards/`, `sheets/`, `bundles/`, `uploads/` | Copies Kamosu makes and can make again: smaller pictures, printed recipes, files on their way in or out |
 | `originals/` | A photo, text or PDF handed to a Runner's agent, deleted 30 days after its Job ends. In no Backup |
@@ -28,22 +28,32 @@ off the machine is up to you, and this page shows how.
 
 **Losing the database loses everything.** No other file rebuilds it.
 
-## The three Backups
+## The Backups
 
-Every hour, Kamosu checks whether a Backup is owed, and takes it. It keeps
-three, each replaced on its own rhythm:
+Every hour, Kamosu checks whether a Backup is owed, and takes it. It keeps:
 
-- **daily**, replaced every day;
-- **weekly**, replaced every seventh day;
-- **monthly**, replaced every thirtieth day.
+- one **daily**, replaced every day;
+- one **weekly**, replaced every seventh day;
+- two **monthly**: a new one every thirtieth day, with the one before kept
+  beside it until the next.
 
-So you can always reach back about a day, a week and a month. Each is one zip
-named for its place and the moment it was taken, such as
+So you can reach back a day, a week, and between 30 and 60 days, once
+Kamosu has been running a month. Each
+is one zip named for its place and the moment it was taken, such as
 `kamosu-backup-daily-20261203T204518Z.zip`, holding the database and the
-photographs. The first one comes an hour after Kamosu first starts.
+photographs. The first ones come an hour after Kamosu first starts.
 
-**Settings › Backups** lists them. **Take one now** takes the daily one at
-once, which is worth doing before you change anything on the machine.
+**Settings › Backups** lists them. **Take one now** takes one at once, which
+is worth doing before you change anything on the machine. It is kept apart,
+as *taken by hand* (`manual` in its name), and replaces only the one you took
+by hand before it, never the daily, weekly or monthly ones. So the folder
+holds up to five, each about the size of the library.
+
+A Backup is written under another name and takes its own only once it is
+whole on disk, so a full disk or a power cut never leaves a broken one listed,
+and the one it replaces stays until then. When a Backup fails, **Settings ›
+Backups** says when and why, until one succeeds. A `photographs/` folder
+Kamosu cannot read fails the Backup rather than leave the pictures out.
 
 > [!CAUTION]
 > A Backup holds every account's password hash and every recipe. Keep copies
@@ -72,7 +82,8 @@ curl -s -b ~/kamosu-session.txt -X POST http://localhost:5266/api/op/list_backup
 ```
 
 **You should see** each Backup's `name`, `slot`, `size_bytes` and
-`taken_at`. The very first time, all three places are filled at once.
+`taken_at`, the one you took with `slot` `manual`, then `paused` and
+`last_failure`, which *After restoring* and the section above explain.
 
 ## 2. Carry a copy off the machine
 
@@ -154,7 +165,10 @@ may not run it, as on the install page.
    `docker run` or `podman run` command you started it with.
 
 **You should see** Kamosu serving in `docker logs kamosu`, and your recipes
-as they stood at the Backup's moment. A line saying
+as they stood at the Backup's moment. When `backups/` holds Backups newer
+than the one you restored, **Settings › Backups** says *Paused after a
+restore*, as *After restoring* explains. When it holds none, after restoring
+the newest or on a new machine, it says nothing of the kind. A line saying
 `1 Job(s) were mid-flight at shutdown; marked failed…` is the Backup itself,
 which was being taken when the copy was made, and does no harm.
 
@@ -162,6 +176,34 @@ A Backup from an older release restores the same way. The release you start
 moves its database forward, as an upgrade does.
 
 ### After restoring
+
+**Pick back what you need out of the newer Backups, then carry on.** The
+Backups taken after the one you restored still hold what was saved since.
+Kamosu knows the database went back, so it takes and deletes no Backup on
+its own, and **Settings › Backups** says *Paused after a restore*. **Take one
+now** still works, and replaces nothing while paused. Once you have what you
+need from the newer ones, press **Carry on taking Backups**. The Backups carry
+on, the newer ones go as fresh ones replace them, the daily within a day, and
+the Security Record notes who carried on. Of the Backups you took by hand,
+only the newest stays: the others go at once. While a Backup is being taken,
+**Carry on taking Backups** waits a few seconds for it, then says to try
+again once it has finished.
+
+From a terminal:
+
+```sh
+curl -s -b ~/kamosu-session.txt -X POST http://localhost:5266/api/op/resume_backups \
+  -H 'Content-Type: application/json' -d '{}'
+```
+
+**You should see** `{"ok":true,"result":{"backups":[…]}}`, and `paused`
+`false` in `list_backups` after it.
+
+> [!NOTE]
+> Kamosu knows the database went back only for a Backup taken by a release
+> with this pause. A Backup from before it carries no record of its moment,
+> and the Backups carry on at once. Copy out of `backups/` what you need
+> before you restore one.
 
 **End again what was ended since the Backup.** The log you kept in step 1
 says what kind of thing was ended, when, and in whose account. It reaches

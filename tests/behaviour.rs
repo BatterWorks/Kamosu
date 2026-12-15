@@ -35499,31 +35499,6 @@ fn entries_in(path: &std::path::Path) -> Vec<String> {
         .collect()
 }
 
-/// Move one archive back in time by renaming it, which is the only clock a
-/// test can wind: what is owed is read off the names, never a table.
-fn backdate_archive(app: &support::TestApp, name: &str, days: i64) {
-    let dir = app.core.data_dir().join("backups");
-    let stamp: String = app
-        .core
-        .db()
-        .with_conn(|conn| {
-            conn.query_row(
-                "SELECT strftime('%Y%m%dT%H%M%SZ','now',?1)",
-                rusqlite::params![format!("-{days} days")],
-                |row| row.get(0),
-            )
-            .map_err(|e| kamosu::core::OpError::internal(e.to_string()))
-        })
-        .expect("a stamp");
-    let (slot, _) = name
-        .strip_prefix("kamosu-backup-")
-        .and_then(|rest| rest.strip_suffix(".zip"))
-        .and_then(|rest| rest.split_once('-'))
-        .expect("a Backup's name");
-    let moved = format!("kamosu-backup-{slot}-{stamp}.zip");
-    std::fs::rename(dir.join(name), dir.join(&moved)).expect("wind the clock back");
-}
-
 /// The one archive holding `slot`, by name.
 fn archive_named(app: &support::TestApp, key: &str, slot: &str) -> String {
     let held = names_held(app, key);
@@ -35596,7 +35571,7 @@ async fn a_backup_is_one_archive_of_the_database_and_the_photographs() {
     assert_eq!(card_status, 200);
 
     take_a_backup(&app, &key);
-    let name = archive_named(&app, &key, "daily");
+    let name = archive_named(&app, &key, "manual");
     let path = app.core.data_dir().join("backups").join(&name);
 
     // Written under `/data`, beside the database rather than anywhere else.
@@ -35638,7 +35613,7 @@ async fn the_database_inside_a_backup_is_a_working_kamosu_database() {
     assert_eq!(status, 200, "{created}");
 
     take_a_backup(&app, &key);
-    let restored = restore(&app, &archive_named(&app, &key, "daily"));
+    let restored = restore(&app, &archive_named(&app, &key, "manual"));
 
     // The recipe is there, under a Kamosu that opened the file for itself.
     let titles: Vec<String> = restored
@@ -35672,7 +35647,7 @@ async fn a_plan_is_in_a_backup_and_in_no_bundle() {
     );
 
     take_a_backup(&app, &key);
-    let restored = restore(&app, &archive_named(&app, &key, "daily"));
+    let restored = restore(&app, &archive_named(&app, &key, "manual"));
     let days: Vec<String> = restored
         .with_conn(|conn| {
             let mut statement = conn
@@ -35763,7 +35738,7 @@ async fn a_backup_taken_during_writes_restores_to_a_consistent_database() {
          written during it"
     );
 
-    let restored = restore(&app, &archive_named(&app, &key, "daily"));
+    let restored = restore(&app, &archive_named(&app, &key, "manual"));
 
     restored
         .with_conn(|conn| {
@@ -35792,8 +35767,72 @@ async fn a_backup_taken_during_writes_restores_to_a_consistent_database() {
         .expect("read the restored database");
 }
 
+/// Move every archive `days` further back in time by renaming it, which is the
+/// same as moving the clock `days` forward: what is owed is read off the
+/// names (#837).
+fn wind_clock_on(data_dir: &std::path::Path, days: i64) {
+    let dir = data_dir.join("backups");
+    let conn = rusqlite::Connection::open_in_memory().expect("a clock");
+    for entry in std::fs::read_dir(&dir).expect("the Backups") {
+        let name = entry
+            .expect("an entry")
+            .file_name()
+            .to_string_lossy()
+            .to_string();
+        let Some((slot, stamp)) = name
+            .strip_prefix("kamosu-backup-")
+            .and_then(|rest| rest.strip_suffix(".zip"))
+            .and_then(|rest| rest.split_once('-'))
+        else {
+            continue;
+        };
+        let moment = format!(
+            "{}-{}-{} {}:{}:{}",
+            &stamp[0..4],
+            &stamp[4..6],
+            &stamp[6..8],
+            &stamp[9..11],
+            &stamp[11..13],
+            &stamp[13..15]
+        );
+        let earlier: String = conn
+            .query_row(
+                "SELECT strftime('%Y%m%dT%H%M%SZ', ?1, ?2)",
+                rusqlite::params![moment, format!("-{days} days")],
+                |row| row.get(0),
+            )
+            .expect("an earlier stamp");
+        std::fs::rename(
+            dir.join(&name),
+            dir.join(format!("kamosu-backup-{slot}-{earlier}.zip")),
+        )
+        .expect("wind the clock on");
+    }
+}
+
+/// Each archive's place, as its name says, sorted.
+fn slots_held(data_dir: &std::path::Path) -> Vec<String> {
+    let mut slots: Vec<String> = kamosu::backups::list(data_dir)
+        .expect("the Backups")
+        .iter()
+        .map(|archive| archive.slot.as_str().to_string())
+        .collect();
+    slots.sort();
+    slots
+}
+
+fn file_names_held(data_dir: &std::path::Path) -> Vec<String> {
+    let mut names: Vec<String> = kamosu::backups::list(data_dir)
+        .expect("the Backups")
+        .into_iter()
+        .map(|archive| archive.name)
+        .collect();
+    names.sort();
+    names
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn three_archives_are_kept_at_three_distances_and_older_ones_are_pruned() {
+async fn the_rotation_keeps_a_daily_a_weekly_and_two_monthlies() {
     let app = support::spawn_app();
     let (key, _kitchen_id) = operator_with_kitchen(&app);
     let data_dir = app.core.data_dir();
@@ -35801,48 +35840,43 @@ async fn three_archives_are_kept_at_three_distances_and_older_ones_are_pruned() 
     // A fresh instance holds nothing until something is owed.
     assert!(names_held(&app, &key).is_empty());
 
-    // The first Backup fills all three slots at once: an instance with no past
-    // has nothing further back to reach for, so the three start together and
-    // pull apart as each comes due (ADR 0039).
-    let first = take_a_backup(&app, &key);
+    // The first tick fills the rotation's three places at once: an instance
+    // with no past has nothing further back to reach for, so they start
+    // together and pull apart as each comes due (ADR 0039).
+    let first = app
+        .core
+        .keep_backups(kamosu::backups::Ask::WhenDue)
+        .expect("a first run");
     assert_eq!(
         first["taken"].as_array().expect("names").len(),
         3,
         "{first}"
     );
-    let held = names_held(&app, &key);
-    assert_eq!(held.len(), 3, "three archives and no more: {held:?}");
-    for slot in ["daily", "weekly", "monthly"] {
-        archive_named(&app, &key, slot);
-    }
+    assert_eq!(slots_held(&data_dir), ["daily", "monthly", "weekly"]);
 
     // Nothing is owed a moment later, so a scheduled run takes nothing.
-    let idle = kamosu::backups::run(&data_dir, kamosu::backups::Ask::WhenDue).expect("a quiet run");
+    let idle = app
+        .core
+        .keep_backups(kamosu::backups::Ask::WhenDue)
+        .expect("a quiet run");
     assert_eq!(idle["taken"], json!([]), "{idle}");
-    assert_eq!(names_held(&app, &key).len(), 3);
 
-    // Eight days on, the daily and the weekly have both aged out. The monthly
-    // has not, and leaving it alone is the whole point: it is the only archive
-    // reaching further back than a week.
-    for name in names_held(&app, &key) {
-        backdate_archive(&app, &name, 8);
-    }
+    // Eight days on, the daily and the weekly are owed and replaced. The
+    // monthly is not.
+    wind_clock_on(&data_dir, 8);
     let aged_daily = archive_named(&app, &key, "daily");
     let aged_weekly = archive_named(&app, &key, "weekly");
     let aged_monthly = archive_named(&app, &key, "monthly");
-    let week_on =
-        kamosu::backups::run(&data_dir, kamosu::backups::Ask::WhenDue).expect("a scheduled run");
+    let week_on = app
+        .core
+        .keep_backups(kamosu::backups::Ask::WhenDue)
+        .expect("a scheduled run");
     assert_eq!(
         week_on["taken"].as_array().expect("names").len(),
         2,
-        "the daily and the weekly are owed after eight days, the monthly is not: {week_on}"
+        "{week_on}"
     );
-    assert_eq!(
-        archive_named(&app, &key, "monthly"),
-        aged_monthly,
-        "an eight-day-old monthly must be left where it is"
-    );
-    assert_eq!(names_held(&app, &key).len(), 3, "still three, never more");
+    assert_eq!(archive_named(&app, &key, "monthly"), aged_monthly);
     for pruned in [&aged_daily, &aged_weekly] {
         assert!(
             !data_dir.join("backups").join(pruned).exists(),
@@ -35850,23 +35884,342 @@ async fn three_archives_are_kept_at_three_distances_and_older_ones_are_pruned() 
         );
     }
 
-    // Two days on, only the daily is owed.
-    for name in names_held(&app, &key) {
-        backdate_archive(&app, &name, 2);
-    }
-    let two_days_on =
-        kamosu::backups::run(&data_dir, kamosu::backups::Ask::WhenDue).expect("a scheduled run");
-    let taken = two_days_on["taken"].as_array().expect("names");
+    // Thirty days on, a new monthly is taken and the one before stays beside
+    // it, so something still reaches back a month (#837).
+    wind_clock_on(&data_dir, 30);
+    app.core
+        .keep_backups(kamosu::backups::Ask::WhenDue)
+        .expect("a scheduled run");
     assert_eq!(
-        taken.len(),
-        1,
-        "only the daily is owed after two days: {two_days_on}"
+        slots_held(&data_dir),
+        ["daily", "monthly", "monthly", "weekly"]
+    );
+    let monthlies = file_names_held(&data_dir)
+        .into_iter()
+        .filter(|name| name.contains("-monthly-"))
+        .count();
+    assert_eq!(monthlies, 2);
+
+    // Thirty more, and the older of the two goes: two and never more.
+    wind_clock_on(&data_dir, 30);
+    let mut monthlies: Vec<String> = file_names_held(&data_dir)
+        .into_iter()
+        .filter(|name| name.contains("-monthly-"))
+        .collect();
+    monthlies.sort();
+    let (older, newer) = (monthlies[0].clone(), monthlies[1].clone());
+    app.core
+        .keep_backups(kamosu::backups::Ask::WhenDue)
+        .expect("a scheduled run");
+    assert_eq!(
+        slots_held(&data_dir),
+        ["daily", "monthly", "monthly", "weekly"]
+    );
+    let held = file_names_held(&data_dir);
+    assert!(
+        !held.contains(&older),
+        "the older monthly must go: {held:?}"
     );
     assert!(
-        taken[0].as_str().expect("a name").contains("-daily-"),
-        "{two_days_on}"
+        held.contains(&newer),
+        "the newer monthly must stay: {held:?}"
     );
-    assert_eq!(names_held(&app, &key).len(), 3);
+}
+
+/// The case the audit showed (#837): Backups on days 0, 7, 14 and 21, a
+/// recipe deleted on day 25, and on day 30 none of the Backups held it. Every
+/// day for two months, some Backup must reach back about a month.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn across_two_months_some_backup_always_reaches_back_a_month() {
+    let app = support::spawn_app();
+    let (_key, _kitchen_id) = operator_with_kitchen(&app);
+    let data_dir = app.core.data_dir();
+    let conn = rusqlite::Connection::open_in_memory().expect("a clock");
+    let days_ago = |days: i64| -> String {
+        conn.query_row(
+            "SELECT strftime('%Y%m%dT%H%M%SZ','now',?1)",
+            [format!("-{days} days")],
+            |row| row.get(0),
+        )
+        .expect("a stamp")
+    };
+
+    for day in 0..=70 {
+        if day > 0 {
+            wind_clock_on(&data_dir, 1);
+        }
+        app.core
+            .keep_backups(kamosu::backups::Ask::WhenDue)
+            .expect("a scheduled run");
+        let held = kamosu::backups::list(&data_dir).expect("the Backups");
+        let oldest = held
+            .iter()
+            .map(|archive| archive.stamp.clone())
+            .min()
+            .expect("something held");
+        // Never further back than the instance has lived, and from a month
+        // on, never less than a month.
+        let reach = day.min(30);
+        assert!(
+            oldest <= days_ago(reach),
+            "on day {day} the furthest Backup is from {oldest}, less than {reach} days back"
+        );
+        assert!(held.len() <= 4, "on day {day}: {held:?}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn taking_one_now_never_replaces_the_rotations_archives() {
+    let app = support::spawn_app();
+    let (key, _kitchen_id) = operator_with_kitchen(&app);
+    let data_dir = app.core.data_dir();
+
+    app.core
+        .keep_backups(kamosu::backups::Ask::WhenDue)
+        .expect("a first run");
+    let rotation = file_names_held(&data_dir);
+    assert_eq!(rotation.len(), 3, "{rotation:?}");
+
+    // Asked by name, as the docs advise before changing anything: a manual
+    // archive, beside yesterday's daily, which stays (#837).
+    let taken = take_a_backup(&app, &key);
+    assert_eq!(
+        taken["taken"].as_array().expect("names").len(),
+        1,
+        "{taken}"
+    );
+    let first_manual = archive_named(&app, &key, "manual");
+    for name in &rotation {
+        assert!(
+            data_dir.join("backups").join(name).exists(),
+            "taking one now must leave {name} where it is"
+        );
+    }
+
+    // Asked again a moment later, it replaces the manual one and nothing else.
+    std::thread::sleep(std::time::Duration::from_millis(1100));
+    take_a_backup(&app, &key);
+    let second_manual = archive_named(&app, &key, "manual");
+    assert_ne!(first_manual, second_manual);
+    assert_eq!(
+        slots_held(&data_dir),
+        ["daily", "manual", "monthly", "weekly"]
+    );
+}
+
+/// Move the clock on for the archives and for the database's own memory of
+/// the newest one alike, as real days passing would.
+fn wind_whole_clock_on(data_dir: &std::path::Path, days: i64) {
+    wind_clock_on(data_dir, days);
+    let conn = rusqlite::Connection::open(data_dir.join("kamosu.db")).expect("the database");
+    conn.execute(
+        "UPDATE backup_record SET newest_stamp = strftime('%Y%m%dT%H%M%SZ', \
+           substr(newest_stamp,1,4)||'-'||substr(newest_stamp,5,2)||'-'||substr(newest_stamp,7,2)||' '|| \
+           substr(newest_stamp,10,2)||':'||substr(newest_stamp,12,2)||':'||substr(newest_stamp,14,2), ?1)",
+        [format!("-{days} days")],
+    )
+    .expect("wind the record on");
+}
+
+/// One run of the Backups on a data folder no instance is serving, with the
+/// database open only for the length of the run, as a restore needs.
+fn run_on(
+    data_dir: &std::path::Path,
+    ask: kamosu::backups::Ask,
+) -> Result<Value, kamosu::core::OpError> {
+    let db = kamosu::db::Db::open(data_dir).expect("the database");
+    kamosu::backups::run(&db, ask)
+}
+
+/// Pull the database out of one archive and put it where the instance's is,
+/// as the Backups page's restore does: the database and its two neighbours
+/// removed, the archive unzipped over the folder.
+fn put_back(data_dir: &std::path::Path, name: &str) {
+    for file in ["kamosu.db", "kamosu.db-wal", "kamosu.db-shm"] {
+        let _ = std::fs::remove_file(data_dir.join(file));
+    }
+    let file = std::fs::File::open(data_dir.join("backups").join(name)).expect("the Backup");
+    let mut archive = zip::ZipArchive::new(file).expect("a readable zip");
+    let mut database = archive.by_name("kamosu.db").expect("the database");
+    let mut out = std::fs::File::create(data_dir.join("kamosu.db")).expect("the database file");
+    std::io::copy(&mut database, &mut out).expect("unzip the database");
+}
+
+/// After a restore, the rotation deletes nothing until an Operator says the
+/// restore is settled (#837): the newer Backups are the only copy of the work
+/// done since, and the old rotation replaced them within a day.
+#[test]
+fn a_restored_database_pauses_the_rotation_until_it_is_settled() {
+    let dir = tempfile::tempdir().expect("a data folder");
+    let data_dir = dir.path();
+
+    // Ten days of Backups: the first set, then a daily and a weekly taken ten
+    // days on, after more work.
+    run_on(data_dir, kamosu::backups::Ask::WhenDue).expect("a first run");
+    wind_whole_clock_on(data_dir, 10);
+    // The second run's moment must differ from the first's, to the second.
+    std::thread::sleep(std::time::Duration::from_millis(1100));
+    let monthly = file_names_held(data_dir)
+        .into_iter()
+        .find(|name| name.contains("-monthly-"))
+        .expect("a monthly");
+    run_on(data_dir, kamosu::backups::Ask::WhenDue).expect("ten days on");
+
+    // Put the old monthly back, as an Operator restoring would.
+    put_back(data_dir, &monthly);
+    let paused = |data_dir: &std::path::Path| {
+        let held = kamosu::backups::list(data_dir).expect("the Backups");
+        let conn = rusqlite::Connection::open(data_dir.join("kamosu.db")).expect("the database");
+        kamosu::backups::is_paused(&conn, &held).expect("paused or not")
+    };
+    assert!(
+        paused(data_dir),
+        "a database put back must pause the rotation"
+    );
+
+    // Days later, the tick takes nothing and deletes nothing.
+    wind_whole_clock_on(data_dir, 3);
+    let before = file_names_held(data_dir);
+    let tick = run_on(data_dir, kamosu::backups::Ask::WhenDue).expect("a tick");
+    assert_eq!(tick["taken"], json!([]), "{tick}");
+    assert_eq!(
+        file_names_held(data_dir),
+        before,
+        "nothing deleted while paused"
+    );
+
+    // Taking one now still works, and deletes nothing either: not even the
+    // manual one before it.
+    run_on(data_dir, kamosu::backups::Ask::Now).expect("one now");
+    wind_whole_clock_on(data_dir, 1);
+    run_on(data_dir, kamosu::backups::Ask::Now).expect("another now");
+    let while_paused = file_names_held(data_dir);
+    assert_eq!(while_paused.len(), before.len() + 2, "{while_paused:?}");
+    assert!(paused(data_dir), "taking one now must not read as settled");
+
+    // Settled: every place drops back to what it keeps, and the rotation
+    // carries on.
+    let db = kamosu::db::Db::open(data_dir).expect("the database");
+    let (_, was_paused) = kamosu::backups::resume(&db).expect("settled");
+    drop(db);
+    assert!(was_paused);
+    assert!(!paused(data_dir));
+    assert_eq!(
+        slots_held(data_dir),
+        ["daily", "manual", "monthly", "weekly"]
+    );
+    wind_whole_clock_on(data_dir, 2);
+    let carried_on = run_on(data_dir, kamosu::backups::Ask::WhenDue).expect("a tick");
+    assert!(
+        !carried_on["taken"].as_array().expect("names").is_empty(),
+        "{carried_on}"
+    );
+}
+
+/// Settings › Backups says the rotation is paused, an Operator says it is
+/// settled, and the Security Record says who did (#837).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_operator_says_a_restore_is_settled_and_the_record_says_who() {
+    let app = support::spawn_app();
+    let (key, _kitchen_id) = operator_with_kitchen(&app);
+    app.core
+        .keep_backups(kamosu::backups::Ask::WhenDue)
+        .expect("a first run");
+
+    let (status, listed) = app.post_op("list_backups", Some(&key), "{}");
+    assert_eq!(status, 200, "{listed}");
+    assert_eq!(listed["result"]["paused"], json!(false), "{listed}");
+    assert_eq!(listed["result"]["last_failure"], json!(null), "{listed}");
+
+    // What a database put back looks like: it remembers a Backup older than
+    // the ones the folder holds.
+    app.core
+        .db()
+        .with_conn(|conn| {
+            conn.execute(
+                "UPDATE backup_record SET newest_stamp = '20000101T000000Z'",
+                [],
+            )
+            .map_err(|e| kamosu::core::OpError::internal(e.to_string()))
+        })
+        .expect("go back");
+    let (_, listed) = app.post_op("list_backups", Some(&key), "{}");
+    assert_eq!(listed["result"]["paused"], json!(true), "{listed}");
+
+    // Only an Operator may settle it.
+    let (_person, cook, _kitchen) = person_with_kitchen(&app, "Someone else");
+    assert_eq!(app.post_op("resume_backups", Some(&cook), "{}").0, 401);
+
+    let (status, resumed) = app.post_op("resume_backups", Some(&key), "{}");
+    assert_eq!(status, 200, "{resumed}");
+    let (_, listed) = app.post_op("list_backups", Some(&key), "{}");
+    assert_eq!(listed["result"]["paused"], json!(false), "{listed}");
+
+    let (_, record) = app.post_op("list_instance_security_record", Some(&key), "{}");
+    let events: Vec<&str> = record["result"]["events"]
+        .as_array()
+        .expect("events")
+        .iter()
+        .map(|row| row["event"].as_str().expect("an event"))
+        .collect();
+    assert!(events.contains(&"backups_resumed"), "{record}");
+}
+
+/// A failed Backup is said in Settings, with when and why, until one succeeds
+/// (#837). It was one log line nobody reads.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_failed_backup_is_said_until_one_succeeds() {
+    let app = support::spawn_app();
+    let (key, _kitchen_id) = operator_with_kitchen(&app);
+    use std::os::unix::fs::PermissionsExt;
+    let backups = app.core.data_dir().join("backups");
+    // A folder that takes no new file, as a full disk does not either.
+    std::fs::create_dir_all(&backups).expect("the folder");
+    std::fs::set_permissions(&backups, std::fs::Permissions::from_mode(0o500))
+        .expect("block the folder");
+    if std::fs::write(backups.join("probe"), b"").is_ok() {
+        // Running as root, which writes into any folder: nothing to show.
+        return;
+    }
+
+    let failed = app.core.keep_backups(kamosu::backups::Ask::WhenDue);
+    assert!(failed.is_err(), "{failed:?}");
+    let (_, listed) = app.post_op("list_backups", Some(&key), "{}");
+    let failure = &listed["result"]["last_failure"];
+    assert!(
+        failure["at"].as_str().is_some_and(|at| !at.is_empty()),
+        "{listed}"
+    );
+    assert!(
+        failure["why"]
+            .as_str()
+            .is_some_and(|why| why.starts_with("cannot ")),
+        "{listed}"
+    );
+
+    // A tick that takes nothing proves nothing, and forgets nothing.
+    std::fs::set_permissions(&backups, std::fs::Permissions::from_mode(0o755))
+        .expect("unblock the folder");
+    app.core
+        .keep_backups(kamosu::backups::Ask::WhenDue)
+        .expect("the rotation filled");
+    std::fs::set_permissions(&backups, std::fs::Permissions::from_mode(0o500))
+        .expect("block the folder again");
+    assert!(app.core.keep_backups(kamosu::backups::Ask::Now).is_err());
+    std::fs::set_permissions(&backups, std::fs::Permissions::from_mode(0o755))
+        .expect("unblock the folder");
+    app.core
+        .keep_backups(kamosu::backups::Ask::WhenDue)
+        .expect("an idle tick");
+    let (_, listed) = app.post_op("list_backups", Some(&key), "{}");
+    assert!(
+        listed["result"]["last_failure"].is_object(),
+        "an idle tick must not forget a failure: {listed}"
+    );
+
+    take_a_backup(&app, &key);
+    let (_, listed) = app.post_op("list_backups", Some(&key), "{}");
+    assert_eq!(listed["result"]["last_failure"], json!(null), "{listed}");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -35874,7 +36227,7 @@ async fn a_backup_is_listed_at_both_doors_and_fetched_out_of_band() {
     let app = support::spawn_app();
     let (key, _kitchen_id) = operator_with_kitchen(&app);
     take_a_backup(&app, &key);
-    let name = archive_named(&app, &key, "daily");
+    let name = archive_named(&app, &key, "manual");
 
     // The Web Door lists it, because `list_backups` is an ordinary Operation.
     assert!(names_held(&app, &key).contains(&name));
@@ -35915,7 +36268,7 @@ async fn fetching_a_backup_is_an_operator_power_and_nobody_elses() {
     let app = support::spawn_app();
     let (operator_key, _kitchen_id) = operator_with_kitchen(&app);
     take_a_backup(&app, &operator_key);
-    let name = archive_named(&app, &operator_key, "daily");
+    let name = archive_named(&app, &operator_key, "manual");
 
     // An ordinary Person may not read another Person's recipes, and an archive
     // is every Person's recipes in one file (GLOSSARY.md, "Operator").
@@ -50347,7 +50700,7 @@ async fn every_operator_reads_who_changed_the_instance_and_through_what() {
         json!({ "runner_key_id": runner["id"] }),
     );
     take_a_backup(&app, &agent);
-    let name = archive_named(&app, &agent, "daily");
+    let name = archive_named(&app, &agent, "manual");
     let (status, _, _) = app.get_bytes(&format!("/api/backups/{name}"), Some(&agent));
     assert_eq!(status, 200);
 
