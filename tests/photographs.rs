@@ -866,3 +866,127 @@ async fn deleting_a_recipe_frees_its_pictures_and_leaves_a_cookings_own_alone() 
         "a picture an Attempt still names must not go with the recipe"
     );
 }
+
+/// A picture whose first write stopped half-way, on a full disk, leaves a
+/// short file at its name and no row (#835). Sent again, the picture has the
+/// same name (ADR 0017), and Kamosu used to keep the short file and answer
+/// success. A file at the name is kept only when its bytes hash to it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_picture_left_short_at_its_name_is_written_again_when_sent_again() {
+    let app = support::spawn_app();
+    let (_, key) = operator(&app);
+
+    let picture = make_jpeg(300, 200);
+    let (_, uploaded) = app.post_bytes("/api/photographs", Some(&key), "image/jpeg", &picture);
+    let hash = uploaded["result"]["photograph_id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let (_, _, whole) = app.get_bytes(&format!("/api/photographs/{hash}"), Some(&key));
+
+    // What a write cut short leaves: its first half, and no row.
+    let file = kamosu::photographs::photograph_path(app.data_dir().unwrap(), &hash);
+    std::fs::write(&file, &whole[..whole.len() / 2]).unwrap();
+    app.core
+        .db()
+        .with_conn(|conn| {
+            conn.execute_batch(&format!(
+                "DELETE FROM photograph_uploads WHERE hash = '{hash}';
+                 DELETE FROM photographs WHERE hash = '{hash}';"
+            ))
+            .map_err(|e| kamosu::core::OpError::internal(e.to_string()))
+        })
+        .unwrap();
+
+    let (status, again) = app.post_bytes("/api/photographs", Some(&key), "image/jpeg", &picture);
+    assert_eq!(status, 200, "{again}");
+    assert_eq!(again["result"]["photograph_id"], json!(hash));
+    let (status, _, served) = app.get_bytes(&format!("/api/photographs/{hash}"), Some(&key));
+    assert_eq!(status, 200);
+    assert_eq!(served, whole, "the short file was kept");
+}
+
+/// A picture only a cooking's As Cooked names is in use: the cooking shows
+/// it, and promoting the As Cooked writes it into the recipe (#835). The
+/// sweep read the Version cooked and the cooking's own pictures, never the
+/// As Cooked, and took it a week later.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_sweep_never_takes_a_photograph_only_an_as_cooked_names() {
+    let app = support::spawn_app();
+    let (_, key) = operator(&app);
+
+    let (_, created) = app.post_op(
+        "create_recipe",
+        Some(&key),
+        &json!({ "title": "Tarte Tatin" }).to_string(),
+    );
+    let branch_id = created["result"]["branch_id"].as_str().unwrap().to_string();
+
+    let plated = make_jpeg(37, 21);
+    let (_, uploaded) = app.post_bytes("/api/photographs", Some(&key), "image/jpeg", &plated);
+    let photo_id = uploaded["result"]["photograph_id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+
+    let (_, started) = app.post_op(
+        "start_attempt",
+        Some(&key),
+        &json!({ "branch_id": branch_id }).to_string(),
+    );
+    let attempt_id = started["result"]["id"].as_str().unwrap().to_string();
+    let (status, cooked) = app.post_op(
+        "set_as_cooked",
+        Some(&key),
+        &json!({
+            "attempt_id": attempt_id,
+            "as_cooked": { "title": "Tarte Tatin", "main_photo": photo_id },
+        })
+        .to_string(),
+    );
+    assert_eq!(status, 200, "{cooked}");
+    let (status, finished) = app.post_op(
+        "finish_attempt",
+        Some(&key),
+        &json!({ "attempt_id": attempt_id }).to_string(),
+    );
+    assert_eq!(status, 200, "{finished}");
+
+    let (_, sweep) = app.post_op("sweep_photographs", Some(&key), "{}");
+    assert_eq!(sweep["result"]["newly_unreferenced"], json!(0), "{sweep}");
+    backdate_unreferenced_if_marked(&app, &photo_id);
+    let (_, later) = app.post_op("sweep_photographs", Some(&key), "{}");
+    assert_eq!(later["result"]["swept"], json!(0), "{later}");
+    let (status, _, _) = app.get_bytes(&format!("/api/photographs/{photo_id}"), Some(&key));
+    assert_eq!(
+        status, 200,
+        "a picture an As Cooked names must survive the sweep"
+    );
+}
+
+/// Display Copies and Share Link cards written before #835 may be short, and
+/// nothing would ever draw them again. Both are derived, so the first start
+/// after the change throws them away once; what is drawn after it is kept.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn display_copies_and_cards_from_before_are_thrown_away_once() {
+    let dir = tempfile::tempdir().unwrap();
+    let display = kamosu::photographs::display_dir(dir.path());
+    let cards = kamosu::photographs::cards_dir(dir.path());
+    std::fs::create_dir_all(&display).unwrap();
+    std::fs::create_dir_all(&cards).unwrap();
+    let old_copy = display.join("p_old-card.webp");
+    let old_card = cards.join("v_old.png");
+    std::fs::write(&old_copy, b"cut short").unwrap();
+    std::fs::write(&old_card, b"cut short").unwrap();
+
+    let first = support::spawn_app_in(dir.path());
+    assert!(!old_copy.exists(), "a Display Copy from before was kept");
+    assert!(!old_card.exists(), "a card from before was kept");
+    drop(first);
+
+    let new_copy = display.join("p_new-card.webp");
+    std::fs::create_dir_all(&display).unwrap();
+    std::fs::write(&new_copy, b"drawn whole").unwrap();
+    let _again = support::spawn_app_in(dir.path());
+    assert!(new_copy.exists(), "a Display Copy was thrown away twice");
+}

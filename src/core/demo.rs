@@ -381,6 +381,11 @@ fn unnamed_in(
     };
     for entry in entries.flatten() {
         let name = entry.file_name().to_string_lossy().into_owned();
+        // A file still being written beside its name is no file yet (#835):
+        // deleted, the write in hand fails. The sweep takes one left behind.
+        if photographs::is_being_written(&name) {
+            continue;
+        }
         let key = key_of(&name);
         if !key.is_some_and(|key| named.contains(key)) {
             into.push(make(key.unwrap_or(&name).to_owned(), entry.path()));
@@ -389,7 +394,9 @@ fn unnamed_in(
 }
 
 /// Copy every file in `from` that `to` does not hold yet. Photographs and
-/// Originals are named by what they are, so one already there is the same.
+/// Originals are named by what they are, so one already there at the same
+/// length is the same. One a full disk cut short is shorter, and is copied
+/// again, whole or not at all (#835).
 fn copy_missing(from: &std::path::Path, to: &std::path::Path) -> Result<(), OpError> {
     let Ok(entries) = std::fs::read_dir(from) else {
         return Ok(());
@@ -404,8 +411,12 @@ fn copy_missing(from: &std::path::Path, to: &std::path::Path) -> Result<(), OpEr
     for entry in entries {
         let entry = entry.map_err(failed)?;
         let into = to.join(entry.file_name());
-        if entry.file_type().map_err(failed)?.is_file() && !into.exists() {
-            std::fs::copy(entry.path(), &into).map_err(failed)?;
+        let kind = entry.file_type().map_err(failed)?;
+        let length = entry.metadata().map_err(failed)?.len();
+        let held = std::fs::metadata(&into).is_ok_and(|there| there.len() == length);
+        if kind.is_file() && !held {
+            let bytes = std::fs::read(entry.path()).map_err(failed)?;
+            photographs::write_whole(&into, &bytes).map_err(failed)?;
         }
     }
     Ok(())

@@ -419,6 +419,11 @@ fn write_zip(snapshot: &Path, data_dir: &Path, destination: &Path) -> Result<(),
                 continue;
             }
             let name = entry.file_name().to_string_lossy().to_string();
+            // A picture still being written beside its name is not one yet
+            // (#835): restored, it would be litter.
+            if photographs::is_being_written(&name) {
+                continue;
+            }
             archive
                 .start_file(format!("{inside}/{name}"), stored)
                 .map_err(|e| {
@@ -540,5 +545,34 @@ mod tests {
                 "20260908T141500Z",
             ]
         );
+    }
+    /// A picture still being written beside its name is no picture yet
+    /// (#835). A Backup carries the pictures and leaves it out.
+    #[test]
+    fn a_backup_leaves_out_a_picture_still_being_written() {
+        let dir = tempfile::tempdir().unwrap();
+        let pictures = photographs::photographs_dir(dir.path());
+        std::fs::create_dir_all(&pictures).unwrap();
+        std::fs::write(pictures.join("p_whole.webp"), b"whole").unwrap();
+        std::fs::write(pictures.join(".p_next.webp.12.0.part"), b"half").unwrap();
+        let snapshot = dir.path().join("snapshot.db");
+        std::fs::write(&snapshot, b"a database").unwrap();
+        let archive = dir.path().join("backup.zip");
+
+        write_zip(&snapshot, dir.path(), &archive).unwrap();
+
+        let mut archive = zip::ZipArchive::new(std::fs::File::open(&archive).unwrap()).unwrap();
+        let mut names: Vec<String> = (0..archive.len())
+            .map(|index| {
+                archive
+                    .by_index(index)
+                    .unwrap()
+                    .name()
+                    .unwrap()
+                    .into_owned()
+            })
+            .collect();
+        names.sort();
+        assert_eq!(names, [DATABASE_FILE, "photographs/p_whole.webp"]);
     }
 }

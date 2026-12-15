@@ -166,10 +166,7 @@ impl Core {
         }
         let recipe = &shared["recipe"];
         let version_id = recipe["version_id"].as_str().unwrap_or_default();
-        let cached = self
-            .data_dir()
-            .join("cards")
-            .join(format!("{version_id}.png"));
+        let cached = photographs::cards_dir(&self.data_dir()).join(format!("{version_id}.png"));
         if let Ok(bytes) = std::fs::read(&cached) {
             return Ok(bytes);
         }
@@ -197,7 +194,9 @@ impl Core {
         if let Some(directory) = cached.parent()
             && std::fs::create_dir_all(directory).is_ok()
         {
-            let _ = std::fs::write(&cached, &drawn);
+            // Whole or not at all (#835): a card cut short at its name would
+            // be served until the recipe changes.
+            let _ = photographs::write_whole(&cached, &drawn);
         }
         Ok(drawn)
     }

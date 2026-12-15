@@ -69,15 +69,29 @@ impl Core {
     /// find the file still there, skip writing it, and put its row back for
     /// the sweep to take the file from under: a row that is never swept
     /// again, naming bytes that are gone.
+    ///
+    /// **A file at the name is kept only when its bytes hash to it** (#835).
+    /// One a full disk cut short, before writes were whole, or restored from
+    /// a Backup taken mid-write, would otherwise be kept for good, however
+    /// often the picture is sent again.
     pub(super) fn record_photograph(&self, hash: &str, bytes: &[u8]) -> Result<(), OpError> {
         let path = photographs::photograph_path(&self.data_dir(), hash);
         self.db().with_conn(|conn| {
-            if !path.exists() {
+            if !photographs::file_holds(&path, hash) {
                 std::fs::create_dir_all(photographs::photographs_dir(&self.data_dir())).map_err(
                     |e| OpError::internal(format!("cannot create Photographs directory: {e}")),
                 )?;
-                std::fs::write(&path, bytes)
+                photographs::write_whole(&path, bytes)
                     .map_err(|e| OpError::internal(format!("cannot store Photograph: {e}")))?;
+                // A Display Copy drawn from what stood here before is drawn
+                // again from the picture as it is now.
+                for size in photographs::DisplaySize::ALL {
+                    let _ = std::fs::remove_file(photographs::display_path(
+                        &self.data_dir(),
+                        hash,
+                        size,
+                    ));
+                }
             }
             // A picture recorded again starts its week afresh: its old mark
             // would have the next sweep take it before the save that names it.
@@ -186,13 +200,16 @@ impl Core {
 
     /// Every Photograph anything still points at, worked out **from scratch**.
     ///
-    /// Two things reach a Version, and both count:
+    /// Three things reach a Version, and all count:
     ///
     /// - a Branch, at every sequence and not merely its head — a Version is
     ///   never rewritten and the Thread lets a person open and cook from any of
     ///   them (ADR 0005), so a picture named by an old Version is still in use;
     /// - an Attempt, which pins the Version it is cooking from (ADR 0010) —
-    ///   that Version's pictures are on a screen in a kitchen right now.
+    ///   that Version's pictures are on a screen in a kitchen right now;
+    /// - an Attempt's As Cooked, the recipe as it was cooked: the cooking
+    ///   shows its pictures, and promoting it writes them into the recipe
+    ///   (#835).
     ///
     /// An Attempt also holds Photographs of its **own** — the pictures taken
     /// during that cooking (#59) — which belong to no Version at all. They are
@@ -224,7 +241,10 @@ impl Core {
                  JOIN branch_versions ON branch_versions.version_id = versions.id
                  UNION
                  SELECT versions.content FROM versions
-                 JOIN attempts ON attempts.version_id = versions.id",
+                 JOIN attempts ON attempts.version_id = versions.id
+                 UNION
+                 SELECT versions.content FROM versions
+                 JOIN attempts ON attempts.as_cooked_version_id = versions.id",
             )
             .map_err(|e| OpError::internal(format!("cannot read Versions: {e}")))?;
         let rows = statement
@@ -378,6 +398,14 @@ impl Core {
         })?;
 
         self.remove_swept_files(&swept)?;
+        let data_dir = self.data_dir();
+        for folder in [
+            photographs::photographs_dir(&data_dir),
+            photographs::display_dir(&data_dir),
+            photographs::cards_dir(&data_dir),
+        ] {
+            photographs::remove_writes_left_behind(&folder);
+        }
 
         Ok(json!({
             "referenced": referenced_count,
@@ -414,11 +442,7 @@ impl Core {
                 if recorded_again {
                     continue;
                 }
-                for size in [
-                    photographs::DisplaySize::Card,
-                    photographs::DisplaySize::Page,
-                    photographs::DisplaySize::Print,
-                ] {
+                for size in photographs::DisplaySize::ALL {
                     let _ = std::fs::remove_file(photographs::display_path(
                         &self.data_dir(),
                         hash,
@@ -463,7 +487,9 @@ impl Core {
         std::fs::create_dir_all(photographs::display_dir(&self.data_dir())).map_err(|e| {
             OpError::internal(format!("cannot create Display Copies directory: {e}"))
         })?;
-        std::fs::write(&path, &copy)
+        // Whole or not at all (#835): a copy cut short at its name would be
+        // read back from the cache for good.
+        photographs::write_whole(&path, &copy)
             .map_err(|e| OpError::internal(format!("cannot cache Display Copy: {e}")))?;
         Ok(copy)
     }
@@ -520,6 +546,59 @@ pub(super) fn spawn_orphan_sweep(core: Arc<Core>) {
             }
         }
     });
+}
+
+/// The `meta` key that says Display Copies and cards from before #835 are
+/// gone.
+const DERIVED_PICTURES_WRITTEN_WHOLE: &str = "derived_pictures_written_whole";
+
+/// Throw away every Display Copy and Share Link card, once (#835).
+///
+/// Not a numbered migration: a migration's Rust half is handed the
+/// connection alone, never the data folder, and this is files.
+///
+/// Until then each was written straight to its name, so one a full disk cut
+/// short stands there still and would be served for good. Both are drawn
+/// again from what they are made of on the next ask, so emptying their
+/// folders loses nothing. The database remembers it was done, so a start
+/// after that keeps what was drawn whole since.
+pub(super) fn throw_away_derived_pictures_once(db: &Db) -> Result<(), OpError> {
+    let data_dir = db.data_dir().to_path_buf();
+    db.with_conn(|conn| {
+        let done = conn
+            .query_row(
+                "SELECT 1 FROM meta WHERE key = ?1",
+                [DERIVED_PICTURES_WRITTEN_WHOLE],
+                |_| Ok(()),
+            )
+            .optional()
+            .map_err(|e| OpError::internal(format!("cannot read the meta ledger: {e}")))?
+            .is_some();
+        if done {
+            return Ok(());
+        }
+        for folder in [
+            photographs::display_dir(&data_dir),
+            photographs::cards_dir(&data_dir),
+        ] {
+            match std::fs::remove_dir_all(&folder) {
+                Ok(()) => {}
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                Err(e) => {
+                    return Err(OpError::internal(format!(
+                        "cannot empty {}: {e}",
+                        folder.display()
+                    )));
+                }
+            }
+        }
+        conn.execute(
+            "INSERT OR REPLACE INTO meta (key, value) VALUES (?1, '1')",
+            [DERIVED_PICTURES_WRITTEN_WHOLE],
+        )
+        .map_err(|e| OpError::internal(format!("cannot write the meta ledger: {e}")))?;
+        Ok(())
+    })
 }
 
 /// What a Photograph route answers about a hash this instance never held, and
