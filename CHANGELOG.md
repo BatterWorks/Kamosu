@@ -40,6 +40,7 @@
 - A recipe opened or printed without choosing how much is scaled to your cooking of it only while that cooking can still be resumed, and only when it is a cooking of the version on screen. Before, a cooking for eight left weeks ago, or one of a variation, scaled the recipe, its Sheet and what it added to the Shopping List. [#847]
 - The recipe page offers to keep a cooking's changes only on the version that was cooked. Before, it offered to keep a variation's cooking on the recipe itself, which wrote the variation over it. [#847]
 - **Start cooking** on a recipe while a cooking of one of its variations or translations is open starts a cooking of that recipe, and ends the other where you left it. Before, it took up the other cooking while showing this recipe, so the steps and ticks went to the wrong one. [#847]
+- Kamosu's image runs on the newest distroless base, with Debian's fixes to glibc and OpenSSL, and the agent's image is built again with the fixes Alpine has published since, among them sqlite's and dbus's. [#881]
 
 [#830]: https://github.com/BatterWorks/Kamosu/issues/830
 [#832]: https://github.com/BatterWorks/Kamosu/issues/832
@@ -56,6 +57,7 @@
 [#844]: https://github.com/BatterWorks/Kamosu/issues/844
 [#846]: https://github.com/BatterWorks/Kamosu/issues/846
 [#847]: https://github.com/BatterWorks/Kamosu/issues/847
+[#881]: https://github.com/BatterWorks/Kamosu/pull/881
 
 ## v0.7.0 - 2026-12-04
 
