@@ -1589,6 +1589,8 @@ pub(super) fn copy_branch_at(
     } else {
         cookbook_hand(conn, cookbook_id)?
     };
+    let from_language = version_language_on_branch(conn, source, &head)?;
+    read_again_in_language(conn, &head, &from_language, &language)?;
     conn.execute(
         // A guessed Language is the copy's guess too (#321), and a
         // Translation's copy renders the same source Branch (#517).
@@ -1615,6 +1617,15 @@ pub(super) fn copy_branch_at(
     )
     .map_err(|e| OpError::internal(format!("cannot start Branch: {e}")))?;
     carry_chain_to(conn, source, &new_branch_id, at)?;
+    if from_language != language {
+        // The new Branch stands in its own Language at the point it forks.
+        conn.execute(
+            "UPDATE branch_versions SET language = ?2 WHERE branch_id = ?1 AND sequence =
+                (SELECT MAX(sequence) FROM branch_versions WHERE branch_id = ?1)",
+            params![new_branch_id, language],
+        )
+        .map_err(|e| OpError::internal(format!("cannot record Copy's Language: {e}")))?;
+    }
     refile_tags(conn, source, &new_branch_id, cookbook_id)?;
     Ok(new_branch_id)
 }

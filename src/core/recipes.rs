@@ -244,6 +244,7 @@ impl Core {
                 .iter()
                 .any(|field| content[field].as_array().is_some_and(|lines| !lines.is_empty()));
             let settles = language_guessed && fills;
+            let old_language = language.clone();
             let language = if settles && !has_translations(conn, &lineage_id, branch_id)? {
                 crate::language::detect_content(&content).map_or(language, str::to_string)
             } else {
@@ -408,7 +409,8 @@ impl Core {
             // directly below. This holds identically for a Copy's first
             // save: it is starting exactly at this head.
             let kept = kept_lines(&head_content, &content);
-            carry_forward_readings(conn, &head_version_id, &version_id, &kept)?;
+            read_again_in_language(conn, &head_version_id, &old_language, &language)?;
+            carry_forward_readings(conn, &head_version_id, &version_id, &language, &kept)?;
             // So does a person's correction of which lines a Step uses, while
             // the Step and those lines are as they were (#439).
             carry_forward_step_uses(
@@ -431,6 +433,9 @@ impl Core {
             let renders_anew = translates_version_id
                 .as_deref()
                 .filter(|_| translates_version_id != head_translates);
+            let source_language = renders_anew.map(|version| {
+                source_occurrence(conn, &lineage_id, branch_id, version)?.map(|(source, _)| version_language_on_branch(conn, &source, version)).transpose()
+            }).transpose()?.flatten();
             let foods_created = foods_created_json(
                 &read_unread_lines(
                     conn,
@@ -438,7 +443,7 @@ impl Core {
                     &language,
                     &content,
                     Some(&lines_this_save_wrote(&kept)),
-                    renders_anew,
+                    renders_anew.zip(source_language.as_deref()),
                     Some(&caller.person_id),
                 )
                 .foods_created,
@@ -617,9 +622,8 @@ impl Core {
     /// and however recently. A collapse would replace the Version the cook is
     /// stepping away from, and the Thread keeps it.
     ///
-    /// Nothing is read or carried: the Version is already written, and its
-    /// Readings are keyed on its id, so a Reading corrected on it comes back
-    /// corrected, and one cleared on it stays cleared. It keeps the source
+    /// The Version is already written. Its Readings are carried into the
+    /// Branch’s Language where needed, keeping corrections and cleared lines. It keeps the source
     /// Version it said it translates, and the Language is the Branch's own,
     /// settled where it was only guessed, as a save settles it.
     ///
@@ -675,6 +679,8 @@ impl Core {
             } else {
                 language
             };
+            let from_language = version_language_on_branch(conn, branch_id, version_id)?;
+            read_again_in_language(conn, version_id, &from_language, &language)?;
             conn.execute(
                 "INSERT INTO branch_versions \
                  (branch_id, sequence, version_id, parent_version_id, hand_id, access_key_id, translates_version_id, language) \
@@ -773,7 +779,7 @@ impl Core {
     /// - **`versions`.** Never deleted, by anyone, ever (ADR 0004, spec item
     ///   59). A Version is content-addressed and global: another Kitchen that
     ///   reached identical content holds the very same row.
-    /// - **`readings`.** Keyed on `version_id`, not on a Branch. Deleting
+    /// - **`readings`.** Keyed on Version and Language. Deleting
     ///   this Branch's Readings would take the Reading corrections off
     ///   somebody else's copy of the same recipe.
     /// - **`attempts`.** The cooking history survives the recipe, chosen
@@ -984,7 +990,8 @@ impl Core {
             let reader = Reader::of(conn, person_id)?;
             let named = wanted.map(parse_named_yield).transpose()?;
             let wanted = wanted_yield(conn, &lineage_id, branch_id, person_id, named.as_ref())?;
-            for version in &mut versions {
+            let head_index = versions.len().saturating_sub(1);
+            for (index, version) in versions.iter_mut().enumerate() {
                 let scale = yield_scale(&wanted, &version["content"]["yield"]);
                 // Which Yield this Version's amounts were scaled to, or null
                 // where they are as written — so a screen can say which lines
@@ -1004,17 +1011,18 @@ impl Core {
                     .as_array()
                     .map(Vec::len)
                     .unwrap_or(0);
-                version["readings"] = json!(readings_for_version(conn, &version_id, line_count)?);
                 // The one subordinate line each of those Readings produces for
                 // THIS reader — scaling and conversion in one slot (ADR 0016,
                 // #49). A recipe being read rather than cooked is at the Yield
                 // as written, which is a scale of one.
                 // Read in the Language this occurrence stood in, and the
                 // Branch's where an older one recorded none.
-                let written_in_language = version["language"]
-                    .as_str()
-                    .unwrap_or(&language)
-                    .to_string();
+                let written_in_language = if index == head_index {
+                    language.clone()
+                } else {
+                    version["language"].as_str().unwrap_or(&language).to_string()
+                };
+                version["readings"] = json!(readings_for_version(conn, &version_id, &written_in_language, line_count)?);
                 version["measured"] = measured_for_version(
                     conn,
                     &version["content"],
@@ -1035,7 +1043,7 @@ impl Core {
                 version["cooking"] = cooking_for_version(
                     &version["content"],
                     &readings,
-                    version["language"].as_str(),
+                    Some(&written_in_language),
                     &step_uses_by_hand(conn, &version_id)?,
                 );
                 // A Component unfolded (ADR 0008): the inner recipe, already
@@ -1052,6 +1060,7 @@ impl Core {
                     conn,
                     &Unfolds::ForReader { person_id, reader: &reader },
                     &version_id,
+                    &written_in_language,
                     scale,
                     &mut walk,
                 )?;
@@ -1448,7 +1457,7 @@ impl Core {
             // this answers what that answers.
             let (language, head_version_id, content): (Option<String>, String, String) = conn
                 .query_row(
-                    "SELECT branch_versions.language, branches.head_version_id, versions.content \
+                    "SELECT branches.language, branches.head_version_id, versions.content \
                        FROM branches JOIN versions ON versions.id = branches.head_version_id \
                        LEFT JOIN branch_versions ON branch_versions.branch_id = branches.id \
                         AND branch_versions.version_id = branches.head_version_id \
@@ -1509,7 +1518,12 @@ impl Core {
             // What the Step now uses, worked out as `get_recipe` works it out,
             // so a cleared correction answers with what Kamosu reads.
             let line_count = content["ingredients"].as_array().map_or(0, Vec::len);
-            let readings = readings_for_version(conn, &head_version_id, line_count)?;
+            let readings = readings_for_version(
+                conn,
+                &head_version_id,
+                language.as_deref().unwrap_or(crate::language::UNKNOWN),
+                line_count,
+            )?;
             let by_hand = step_uses_by_hand(conn, &head_version_id)?;
             let cooking = cooking_for_version(&content, &readings, language.as_deref(), &by_hand);
             let now = &cooking["steps"][step_index as usize];
@@ -1713,8 +1727,10 @@ fn carry_forward_readings(
     conn: &Connection,
     old_version_id: &str,
     new_version_id: &str,
+    language: &str,
     kept: &[Option<usize>],
 ) -> Result<(), OpError> {
+    mark_reading_language(conn, new_version_id, language)?;
     for (new_index, old_index) in kept.iter().enumerate() {
         let Some(old_index) = old_index else {
             continue;
@@ -1729,14 +1745,15 @@ fn carry_forward_readings(
             // thing that could notice.
             // So does `by_hand`: a correction carried onto the next Version
             // is still a correction, and a re-read must still leave it (#166).
-            "INSERT OR IGNORE INTO readings (version_id, line_index, amount, unit, target, food_id, lineage_id, by_hand) \
-             SELECT ?1, ?4, amount, unit, target, food_id, lineage_id, by_hand FROM readings \
-              WHERE version_id = ?2 AND line_index = ?3",
+            "INSERT OR IGNORE INTO readings (version_id, line_index, amount, unit, target, food_id, lineage_id, by_hand, language) \
+             SELECT ?1, ?4, amount, unit, target, food_id, lineage_id, by_hand, language FROM readings \
+              WHERE version_id = ?2 AND line_index = ?3 AND language = ?5",
             params![
                 new_version_id,
                 old_version_id,
                 *old_index as i64,
-                new_index as i64
+                new_index as i64,
+                language
             ],
         )
         .map_err(|e| OpError::internal(format!("cannot carry Reading forward: {e}")))?;
@@ -1908,17 +1925,18 @@ pub(super) fn unfold_components(
     conn: &Connection,
     how: &Unfolds<'_>,
     version_id: &str,
+    line_language: &str,
     scale: f64,
     walk: &mut Unfolding,
 ) -> Result<(), OpError> {
     let mut statement = conn
         .prepare(
             "SELECT line_index, amount, unit, lineage_id FROM readings \
-              WHERE version_id = ?1 AND lineage_id IS NOT NULL ORDER BY line_index",
+              WHERE version_id = ?1 AND language = ?2 AND lineage_id IS NOT NULL ORDER BY line_index",
         )
         .map_err(|e| OpError::internal(format!("cannot read Components: {e}")))?;
     let rows: Vec<(i64, Option<String>, Option<String>, String)> = statement
-        .query_map(params![version_id], |row| {
+        .query_map(params![version_id, line_language], |row| {
             Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
         })
         .map_err(|e| OpError::internal(format!("cannot read Components: {e}")))?
@@ -1931,7 +1949,6 @@ pub(super) fn unfold_components(
     } else {
         Value::Null
     };
-    let line_language = written_language(conn, version_id)?;
 
     for (line_index, amount, unit, lineage_id) in rows {
         walk.path.push(line_index);
@@ -1939,7 +1956,7 @@ pub(super) fn unfold_components(
         // whole recipe per count, however its Reading was set (#840).
         let unit = unit.or_else(|| {
             let text = lines[line_index as usize]["text"].as_str()?;
-            units::whole_recipes_after(text, &line_language, amount.as_deref()?).map(str::to_string)
+            units::whole_recipes_after(text, line_language, amount.as_deref()?).map(str::to_string)
         });
 
         // A repeat, met before anything is read: say so, and go no deeper.
@@ -1983,9 +2000,17 @@ pub(super) fn unfold_components(
             continue;
         };
 
+        // The inner recipe's Steps are read in its own Language (#397).
+        let inner_language: String = conn
+            .query_row(
+                "SELECT language FROM branches WHERE id = ?1",
+                params![branch_id],
+                |row| row.get(0),
+            )
+            .map_err(|e| OpError::internal(format!("cannot read a Component's Branch: {e}")))?;
         let share = units::how_much_of_in(
-            &line_language,
-            &written_language(conn, &inner_version_id)?,
+            line_language,
+            &inner_language,
             amount.as_deref(),
             unit.as_deref(),
             content["yield"]["amount"].as_str(),
@@ -1999,15 +2024,7 @@ pub(super) fn unfold_components(
         let inner_scale = share.unwrap_or(1.0);
 
         let line_count = content["ingredients"].as_array().map(Vec::len).unwrap_or(0);
-        let readings = readings_for_version(conn, &inner_version_id, line_count)?;
-        // The inner recipe's Steps are read in its own Language (#397).
-        let inner_language: String = conn
-            .query_row(
-                "SELECT language FROM branches WHERE id = ?1",
-                params![branch_id],
-                |row| row.get(0),
-            )
-            .map_err(|e| OpError::internal(format!("cannot read a Component's Branch: {e}")))?;
+        let readings = readings_for_version(conn, &inner_version_id, &inner_language, line_count)?;
         let measured = how.measured(
             conn,
             &content,
@@ -2031,11 +2048,21 @@ pub(super) fn unfold_components(
             "readings": readings,
             "measured": measured,
         }));
-        walk.inside
-            .push((walk.path.clone(), inner_version_id.clone()));
+        walk.inside.push((
+            walk.path.clone(),
+            inner_version_id.clone(),
+            inner_language.clone(),
+        ));
 
         walk.open.push(lineage_id);
-        unfold_components(conn, how, &inner_version_id, inner_scale, walk)?;
+        unfold_components(
+            conn,
+            how,
+            &inner_version_id,
+            &inner_language,
+            inner_scale,
+            walk,
+        )?;
         walk.open.pop();
         walk.path.pop();
     }
@@ -2064,7 +2091,7 @@ pub(super) struct Unfolding {
     /// nothing on a page uses it, so nothing on a page should be handed it.
     /// A Component that did not open is absent, which is what makes finding a
     /// path here the same question as *did this one open*.
-    pub(super) inside: Vec<(Vec<i64>, String)>,
+    pub(super) inside: Vec<(Vec<i64>, String, String)>,
 }
 
 /// The Branch of one Lineage this reader holds, and its head Version's content.
@@ -2948,7 +2975,7 @@ pub(super) struct BranchHead {
     name: Option<String>,
     arrived: bool,
     hand_id: String,
-    language: String,
+    pub(super) language: String,
     pub(super) head_version_id: String,
 }
 
@@ -2982,6 +3009,7 @@ impl BranchHead {
                 reader: &reader,
             },
             &self.head_version_id,
+            &self.language,
             scale,
             &mut walk,
         )?;
@@ -3002,7 +3030,7 @@ impl BranchHead {
             "language": self.language,
             "head_version_id": self.head_version_id,
             "content": content.clone(),
-            "readings": readings_for_version(conn, &self.head_version_id, line_count)?,
+            "readings": readings_for_version(conn, &self.head_version_id, &self.language, line_count)?,
             // Both sides of the switch carry the measured line too, so a line
             // read while marking a Divergence says exactly what the same line
             // says on the recipe page.

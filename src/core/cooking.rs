@@ -1541,9 +1541,17 @@ pub(super) fn measure_as_cooked(conn: &Connection, attempt: &mut Value) -> Resul
     let version_id = attempt["version_id"]
         .as_str()
         .expect("version_id is always a string");
+    let language = cooked_language(
+        conn,
+        person_id,
+        attempt["lineage_id"].as_str().unwrap_or_default(),
+        version_id,
+        &version_content(conn, version_id)?,
+    )?;
     let measured = as_cooked_measured(
         conn,
         version_id,
+        &language,
         &attempt["as_cooked"]["content"],
         &Reader::of(conn, person_id)?,
         &attempt["cooking_yield"],
@@ -1630,13 +1638,12 @@ fn diary_recipe(
 
 /// The Language the Version cooked is written in, for its Yield's noun (#737).
 ///
-/// Not [`written_language`], which asks every Branch holding the Version: a
-/// Version is its content (ADR 0004), so another recipe written alike, or
+/// A Version is its content (ADR 0004), so another recipe written alike, or
 /// somebody's Copy, holds the same one and may say another Language of it.
 /// This asks the Branches of this recipe the cook sees, their own first. A
 /// Branch holding it twice had its Language set, and the later occurrence
-/// says. Where the cook sees none, the recipe deleted for one, the text itself
-/// is read.
+/// says. Where the cook sees none, the Version’s stored Reading Languages
+/// keep its interpretation available to the diary.
 fn cooked_language(
     conn: &Connection,
     person_id: &str,
@@ -1647,7 +1654,7 @@ fn cooked_language(
     let recorded: Option<String> = conn
         .query_row(
             &format!(
-                "SELECT COALESCE(branch_versions.language, branches.language) \
+                "SELECT CASE WHEN branches.head_version_id = ?3 THEN branches.language ELSE COALESCE(branch_versions.language, branches.language) END \
                    FROM branch_versions \
                    JOIN branches ON branches.id = branch_versions.branch_id \
                   WHERE branches.lineage_id = ?2 AND {} \
@@ -1661,11 +1668,18 @@ fn cooked_language(
         )
         .optional()
         .map_err(|e| OpError::internal(format!("cannot read a Version's Language: {e}")))?;
-    Ok(recorded.unwrap_or_else(|| {
-        crate::language::detect_content(content)
-            .unwrap_or(crate::language::UNKNOWN)
-            .to_string()
-    }))
+    if let Some(recorded) = recorded {
+        return Ok(recorded);
+    }
+    let detected = crate::language::detect_content(content).unwrap_or(crate::language::UNKNOWN);
+    // A diary can outlive its recipe. Prefer a Language in which the Version
+    // was actually read so unchanged As Cooked lines keep their Readings.
+    let stored = conn.query_row(
+        "SELECT language FROM reading_languages WHERE version_id = ?1 ORDER BY language = ?2 DESC, language LIMIT 1",
+        params![version_id, detected],
+        |row| row.get(0),
+    ).optional().map_err(|e| OpError::internal(format!("cannot read the cooked Version's Language: {e}")))?;
+    Ok(stored.unwrap_or_else(|| detected.to_string()))
 }
 
 /// **One diary entry's changes not yet kept, and where keeping them would

@@ -176,6 +176,8 @@ impl Core {
                 )
                 .map_err(|e| OpError::internal(format!("cannot file Translation under Tags: {e}")))?;
             }
+            let source = source_occurrence(conn, &lineage_id, &branch_id, &translates)?;
+            let source_language = source.as_ref().map(|(branch, _)| version_language_on_branch(conn, branch, &translates)).transpose()?;
             // The input is the recipe as it now reads in the new Language, so
             // its lines are read here, in that Language, as a new recipe's are
             // (#172). No later save would: it carries an unchanged line's
@@ -188,7 +190,7 @@ impl Core {
                     &language,
                     &content,
                     None,
-                    Some(&translates),
+                    source_language.as_deref().map(|language| (translates.as_str(), language)),
                     Some(&caller.person_id),
                 )
                 .foods_created,
@@ -312,6 +314,14 @@ impl Core {
             // previous row's Version — and the schema has always allowed one
             // Version id to occur more than once on one Branch, told apart by
             // `sequence`.
+            // The lines this Language reads differently are read in it (#397).
+            super::readings::read_again_in_language(
+                conn,
+                &head_version_id,
+                &current,
+                &language,
+            )?;
+
             conn.execute(
                 "INSERT INTO branch_versions \
                  (branch_id, sequence, version_id, parent_version_id, hand_id, access_key_id, translates_version_id, language) \
@@ -333,14 +343,6 @@ impl Core {
                 params![language, branch_id],
             )
             .map_err(|e| OpError::internal(format!("cannot set the Language: {e}")))?;
-            // The lines this Language reads differently are read in it (#397).
-            super::readings::read_again_in_language(
-                conn,
-                branch_id,
-                &head_version_id,
-                &current,
-                &language,
-            )?;
 
             Ok(json!({
                 "branch_id": branch_id,
@@ -504,6 +506,43 @@ pub(super) fn translation_of_branch(
         return Ok(Value::Null);
     };
 
+    let found = source_occurrence(conn, lineage_id, branch_id, &translates_version_id)?;
+
+    // The source Branch can be absent from a Cookbook that received the
+    // Translation alone. The pointer is still the truth about what was
+    // translated; how far behind it has fallen is simply unanswerable here,
+    // and saying so beats inventing a zero.
+    let Some((source_branch_id, source_sequence)) = found else {
+        return Ok(json!({
+            "translates_version_id": translates_version_id,
+            "source_branch_id": Value::Null,
+            "versions_behind": Value::Null,
+        }));
+    };
+
+    let versions_behind: i64 = conn
+        .query_row(
+            "SELECT COUNT(*) FROM branch_versions WHERE branch_id = ?1 AND sequence > ?2",
+            params![source_branch_id, source_sequence],
+            |row| row.get(0),
+        )
+        .map_err(|e| OpError::internal(format!("cannot measure the Translation: {e}")))?;
+
+    Ok(json!({
+        "translates_version_id": translates_version_id,
+        "source_branch_id": source_branch_id,
+        "versions_behind": versions_behind,
+    }))
+}
+
+/// The source Branch and occurrence a Translation renders, using the same
+/// choice for its ingredient Readings and its distance behind the source.
+pub(super) fn source_occurrence(
+    conn: &Connection,
+    lineage_id: &str,
+    branch_id: &str,
+    translates_version_id: &str,
+) -> Result<Option<(String, i64)>, OpError> {
     // The source Branch, and where in its chain the translated Version sits.
     // The **oldest Branch** holding it, so a Version that later converged onto
     // a second Branch is still measured against the one it was translated from
@@ -539,9 +578,8 @@ pub(super) fn translation_of_branch(
     // translator sees it in (ADR 0041). A recorded Branch is the source
     // wherever it now sits, as the recipe page's "not on your shelf" line
     // expects of one a translator no longer sees.
-    let found: Option<(String, i64)> = conn
-        .query_row(
-            "SELECT branch_versions.branch_id, branch_versions.sequence \
+    conn.query_row(
+        "SELECT branch_versions.branch_id, branch_versions.sequence \
                FROM branches AS translation \
                JOIN branches ON branches.lineage_id = translation.lineage_id \
                JOIN branch_versions ON branch_versions.branch_id = branches.id \
@@ -558,37 +596,11 @@ pub(super) fn translation_of_branch(
               ORDER BY branches.id IS translation.translated_from_branch_id DESC, \
                        branches.cookbook_id = translation.cookbook_id DESC, \
                        branches.created_at ASC, branch_versions.sequence DESC LIMIT 1",
-            params![translates_version_id, lineage_id, branch_id],
-            |row| Ok((row.get(0)?, row.get(1)?)),
-        )
-        .optional()
-        .map_err(|e| OpError::internal(format!("cannot read the source Branch: {e}")))?;
-
-    // The source Branch can be absent from a Cookbook that received the
-    // Translation alone. The pointer is still the truth about what was
-    // translated; how far behind it has fallen is simply unanswerable here,
-    // and saying so beats inventing a zero.
-    let Some((source_branch_id, source_sequence)) = found else {
-        return Ok(json!({
-            "translates_version_id": translates_version_id,
-            "source_branch_id": Value::Null,
-            "versions_behind": Value::Null,
-        }));
-    };
-
-    let versions_behind: i64 = conn
-        .query_row(
-            "SELECT COUNT(*) FROM branch_versions WHERE branch_id = ?1 AND sequence > ?2",
-            params![source_branch_id, source_sequence],
-            |row| row.get(0),
-        )
-        .map_err(|e| OpError::internal(format!("cannot measure the Translation: {e}")))?;
-
-    Ok(json!({
-        "translates_version_id": translates_version_id,
-        "source_branch_id": source_branch_id,
-        "versions_behind": versions_behind,
-    }))
+        params![translates_version_id, lineage_id, branch_id],
+        |row| Ok((row.get(0)?, row.get(1)?)),
+    )
+    .optional()
+    .map_err(|e| OpError::internal(format!("cannot read the source Branch: {e}")))
 }
 
 /// One of the Languages Kamosu is written in — the guard on anything named per

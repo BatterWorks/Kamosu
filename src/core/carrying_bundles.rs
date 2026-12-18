@@ -315,10 +315,15 @@ impl Core {
             .unwrap_or_default();
         let total = records.len() as u64;
 
-        // Which Versions this instance held before anything arrived: a
-        // Version already held keeps its own Readings (ADR 0021).
         let held_before = self.db().with_conn(|conn| {
-            let mut held_before: HashSet<String> = HashSet::new();
+            let held_before = conn
+                .prepare("SELECT DISTINCT version_id FROM reading_languages")
+                .and_then(|mut statement| {
+                    statement
+                        .query_map([], |row| row.get::<_, String>(0))?
+                        .collect::<Result<HashSet<_>, _>>()
+                })
+                .map_err(|e| OpError::internal(format!("cannot read held Versions: {e}")))?;
             // Every sound Version's words go in before any Branch is placed, so
             // a Translation can point at the Versions of what it translates
             // wherever in the Bundle that sits. A Version is its content and
@@ -334,9 +339,7 @@ impl Core {
                             |row| row.get(0),
                         )
                         .map_err(|e| OpError::internal(format!("cannot read Version: {e}")))?;
-                    if held {
-                        held_before.insert(id);
-                    } else {
+                    if !held {
                         conn.execute(
                             "INSERT INTO versions (id, content) VALUES (?1, ?2)",
                             params![id, text],
@@ -789,6 +792,7 @@ fn bundle_contents(
                 reader: None,
             },
             &head,
+            record["language"].as_str().unwrap_or(&language),
             1.0,
             &mut walk,
         )?;
@@ -1023,7 +1027,7 @@ fn bundle_branch(conn: &Connection, branch_id: &str) -> Result<Value, OpError> {
             // The slot a signature would sit in, empty: v1 signs nothing, and
             // keeping the slot is what keeps that decision reversible.
             "signature": Value::Null,
-            "readings": bundle_readings(conn, &version_id, line_count)?,
+            "readings": bundle_readings(conn, &version_id, at_language.as_deref().unwrap_or(&language), line_count)?,
             "content": content,
         }));
     }
@@ -1080,13 +1084,14 @@ fn food_names_carried(held: Vec<(String, String)>) -> Value {
 fn bundle_readings(
     conn: &Connection,
     version_id: &str,
+    language: &str,
     line_count: usize,
 ) -> Result<Vec<Value>, OpError> {
     let mut slots = vec![Value::Null; line_count];
     let mut statement = conn
         .prepare(
             "SELECT line_index, amount, unit, target, lineage_id, food_id \
-               FROM readings WHERE version_id = ?1",
+               FROM readings WHERE version_id = ?1 AND language = ?2",
         )
         .map_err(|e| OpError::internal(format!("cannot read Readings: {e}")))?;
     type Row = (
@@ -1098,7 +1103,7 @@ fn bundle_readings(
         Option<String>,
     );
     let rows: Vec<Row> = statement
-        .query_map(params![version_id], |row| {
+        .query_map(params![version_id, language], |row| {
             Ok((
                 row.get(0)?,
                 row.get(1)?,
@@ -1324,7 +1329,14 @@ fn place_carried_branch(
                 ],
             )
             .map_err(|e| OpError::internal(format!("cannot place Branch: {e}")))?;
-            write_carried_versions(conn, &branch_id, &versions, held_before, food_matches)?;
+            write_carried_versions(
+                conn,
+                &branch_id,
+                &versions,
+                language,
+                held_before,
+                food_matches,
+            )?;
             file_carried_tags(conn, cookbook_id, &branch_id, record)?;
             remember_arrived_hands(conn, record)?;
             return Ok(placed("created", &branch_id));
@@ -1340,6 +1352,7 @@ fn place_carried_branch(
         conn,
         &branch_id,
         &versions[held..],
+        language,
         held_before,
         food_matches,
     )?;
@@ -1360,7 +1373,8 @@ fn place_carried_branch(
 /// Write carried Versions onto a Branch's chain, each at the sequence it
 /// carried, with its Hand, name, *what changed* line and date as they came —
 /// and, for a Version this instance did not already hold, its Readings as they
-/// were sent (ADR 0021). The Access Key that wrote a Version never travels, so
+/// were sent (ADR 0021). A held Version keeps its Readings, read again where
+/// the arriving occurrence names a new Language. The Access Key that wrote a Version never travels, so
 /// none is recorded.
 ///
 /// A Translation's pointer is kept only where the Version it names is here: a
@@ -1371,10 +1385,11 @@ fn write_carried_versions(
     conn: &Connection,
     branch_id: &str,
     versions: &[Value],
+    branch_language: &str,
     held_before: &HashSet<String>,
     food_matches: &mut FoodMatches,
 ) -> Result<(), OpError> {
-    for version in versions {
+    for (index, version) in versions.iter().enumerate() {
         let version_id = version["version_id"].as_str().unwrap_or_default();
         let translates = match version["translates_version_id"].as_str() {
             Some(id) => conn
@@ -1389,7 +1404,8 @@ fn write_carried_versions(
         };
         let language = version["language"]
             .as_str()
-            .filter(|language| supported_branch_language(language).is_ok());
+            .filter(|language| supported_branch_language(language).is_ok())
+            .unwrap_or(branch_language);
         conn.execute(
             "INSERT INTO branch_versions \
              (branch_id, sequence, version_id, parent_version_id, hand_id, name, change_note, \
@@ -1410,8 +1426,39 @@ fn write_carried_versions(
             ],
         )
         .map_err(|e| OpError::internal(format!("cannot place a carried Version: {e}")))?;
-        if !held_before.contains(version_id) {
-            write_carried_readings(conn, version_id, version, food_matches)?;
+        let reading_language = language;
+        if held_before.contains(version_id) {
+            // A locally held Version keeps the local interpretation, using
+            // this Branch's previous Language first when it held the Version.
+            let previous: Option<String> = conn
+                .query_row(
+                    "SELECT language FROM reading_languages WHERE version_id = ?1
+                   ORDER BY language = ?2 DESC,
+                            language = (SELECT language FROM branch_versions
+                               WHERE branch_id = ?3 AND version_id = ?1 AND sequence < ?4
+                               ORDER BY sequence DESC LIMIT 1) DESC, language LIMIT 1",
+                    params![
+                        version_id,
+                        reading_language,
+                        branch_id,
+                        version["sequence"].as_i64()
+                    ],
+                    |row| row.get(0),
+                )
+                .optional()
+                .map_err(|e| {
+                    OpError::internal(format!("cannot read carried Reading Language: {e}"))
+                })?;
+            if let Some(previous) = previous {
+                read_again_in_language(conn, version_id, &previous, reading_language)?;
+            }
+        } else if mark_reading_language(conn, version_id, reading_language)? {
+            // Each Language sent on a freshly received Version carries its
+            // own Readings. Reading it again could discard a sender's correction.
+            write_carried_readings(conn, version_id, reading_language, version, food_matches)?;
+        }
+        if index + 1 == versions.len() {
+            read_again_in_language(conn, version_id, reading_language, branch_language)?;
         }
     }
     Ok(())
@@ -1426,6 +1473,7 @@ fn write_carried_versions(
 fn write_carried_readings(
     conn: &Connection,
     version_id: &str,
+    language: &str,
     version: &Value,
     food_matches: &mut FoodMatches,
 ) -> Result<(), OpError> {
@@ -1486,8 +1534,8 @@ fn write_carried_readings(
         // the re-read reports every change it makes (#166, chosen there).
         conn.execute(
             "INSERT OR IGNORE INTO readings \
-             (version_id, line_index, amount, unit, target, lineage_id, food_id) \
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+             (version_id, line_index, amount, unit, target, lineage_id, food_id, language) \
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
             params![
                 version_id,
                 index as i64,
@@ -1495,7 +1543,8 @@ fn write_carried_readings(
                 unit,
                 target,
                 lineage_id,
-                food_id
+                food_id,
+                language
             ],
         )
         .map_err(|e| OpError::internal(format!("cannot record a carried Reading: {e}")))?;
