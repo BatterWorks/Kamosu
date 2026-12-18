@@ -2009,7 +2009,13 @@ pub static OPERATIONS: LazyLock<Vec<Operation>> = LazyLock::new(|| {
                       there. With `everywhere`, every word any Cookbook you \
                       may see files by, one entry per word — what a shelf \
                       filters by. With a `kitchen_id`, the same for the \
-                      Cookbooks seen in that one Kitchen of yours.",
+                      Cookbooks seen in that one Kitchen of yours. A Tag's \
+                      `recipes` is how many recipes search_recipes answers \
+                      with that `tag_id`, another Tag's of the same word among \
+                      them, and with the same `kitchen_id` or `cookbook_id` \
+                      beside it where you named one. `own_recipes` is how many \
+                      this Tag itself is on: what renaming, merging or \
+                      deleting it reaches.",
             permission: Permission::Person,
             kind: Kind::Immediate,
             write: false,
@@ -3374,7 +3380,8 @@ pub static OPERATIONS: LazyLock<Vec<Operation>> = LazyLock::new(|| {
                       the Kitchens this Person cooks in hold, merged, \
                       alphabetical, one entry per Lineage, each titled in the \
                       reader's Reading Language with a marked fallback. With a \
-                      query: the same shelf narrowed to what matched, an exact \
+                      query: the same shelf narrowed to the recipes holding \
+                      every word of it, in any order and any place, an exact \
                       title first, every entry quoting the line that matched. \
                       One Operation either way — Meaning Search arrives here \
                       rather than beside it (ADR 0027, ADR 0029).",
@@ -6443,10 +6450,17 @@ fn tag_schema() -> Value {
                     "additionalProperties": false,
                 },
             },
-            // How many recipes carry it, counted in Lineages so that this
-            // number and the shelf's own agree (#104). A screen offering to
-            // delete a Tag has to say what it is taking the Tag off.
+            // Both counted in Lineages, as the shelf counts (#104). The shelf
+            // filters by a Tag's word across every Cookbook on it, while
+            // changing a Tag changes one Cookbook's, so a screen that links to
+            // the shelf says the first and one that deletes says the second
+            // (#851).
+            //
+            // Said in `list_tags`' summary and not as descriptions here: a
+            // recipe's answer carries its Tags, and its tool description has
+            // no room left for them (#187).
             "recipes": { "type": "integer" },
+            "own_recipes": { "type": "integer" },
             // Whether `name` is in a Language the reader did not ask for, in
             // the same word a shelf entry already uses for the same fact
             // (#104, ADR 0006). The Reading Language is held on the account, so
@@ -6456,7 +6470,8 @@ fn tag_schema() -> Value {
             "language_fallback": { "type": "boolean" },
         },
         "required": [
-            "id", "cookbook_id", "name", "language", "names", "recipes", "language_fallback"
+            "id", "cookbook_id", "name", "language", "names", "recipes", "own_recipes",
+            "language_fallback"
         ],
         "additionalProperties": false,
     })

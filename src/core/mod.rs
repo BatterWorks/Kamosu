@@ -67,6 +67,7 @@ mod recipes;
 mod related;
 mod runners;
 mod search;
+mod search_words;
 mod security_record;
 mod sent_to_agent;
 mod share_links;

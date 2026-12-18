@@ -48,6 +48,8 @@
 - A translation written while its original changed says it is behind that change. Before, it said it was up to date, and the change never reached it. An agent says which version it translated with `translates_version_id` in `start_translation`, which no longer refuses one the original replaced within the hour. [#850]
 - **Read it again** is no longer offered on a translation, and `read_recipe_again` refuses one with reason `a_translation`. Before, the AI agent read the original's page and wrote the original's language over the translation. [#850]
 - Kamosu's image runs on the newest distroless base, with Debian's fixes to glibc and OpenSSL, and the agent's image is built again with the fixes Alpine has published since, among them sqlite's and dbus's. [#881]
+- Search finds a recipe holding every word you type, in any order and anywhere in it, such as one in its name and one in a step. Quotation marks and extra spaces no longer stop a match, *boeuf* finds *bœuf*, either apostrophe finds the other, and a hyphen matches a space or nothing, so *tbone* finds *T-bone*. The phone searches its recipe names the same way with no connection. Before, the words had to stand side by side in one line exactly as typed. [#851]
+- A tag listed once on Recipes shows every recipe filed under that word, whatever language each cook named it in, and the number beside it is the number shown. **Settings › Tags** counts the same, and says when a change there reaches only some of them, since the others are filed by someone else. Agents read the two numbers as `recipes` and `own_recipes`. Before, a Kitchen-mate's recipes filed in another language were left out, and the number counted only your own. [#851]
 
 [#830]: https://github.com/BatterWorks/Kamosu/issues/830
 [#832]: https://github.com/BatterWorks/Kamosu/issues/832
@@ -67,6 +69,7 @@
 [#848]: https://github.com/BatterWorks/Kamosu/issues/848
 [#849]: https://github.com/BatterWorks/Kamosu/issues/849
 [#850]: https://github.com/BatterWorks/Kamosu/issues/850
+[#851]: https://github.com/BatterWorks/Kamosu/issues/851
 [#881]: https://github.com/BatterWorks/Kamosu/pull/881
 [#883]: https://github.com/BatterWorks/Kamosu/issues/883
 
