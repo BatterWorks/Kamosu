@@ -4530,7 +4530,7 @@ export type ChangedSinceOutput = {
 	writes: boolean;
 };
 
-/** Correct the Reading on one Ingredient Line. The line is on a Recipe's current state; the Reading is an amount, a Unit and a target, sent together as the whole new Reading (never a per-field patch, the same convention save_recipe_version uses for the whole recipe). Mints no Version and appears in no history (ADR 0021). All of them left out together clears the Reading, taking the line back to fully unread. The target is either a Food's written word or — as `lineage_id` — the Recipe this line names, which makes the Ingredient a Component (ADR 0008); never both, and a Lineage this instance does not hold is accepted, because a Component goes on naming its recipe when the recipe is gone. A save carries the Reading of each line left word for word as it was onto the new Version and never reads that line again, so this is how to correct a misreading without rewording the line. */
+/** Correct the Reading on one Ingredient Line. The line is on a Recipe's current state; the Reading is an amount, a Unit and a target, sent together as the whole new Reading (never a per-field patch, the same convention save_recipe_version uses for the whole recipe). Mints no Version and appears in no history (ADR 0021). All of them left out together clears the Reading, taking the line back to fully unread. The target is either a Food's written word or — as `lineage_id` — the Recipe this line names, which makes the Ingredient a Component (ADR 0008); never both, and a Lineage this instance does not hold is accepted, because a Component goes on naming its recipe when the recipe is gone. A save carries the Reading of each line left word for word as it was onto the new Version and never reads that line again, so this is how to correct a misreading without rewording the line. The correction lands on this recipe and on every other recipe you see that holds the same Version, and on no other recipe. Send `version_id`, the Version `line_index` counts in, as get_recipe answered it: where the recipe has been saved since, the correction lands on that line where it now sits, and is refused once the line no longer reads word for word as it did. Left out, `line_index` counts in the newest Version. An amount is kept as the recipe's Language reads its numbers, so `1,500` in an English recipe is 1500. */
 export type SetReadingInput = {
 	amount?: string | null;
 	branch_id: string;
@@ -4538,6 +4538,7 @@ export type SetReadingInput = {
 	lineage_id?: string | null;
 	target?: string | null;
 	unit?: string | null;
+	version_id?: string;
 };
 /** What set_reading answers. */
 export type SetReadingOutput = {
@@ -4551,11 +4552,12 @@ export type SetReadingOutput = {
 	} | null;
 };
 
-/** Correct which Ingredient Lines a Step uses. It is on a Recipe's current state. Kamosu works this out of the Step's words on every read, and get_recipe answers it as cooking.steps[].uses; this sets it by hand, for a Step it reads wrong. `uses` is the whole new list of line indexes into content.ingredients, empty for a Step that adds nothing, and each must be an Ingredient Line, not a section. null takes the correction away, and the Step goes back to what Kamosu reads, which get_recipe answers on a corrected Step as cooking.steps[].as_read. Mints no Version and appears in no history, as set_reading does. A save carries the correction onto the new Version while the Step and every line it names stay word for word as they were, wherever they now sit, and drops it once either changes (ADR 0054). */
+/** Correct which Ingredient Lines a Step uses. It is on a Recipe's current state. Kamosu works this out of the Step's words on every read, and get_recipe answers it as cooking.steps[].uses; this sets it by hand, for a Step it reads wrong. `uses` is the whole new list of line indexes into content.ingredients, empty for a Step that adds nothing, and each must be an Ingredient Line, not a section. null takes the correction away, and the Step goes back to what Kamosu reads, which get_recipe answers on a corrected Step as cooking.steps[].as_read. Mints no Version and appears in no history, as set_reading does. A save carries the correction onto the new Version while the Step and every line it names stay word for word as they were, wherever they now sit, and drops it once either changes (ADR 0054). The correction lands on this recipe and on every other recipe you see that holds the same Version, and on no other recipe. Send `version_id`, the Version `step_index` and `uses` count in, as get_recipe answered it: where the recipe has been saved since, the correction lands where that Step and those lines now sit, and is refused once one of them no longer reads word for word as it did. Left out, they count in the newest Version. */
 export type SetStepUsesInput = {
 	branch_id: string;
 	step_index: number;
 	uses: number[] | null;
+	version_id?: string;
 };
 /** What set_step_uses answers. */
 export type SetStepUsesOutput = {
@@ -30632,7 +30634,7 @@ export const CATALOGUE = [
 	},
 	{
 		"name": "set_reading",
-		"summary": "Correct the Reading on one Ingredient Line. The line is on a Recipe's current state; the Reading is an amount, a Unit and a target, sent together as the whole new Reading (never a per-field patch, the same convention save_recipe_version uses for the whole recipe). Mints no Version and appears in no history (ADR 0021). All of them left out together clears the Reading, taking the line back to fully unread. The target is either a Food's written word or — as `lineage_id` — the Recipe this line names, which makes the Ingredient a Component (ADR 0008); never both, and a Lineage this instance does not hold is accepted, because a Component goes on naming its recipe when the recipe is gone. A save carries the Reading of each line left word for word as it was onto the new Version and never reads that line again, so this is how to correct a misreading without rewording the line.",
+		"summary": "Correct the Reading on one Ingredient Line. The line is on a Recipe's current state; the Reading is an amount, a Unit and a target, sent together as the whole new Reading (never a per-field patch, the same convention save_recipe_version uses for the whole recipe). Mints no Version and appears in no history (ADR 0021). All of them left out together clears the Reading, taking the line back to fully unread. The target is either a Food's written word or — as `lineage_id` — the Recipe this line names, which makes the Ingredient a Component (ADR 0008); never both, and a Lineage this instance does not hold is accepted, because a Component goes on naming its recipe when the recipe is gone. A save carries the Reading of each line left word for word as it was onto the new Version and never reads that line again, so this is how to correct a misreading without rewording the line. The correction lands on this recipe and on every other recipe you see that holds the same Version, and on no other recipe. Send `version_id`, the Version `line_index` counts in, as get_recipe answered it: where the recipe has been saved since, the correction lands on that line where it now sits, and is refused once the line no longer reads word for word as it did. Left out, `line_index` counts in the newest Version. An amount is kept as the recipe's Language reads its numbers, so `1,500` in an English recipe is 1500.",
 		"permission": "person",
 		"kind": "immediate",
 		"input_schema": {
@@ -30668,6 +30670,9 @@ export const CATALOGUE = [
 						"string",
 						"null"
 					]
+				},
+				"version_id": {
+					"type": "string"
 				}
 			},
 			"required": [
@@ -30739,7 +30744,7 @@ export const CATALOGUE = [
 	},
 	{
 		"name": "set_step_uses",
-		"summary": "Correct which Ingredient Lines a Step uses. It is on a Recipe's current state. Kamosu works this out of the Step's words on every read, and get_recipe answers it as cooking.steps[].uses; this sets it by hand, for a Step it reads wrong. `uses` is the whole new list of line indexes into content.ingredients, empty for a Step that adds nothing, and each must be an Ingredient Line, not a section. null takes the correction away, and the Step goes back to what Kamosu reads, which get_recipe answers on a corrected Step as cooking.steps[].as_read. Mints no Version and appears in no history, as set_reading does. A save carries the correction onto the new Version while the Step and every line it names stay word for word as they were, wherever they now sit, and drops it once either changes (ADR 0054).",
+		"summary": "Correct which Ingredient Lines a Step uses. It is on a Recipe's current state. Kamosu works this out of the Step's words on every read, and get_recipe answers it as cooking.steps[].uses; this sets it by hand, for a Step it reads wrong. `uses` is the whole new list of line indexes into content.ingredients, empty for a Step that adds nothing, and each must be an Ingredient Line, not a section. null takes the correction away, and the Step goes back to what Kamosu reads, which get_recipe answers on a corrected Step as cooking.steps[].as_read. Mints no Version and appears in no history, as set_reading does. A save carries the correction onto the new Version while the Step and every line it names stay word for word as they were, wherever they now sit, and drops it once either changes (ADR 0054). The correction lands on this recipe and on every other recipe you see that holds the same Version, and on no other recipe. Send `version_id`, the Version `step_index` and `uses` count in, as get_recipe answered it: where the recipe has been saved since, the correction lands where that Step and those lines now sit, and is refused once one of them no longer reads word for word as it did. Left out, they count in the newest Version.",
 		"permission": "person",
 		"kind": "immediate",
 		"input_schema": {
@@ -30761,6 +30766,9 @@ export const CATALOGUE = [
 						"array",
 						"null"
 					]
+				},
+				"version_id": {
+					"type": "string"
 				}
 			},
 			"required": [
@@ -41940,9 +41948,9 @@ export interface KamosuClient {
 	divergence(input: DivergenceInput): Promise<Answer<'divergence'>>;
 	/** See what changed on a recipe since an older Version. That Version of a Branch is laid over the newest Version of the same Branch. The answer is a divergence's, two whole recipes and the rows between them (ADR 0014). `mine` is the Branch as it stands and `theirs` is the Branch at the Version named. A row only `theirs` has is a line taken out since; a row only `mine` has is a line written since. The newest Version answers with every row the same and `newest` true. `writes` says whether the caller may save onto this Branch, and so may put_back_version or start_variation from that Version; anybody else may keep_version_as_copy. */
 	changedSince(input: ChangedSinceInput): Promise<Answer<'changed_since'>>;
-	/** Correct the Reading on one Ingredient Line. The line is on a Recipe's current state; the Reading is an amount, a Unit and a target, sent together as the whole new Reading (never a per-field patch, the same convention save_recipe_version uses for the whole recipe). Mints no Version and appears in no history (ADR 0021). All of them left out together clears the Reading, taking the line back to fully unread. The target is either a Food's written word or — as `lineage_id` — the Recipe this line names, which makes the Ingredient a Component (ADR 0008); never both, and a Lineage this instance does not hold is accepted, because a Component goes on naming its recipe when the recipe is gone. A save carries the Reading of each line left word for word as it was onto the new Version and never reads that line again, so this is how to correct a misreading without rewording the line. */
+	/** Correct the Reading on one Ingredient Line. The line is on a Recipe's current state; the Reading is an amount, a Unit and a target, sent together as the whole new Reading (never a per-field patch, the same convention save_recipe_version uses for the whole recipe). Mints no Version and appears in no history (ADR 0021). All of them left out together clears the Reading, taking the line back to fully unread. The target is either a Food's written word or — as `lineage_id` — the Recipe this line names, which makes the Ingredient a Component (ADR 0008); never both, and a Lineage this instance does not hold is accepted, because a Component goes on naming its recipe when the recipe is gone. A save carries the Reading of each line left word for word as it was onto the new Version and never reads that line again, so this is how to correct a misreading without rewording the line. The correction lands on this recipe and on every other recipe you see that holds the same Version, and on no other recipe. Send `version_id`, the Version `line_index` counts in, as get_recipe answered it: where the recipe has been saved since, the correction lands on that line where it now sits, and is refused once the line no longer reads word for word as it did. Left out, `line_index` counts in the newest Version. An amount is kept as the recipe's Language reads its numbers, so `1,500` in an English recipe is 1500. */
 	setReading(input: SetReadingInput): Promise<Answer<'set_reading'>>;
-	/** Correct which Ingredient Lines a Step uses. It is on a Recipe's current state. Kamosu works this out of the Step's words on every read, and get_recipe answers it as cooking.steps[].uses; this sets it by hand, for a Step it reads wrong. `uses` is the whole new list of line indexes into content.ingredients, empty for a Step that adds nothing, and each must be an Ingredient Line, not a section. null takes the correction away, and the Step goes back to what Kamosu reads, which get_recipe answers on a corrected Step as cooking.steps[].as_read. Mints no Version and appears in no history, as set_reading does. A save carries the correction onto the new Version while the Step and every line it names stay word for word as they were, wherever they now sit, and drops it once either changes (ADR 0054). */
+	/** Correct which Ingredient Lines a Step uses. It is on a Recipe's current state. Kamosu works this out of the Step's words on every read, and get_recipe answers it as cooking.steps[].uses; this sets it by hand, for a Step it reads wrong. `uses` is the whole new list of line indexes into content.ingredients, empty for a Step that adds nothing, and each must be an Ingredient Line, not a section. null takes the correction away, and the Step goes back to what Kamosu reads, which get_recipe answers on a corrected Step as cooking.steps[].as_read. Mints no Version and appears in no history, as set_reading does. A save carries the correction onto the new Version while the Step and every line it names stay word for word as they were, wherever they now sit, and drops it once either changes (ADR 0054). The correction lands on this recipe and on every other recipe you see that holds the same Version, and on no other recipe. Send `version_id`, the Version `step_index` and `uses` count in, as get_recipe answered it: where the recipe has been saved since, the correction lands where that Step and those lines now sit, and is refused once one of them no longer reads word for word as it did. Left out, they count in the newest Version. */
 	setStepUses(input: SetStepUsesInput): Promise<Answer<'set_step_uses'>>;
 	/** Read every Ingredient Line nothing has read yet, as a Job. It covers every such line in the library, laying a Reading over each one Kamosu can make sense of. Touches no written line and makes no Version. A line already carrying a Reading is left alone, so a correction is never overwritten, and a line Kamosu cannot read is left unread, which is an ordinary state for a line rather than a failure. Kamosu also reads the lines of every recipe as it is written or imported, so this is for a library that predates it. */
 	readIngredientLines(input?: ReadIngredientLinesInput): Promise<Answer<'read_ingredient_lines'>>;

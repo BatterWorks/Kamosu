@@ -64,6 +64,12 @@
 
 	interface Props {
 		branchId: string;
+		/**
+		 * The Version on screen, which `lineIndex` counts in. A save made
+		 * elsewhere since moves the correction with its line, or refuses it
+		 * where the line changed (#849). Unknown, the line counts in the newest.
+		 */
+		versionId: string | undefined;
 		/** Which Ingredient Line this is, counted over the written list. */
 		lineIndex: number;
 		/** The written line itself, which the picker says it was opened for. */
@@ -81,7 +87,8 @@
 		componentTitle?: string | null;
 	}
 
-	let { branchId, lineIndex, line, reading, componentTitle, onDone, onCancel }: Props = $props();
+	let { branchId, versionId, lineIndex, line, reading, componentTitle, onDone, onCancel }: Props =
+		$props();
 
 	const kamosu = useKamosu();
 
@@ -148,6 +155,7 @@
 		try {
 			const answered = await kamosu.setReading({
 				branch_id: branchId,
+				...(versionId ? { version_id: versionId } : {}),
 				line_index: lineIndex,
 				...next,
 			});

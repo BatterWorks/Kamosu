@@ -320,7 +320,7 @@ impl Core {
                 &reader,
                 person_id,
                 &head.lineage_id,
-                &head.head_version_id,
+                (branch_id, &head.head_version_id),
                 &head.language,
                 &content,
             )?;
@@ -706,7 +706,7 @@ pub(super) fn shopping_list(conn: &Connection, person_id: &str) -> Result<Value,
                 &reader,
                 person_id,
                 lineage_id,
-                version_id,
+                (&entry.branch_id, version_id),
                 &branch_head(conn, &entry.branch_id)?.language,
                 content,
             )?,
@@ -788,13 +788,14 @@ fn basis_lines(
     reader: &Reader,
     person_id: &str,
     lineage_id: &str,
-    version_id: &str,
+    (branch_id, version_id): (&str, &str),
     language: &str,
     content: &Value,
 ) -> Result<Vec<Value>, OpError> {
     let mut lines = version_basis_lines(
         conn,
         reader,
+        branch_id,
         version_id,
         language,
         content,
@@ -806,7 +807,9 @@ fn basis_lines(
         open: vec![lineage_id.to_string()],
         ..Unfolding::default()
     };
-    unfold_components(conn, &unfolds, version_id, language, 1.0, &mut walk)?;
+    unfold_components(
+        conn, &unfolds, version_id, branch_id, language, 1.0, &mut walk,
+    )?;
 
     // The Components whose own written line comes off, and the ones beneath
     // which no amount can honestly be worked out. Both are held as the `path`
@@ -839,6 +842,7 @@ fn basis_lines(
         let inner = version_basis_lines(
             conn,
             reader,
+            component["branch_id"].as_str().unwrap_or_default(),
             inner_version_id,
             inner_language,
             &component["content"],
@@ -949,12 +953,13 @@ fn beneath(unmeasured: &[Vec<i64>], path: &[i64]) -> bool {
 fn version_basis_lines(
     conn: &Connection,
     reader: &Reader,
+    branch_id: &str,
     version_id: &str,
     language: &str,
     content: &Value,
     reached: Reached<'_>,
 ) -> Result<Vec<Value>, OpError> {
-    let readings = readings_to_measure(conn, version_id, language)?;
+    let readings = readings_to_measure(conn, version_id, language, branch_id)?;
     let food_ids = readings
         .iter()
         .filter_map(|reading| reading.food_id.clone())

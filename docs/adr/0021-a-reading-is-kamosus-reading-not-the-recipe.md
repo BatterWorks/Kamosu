@@ -8,6 +8,8 @@ Where a Reading points at a **Food**, the Bundle carries the Food's **names — 
 
 This **sharpens** [ADR 0004](./0004-one-lineage-many-branches.md) rather than reversing it. That ADR says a Version is named by a fingerprint "of the recipe state alone" and never says whether a Reading is part of the state. It is not.
 
+**Amended by [#849](https://github.com/BatterWorks/Kamosu/issues/849).** A Reading set by hand belongs to the recipes it was set on, and stands in every Language they read the Version in; Kamosu's own Reading of a line belongs to the Version and is shared by every recipe holding it. [ADR 0054](./0054-a-step-s-lines-may-be-corrected-by-hand.md) says which recipes a correction reaches.
+
 **Amended by [#848](https://github.com/BatterWorks/Kamosu/issues/848).** A Version holds Readings in each Language in which it is read. A new Language re-reads only the automatic interpretations that differ, keeping corrections by hand. A Bundle of a Version already held in that Language keeps the local Readings. One arriving in a new Language carries the local Readings into it on the same rules. The library re-read visits each held Language of each Version.
 
 ## Why

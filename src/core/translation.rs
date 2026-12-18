@@ -177,7 +177,7 @@ impl Core {
                 .map_err(|e| OpError::internal(format!("cannot file Translation under Tags: {e}")))?;
             }
             let source = source_occurrence(conn, &lineage_id, &branch_id, &translates)?;
-            let source_language = source.as_ref().map(|(branch, _)| version_language_on_branch(conn, branch, &translates)).transpose()?;
+            let source_language = source.as_ref().map(|(branch, _)| version_language_on_branch(conn, branch, &translates).map(|language| (branch.as_str(), language))).transpose()?;
             // The input is the recipe as it now reads in the new Language, so
             // its lines are read here, in that Language, as a new recipe's are
             // (#172). No later save would: it carries an unchanged line's
@@ -190,7 +190,7 @@ impl Core {
                     &language,
                     &content,
                     None,
-                    source_language.as_deref().map(|language| (translates.as_str(), language)),
+                    source_language.as_ref().map(|(branch, language)| (translates.as_str(), language.as_str(), *branch)),
                     Some(&caller.person_id),
                 )
                 .foods_created,

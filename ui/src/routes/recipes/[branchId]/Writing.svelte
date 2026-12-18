@@ -920,12 +920,16 @@
 		if (wanted.every((pointer) => pointer === null) && namedAtOpening.size === 0) return;
 
 		const recipe = await kamosu.getRecipe({ branch_id: branch });
-		const saved = recipe.versions.at(-1)?.readings ?? [];
+		const landed = recipe.versions.at(-1);
+		const saved = landed?.readings ?? [];
 		for (const [index, pointer] of wanted.entries()) {
 			const was = saved[index] ?? null;
 			if ((was?.lineage_id ?? null) === pointer) continue;
 			await kamosu.setReading({
 				branch_id: branch,
+				// The lines are counted in the Version just read back, so a
+				// save landing in between moves the pointer with its line (#849).
+				...(landed ? { version_id: landed.version_id } : {}),
 				line_index: index,
 				amount: was?.amount ?? null,
 				unit: was?.unit ?? null,
@@ -1110,9 +1114,9 @@
 	const ticksOwed = () => steps.some((row) => row.ticked !== null && correctable(row));
 
 	/** Whether every tick took. The Version has landed either way. */
-	async function stepUsesSent(branch: string): Promise<boolean> {
+	async function stepUsesSent(branch: string, version: string): Promise<boolean> {
 		try {
-			await sendStepUses(branch);
+			await sendStepUses(branch, version);
 			return true;
 		} catch (error) {
 			if (!(error instanceof OperationError)) throw error;
@@ -1127,7 +1131,7 @@
 	 * the ordinary save makes no request here at all. Lines and Steps are
 	 * named by where they sit in what was saved.
 	 */
-	async function sendStepUses(branch: string): Promise<void> {
+	async function sendStepUses(branch: string, version: string): Promise<void> {
 		const kept = keptLines();
 		const keptSteps = steps.filter((row) => row.text.trim() !== '');
 		for (const [index, row] of keptSteps.entries()) {
@@ -1139,7 +1143,8 @@
 					: kept.flatMap((line, at) =>
 							line.kind === 'ingredient' && ticked.includes(line.id) ? [at] : [],
 						);
-			await kamosu.setStepUses({ branch_id: branch, step_index: index, uses });
+			// Counted in the Version this save landed (#849).
+			await kamosu.setStepUses({ branch_id: branch, version_id: version, step_index: index, uses });
 		}
 	}
 
@@ -1228,15 +1233,16 @@
 				if (!(error instanceof OperationError)) throw error;
 				named = false;
 			}
+			// A Translation answers its whole new Branch, which stands on the
+			// Version it just made.
+			const landed = 'head_version_id' in answered ? answered.head_version_id : answered.version_id;
 			const corrected = ticksOwed();
-			const stepped = corrected ? await stepUsesSent(answered.branch_id) : true;
+			const stepped = corrected ? await stepUsesSent(answered.branch_id, landed) : true;
 			asking = false;
 			saving = false;
 			onSaved({
 				branch_id: answered.branch_id,
-				// A Translation answers its whole new Branch, which stands on
-				// the Version it just made.
-				version_id: 'head_version_id' in answered ? answered.head_version_id : answered.version_id,
+				version_id: landed,
 				collapsed: answered.collapsed,
 				copied: answered.copied,
 				named,
@@ -1284,7 +1290,7 @@
 			named = false;
 		}
 		const corrected = ticksOwed();
-		const stepped = corrected ? await stepUsesSent(started.branch_id) : true;
+		const stepped = corrected ? await stepUsesSent(started.branch_id, saved.version_id) : true;
 		asking = false;
 		saving = false;
 		onSaved({

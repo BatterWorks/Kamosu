@@ -1242,6 +1242,7 @@ describe('naming another recipe from a line', () => {
 		expect(readings(kamosu)).toEqual([
 			{
 				branch_id: 'mine',
+				version_id: 'v_2',
 				line_index: 1,
 				amount: '2',
 				unit: 'tbsp',
@@ -1320,6 +1321,7 @@ describe('naming another recipe from a line', () => {
 		expect(readings(kamosu)).toEqual([
 			{
 				branch_id: 'mine',
+				version_id: 'v_2',
 				line_index: 1,
 				amount: '2',
 				unit: 'tbsp',
@@ -1990,7 +1992,9 @@ describe('which ingredients a Step uses (#456)', () => {
 
 		await saveThrough(/Save onto mine/);
 		await waitFor(() =>
-			expect(stepUses(kamosu)).toEqual([{ branch_id: 'mine', step_index: 0, uses: [1, 3] }]),
+			expect(stepUses(kamosu)).toEqual([
+				{ branch_id: 'mine', version_id: 'v_2', step_index: 0, uses: [1, 3] },
+			]),
 		);
 		const asked = kamosu.calls.map((call) => call.operation);
 		expect(asked.indexOf('save_recipe_version')).toBeLessThan(asked.indexOf('set_step_uses'));
@@ -2020,7 +2024,9 @@ describe('which ingredients a Step uses (#456)', () => {
 		expect(screen.queryByRole('button', { name: /set by hand/ })).not.toBeInTheDocument();
 		await saveThrough(/Save onto mine/);
 		await waitFor(() =>
-			expect(stepUses(kamosu)).toEqual([{ branch_id: 'mine', step_index: 3, uses: null }]),
+			expect(stepUses(kamosu)).toEqual([
+				{ branch_id: 'mine', version_id: 'v_2', step_index: 3, uses: null },
+			]),
 		);
 	});
 
@@ -2033,7 +2039,9 @@ describe('which ingredients a Step uses (#456)', () => {
 		await fireEvent.click(screen.getByRole('button', { name: m.step_uses_done() }));
 		await saveThrough(/Save onto mine/);
 		await waitFor(() =>
-			expect(stepUses(kamosu)).toEqual([{ branch_id: 'mine', step_index: 3, uses: null }]),
+			expect(stepUses(kamosu)).toEqual([
+				{ branch_id: 'mine', version_id: 'v_2', step_index: 3, uses: null },
+			]),
 		);
 	});
 
@@ -2048,7 +2056,9 @@ describe('which ingredients a Step uses (#456)', () => {
 		).toBeInTheDocument();
 		await saveThrough(/Save onto mine/);
 		await waitFor(() =>
-			expect(stepUses(kamosu)).toEqual([{ branch_id: 'mine', step_index: 1, uses: [] }]),
+			expect(stepUses(kamosu)).toEqual([
+				{ branch_id: 'mine', version_id: 'v_2', step_index: 1, uses: [] },
+			]),
 		);
 	});
 
@@ -2094,7 +2104,9 @@ describe('which ingredients a Step uses (#456)', () => {
 		expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
 		await saveThrough(/Save onto mine/);
 		await waitFor(() =>
-			expect(stepUses(kamosu)).toEqual([{ branch_id: 'mine', step_index: 1, uses: [1, 2] }]),
+			expect(stepUses(kamosu)).toEqual([
+				{ branch_id: 'mine', version_id: 'v_2', step_index: 1, uses: [1, 2] },
+			]),
 		);
 	});
 
@@ -2158,7 +2170,9 @@ describe('which ingredients a Step uses, as the lines change in the same edit (#
 		).toBeInTheDocument();
 		await saveThrough(/Save onto mine/);
 		await waitFor(() =>
-			expect(stepUses(kamosu)).toEqual([{ branch_id: 'mine', step_index: 3, uses: [1, 4] }]),
+			expect(stepUses(kamosu)).toEqual([
+				{ branch_id: 'mine', version_id: 'v_2', step_index: 3, uses: [1, 4] },
+			]),
 		);
 	});
 
@@ -2177,7 +2191,9 @@ describe('which ingredients a Step uses, as the lines change in the same edit (#
 		await fireEvent.click(screen.getByRole('button', { name: m.step_uses_done() }));
 		await saveThrough(/Save onto mine/);
 		await waitFor(() =>
-			expect(stepUses(kamosu)).toEqual([{ branch_id: 'mine', step_index: 3, uses: [4] }]),
+			expect(stepUses(kamosu)).toEqual([
+				{ branch_id: 'mine', version_id: 'v_2', step_index: 3, uses: [4] },
+			]),
 		);
 	});
 });

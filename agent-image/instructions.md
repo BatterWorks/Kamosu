@@ -289,8 +289,9 @@ One pot. Once the recipe exists, file it under every Tag that fits.
 
    Correct a wrong one with `set_reading`, sending the line's whole Reading:
    its amount, its unit and the Food's word, in the recipe's language, as
-   `target`. A word the library has no Food for in that language makes a new
-   Food.
+   `target`, and the `version_id` that `get_recipe` gave you, so the
+   correction lands on the line you read. A word the library has no Food
+   for in that language makes a new Food.
 
    Kamosu reads every line as it is saved, before you check it, and a line it
    misreads makes a Food of the wrong words, such as "c flour". Note the Food

@@ -746,7 +746,7 @@ fn shared_version(
 
     let line_count = content["ingredients"].as_array().map(Vec::len).unwrap_or(0);
     let written_in = version_language_on_branch(conn, branch_id, version_id)?;
-    let readings = readings_for_version(conn, version_id, &written_in, line_count)?;
+    let readings = readings_for_version(conn, version_id, &written_in, branch_id, line_count)?;
 
     // The Passengers (ADR 0008): every Component this recipe composes, carried
     // through the link because a recipe that cannot tell you how to make its
@@ -769,6 +769,7 @@ fn shared_version(
             reader: reader.as_ref(),
         },
         version_id,
+        branch_id,
         &written_in,
         // A stranger holding a link is cooking nothing, so there is no Yield
         // being cooked to carry into the factor.
@@ -791,8 +792,15 @@ fn shared_version(
         // A stranger is reading, not cooking: the Yield as written.
         // Read in the Language this Version stood in on this Branch, and the
         // Branch's where it recorded none, as the recipe page reads it.
-        shared["measured"] =
-            measured_for_version(conn, &content, version_id, &written_in, reader, 1.0)?;
+        shared["measured"] = measured_for_version(
+            conn,
+            &content,
+            version_id,
+            &written_in,
+            branch_id,
+            reader,
+            1.0,
+        )?;
     }
     Ok(shared)
 }

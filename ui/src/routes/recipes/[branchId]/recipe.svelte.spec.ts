@@ -1770,6 +1770,7 @@ describe('the recipe screen', () => {
 		const sent = kamosu.calls.find((call) => call.operation === 'set_reading');
 		expect(sent?.input).toEqual({
 			branch_id: 'mine',
+			version_id: 'v_mine',
 			line_index: 2,
 			amount: '500',
 			unit: 'ml',
@@ -1843,6 +1844,7 @@ describe('the recipe screen', () => {
 		// state, not a failure.
 		expect(kamosu.calls.find((call) => call.operation === 'set_reading')?.input).toEqual({
 			branch_id: 'mine',
+			version_id: 'v_mine',
 			line_index: 1,
 			amount: null,
 			unit: null,
@@ -1912,6 +1914,7 @@ describe('the recipe screen', () => {
 		await fireEvent.click(screen.getByRole('button', { name: /Save the Reading/i }));
 		expect(kamosu.calls.find((call) => call.operation === 'set_reading')?.input).toEqual({
 			branch_id: 'mine',
+			version_id: 'v_mine',
 			line_index: 1,
 			// The amount and the Unit are untouched by naming a recipe — they
 			// are what says how MUCH of it is wanted (ADR 0008).
@@ -1983,6 +1986,7 @@ describe('the recipe screen', () => {
 
 		expect(kamosu.calls.find((call) => call.operation === 'set_reading')?.input).toEqual({
 			branch_id: 'mine',
+			version_id: 'v_mine',
 			line_index: 1,
 			amount: '1.4',
 			unit: 'kg',

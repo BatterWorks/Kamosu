@@ -1770,7 +1770,11 @@ fn with_asides_cut(lists: &Words, line: &str) -> String {
 /// who wrote a decimal point there anyway gets a Reading a thousand times
 /// too big, which the figure beneath the line shows at once, and corrects
 /// it by hand. Reading it the other way would get every `1.000 g` wrong.
-fn with_thousands_read(text: &str, language: &str) -> String {
+///
+/// An amount a person typed into a correction is read the same way, so
+/// `1,500` g in an English recipe is kept as 1500 and not 1.5 (#849). A
+/// decimal comma stays, as every Reading keeps one.
+pub fn with_thousands_read(text: &str, language: &str) -> String {
     match language {
         "en" => without_thousands_commas(text),
         crate::language::UNKNOWN => text.to_string(),

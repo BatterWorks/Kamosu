@@ -2222,10 +2222,12 @@ pub fn set_reading(core: &Core, invocation: &Invocation, input: Value) -> Result
     let unit = input.get("unit").and_then(Value::as_str);
     let target = input.get("target").and_then(Value::as_str);
     let lineage_id = input.get("lineage_id").and_then(Value::as_str);
+    let shown = input.get("version_id").and_then(Value::as_str);
     let caller = caller_of(invocation)?;
     core.set_reading(
         caller,
         branch_id,
+        shown,
         line_index,
         Reading {
             amount,
@@ -2257,8 +2259,9 @@ pub fn set_step_uses(core: &Core, invocation: &Invocation, input: Value) -> Resu
         Some(Value::Null) => None,
         _ => return Err(shape()),
     };
+    let shown = input.get("version_id").and_then(Value::as_str);
     let caller = caller_of(invocation)?;
-    core.set_step_uses(caller, branch_id, step_index, uses)
+    core.set_step_uses(caller, branch_id, shown, step_index, uses)
 }
 
 pub fn start_attempt(core: &Core, invocation: &Invocation, input: Value) -> Result<Value, OpError> {
