@@ -21479,7 +21479,7 @@ export const CATALOGUE = [
 					"type": "boolean"
 				},
 				"url": {
-					"description": "The recipe page's address. Fetched through the guarded client; only http:// and https:// are accepted.",
+					"description": "The recipe page's address. Fetched through the guarded client; only http:// and https:// are accepted. Kept as the Source where its redirects end on another site's page with no recipe data, such as a login page.",
 					"type": "string"
 				}
 			},
@@ -21896,7 +21896,7 @@ export const CATALOGUE = [
 							"additionalProperties": false,
 							"properties": {
 								"link": {
-									"description": "The page's own address, after redirects.",
+									"description": "The page's own address, after redirects, or the link given where those end on another site.",
 									"type": "string"
 								},
 								"text": {

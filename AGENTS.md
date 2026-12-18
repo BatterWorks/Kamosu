@@ -698,9 +698,10 @@ src/tandoor.rs      Tandoor's default export in that shape: a zip of one zip
                     (#415)
 src/schema_org.rs   recipe files in the format web pages carry, schema.org's
                     Recipe, as Nextcloud Cookbook, RecipeSage, Recipya,
-                    CookCLI and Tandoor write them, in that shape: each read
-                    by the web-link import's own mapping and what a page
-                    lacks read here, each app under its own source kind told
+                    CookCLI and Tandoor write them, in that shape: a
+                    recipe's text read by the web-link import's own mapping,
+                    and its times, Yield and calories read here for a page
+                    and a file alike (#853). What a page lacks is read here, each app under its own source kind told
                     by the file's shape. Its test files are in
                     tests/fixtures/schema-org/ (#416)
 src/bar_assistant.rs
@@ -769,6 +770,10 @@ src/web_import.rs   the web link importer: a page's schema.org recipe
                     data, and the guarded fetch every outbound byte for
                     it passes through (ADR 0033), a short video link
                     followed to its post among them (#497)
+src/written_figures.rs
+                    the figures a source writes as text: what a recipe
+                    makes, its calories and its times, read one way for a page, a recipe file,
+                    Mealie and Paprika (#853)
 src/page_text.rs    the text of a page's own article, found as a reader
                     would and written out as a browser copies it, for a
                     link with no recipe data on an instance with no

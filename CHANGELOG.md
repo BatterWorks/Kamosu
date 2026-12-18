@@ -50,6 +50,12 @@
 - Kamosu's image runs on the newest distroless base, with Debian's fixes to glibc and OpenSSL, and the agent's image is built again with the fixes Alpine has published since, among them sqlite's and dbus's. [#881]
 - Search finds a recipe holding every word you type, in any order and anywhere in it, such as one in its name and one in a step. Quotation marks and extra spaces no longer stop a match, *boeuf* finds *bœuf*, either apostrophe finds the other, and a hyphen matches a space or nothing, so *tbone* finds *T-bone*. The phone searches its recipe names the same way with no connection. Before, the words had to stand side by side in one line exactly as typed. [#851]
 - A tag listed once on Recipes shows every recipe filed under that word, whatever language each cook named it in, and the number beside it is the number shown. **Settings › Tags** counts the same, and says when a change there reaches only some of them, since the others are filed by someone else. Agents read the two numbers as `recipes` and `own_recipes`. Before, a Kitchen-mate's recipes filed in another language were left out, and the number counted only your own. [#851]
+- A web page or a recipe file that says *Serves 4*, *4-6 servings* or *4 to 6* makes 4 servings, with the range kept in the Note, and a page that writes both *24* and *24 cookies* makes 24 cookies. Before, it landed as 4 of *to 6*, or an amount that never scaled. Paprika's exports read more ways of writing a range too, such as *4 à 6 personnes* and *4/6 personnes*. [#853]
+- Calories written `1,200`, `1.200` or `1 200` land as twelve hundred, where they landed as 1 or 1.2. A figure that could be read two ways, such as `12.500`, stays in the Note as it was written. Mealie's exports are read the same way. [#853]
+- A web page with an empty step in its recipe is added without that step. Before, the whole page was refused. [#853]
+- A web page in an older text encoding keeps its accents and degree signs, which came in as `�`. [#853]
+- A link that ends on another site's cookie question or login page keeps the link you gave, for you and for the AI agent. Before, the recipe pointed at the login page and the link was lost. [#853]
+- A recipe from a web page keeps its times: prep and cook times written in words, and the total time in the Note when they don't add up to it. Before, a page that gave only a total time landed with none. A time such as `1h30m`, in a recipe file or Paprika's export too, is an hour and a half, where the 30 was dropped, and a range such as *30 to 40 minutes* is whole in the Note. [#853]
 
 [#830]: https://github.com/BatterWorks/Kamosu/issues/830
 [#832]: https://github.com/BatterWorks/Kamosu/issues/832
@@ -70,6 +76,7 @@
 [#849]: https://github.com/BatterWorks/Kamosu/issues/849
 [#850]: https://github.com/BatterWorks/Kamosu/issues/850
 [#851]: https://github.com/BatterWorks/Kamosu/issues/851
+[#853]: https://github.com/BatterWorks/Kamosu/issues/853
 [#881]: https://github.com/BatterWorks/Kamosu/pull/881
 [#883]: https://github.com/BatterWorks/Kamosu/issues/883
 

@@ -16,7 +16,7 @@ use std::time::Duration;
 
 use reqwest_ssrf_guard::Acl;
 use scraper::{Html, Selector};
-use serde_json::Value;
+use serde_json::{Value, json};
 use url::Url;
 
 use crate::core::OpError;
@@ -66,6 +66,11 @@ pub struct ParsedRecipe {
     /// A candidate photo URL, already screened against looking like a
     /// favicon (ADR 0025) — never itself fetched by this function.
     pub image_url: Option<String>,
+    /// What the page wrote of its times, Yield and calories that no field
+    /// holds, for the Note: the total time, a range's upper end (#853). The
+    /// description, keywords and equipment are left out on purpose, since a
+    /// blog writes them for search engines.
+    pub note: Option<String>,
     /// Present only where the page's own structured data gave a number
     /// (ADR 0025). `import_web_link` lands it on the recipe as its Nutrition
     /// figure, per serving — schema.org defines `NutritionInformation` that
@@ -77,6 +82,26 @@ pub struct ParsedRecipe {
 pub enum StepEntry {
     Section(String),
     Step(String),
+}
+
+/// Steps as a recipe's content holds them, none with a photo.
+pub(crate) fn step_rows(steps: &[StepEntry]) -> Vec<Value> {
+    let row = |kind: &str, text: &str| json!({ "kind": kind, "text": text, "photo": null });
+    steps
+        .iter()
+        .map(|step| match step {
+            StepEntry::Section(text) => row("section", text),
+            StepEntry::Step(text) => row("step", text),
+        })
+        .collect()
+}
+
+/// Ingredient Lines as a recipe's content holds them.
+pub(crate) fn ingredient_rows(lines: &[String]) -> Vec<Value> {
+    lines
+        .iter()
+        .map(|text| json!({ "kind": "ingredient", "text": text }))
+        .collect()
 }
 
 /// Read a Recipe out of an already-fetched page. Never fails: a page with no
@@ -122,6 +147,7 @@ fn bare(title: String, source_text: String) -> ParsedRecipe {
         steps: Vec::new(),
         source_text,
         image_url: None,
+        note: None,
         nutrition_calories: None,
     }
 }
@@ -194,44 +220,84 @@ fn is_recipe_type(type_field: Option<&Value>) -> bool {
     }
 }
 
-/// Read a Recipe node, a page's or a file's (#416), into what an importer
-/// lands. `hostname` names the Source where the node names no author or
-/// publisher, and the recipe where it has no name.
-pub fn from_recipe_node(node: &Value, hostname: &str) -> ParsedRecipe {
-    let title = text_field(node, "name").unwrap_or_else(|| hostname.to_string());
-    let ingredients = string_array(node.get("recipeIngredient"));
-    let steps = extract_steps(node.get("recipeInstructions"));
-    let image_url = first_string_or_field(node.get("image"), &["url", "contentUrl"])
-        .filter(|u| !looks_like_favicon(u));
-    let source_text = first_string_or_field(node.get("author"), &["name"])
-        .or_else(|| first_string_or_field(node.get("publisher"), &["name"]))
-        .unwrap_or_else(|| hostname.to_string());
+/// The text of a Recipe node, a page's or a file's (#416), with its HTML
+/// entities undone and nothing blank left in it.
+pub(crate) struct RecipeText {
+    pub(crate) title: String,
+    pub(crate) ingredients: Vec<String>,
+    pub(crate) steps: Vec<StepEntry>,
+    pub(crate) source_text: String,
+    pub(crate) image_url: Option<String>,
+}
 
-    // Decoded once, here, at the one place every text field this function
-    // reads converges — never on a URL, which is never HTML-entity-encoded
-    // in schema.org's own use of it. A templating system that ran a field
-    // through an HTML-escaping function before writing the JSON-LD (a real
-    // failure mode on some WordPress recipe plugins) leaves `&amp;` sitting
-    // inside an otherwise-valid JSON string; this undoes exactly that.
-    ParsedRecipe {
-        title: decode_entities(&title),
-        found_recipe: true,
-        yield_amount_noun: extract_yield(node.get("recipeYield"))
-            .map(|(amount, noun)| (amount, decode_entities(&noun))),
-        prep_time_minutes: duration_field(node, "prepTime"),
-        cook_time_minutes: duration_field(node, "cookTime"),
-        ingredients: ingredients.iter().map(|s| decode_entities(s)).collect(),
-        steps: steps.into_iter().map(decode_step_entities).collect(),
-        source_text: decode_entities(&source_text),
-        image_url,
-        nutrition_calories: extract_calories(node.get("nutrition")),
+/// Read a Recipe node's text. `hostname` names the Source where the node names
+/// no author or publisher, and the recipe where it has no name.
+pub(crate) fn recipe_text(node: &Value, hostname: &str) -> RecipeText {
+    // Decoded here, at the one place every text field converges, and never
+    // on a URL, which is never HTML-entity-encoded in schema.org's own use of
+    // it. A templating system that ran a field through an HTML-escaping
+    // function before writing the JSON-LD (a real failure mode on some
+    // WordPress recipe plugins) leaves `&amp;` sitting inside an
+    // otherwise-valid JSON string; this undoes exactly that. A text can be
+    // blank only once decoded, `&#160;`, and a save refuses a blank step or
+    // title, so blanks are dropped after it (#853).
+    let decoded =
+        |text: String| Some(decode_entities(&text)).filter(|text| !text.trim().is_empty());
+    let named = |field: &str| first_string_or_field(node.get(field), &["name"]).and_then(decoded);
+    RecipeText {
+        title: text_field(node, "name")
+            .and_then(decoded)
+            .unwrap_or_else(|| hostname.to_string()),
+        ingredients: string_array(node.get("recipeIngredient"))
+            .into_iter()
+            .filter_map(decoded)
+            .collect(),
+        steps: extract_steps(node.get("recipeInstructions"))
+            .into_iter()
+            .filter_map(|step| match step {
+                StepEntry::Section(text) => decoded(text).map(StepEntry::Section),
+                StepEntry::Step(text) => decoded(text).map(StepEntry::Step),
+            })
+            .collect(),
+        source_text: named("author")
+            .or_else(|| named("publisher"))
+            .unwrap_or_else(|| hostname.to_string()),
+        image_url: first_string_or_field(node.get("image"), &["url", "contentUrl"])
+            .filter(|u| !looks_like_favicon(u)),
     }
 }
 
-fn decode_step_entities(step: StepEntry) -> StepEntry {
-    match step {
-        StepEntry::Section(text) => StepEntry::Section(decode_entities(&text)),
-        StepEntry::Step(text) => StepEntry::Step(decode_entities(&text)),
+/// A page's Recipe node as what a web link lands: its text, and its figures
+/// read as a recipe file's are (`schema_org::figures`, #853).
+fn from_recipe_node(node: &Value, hostname: &str) -> ParsedRecipe {
+    let RecipeText {
+        title,
+        ingredients,
+        steps,
+        source_text,
+        image_url,
+    } = recipe_text(node, hostname);
+    // The recipe's own Language words a bare count of servings and the Note.
+    let language = crate::language::detect_content(&json!({
+        "title": title,
+        "ingredients": ingredient_rows(&ingredients),
+        "steps": step_rows(&steps),
+    }));
+    let mut figures = crate::schema_org::figures(node, None, language);
+    let calories = crate::schema_org::unread_calories(node, &figures, language);
+    figures.note.extend(calories);
+    ParsedRecipe {
+        title,
+        found_recipe: true,
+        yield_amount_noun: figures.recipe_yield,
+        prep_time_minutes: figures.prep_time_minutes,
+        cook_time_minutes: figures.cook_time_minutes,
+        ingredients,
+        steps,
+        source_text,
+        image_url,
+        note: (!figures.note.is_empty()).then(|| figures.note.join("\n\n")),
+        nutrition_calories: figures.calories,
     }
 }
 
@@ -328,56 +394,6 @@ fn first_string_or_field(value: Option<&Value>, fields: &[&str]) -> Option<Strin
     }
 }
 
-/// `recipeYield` arrives as free text ("4 servings"), a bare number, or an
-/// array of either — take the first. A page that gave no noun word at all
-/// (a bare "4") is assumed to mean servings, the near-universal convention;
-/// anything the page did write is kept exactly as written (ADR 0002's habit,
-/// applied to Yield).
-fn extract_yield(value: Option<&Value>) -> Option<(String, String)> {
-    let raw = match value? {
-        Value::String(text) => text.trim().to_string(),
-        Value::Number(n) => n.to_string(),
-        Value::Array(items) => return items.iter().find_map(|item| extract_yield(Some(item))),
-        Value::Object(_) => {
-            let amount = value?.get("value").and_then(|v| {
-                v.as_str()
-                    .map(str::to_string)
-                    .or_else(|| v.as_i64().map(|n| n.to_string()))
-            })?;
-            let noun = text_field(value?, "unitText").unwrap_or_else(|| "servings".to_string());
-            return Some((amount, noun));
-        }
-        _ => return None,
-    };
-    if raw.is_empty() {
-        return None;
-    }
-    let split_at = raw.find(|c: char| !c.is_ascii_digit() && c != '.' && c != ',');
-    match split_at {
-        Some(0) => Some((raw.clone(), "servings".to_string())),
-        Some(i) => {
-            let (amount, noun) = raw.split_at(i);
-            let noun = noun.trim();
-            if noun.is_empty() {
-                Some((amount.to_string(), "servings".to_string()))
-            } else {
-                Some((amount.to_string(), noun.to_string()))
-            }
-        }
-        None => Some((raw, "servings".to_string())),
-    }
-}
-
-/// `prepTime`/`cookTime` are ISO 8601 durations (`PT12M`) in practice, not
-/// just in the schema.org spec (confirmed against a live bbcgoodfood.com
-/// fetch, `docs/research/web-link-recipe-ingestion.md`). A duration naming
-/// years or months has no fixed length and is silently skipped rather than
-/// guessed at — never invented, matching how nutrition is handled.
-fn duration_field(node: &Value, field: &str) -> Option<i64> {
-    let text = text_field(node, field)?;
-    duration_minutes(&text.parse().ok()?)
-}
-
 /// The longest time a recipe is read as having, in minutes: about 4,000
 /// years, far past any real one, and small enough that a recipe's times add
 /// up without overflowing (#540). A save refuses more, and every importer
@@ -404,27 +420,6 @@ pub(crate) fn duration_minutes(duration: &iso8601_duration::Duration) -> Option<
     let minutes = (f64::from(duration.num_seconds()?) / 60.0).floor();
     (minutes.is_finite() && (0.0..=MAX_RECIPE_MINUTES as f64).contains(&minutes))
         .then_some(minutes as i64)
-}
-
-/// `nutrition.calories` arrives as a string with the unit fused in
-/// (`"308 calories"`, matching Mealie's own all-string nutrition fields) —
-/// pull the leading number and nothing else. Absent entirely when the page
-/// gave no number, never computed or guessed (ADR 0025).
-fn extract_calories(value: Option<&Value>) -> Option<f64> {
-    let calories = text_field(value?, "calories")?;
-    leading_number(&calories)
-}
-
-fn leading_number(text: &str) -> Option<f64> {
-    let trimmed = text.trim();
-    let end = trimmed
-        .char_indices()
-        .find(|(_, c)| !c.is_ascii_digit() && *c != '.')
-        .map_or(trimmed.len(), |(i, _)| i);
-    if end == 0 {
-        return None;
-    }
-    trimmed[..end].parse().ok()
 }
 
 /// Test-only escape hatch, compiled only under the `test-jobs` feature
@@ -618,8 +613,8 @@ async fn read_capped(mut response: reqwest::Response, cap: usize) -> Result<Vec<
 /// What a guarded fetch was answered, before anything is made of it.
 struct Answered {
     status: reqwest::StatusCode,
-    /// Whether the far end said it was sending a zip.
-    zip: bool,
+    /// What the far end said it was sending.
+    content_type: Option<String>,
     effective_url: String,
     /// The body, or why it could not be read whole. Empty where the caller
     /// asked for none of it.
@@ -659,11 +654,11 @@ fn guarded_answer(
             .await
             .map_err(|e| OpError::bad_request(format!("cannot reach {noun}: {e}")))?;
         let status = response.status();
-        let zip = response
+        let content_type = response
             .headers()
             .get(reqwest::header::CONTENT_TYPE)
             .and_then(|value| value.to_str().ok())
-            .is_some_and(|value| value.starts_with("application/zip"));
+            .map(str::to_string);
         let effective_url = response.url().to_string();
         let body = match cap(status) {
             Some(cap) => read_capped(response, cap).await,
@@ -671,7 +666,7 @@ fn guarded_answer(
         };
         Ok(Answered {
             status,
-            zip,
+            content_type,
             effective_url,
             body,
         })
@@ -744,9 +739,94 @@ pub fn fetch_page(url: &str) -> Result<Page, OpError> {
         });
     }
     Ok(Page::Read {
-        html: String::from_utf8_lossy(&answered.body?).into_owned(),
+        html: decode_page(&answered.body?, answered.content_type.as_deref()),
         effective_url: answered.effective_url,
     })
+}
+
+/// How much of a page is looked through for the charset it names, which HTML
+/// asks for in the first 1,024 bytes and some pages write later.
+const CHARSET_WITHIN: usize = 8 * 1024;
+
+/// A page's bytes as text, by the charset it declares (#853): a byte order
+/// mark, then the `Content-Type` header, then the page's own `<meta>`.
+///
+/// A page that declares nothing, or the western charset a server sends by
+/// default, is read as UTF-8 where it plainly is: where more of its letters
+/// read as UTF-8 than fail to, since text in the western charset almost never
+/// reads as UTF-8 by chance. Otherwise one that declares nothing is read as
+/// Windows-1252, as a browser reads it.
+fn decode_page(bytes: &[u8], content_type: Option<&str>) -> String {
+    let declared = content_type
+        .and_then(charset_in)
+        .or_else(|| charset_of_meta(bytes))
+        .unwrap_or(encoding_rs::WINDOWS_1252);
+    if declared == encoding_rs::WINDOWS_1252 {
+        let (text, _) = encoding_rs::UTF_8.decode_with_bom_removal(bytes);
+        let failed = text.matches(char::REPLACEMENT_CHARACTER).count();
+        let read = text.chars().filter(|c| !c.is_ascii()).count() - failed;
+        if failed == 0 || read > failed {
+            return text.into_owned();
+        }
+    }
+    declared.decode(bytes).0.into_owned()
+}
+
+/// The charset a content type names: `text/html; charset="iso-8859-1"`.
+fn charset_in(content_type: &str) -> Option<&'static encoding_rs::Encoding> {
+    content_type.split(';').skip(1).find_map(|parameter| {
+        let (name, value) = parameter.split_once('=')?;
+        let value = value.trim().trim_matches(['"', '\'']);
+        name.trim()
+            .eq_ignore_ascii_case("charset")
+            .then(|| encoding_rs::Encoding::for_label(value.as_bytes()))?
+    })
+}
+
+/// The charset a page's own `<meta>` names. One that says UTF-16 was read far
+/// enough as ASCII to say so, which makes it UTF-8, as HTML has it.
+fn charset_of_meta(bytes: &[u8]) -> Option<&'static encoding_rs::Encoding> {
+    let start = String::from_utf8_lossy(&bytes[..bytes.len().min(CHARSET_WITHIN)]);
+    let document = Html::parse_document(&start);
+    let selector = Selector::parse("meta").ok()?;
+    document.select(&selector).find_map(|meta| {
+        let meta = meta.value();
+        let named = match meta.attr("charset") {
+            Some(label) => encoding_rs::Encoding::for_label(label.as_bytes()),
+            None => meta
+                .attr("http-equiv")
+                .filter(|header| header.eq_ignore_ascii_case("content-type"))
+                .and_then(|_| charset_in(meta.attr("content")?)),
+        }?;
+        Some(named.output_encoding())
+    })
+}
+
+/// The link a page with no recipe data is kept by, `asked` being the one the
+/// cook gave and `ended_at` where its redirects ended (#853).
+///
+/// That is where they ended, so a page reached two ways matches, unless they
+/// left for another site: then what answered may be a cookie question or a
+/// login page, and the cook's own link is the only one that leads to the
+/// recipe. A link to a video's post, a short one included, is kept the same way when its own
+/// site sends it to a page that names none. Redirects that end on a post
+/// found what the link is of (#497).
+pub fn link_to_keep(asked: &str, ended_at: &str) -> String {
+    use crate::video_link::{is_short_form, names_a_post};
+    let site = |url: &Url| {
+        url.host_str()
+            .map(|host| host.strip_prefix("www.").unwrap_or(host).to_string())
+    };
+    let (Ok(asked), Ok(ended)) = (Url::parse(asked), Url::parse(ended_at)) else {
+        return ended_at.to_string();
+    };
+    let of_a_video = names_a_post(asked.as_str()) || is_short_form(asked.as_str());
+    let left = site(&asked) != site(&ended) || of_a_video;
+    if left && !names_a_post(ended_at) {
+        asked.into()
+    } else {
+        ended_at.to_string()
+    }
 }
 
 /// Fetch a candidate photo's bytes, under the same guard as the page itself.
@@ -852,10 +932,16 @@ pub fn fetch_shared_recipe(bundle_url: &str) -> Result<SharedRecipe, OpError> {
         return match answered.body {
             Ok(bytes) if crate::bundles::open(&bytes).is_ok() => Ok(SharedRecipe::Bundle(bytes)),
             Ok(_) => Ok(SharedRecipe::NotAShareLink),
-            Err(e) if answered.zip => Err(OpError::bad_request(format!(
-                "the recipe file could not be read whole: {}",
-                e.to_sentence()
-            ))),
+            Err(e)
+                if answered
+                    .content_type
+                    .is_some_and(|sent| sent.starts_with("application/zip")) =>
+            {
+                Err(OpError::bad_request(format!(
+                    "the recipe file could not be read whole: {}",
+                    e.to_sentence()
+                )))
+            }
             Err(_) => Ok(SharedRecipe::NotAShareLink),
         };
     }
@@ -1116,6 +1202,29 @@ mod tests {
         );
     }
 
+    // #853: a range or a leading word is no noun.
+    #[test]
+    fn yield_as_a_range_or_behind_a_word() {
+        for (written, amount, noun) in [
+            (r#""4 to 6""#, "4", "servings"),
+            (r#""4-6 servings""#, "4", "servings"),
+            (r#""4 &#8211; 6 servings""#, "4", "servings"),
+            (r#""Serves 4""#, "4", "servings"),
+            (r#"["24","24 cookies"]"#, "24", "cookies"),
+            (r#"{"value":4,"unitText":"loaves"}"#, "4", "loaves"),
+        ] {
+            let html = ld(&format!(
+                r#"{{"@type":"Recipe","name":"Y","recipeYield":{written}}}"#
+            ));
+            let parsed = extract_recipe(&html, "https://example.com/r");
+            assert_eq!(
+                parsed.yield_amount_noun,
+                Some((amount.to_string(), noun.to_string())),
+                "{written}"
+            );
+        }
+    }
+
     // 14. `recipeCategory` as an array — must not crash the extractor, even
     // though Kamosu has no field to land it on in v1.
     #[test]
@@ -1187,6 +1296,161 @@ mod tests {
         );
         let parsed = extract_recipe(&html, "https://example.com/r");
         assert_eq!(parsed.nutrition_calories, Some(308.0));
+    }
+
+    // #853: the figure stopped at its thousands separator.
+    #[test]
+    fn nutrition_calories_past_a_thousands_separator() {
+        for written in ["1,200 kcal", "1 200 kcal", "1.200 kcal", "1&#160;200 kcal"] {
+            let html = ld(&format!(
+                r#"{{"@type":"Recipe","name":"N","nutrition":{{"calories":"{written}"}}}}"#
+            ));
+            let parsed = extract_recipe(&html, "https://example.com/r");
+            assert_eq!(parsed.nutrition_calories, Some(1200.0), "{written}");
+        }
+    }
+
+    // #853: what no field holds is in the Note, and what a blog writes for
+    // search engines is not.
+    #[test]
+    fn every_time_is_kept_and_the_description_is_not() {
+        let note = |fields: &str| {
+            let html = ld(&format!(
+                r#"{{"@type":"Recipe","name":"T","description":"The BEST","keywords":"best,easy",
+                    "tool":"a pan",{fields}}}"#
+            ));
+            let parsed = extract_recipe(&html, "https://example.com/r");
+            (
+                parsed.prep_time_minutes,
+                parsed.cook_time_minutes,
+                parsed.note,
+            )
+        };
+        let kept = |text: &str| Some(text.to_string());
+        assert_eq!(
+            note(r#""totalTime":"PT1H30M""#),
+            (None, None, kept("Total time: 1 hour 30 minutes"))
+        );
+        assert_eq!(
+            note(r#""prepTime":"20 minutes","cookTime":"1 hour","totalTime":"PT80M""#),
+            (Some(20), Some(60), None)
+        );
+        assert_eq!(
+            note(r#""prepTime":"overnight","cookTime":"30&#160;to 40 minutes""#),
+            (
+                None,
+                Some(30),
+                kept("Prep time: overnight\n\nCook time: 30\u{a0}to 40 minutes")
+            )
+        );
+        assert_eq!(
+            note(r#""prepTime":"PT","cookTime":"0 min","totalTime":"PT0M""#),
+            (None, None, None)
+        );
+        assert_eq!(
+            note(r#""recipeYield":"4 to 6","nutrition":{"calories":"12.500","fatContent":"9 g"}"#),
+            (
+                None,
+                None,
+                kept("Servings: 4 to 6\n\nNutrition: calories 12.500")
+            )
+        );
+    }
+
+    // #853: every accent was lost on a page that is not UTF-8.
+    #[test]
+    fn a_page_is_decoded_by_the_charset_it_declares() {
+        let latin: &[u8] = b"<p>180\xb0C, cr\xe8me</p>";
+        let read = "<p>180°C, crème</p>";
+        for declared in [
+            Some("text/html; charset=ISO-8859-1"),
+            Some("text/html;charset=\"windows-1252\""),
+            Some("text/html"),
+            None,
+        ] {
+            assert_eq!(decode_page(latin, declared), read, "{declared:?}");
+        }
+        // A header that says the western default over a page that is UTF-8.
+        assert_eq!(
+            decode_page(read.as_bytes(), Some("text/html; charset=iso-8859-1")),
+            read
+        );
+        // One broken byte does not turn a UTF-8 page into another charset.
+        let broken = [read.as_bytes(), b"\xff"].concat();
+        assert!(decode_page(&broken, None).starts_with(read));
+        for meta in [
+            r#"<meta charset="iso-8859-2">"#,
+            r#"<meta http-equiv="Content-Type" content="text/html; charset=iso-8859-2">"#,
+        ] {
+            let page = [meta.as_bytes(), b"\xb3"].concat();
+            assert!(
+                decode_page(&page, Some("text/html")).ends_with('ł'),
+                "{meta}"
+            );
+            // The header comes first.
+            assert!(
+                decode_page(&page, Some("text/html; charset=windows-1252")).ends_with('³'),
+                "{meta}"
+            );
+        }
+        let page = [r#"<meta charset="utf-16">"#.as_bytes(), "é".as_bytes()].concat();
+        assert!(decode_page(&page, None).ends_with('é'));
+    }
+
+    // #853: a cookie question or a login page took the place of the link.
+    #[test]
+    fn a_page_with_no_recipe_on_another_site_is_kept_by_the_link_given() {
+        let reel = "https://www.instagram.com/reel/POSTID/";
+        let video = "https://www.youtube.com/watch?v=VIDEOID";
+        for (asked, ended, kept) in [
+            (video, "https://consent.youtube.com/m?continue=x", video),
+            (reel, "https://www.instagram.com/accounts/login/", reel),
+            (
+                "https://www.instagram.com/share/reel/TOKEN/",
+                "https://www.instagram.com/accounts/login/",
+                "https://www.instagram.com/share/reel/TOKEN/",
+            ),
+            (
+                "https://blog.example/tart",
+                "https://login.example/?next=tart",
+                "https://blog.example/tart",
+            ),
+            // The same site, with or without its `www.`.
+            (
+                "http://blog.example/tart",
+                "https://www.blog.example/tart/",
+                "https://www.blog.example/tart/",
+            ),
+            // Where the redirects found the video itself.
+            ("https://youtu.be/VIDEOID", video, video),
+            (
+                "https://vm.tiktok.com/CODE/",
+                "https://www.tiktok.com/@cook/video/7000",
+                "https://www.tiktok.com/@cook/video/7000",
+            ),
+        ] {
+            assert_eq!(link_to_keep(asked, ended), kept, "{asked}");
+        }
+    }
+
+    // #853: one empty step refused the whole page.
+    #[test]
+    fn blank_steps_and_lines_are_dropped() {
+        let html = ld(r#"{"@type":"Recipe","name":"&#160;","author":" &#160;",
+                "recipeIngredient":["flour","&#160;",""],
+                "recipeInstructions":["Mix","","&#160;","&nbsp;",{"@type":"HowToStep","text":"&#160;"},
+                    {"@type":"HowToSection","name":"&#160;","itemListElement":["Bake"," "]}]}"#);
+        let parsed = extract_recipe(&html, "https://example.com/r");
+        assert_eq!(parsed.title, "example.com");
+        assert_eq!(parsed.source_text, "example.com");
+        assert_eq!(parsed.ingredients, ["flour"]);
+        assert_eq!(
+            parsed.steps,
+            [
+                StepEntry::Step("Mix".to_string()),
+                StepEntry::Step("Bake".to_string())
+            ]
+        );
     }
 
     #[test]

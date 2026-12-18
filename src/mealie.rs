@@ -892,24 +892,10 @@ fn nutrition_line(
     (!figures.is_empty()).then(|| format!("{} {}", words.nutrition, figures.join(", ")))
 }
 
-/// The calories per serving, where Mealie holds them as a number.
+/// The calories per serving, where what Mealie holds reads as one sure number.
 fn nutrition(recipe: &Value) -> Value {
-    let calories = text(&recipe["nutrition"], "calories").and_then(|calories| {
-        let end = calories
-            .find(|c: char| !(c.is_ascii_digit() || c == '.' || c == ','))
-            .unwrap_or(calories.len());
-        let number = calories[..end].trim_end_matches(',');
-        // `1,200` is a thousand and two hundred; any other comma is not a
-        // number Kamosu can be sure of.
-        let thousands = number
-            .split(',')
-            .skip(1)
-            .all(|group| group.len() == 3 && group.bytes().all(|b| b.is_ascii_digit()));
-        if number.contains(',') && !thousands {
-            return None;
-        }
-        number.replace(',', "").parse::<f64>().ok()
-    });
+    let calories = text(&recipe["nutrition"], "calories")
+        .and_then(|calories| crate::written_figures::calories(&calories));
     match calories {
         Some(calories) if calories >= 0.0 => {
             json!({ "calories": calories, "basis": "per_serving" })
@@ -1317,7 +1303,8 @@ mod tests {
         let calories = |written: &str| nutrition(&json!({ "nutrition": { "calories": written } }));
         assert_eq!(calories("1,200 kcal")["calories"], json!(1200.0));
         assert_eq!(calories("850")["calories"], json!(850.0));
-        assert_eq!(calories("1,5"), Value::Null);
+        assert_eq!(calories("1,5")["calories"], json!(1.5));
+        assert_eq!(calories("12,500"), Value::Null);
         assert_eq!(calories("about 300"), Value::Null);
     }
 

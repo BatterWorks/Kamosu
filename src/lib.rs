@@ -60,6 +60,7 @@ pub mod video_link;
 pub mod web_door;
 pub mod web_import;
 pub mod words;
+mod written_figures;
 
 pub use core::{ErrorKind, OpError};
 

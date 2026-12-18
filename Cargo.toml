@@ -149,6 +149,8 @@ toml = { version = "1.1.8", default-features = false, features = ["parse", "serd
 # a name such as Europe/Amsterdam reads the same in the distroless image, on
 # a developer's machine and in the tests.
 jiff = { version = "0.2.39", default-features = false, features = ["std", "tzdb-bundle-always"] }
+# A web page in an older charset, read by the one it declares (#853).
+encoding_rs = "0.8.44"
 
 [features]
 # Adds `probe_job`, a demonstration Job Operation, so the behaviour suite can

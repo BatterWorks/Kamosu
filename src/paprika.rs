@@ -39,6 +39,7 @@ use base64::Engine;
 use serde_json::{Value, json};
 
 use crate::other_apps::{self, Budget, Handed, LeftOut, Reader, Refusal};
+use crate::written_figures::{self, WrittenTime};
 
 /// Paprika among the readers of another app's export.
 pub struct Paprika;
@@ -343,141 +344,51 @@ fn lines<'a>(recipe: &'a Value, field: &str) -> impl Iterator<Item = String> + '
         .map(str::to_string)
 }
 
-/// One of Paprika's free-text times in whole minutes: `1 hr 30 mins`, or a
-/// bare number, which Paprika shows as minutes.
-fn minutes(recipe: &Value, field: &str) -> Option<i64> {
+/// One of Paprika's free-text times: `1 hr 30 mins`, or a bare number, which
+/// Paprika shows as minutes.
+fn time(recipe: &Value, field: &str) -> Option<WrittenTime> {
     let written = text(recipe, field)?;
-    let minutes = if written.bytes().all(|b| b.is_ascii_digit()) {
-        written.parse::<f64>().ok()?
-    } else {
-        let lines = [
-            text(recipe, "name"),
-            text(recipe, "ingredients"),
-            text(recipe, "directions"),
-        ];
-        let language =
-            crate::language::detect(&lines.into_iter().flatten().collect::<Vec<_>>().join("\n"))
-                .unwrap_or(crate::language::UNKNOWN);
-        crate::units::step_duration(&written, language)? as f64 / 60.0
-    };
-    crate::web_import::recipe_minutes(minutes)
-}
-
-/// The Yield from Paprika's free-text servings: the first count, the lower
-/// end of a range, and the words after it as the noun. `Serves 4`, `4`,
-/// `Servings: 4` and `4 servings` are all four servings, worded in the
-/// recipe's Language; `about 20 rolls` is twenty rolls, and `Two 10-inch
-/// pizzas` two `10-inch pizzas`. Text with no count in it, `a big pot` or
-/// `(1/2-cup servings)`, is no Yield.
-fn recipe_yield(written: &str, language: Option<&str>) -> Option<Value> {
-    let (amount, rest) = first_count(written)?;
-    let noun = past_range(rest)
-        .trim_start_matches([':', ',', ')', ' '])
-        .trim();
-    let servings = match language {
-        Some("fr") => "portions",
-        Some("es") => "raciones",
-        Some("nl") => "porties",
-        _ => "servings",
-    };
-    let noun = match noun.to_lowercase().as_str() {
-        "" | "serving" | "servings" | "people" | "persons" => servings.to_string(),
-        _ => noun.to_string(),
-    };
-    Some(json!({ "amount": amount, "noun": noun }))
-}
-
-/// The numbers a cook writes out, which count where a figure after them is a
-/// size: `Two 10-inch pizzas`.
-const COUNTING_WORDS: [&str; 12] = [
-    "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven",
-    "twelve",
-];
-
-/// The first count in `written`, as the Yield's amount, and the text after
-/// it, a range's upper end included.
-fn first_count(written: &str) -> Option<(String, &str)> {
-    let figure_at = written.find(|c: char| c.is_ascii_digit());
-    let word = written
-        .split_inclusive(char::is_whitespace)
-        .scan(0, |at, word| {
-            let start = *at;
-            *at += word.len();
-            Some((start, word))
-        })
-        .take_while(|(start, _)| figure_at.is_none_or(|figure| *start < figure))
-        .find_map(|(start, word)| {
-            let bare = word.trim().trim_matches(|c: char| !c.is_alphabetic());
-            let count = COUNTING_WORDS
-                .iter()
-                .position(|counting| bare.eq_ignore_ascii_case(counting))?;
-            Some((count + 1, &written[start + word.len()..]))
+    if written.bytes().all(|b| b.is_ascii_digit()) {
+        let minutes = written.parse().ok()?;
+        return Some(WrittenTime {
+            minutes,
+            whole: true,
         });
-    if let Some((count, rest)) = word {
-        return Some((count.to_string(), rest.trim_start()));
     }
+    let lines = [
+        text(recipe, "name"),
+        text(recipe, "ingredients"),
+        text(recipe, "directions"),
+    ];
+    let language =
+        crate::language::detect(&lines.into_iter().flatten().collect::<Vec<_>>().join("\n"))
+            .unwrap_or(crate::language::UNKNOWN);
+    written_figures::time(&written, language)
+}
 
-    let at = figure_at?;
-    let figure_end = |text: &str| {
-        text.find(|c: char| !(c.is_ascii_digit() || c == '.' || c == ',' || c == '/'))
-            .unwrap_or(text.len())
-    };
-    let end = at + figure_end(&written[at..]);
-    let mut amount = written[at..end]
-        .trim_end_matches(['.', ',', '/'])
-        .to_string();
-    let mut rest = &written[end..];
-    // A figure joined to what it measures is a size, not a count:
-    // `1/2-cup servings`, `12" pizza`.
-    let sized = rest
-        .strip_prefix('-')
-        .is_some_and(|after| after.starts_with(char::is_alphabetic));
-    if sized || rest.starts_with('"') {
-        return None;
-    }
-    // A whole number and a fraction: `1 1/2 cups`.
-    if let Some(after) = rest.strip_prefix(' ') {
-        let fraction = &after[..figure_end(after)];
-        if fraction.contains('/') && fraction.starts_with(|c: char| c.is_ascii_digit()) {
-            amount = format!("{amount} {fraction}");
-            rest = &after[fraction.len()..];
-        }
-    }
-    Some((amount, rest.trim_start()))
+/// One of Paprika's times in whole minutes.
+fn minutes(recipe: &Value, field: &str) -> Option<i64> {
+    crate::web_import::recipe_minutes(time(recipe, field)?.minutes)
+}
+
+/// The Yield from Paprika's free-text servings. `Serves 4`, `4`, `Servings: 4`
+/// and `4 servings` are all four servings, worded in the recipe's Language.
+fn recipe_yield(written: &str, language: Option<&str>) -> Option<Value> {
+    let read = written_figures::recipe_yield(written)?;
+    let noun = read.noun.filter(|noun| {
+        !matches!(
+            noun.to_lowercase().as_str(),
+            "serving" | "servings" | "people" | "persons"
+        )
+    });
+    let noun = noun.unwrap_or_else(|| crate::schema_org::words(language).servings.to_string());
+    Some(json!({ "amount": read.amount, "noun": noun }))
 }
 
 /// Whether the Yield read from `written` is the lower end of a range, whose
 /// upper end it cannot hold: `Serves 4 to 6`.
 fn is_a_range(written: &str) -> bool {
-    first_count(written).is_some_and(|(_, rest)| past_range(rest).len() != rest.len())
-}
-
-/// The text after the upper end of a range, where `rest` opens with one:
-/// `-6`, `– 6`, `to 6`, `to six`. Otherwise `rest` itself.
-fn past_range(rest: &str) -> &str {
-    for joint in ["-", "–", "to "] {
-        let Some(after) = rest.strip_prefix(joint) else {
-            continue;
-        };
-        let after = after.trim_start();
-        let figure = after
-            .find(|c: char| !(c.is_ascii_digit() || c == '.' || c == ',' || c == '/'))
-            .unwrap_or(after.len());
-        if figure > 0 {
-            return after[figure..].trim_start();
-        }
-        let word = after
-            .find(|c: char| !c.is_alphabetic())
-            .unwrap_or(after.len());
-        if COUNTING_WORDS
-            .iter()
-            .any(|counting| after[..word].eq_ignore_ascii_case(counting))
-        {
-            return after[word..].trim_start();
-        }
-        return rest;
-    }
-    rest
+    written_figures::recipe_yield(written).is_some_and(|read| read.is_range)
 }
 
 /// The description and Paprika's own notes, each a paragraph.
@@ -503,7 +414,8 @@ fn note(recipe: &Value, candidate: &Value, language: Option<&str>) -> Value {
     // all of it: `35 to 40 mins`, `40 mins (plus proving)`.
     for (field, lead) in [("prep_time", words.prep), ("cook_time", words.cook)] {
         if let Some(written) = typed_time(recipe, field)
-            && (candidate[format!("{field}_minutes")].is_null() || !is_only_a_duration(&written))
+            && (candidate[format!("{field}_minutes")].is_null()
+                || time(recipe, field).is_some_and(|read| !read.whole))
         {
             paragraphs.push(format!("{lead} {written}"));
         }
@@ -530,43 +442,6 @@ fn note(recipe: &Value, candidate: &Value, language: Option<&str>) -> Value {
         });
     }
     as_note(paragraphs)
-}
-
-/// The words a time is made of where it says nothing but its length.
-const DURATION_WORDS: [&str; 26] = [
-    "h", "hr", "hrs", "hour", "hours", "heure", "heures", "hora", "horas", "m", "min", "mins",
-    "minute", "minutes", "minuto", "minutos", "s", "sec", "secs", "second", "seconds", "and", "et",
-    "y", "seconde", "secondes",
-];
-
-/// Whether `written` says a length of time and nothing else, so the minutes
-/// read from it hold all of it: `1 hr 30 mins`, `1 1/2 hours`, `3 h, 30 m`.
-/// A range, a word such as `about` or `overnight`, or a note in brackets is
-/// more than the minutes hold.
-fn is_only_a_duration(written: &str) -> bool {
-    let mut words = Vec::new();
-    let mut word = String::new();
-    let mut numeric = false;
-    for c in written.chars() {
-        let is_numeric = c.is_ascii_digit() || c == '.' || c == '/';
-        if c.is_whitespace() || c == ',' {
-            words.push(std::mem::take(&mut word));
-        } else if !word.is_empty() && is_numeric != numeric {
-            words.push(std::mem::replace(&mut word, c.to_string()));
-        } else {
-            word.push(c);
-        }
-        numeric = is_numeric;
-    }
-    words.push(word);
-    let words: Vec<String> = words
-        .into_iter()
-        .filter(|word| !word.is_empty())
-        .map(|word| word.to_lowercase())
-        .collect();
-    words.iter().all(|word| {
-        word.starts_with(|c: char| c.is_ascii_digit()) || DURATION_WORDS.contains(&word.as_str())
-    })
 }
 
 /// Paragraphs as a Note, or none.
@@ -914,32 +789,6 @@ mod tests {
             puffer.candidate["note"],
             json!("Prep time: 40 mins (plus proving)\n\nCook time: 35 to 40 mins")
         );
-    }
-
-    #[test]
-    fn a_time_said_whole_is_only_a_duration() {
-        for whole in [
-            "30 minutes",
-            "1 hr 30 mins",
-            "1hr 20mins",
-            "4.5hrs",
-            "1 1/2 hours",
-            "3 h, 30 m",
-            "20",
-            "1 heure 30 minutes",
-        ] {
-            assert!(is_only_a_duration(whole), "{whole}");
-        }
-        for more in [
-            "about 1 1/2 hours",
-            "35 to 40 mins",
-            "1-2hrs",
-            "1 hour + salting",
-            "40 mins (plus proving)",
-            "10 servings 30 minutes",
-        ] {
-            assert!(!is_only_a_duration(more), "{more}");
-        }
     }
 
     #[test]
