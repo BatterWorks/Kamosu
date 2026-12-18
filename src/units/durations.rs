@@ -312,7 +312,7 @@ fn fraction_after(pieces: &[Piece], unit: usize) -> Option<(usize, f64)> {
 /// a range: a whole numerator smaller than a denominator from [`DENOMINATORS`],
 /// in lowest terms. Nobody writes a fraction unreduced, so `2/4 heures` is the
 /// French *2 to 4*, not half an hour.
-fn written_fraction(top: f64, bottom: f64) -> Option<f64> {
+pub(crate) fn written_fraction(top: f64, bottom: f64) -> Option<f64> {
     let reduced = top % 2.0 != 0.0 || bottom % 2.0 != 0.0;
     (top.fract() == 0.0 && top >= 1.0 && top < bottom && DENOMINATORS.contains(&bottom) && reduced)
         .then_some(top / bottom)

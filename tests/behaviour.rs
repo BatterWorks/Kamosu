@@ -14520,6 +14520,146 @@ mod web_link_importer {
         );
     }
 
+    /// What a recipe's newest Version holds.
+    fn content_of(app: &support::TestApp, key: &str, branch_id: &Value) -> Value {
+        let (status, recipe) = app.post_op(
+            "get_recipe",
+            Some(key),
+            &json!({ "branch_id": branch_id }).to_string(),
+        );
+        assert_eq!(status, 200, "{recipe}");
+        recipe["result"]["versions"][0]["content"].clone()
+    }
+
+    /// Serve `router` on a loopback port of its own, and answer the port.
+    fn serve_router(router: axum::Router) -> u16 {
+        kamosu::web_import::allow_loopback_fetches_for_tests();
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind ephemeral");
+        listener.set_nonblocking(true).unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let listener = tokio::net::TcpListener::from_std(listener).expect("async listener");
+        tokio::spawn(async move {
+            axum::serve(listener, router).await.expect("test server");
+        });
+        port
+    }
+
+    // #853, through the Door: an old page's charset, a blank step, a Yield
+    // range, calories past a thousand, and a total time with no field.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn an_old_page_lands_whole_with_what_no_field_holds_in_the_note() {
+        let app = support::spawn_app();
+        let key = cook_beside_a_runner(&app, false);
+        let page: &[u8] = b"<html><head><script type=\"application/ld+json\">\
+            {\"@type\":\"Recipe\",\"name\":\"Cr\xe8me caramel\",\
+            \"recipeYield\":[\"4\",\"4 to 6 ramekins\"],\"totalTime\":\"PT3H\",\
+            \"nutrition\":{\"calories\":\"1,200 kcal\"},\
+            \"recipeInstructions\":[\"Heat the oven to 150\xb0C\",\"\",\"&#160;\"]}\
+            </script></head><body></body></html>";
+        let port = serve_router(axum::Router::new().route(
+            "/creme",
+            axum::routing::get(move || async move {
+                (
+                    [("content-type", "text/html; charset=ISO-8859-1")],
+                    page.to_vec(),
+                )
+            }),
+        ));
+
+        let report =
+            import_web_link_and_wait(&app, &key, &format!("http://127.0.0.1:{port}/creme"));
+        let content = content_of(&app, &key, &report["arrived"][0]["branch_id"]);
+        assert_eq!(content["title"], json!("Crème caramel"));
+        assert_eq!(
+            content["yield"],
+            json!({ "amount": "4", "noun": "ramekins" })
+        );
+        assert_eq!(content["nutrition"]["calories"], json!(1200.0));
+        assert_eq!(
+            content["note"],
+            json!("Total time: 3 hours\n\nServings: 4 to 6 ramekins")
+        );
+        let steps = content["steps"].as_array().unwrap();
+        assert_eq!(steps.len(), 1, "{content}");
+        assert_eq!(steps[0]["text"], json!("Heat the oven to 150°C"));
+    }
+
+    // #853: `localhost` and `127.0.0.1` are two hosts here, as a site and its
+    // cookie question are.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_redirect_to_another_site_with_no_recipe_keeps_the_link_the_cook_gave() {
+        use axum::response::{Html, Redirect};
+        let app = support::spawn_app();
+        let key = cook_beside_a_runner(&app, true);
+        let there = serve_router(
+            axum::Router::new()
+                .route(
+                    "/consent",
+                    axum::routing::get(|| async { Html(NO_RECIPE_DATA) }),
+                )
+                .route(
+                    "/login",
+                    axum::routing::get(|| async { axum::http::StatusCode::FORBIDDEN }),
+                )
+                .route(
+                    "/tart",
+                    axum::routing::get(|| async {
+                        Html(
+                            r#"<script type="application/ld+json">
+                            {"@type":"Recipe","name":"Tart"}</script>"#,
+                        )
+                    }),
+                ),
+        );
+        let here = serve_router(axum::Router::new().route(
+            "/{page}",
+            axum::routing::get(
+                move |axum::extract::Path(page): axum::extract::Path<String>| async move {
+                    Redirect::temporary(&format!("http://localhost:{there}/{page}"))
+                },
+            ),
+        ));
+
+        for page in ["consent", "login"] {
+            let asked = format!("http://127.0.0.1:{here}/{page}");
+            let report = import_web_link_and_wait(&app, &key, &asked);
+            let branch_id = &report["arrived"][0]["branch_id"];
+            assert_eq!(
+                content_of(&app, &key, branch_id)["source"],
+                json!({ "text": "127.0.0.1", "link": asked }),
+                "{page}"
+            );
+            // The agent's Job reads that link, and the ledger knows it by it.
+            let job_id = report["agent_jobs"][0]["job_id"].as_str().unwrap();
+            let (link, known) = app
+                .core
+                .db()
+                .with_conn(|conn| {
+                    let ask = |sql: &str, of: &str| {
+                        conn.query_row(sql, [of], |row| row.get::<_, String>(0))
+                            .map_err(|e| kamosu::core::OpError::internal(e.to_string()))
+                    };
+                    Ok((
+                        ask("SELECT link FROM agent_jobs WHERE job_id = ?1", job_id)?,
+                        ask(
+                            "SELECT foreign_id FROM import_ledger WHERE branch_id = ?1",
+                            branch_id.as_str().unwrap(),
+                        )?,
+                    ))
+                })
+                .expect("the Job and the ledger");
+            assert_eq!(link, asked);
+            assert_eq!(known, asked);
+        }
+
+        // A redirect that ends on a recipe keeps where it ended.
+        let report = import_web_link_and_wait(&app, &key, &format!("http://127.0.0.1:{here}/tart"));
+        assert_eq!(
+            content_of(&app, &key, &report["arrived"][0]["branch_id"])["source"]["link"],
+            json!(format!("http://localhost:{there}/tart"))
+        );
+    }
+
     // --- A link Kamosu cannot read waits for an agent (#261, ADR 0048) ------
 
     const NO_RECIPE_DATA: &str =

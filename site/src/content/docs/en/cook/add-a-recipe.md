@@ -42,7 +42,8 @@ the address into *The page's address*, and tap **Add this recipe**.
 ![From a web page on a phone: the box The page's address and the button Add this recipe](../pictures/add-a-recipe/web-page.png)
 
 Kamosu reads the page and opens the recipe it made, with a link back to the
-page it came from. A page with no recipe Kamosu can read goes to the AI agent
+page it came from. A total time, or the whole of *4 to 6 servings*, is in the
+recipe's Note. A page with no recipe Kamosu can read goes to the AI agent
 instead, and arrives a few minutes later.
 
 ## From a photo of a page

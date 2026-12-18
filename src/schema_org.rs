@@ -14,12 +14,15 @@
 //!   only Recipya writes. A zip of loose `.json` files, or one alone, is
 //!   CookCLI's. `{"recipes": […]}` is RecipeSage's, and a bare array of
 //!   recipes with RecipeSage's fields and none of its ids is Tandoor's.
-//! - **Every recipe is read by the web-link import's own mapping**
-//!   ([`crate::web_import::from_recipe_node`]): its name, lines, steps and
-//!   their Sections, Yield, times, photo, Source and calories. What a file
-//!   holds beyond a page is read here alone, so a web link imports as it did:
-//!   keywords, categories and cuisines become Tags, and the description and
-//!   RecipeSage's own notes become the Note.
+//! - **A recipe's text is read by the web-link import's own mapping**
+//!   ([`crate::web_import::recipe_text`]): its name, lines, steps and their
+//!   Sections, photo and Source. **Its figures are read here for both**
+//!   ([`figures`]): the Yield, the times and the calories, with a line for the
+//!   Note where a field cannot hold what was written (#853). What else a file
+//!   holds beyond a page is read here alone: keywords, categories and cuisines
+//!   become Tags, and the description and RecipeSage's own notes become the
+//!   Note. A web link leaves those out, since a blog writes them for search
+//!   engines.
 //! - **Nothing a cook typed is dropped** (#434). A total time no field holds,
 //!   a time Kamosu cannot read, the equipment, the method, nutrition beyond
 //!   the calories and a video each go into the Note as a line of their own,
@@ -51,6 +54,7 @@ use serde_json::{Value, json};
 use crate::entities::decode_entities;
 use crate::other_apps::{self, Budget, Handed, LeftOut, Reader, Refusal};
 use crate::web_import::{MAX_RECIPE_MINUTES, duration_minutes};
+use crate::written_figures::{self, WrittenYield};
 
 /// Recipe files among the readers of another app's export.
 pub struct SchemaOrg;
@@ -512,7 +516,7 @@ pub(crate) fn recipe(
         .as_deref()
         .and_then(other_apps::host)
         .unwrap_or_default();
-    let parsed = crate::web_import::from_recipe_node(node, &hostname);
+    let parsed = crate::web_import::recipe_text(node, &hostname);
     let mut left_out = Vec::new();
 
     let photo = if pictures.is_empty() {
@@ -749,69 +753,167 @@ pub(crate) fn words(language: Option<&str>) -> Words {
     }
 }
 
-/// A time as the file gives it.
-#[derive(Debug, PartialEq)]
-enum Time {
-    None,
-    Minutes(i64),
-    /// Written in a way Kamosu cannot read, kept as written.
-    Unread(String),
+/// A time as the source gives it.
+#[derive(Debug, Default, PartialEq)]
+struct Time {
+    minutes: Option<i64>,
+    /// The time as written, where the minutes do not hold all of it: one
+    /// Kamosu cannot read, or a range.
+    written: Option<String>,
 }
 
 impl Time {
-    fn minutes(&self) -> Option<i64> {
-        match self {
-            Time::Minutes(minutes) => Some(*minutes),
-            _ => None,
+    fn of(minutes: i64) -> Time {
+        Time {
+            minutes: Some(minutes),
+            written: None,
         }
     }
 }
 
-/// A time field: an ISO 8601 duration, read by the web mapping where it set
-/// `read`; bare minutes, which Tandoor writes; or words a Step's timer reads.
-/// A time of nothing is none.
-fn time(node: &Value, field: &str, read: Option<i64>, language: &str) -> Time {
-    if let Some(minutes) = read {
-        return if minutes > 0 {
-            Time::Minutes(minutes)
-        } else {
-            Time::None
-        };
-    }
+/// A time field: an ISO 8601 duration; bare minutes, which Tandoor writes; or
+/// words a Step's timer reads. A time of nothing is none.
+fn time(node: &Value, field: &str, language: &str) -> Time {
     let written = match &node[field] {
         Value::Number(minutes) => minutes.to_string(),
-        Value::String(text) => text.trim().to_string(),
+        Value::String(text) => text.to_string(),
         Value::Array(items) => match items.iter().find_map(Value::as_str) {
-            Some(text) => text.trim().to_string(),
-            None => return Time::None,
+            Some(text) => text.to_string(),
+            None => return Time::default(),
         },
-        _ => return Time::None,
+        _ => return Time::default(),
     };
-    if written.is_empty() {
-        return Time::None;
+    let written = decode_entities(&written).trim().to_string();
+    // `PT` and `0 min` are what a site writes for a box left empty.
+    let mut digits = written.chars().filter(char::is_ascii_digit).peekable();
+    let of_nothing = if digits.peek().is_some() {
+        digits.all(|digit| digit == '0')
+    } else {
+        written.trim_matches(|c| "PTHMS".contains(c)).is_empty()
+    };
+    if of_nothing {
+        return Time::default();
     }
     if let Ok(minutes) = written.parse::<f64>() {
-        // `1e30` and `inf` parse too, and are no time (#540).
+        // `1e30` parses too, and is no time (#540).
         return if (1.0..=MAX_RECIPE_MINUTES as f64).contains(&minutes) {
-            Time::Minutes(minutes.round() as i64)
+            Time::of(minutes.round() as i64)
         } else {
-            Time::None
+            Time::default()
         };
     }
+    let unread = |written| Time {
+        minutes: None,
+        written: Some(written),
+    };
     if let Ok(duration) = written.parse::<iso8601_duration::Duration>() {
         // Years and months have no fixed length and are kept as written; a
         // negative one is no time, as any negative time is.
         if duration.year > 0.0 || duration.month > 0.0 {
-            return Time::Unread(written);
+            return unread(written);
         }
         return match duration_minutes(&duration) {
-            Some(minutes) if minutes >= 1 => Time::Minutes(minutes),
-            _ => Time::None,
+            Some(minutes) if minutes >= 1 => Time::of(minutes),
+            _ => Time::default(),
         };
     }
-    match crate::units::step_duration(&written, language) {
-        Some(seconds) if seconds >= 60 => Time::Minutes((seconds as f64 / 60.0).round() as i64),
-        _ => Time::Unread(written),
+    match written_figures::time(&written, language) {
+        Some(read) if read.minutes >= 1.0 => Time {
+            minutes: crate::web_import::recipe_minutes(read.minutes),
+            written: (!read.whole).then_some(written),
+        },
+        _ => unread(written),
+    }
+}
+
+/// The figures a page or a file gives around its lines, and a line for the
+/// Note wherever a field cannot hold what was written.
+pub(crate) struct Figures {
+    pub(crate) prep_time_minutes: Option<i64>,
+    pub(crate) cook_time_minutes: Option<i64>,
+    /// The Yield's amount and noun.
+    pub(crate) recipe_yield: Option<(String, String)>,
+    pub(crate) calories: Option<f64>,
+    pub(crate) note: Vec<String>,
+}
+
+/// Read a Recipe node's times, Yield and calories, its words in `language`.
+pub(crate) fn figures(node: &Value, app: Option<App>, language: Option<&str>) -> Figures {
+    let words = words(language);
+    let time_in = language.unwrap_or(crate::language::UNKNOWN);
+    let prep = time(node, "prepTime", time_in);
+    let mut cook = time(node, "cookTime", time_in);
+    let total = time(node, "totalTime", time_in);
+    // Tandoor writes its working time and the two added up, and the waiting
+    // time is what lies between.
+    if app == Some(App::Tandoor)
+        && cook == Time::default()
+        && let (Some(prep), Some(total)) = (prep.minutes, total.minutes)
+        && total > prep
+    {
+        cook = Time::of(total - prep);
+    }
+
+    let mut note = Vec::new();
+    for (time, lead) in [(&prep, words.prep), (&cook, words.cook)] {
+        if let Some(written) = &time.written {
+            note.push(format!("{lead} {written}"));
+        }
+    }
+    let landed = prep
+        .minutes
+        .unwrap_or(0)
+        .checked_add(cook.minutes.unwrap_or(0));
+    if let Some(written) = total.written {
+        note.push(format!("{} {written}", words.total));
+    } else if let Some(minutes) = total.minutes
+        && Some(minutes) != landed
+    {
+        note.push(format!("{} {}", words.total, spoken(minutes, &words)));
+    }
+    let (recipe_yield, unheld) = recipe_yield(&node["recipeYield"], &words);
+    note.extend(
+        unheld
+            .iter()
+            .map(|written| format!("{} {written}", words.servings_label)),
+    );
+
+    Figures {
+        prep_time_minutes: prep.minutes,
+        cook_time_minutes: cook.minutes,
+        recipe_yield,
+        calories: match &nutrition_of(node)["calories"] {
+            Value::String(written) => written_figures::calories(&decode_entities(written)),
+            Value::Number(calories) => calories.as_f64().filter(|calories| *calories >= 0.0),
+            _ => None,
+        },
+        note,
+    }
+}
+
+/// The calories as written, as a line for the Note, where no number could be
+/// read from them. A file says this among its other nutrition; a web link
+/// keeps this alone.
+pub(crate) fn unread_calories(
+    node: &Value,
+    figures: &Figures,
+    language: Option<&str>,
+) -> Option<String> {
+    let written = text(nutrition_of(node), "calories").filter(|_| figures.calories.is_none())?;
+    let written = decode_entities(&written);
+    let words = words(language);
+    let (_, name) = words
+        .figures
+        .iter()
+        .find(|(field, _)| *field == "calories")?;
+    (!written.trim().is_empty()).then(|| format!("{} {name} {}", words.nutrition, written.trim()))
+}
+
+/// A recipe's nutrition, the first where it gives several.
+fn nutrition_of(node: &Value) -> &Value {
+    match &node["nutrition"] {
+        Value::Array(items) => items.first().unwrap_or(&Value::Null),
+        nutrition => nutrition,
     }
 }
 
@@ -835,17 +937,11 @@ pub(crate) fn spoken(minutes: i64, words: &Words) -> String {
 fn content(
     node: &Value,
     app: App,
-    parsed: &crate::web_import::ParsedRecipe,
+    parsed: &crate::web_import::RecipeText,
     link: Option<String>,
 ) -> Value {
     let mut ingredients = Vec::new();
-    // A line, like any text here, can be blank once its HTML entities are
-    // undone, `&nbsp;`, and is then no line.
-    for line in parsed
-        .ingredients
-        .iter()
-        .filter(|line| !line.trim().is_empty())
-    {
+    for line in &parsed.ingredients {
         let heading = line
             .strip_prefix('[')
             .and_then(|line| line.strip_suffix(']'))
@@ -863,24 +959,7 @@ fn content(
             None => ingredients.push(json!({ "kind": "ingredient", "text": line })),
         }
     }
-    // A step with nothing written in it is no step: Nextcloud Cookbook keeps
-    // the empty box a cook left.
-    let steps: Vec<Value> = parsed
-        .steps
-        .iter()
-        .filter(|step| match step {
-            crate::web_import::StepEntry::Section(text)
-            | crate::web_import::StepEntry::Step(text) => !text.trim().is_empty(),
-        })
-        .map(|step| match step {
-            crate::web_import::StepEntry::Section(text) => {
-                json!({ "kind": "section", "text": text, "photo": null })
-            }
-            crate::web_import::StepEntry::Step(text) => {
-                json!({ "kind": "step", "text": text, "photo": null })
-            }
-        })
-        .collect();
+    let steps = crate::web_import::step_rows(&parsed.steps);
     let decoded = |field: &str| {
         text(node, field)
             .map(|text| decode_entities(&text).trim().to_string())
@@ -899,38 +978,11 @@ fn content(
     }));
     let words = words(language);
 
-    let time_in = language.unwrap_or(crate::language::UNKNOWN);
-    let prep = time(node, "prepTime", parsed.prep_time_minutes, time_in);
-    let mut cook = time(node, "cookTime", parsed.cook_time_minutes, time_in);
-    let total = time(node, "totalTime", None, time_in);
-    // Tandoor writes its working time and the two added up, and the waiting
-    // time is what lies between.
-    if app == App::Tandoor
-        && cook == Time::None
-        && let (Some(prep), Some(total)) = (prep.minutes(), total.minutes())
-        && total > prep
-    {
-        cook = Time::Minutes(total - prep);
-    }
+    let figures = figures(node, Some(app), language);
 
     let mut paragraphs: Vec<String> = description.into_iter().collect();
     paragraphs.extend(authors_notes(node));
-    for (written, lead) in [(&prep, words.prep), (&cook, words.cook)] {
-        if let Time::Unread(written) = written {
-            paragraphs.push(format!("{lead} {written}"));
-        }
-    }
-    let landed = prep
-        .minutes()
-        .unwrap_or(0)
-        .checked_add(cook.minutes().unwrap_or(0));
-    match &total {
-        Time::Minutes(total) if Some(*total) != landed => {
-            paragraphs.push(format!("{} {}", words.total, spoken(*total, &words)));
-        }
-        Time::Unread(written) => paragraphs.push(format!("{} {written}", words.total)),
-        _ => {}
-    }
+    paragraphs.extend(figures.note.iter().cloned());
     let tools = named_in(&node["tool"]);
     if !tools.is_empty() {
         paragraphs.push(format!("{} {}.", words.equipment, tools.join(", ")));
@@ -939,8 +991,7 @@ fn content(
     if !methods.is_empty() {
         paragraphs.push(format!("{} {}", words.method, methods.join(", ")));
     }
-    let recipe_yield = recipe_yield(node, parsed, &words);
-    if let Some(line) = nutrition_line(node, parsed, &recipe_yield, &words) {
+    if let Some(line) = nutrition_line(node, &figures, &words) {
         paragraphs.push(line);
     }
     let videos = videos(&node["video"]);
@@ -953,12 +1004,13 @@ fn content(
 
     json!({
         "title": title,
-        "yield": recipe_yield,
-        "prep_time_minutes": prep.minutes(),
-        "cook_time_minutes": cook.minutes(),
+        "yield": figures.recipe_yield
+            .map(|(amount, noun)| json!({ "amount": amount, "noun": noun })),
+        "prep_time_minutes": figures.prep_time_minutes,
+        "cook_time_minutes": figures.cook_time_minutes,
         "source": source(node, parsed, link),
         "note": if paragraphs.is_empty() { Value::Null } else { json!(paragraphs.join("\n\n")) },
-        "nutrition": parsed.nutrition_calories
+        "nutrition": figures.calories
             .map(|calories| json!({ "calories": calories, "basis": "per_serving" })),
         "ingredients": ingredients,
         "steps": steps,
@@ -992,46 +1044,86 @@ fn tandoor_line(line: &str) -> Option<String> {
     Some(parts.join(" "))
 }
 
-/// The Yield the web mapping read, its noun in the recipe's Language where
-/// the file gave a bare number, and none where the number is nothing.
-fn recipe_yield(node: &Value, parsed: &crate::web_import::ParsedRecipe, words: &Words) -> Value {
-    let Some((amount, noun)) = &parsed.yield_amount_noun else {
-        return Value::Null;
+/// The Yield's amount and noun, and each Yield the source wrote that they do
+/// not hold: a range, text with no count, or a second thing it makes. A Yield
+/// of nothing is none.
+///
+/// It arrives as text, a bare number, an amount with its unit, or a list of
+/// those. Of a list, such as `["24", "24 cookies"]`, the first that names what
+/// the recipe makes is the one. A bare count is of servings, in the recipe's
+/// Language; a noun the source wrote is kept as it wrote it.
+fn recipe_yield(value: &Value, words: &Words) -> (Option<(String, String)>, Vec<String>) {
+    let written: Vec<_> = yields_written(value)
+        .into_iter()
+        .map(|text| (written_figures::recipe_yield(&text), text))
+        .filter(|(read, _)| {
+            let count = read
+                .as_ref()
+                .and_then(|read| read.amount.parse::<f64>().ok());
+            count.is_none_or(|count| count > 0.0)
+        })
+        .collect();
+    let readable = || written.iter().filter_map(|(read, _)| read.as_ref());
+    let kept = readable()
+        .find(|read| read.noun.is_some())
+        .or_else(|| readable().next());
+    let is_held = |read: &WrittenYield| {
+        kept.is_some_and(|kept| {
+            let noun = |read: &WrittenYield| read.noun.as_ref().map(|noun| noun.to_lowercase());
+            !read.is_range
+                && read.amount == kept.amount
+                && (read.noun.is_none() || noun(read) == noun(kept))
+        })
     };
-    if amount
-        .trim()
-        .parse::<f64>()
-        .is_ok_and(|amount| amount <= 0.0)
-    {
-        return Value::Null;
+    let mut unheld: Vec<String> = Vec::new();
+    for (read, text) in &written {
+        if read.as_ref().is_some_and(is_held) {
+            continue;
+        }
+        // `["4 to 6", "4 to 6 servings"]` says one thing twice.
+        if !unheld.iter().any(|said| said.contains(text.as_str())) {
+            unheld.retain(|said| !text.contains(said.as_str()));
+            unheld.push(text.clone());
+        }
     }
-    let written = match &node["recipeYield"] {
-        Value::Array(items) => items.first().cloned().unwrap_or(Value::Null),
-        written => written.clone(),
+    let kept = kept.map(|kept| {
+        let noun = kept.noun.as_deref().unwrap_or(words.servings);
+        (kept.amount.clone(), noun.to_string())
+    });
+    (kept, unheld)
+}
+
+/// Every Yield a source writes, as text, the blank ones left out.
+fn yields_written(value: &Value) -> Vec<String> {
+    let written = match value {
+        Value::String(text) => decode_entities(text).trim().to_string(),
+        Value::Number(count) => count.to_string(),
+        Value::Array(items) => return items.iter().flat_map(yields_written).collect(),
+        Value::Object(_) => {
+            let unit = text(value, "unitText").unwrap_or_default();
+            return yields_written(&value["value"])
+                .into_iter()
+                .map(|count| {
+                    format!("{count} {}", decode_entities(&unit))
+                        .trim()
+                        .to_string()
+                })
+                .collect();
+        }
+        _ => return Vec::new(),
     };
-    let bare = match &written {
-        Value::Number(_) => true,
-        Value::String(text) => text.trim().parse::<f64>().is_ok(),
-        _ => false,
-    };
-    let noun = if bare { words.servings } else { noun };
-    json!({ "amount": amount, "noun": noun })
+    Some(written)
+        .filter(|text| !text.is_empty())
+        .into_iter()
+        .collect()
 }
 
 /// The nutrition the Nutrition field does not hold, as one line: each figure
 /// named as schema.org names it, in the recipe's Language, as the file wrote
 /// it. The calories are left out where they landed in the field, and so is a
 /// serving size that is only the Yield's number again, which Recipya writes.
-fn nutrition_line(
-    node: &Value,
-    parsed: &crate::web_import::ParsedRecipe,
-    recipe_yield: &Value,
-    words: &Words,
-) -> Option<String> {
-    let nutrition = match &node["nutrition"] {
-        Value::Array(items) => items.first()?,
-        nutrition => nutrition,
-    };
+fn nutrition_line(node: &Value, landed: &Figures, words: &Words) -> Option<String> {
+    let nutrition = nutrition_of(node);
     let as_written = |value: &Value| match value {
         Value::String(text) => Some(text.trim().to_string()).filter(|text| !text.is_empty()),
         Value::Number(number) => Some(number.to_string()),
@@ -1045,10 +1137,11 @@ fn nutrition_line(
         let Some(figure) = fields.get(field).and_then(as_written) else {
             return;
         };
-        if field == "calories" && parsed.nutrition_calories.is_some() {
+        if field == "calories" && landed.calories.is_some() {
             return;
         }
-        if field == "servingSize" && recipe_yield["amount"].as_str() == Some(figure.as_str()) {
+        let is_the_yield = |(amount, _): &(String, String)| *amount == figure;
+        if field == "servingSize" && landed.recipe_yield.as_ref().is_some_and(is_the_yield) {
             return;
         }
         figures.push(if name.is_empty() {
@@ -1072,7 +1165,7 @@ fn nutrition_line(
 
 /// The Source: the credit RecipeSage writes, the author or the publisher, or
 /// the site, and the recipe's own page.
-fn source(node: &Value, parsed: &crate::web_import::ParsedRecipe, link: Option<String>) -> Value {
+fn source(node: &Value, parsed: &crate::web_import::RecipeText, link: Option<String>) -> Value {
     let credit = text(node, "creditText")
         .or_else(|| Some(parsed.source_text.trim().to_string()).filter(|text| !text.is_empty()));
     let text = credit.or_else(|| link.as_deref().and_then(other_apps::host));
@@ -1615,6 +1708,103 @@ mod tests {
         let unread: Vec<&Unread> = recipes.iter().filter_map(|r| r.as_ref().err()).collect();
         assert_eq!(unread.len(), 1);
         assert_eq!(unread[0].name.as_deref(), Some("Chicken Parmigiana"));
+    }
+
+    /// The first recipe of a RecipeSage file, with some of its fields changed.
+    fn changed(fields: Value) -> Recipe {
+        let mut file: Value =
+            serde_json::from_slice(&fixture("schema-org/recipesage-4.0.13.json")).unwrap();
+        for (field, value) in fields.as_object().unwrap() {
+            file["recipes"][0][field] = value.clone();
+        }
+        export_of(serde_json::to_vec(&file).unwrap())
+            .recipes
+            .next()
+            .unwrap()
+            .unwrap_or_else(|_| panic!("unread"))
+    }
+
+    // #853: the Yield was cut at the first character that is no digit.
+    #[test]
+    fn a_yield_range_or_a_leading_word_lands_as_a_count_and_its_noun() {
+        for (written, amount, noun, kept) in [
+            (json!("4 to 6"), "4", "servings", Some("Servings: 4 to 6")),
+            (
+                json!("4-6 servings"),
+                "4",
+                "servings",
+                Some("Servings: 4-6 servings"),
+            ),
+            (json!("Serves 4"), "4", "servings", None),
+            (json!("Makes 24 cookies"), "24", "cookies", None),
+            (json!(["8", "8 slices"]), "8", "slices", None),
+            (json!(["8 slices", "8"]), "8", "slices", None),
+            (
+                json!(["4-6", "4 servings"]),
+                "4",
+                "servings",
+                Some("Servings: 4-6"),
+            ),
+            (
+                json!(["4 to 6", "4 to 6 servings"]),
+                "4",
+                "servings",
+                Some("Servings: 4 to 6 servings"),
+            ),
+            (
+                json!(["4 servings", "24 cookies"]),
+                "4",
+                "servings",
+                Some("Servings: 24 cookies"),
+            ),
+        ] {
+            let recipe = changed(json!({ "recipeYield": written }));
+            assert_eq!(
+                recipe.candidate["yield"],
+                json!({ "amount": amount, "noun": noun }),
+                "{written}"
+            );
+            let servings: Vec<_> = paragraphs(&recipe)
+                .into_iter()
+                .filter(|line| line.starts_with("Servings:"))
+                .collect();
+            assert_eq!(servings, Vec::from_iter(kept), "{written}");
+        }
+        let recipe = changed(json!({ "recipeYield": "a big pot" }));
+        assert_eq!(recipe.candidate["yield"], Value::Null);
+        assert!(paragraphs(&recipe).contains(&"Servings: a big pot".to_string()));
+    }
+
+    // #853: the calories stopped at a thousands separator.
+    #[test]
+    fn calories_with_a_thousands_separator_land_whole_or_in_the_note() {
+        for written in ["1,200 kcal", "1 200 kcal", "1.200 kcal", "1\u{a0}200 kcal"] {
+            let recipe = changed(json!({ "nutrition": { "calories": written } }));
+            assert_eq!(
+                recipe.candidate["nutrition"]["calories"],
+                json!(1200.0),
+                "{written}"
+            );
+        }
+        let recipe = changed(json!({ "nutrition": { "calories": "12.500 kcal" } }));
+        assert_eq!(recipe.candidate["nutrition"], Value::Null);
+        assert!(
+            paragraphs(&recipe).contains(&"Nutrition: calories 12.500 kcal".to_string()),
+            "{:?}",
+            paragraphs(&recipe)
+        );
+    }
+
+    // #853: a range of minutes lands as its lower end, and says the rest.
+    #[test]
+    fn a_time_the_minutes_do_not_hold_whole_is_kept_in_the_note() {
+        let recipe =
+            changed(json!({ "prepTime": "30 to 40 minutes", "cookTime": "1 hour 10 min" }));
+        assert_eq!(recipe.candidate["prep_time_minutes"], json!(30));
+        assert_eq!(recipe.candidate["cook_time_minutes"], json!(70));
+        let kept = paragraphs(&recipe);
+        assert!(kept.contains(&"Prep time: 30 to 40 minutes".to_string()));
+        assert!(!kept.iter().any(|line| line.starts_with("Cook time")));
     }
 
     // #540: a negative, huge or overflowing time is read as no time, and the

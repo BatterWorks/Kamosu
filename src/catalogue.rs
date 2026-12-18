@@ -3178,7 +3178,11 @@ pub static OPERATIONS: LazyLock<Vec<Operation>> = LazyLock::new(|| {
                         "type": "string",
                         "description": "The recipe page's address. Fetched \
                                          through the guarded client; only \
-                                         http:// and https:// are accepted.",
+                                         http:// and https:// are accepted. \
+                                         Kept as the Source where its \
+                                         redirects end on another site's \
+                                         page with no recipe data, such \
+                                         as a login page.",
                     },
                     "refuse_unread": {
                         "type": "boolean",
@@ -7727,7 +7731,8 @@ fn web_link_answer_schema() -> Value {
             "text": { "type": "string" },
             "link": {
                 "type": "string",
-                "description": "The page's own address, after redirects.",
+                "description": "The page's own address, after redirects, or the link \
+                                given where those end on another site.",
             },
         },
         "required": ["text", "link"],

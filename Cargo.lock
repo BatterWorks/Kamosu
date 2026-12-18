@@ -3074,6 +3074,7 @@ dependencies = [
  "base64 0.23.1",
  "caseless",
  "clap",
+ "encoding_rs",
  "fastembed",
  "flate2",
  "futures-util",

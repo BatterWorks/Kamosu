@@ -7,7 +7,8 @@
 //! (#70). Two importers decoding the same text two ways would disagree about
 //! the same recipe, which is why neither owns this.
 
-/// Decode the five XML-predefined entities and numeric character references
+/// Decode the five XML-predefined entities, `&nbsp;`, which a site's editor
+/// leaves in an empty step (#853), and numeric character references
 /// — the only kinds a JSON string value plausibly carries, since it was
 /// never HTML to begin with. A run with no `&` at all (the overwhelming
 /// majority) costs one scan and no allocation beyond the final `String`.
@@ -59,6 +60,7 @@ fn decode_one_entity(text: &str) -> Option<(char, usize)> {
         "gt" => '>',
         "quot" => '"',
         "apos" => '\'',
+        "nbsp" => '\u{a0}',
         _ if body.len() > 2 && (body.starts_with("#x") || body.starts_with("#X")) => {
             char::from_u32(u32::from_str_radix(&body[2..], 16).ok()?)?
         }
@@ -105,6 +107,7 @@ mod tests {
             decode_entities("Noodles &amp; choi sum:"),
             "Noodles & choi sum:"
         );
+        assert_eq!(decode_entities("1&nbsp;200"), "1\u{a0}200");
         assert_eq!(decode_entities("&#39;00&#39; &#x27;x&#X27;"), "'00' 'x'");
         assert_eq!(
             decode_entities("&lt;b&gt; &quot;q&quot; &apos;"),
@@ -116,7 +119,7 @@ mod tests {
     fn a_bare_ampersand_is_kept_rather_than_guessed_at() {
         assert_eq!(decode_entities("salt & pepper"), "salt & pepper");
         assert_eq!(decode_entities("Truffle&Egg"), "Truffle&Egg");
-        assert_eq!(decode_entities("&nbsp;"), "&nbsp;");
+        assert_eq!(decode_entities("&choi;"), "&choi;");
     }
 
     // #540: a run of `&` with no `;` reads a few bytes for each, where the

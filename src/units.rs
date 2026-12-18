@@ -3233,6 +3233,7 @@ fn trimmed(rendered: String) -> String {
 mod durations;
 mod temperatures;
 
+pub(crate) use durations::written_fraction;
 pub use durations::{opens_with_an_o, step_duration};
 pub use temperatures::{StepTemperature, step_temperature_in, written_in_words};
 

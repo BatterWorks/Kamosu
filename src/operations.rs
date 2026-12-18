@@ -1621,7 +1621,10 @@ pub fn import(core: &Core, invocation: &Invocation, input: Value) -> Result<Valu
 /// candidate through the same ledgered machinery every importer shares
 /// (`import`, #68, ADR 0025). The page's own address — after redirects — is
 /// both the ledger's foreign id and the Version's Source link, so re-running
-/// the import on the same page matches instead of doubling the library.
+/// the import on the same page matches instead of doubling the library. A page
+/// with no recipe data that a redirect to another site ended on, such as a
+/// cookie question or a login page, is kept by the link the cook gave instead
+/// (`web_import::link_to_keep`, #853).
 ///
 /// On an instance with a Runner, a link Kamosu cannot read goes to an agent
 /// (ADR 0048, #261). That is a page with no structured recipe data, a video
@@ -1678,13 +1681,23 @@ pub fn import_web_link(
     // A phone's `add_this` lands nothing Kamosu cannot read alone, where
     // nobody could check it (ADR 0055): that is for Kamosu itself.
     let refuse_unread = !has_runner && input["refuse_unread"] == json!(true);
+    let kept_link = |ended_at: &str| {
+        crate::video_link::without_tracking(&crate::web_import::link_to_keep(url, ended_at))
+    };
     let (parsed, effective_url) = match crate::web_import::fetch_page(url)? {
         crate::web_import::Page::Read {
             html,
             effective_url,
         } => {
-            let effective_url = crate::video_link::without_tracking(&effective_url);
-            let parsed = crate::web_import::extract_recipe(&html, &effective_url);
+            let mut effective_url = crate::video_link::without_tracking(&effective_url);
+            let mut parsed = crate::web_import::extract_recipe(&html, &effective_url);
+            if !parsed.found_recipe {
+                let kept = kept_link(&effective_url);
+                if kept != effective_url {
+                    parsed = crate::web_import::extract_recipe(&html, &kept);
+                    effective_url = kept;
+                }
+            }
             if refuse_unread && !parsed.found_recipe {
                 return Err(OpError::refused_because(
                     crate::core::NOT_READ_ALONE,
@@ -1709,7 +1722,7 @@ pub fn import_web_link(
         // A page that refused Kamosu may let an agent in (ADR 0048), so it
         // lands as a bare recipe for the agent to fill.
         crate::web_import::Page::Refused { effective_url, .. } if has_runner => {
-            let effective_url = crate::video_link::without_tracking(&effective_url);
+            let effective_url = kept_link(&crate::video_link::without_tracking(&effective_url));
             (
                 crate::web_import::unread_page(&effective_url),
                 effective_url,
@@ -1738,23 +1751,8 @@ pub fn import_web_link(
             .map(str::to_string)
     });
 
-    let ingredients: Vec<Value> = parsed
-        .ingredients
-        .iter()
-        .map(|text| json!({ "kind": "ingredient", "text": text }))
-        .collect();
-    let steps: Vec<Value> = parsed
-        .steps
-        .iter()
-        .map(|step| match step {
-            crate::web_import::StepEntry::Section(text) => {
-                json!({ "kind": "section", "text": text, "photo": null })
-            }
-            crate::web_import::StepEntry::Step(text) => {
-                json!({ "kind": "step", "text": text, "photo": null })
-            }
-        })
-        .collect();
+    let ingredients = crate::web_import::ingredient_rows(&parsed.ingredients);
+    let steps = crate::web_import::step_rows(&parsed.steps);
     let recipe_yield = parsed
         .yield_amount_noun
         .as_ref()
@@ -1781,7 +1779,7 @@ pub fn import_web_link(
         "yield": recipe_yield,
         "prep_time_minutes": parsed.prep_time_minutes,
         "cook_time_minutes": parsed.cook_time_minutes,
-        "note": Value::Null,
+        "note": parsed.note,
         "main_photo": main_photo,
         "source": { "text": parsed.source_text, "link": effective_url },
         "nutrition": nutrition,
