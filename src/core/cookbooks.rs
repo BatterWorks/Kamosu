@@ -1849,6 +1849,8 @@ pub(super) fn keep_branches(conn: &Connection, kept: &[(String, String)]) -> Res
         let copy = copy_branch_into(conn, branch_id, &own, person, None)?;
         mark_copied(conn, &copy, branch_id)?;
         repoint_shopping_and_plan(conn, person, branch_id, &copy)?;
+        // Their cookings of it are cookings of what they keep (#883).
+        super::cooking::cookings_move_to(conn, branch_id, &copy, Some(person))?;
     }
     Ok(())
 }
@@ -2282,6 +2284,8 @@ fn fold_branch(conn: &Connection, drop: &str, keep: &str, into: &str) -> Result<
         params![drop, keep],
     )
     .map_err(|e| OpError::internal(format!("cannot move the import ledger: {e}")))?;
+    // The cookings of the one that goes are cookings of the one kept (#883).
+    super::cooking::cookings_move_to(conn, drop, keep, None)?;
     jobs::move_to_kept_recipe(conn, drop, keep)?;
     delete_branch_rows(conn, drop)
 }

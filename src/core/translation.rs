@@ -280,6 +280,7 @@ impl Core {
             // Branch another Cookbook writes — a Kitchen-mate's, or one that
             // arrived in a Bundle — it is a Copy like any other change (ADR
             // 0020, ADR 0041), and the new Language lands on the Copy.
+            let asked = branch_id;
             let branch_id = if writes_it {
                 branch_id.to_string()
             } else {
@@ -343,6 +344,13 @@ impl Core {
                 params![language, branch_id],
             )
             .map_err(|e| OpError::internal(format!("cannot set the Language: {e}")))?;
+            // A cook correcting the recipe they cooked corrects their diary
+            // (#883). Where the change landed on the caller's Copy, their own
+            // cookings of the recipe they asked about go with it.
+            if branch_id != asked {
+                super::cooking::cookings_move_to(conn, asked, branch_id, Some(&caller.person_id))?;
+            }
+            super::cooking::cookings_follow_branch_language(conn, branch_id)?;
 
             Ok(json!({
                 "branch_id": branch_id,

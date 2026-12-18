@@ -2361,6 +2361,20 @@ pub(super) fn version_language_on_branch(
     branch_id: &str,
     version_id: &str,
 ) -> Result<String, OpError> {
+    version_language_if_held(conn, branch_id, version_id)?.ok_or_else(|| {
+        OpError::internal(format!(
+            "cannot read a Version's Language: {branch_id} does not hold {version_id}"
+        ))
+    })
+}
+
+/// [`version_language_on_branch`], or none where the Branch does not hold
+/// the Version.
+pub(super) fn version_language_if_held(
+    conn: &Connection,
+    branch_id: &str,
+    version_id: &str,
+) -> Result<Option<String>, OpError> {
     conn.query_row(
         "SELECT CASE WHEN branches.head_version_id = ?2 THEN branches.language
                  ELSE COALESCE(branch_versions.language, branches.language) END
@@ -2370,6 +2384,7 @@ pub(super) fn version_language_on_branch(
         params![branch_id, version_id],
         |row| row.get(0),
     )
+    .optional()
     .map_err(|e| OpError::internal(format!("cannot read a Version's Language: {e}")))
 }
 

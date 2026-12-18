@@ -703,6 +703,8 @@ impl Core {
                 params![version_id, branch_id, language, language_guessed && !settles],
             )
             .map_err(|e| OpError::internal(format!("cannot move Branch head: {e}")))?;
+            // A cooking of the Version put back reads it as it now stands (#883).
+            super::cooking::cookings_follow_branch_language(conn, branch_id)?;
             follow_written_yield(conn, branch_id, version_id)?;
             Ok(json!({
                 "branch_id": branch_id,

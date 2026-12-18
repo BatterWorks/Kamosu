@@ -1365,6 +1365,8 @@ fn place_carried_branch(
         params![head_version_id, language, origin_address, branch_id],
     )
     .map_err(|e| OpError::internal(format!("cannot move Branch head: {e}")))?;
+    // Its cookings read in the Language it now says (#883).
+    super::cooking::cookings_follow_branch_language(conn, &branch_id)?;
     follow_written_yield(conn, &branch_id, head_version_id)?;
     remember_arrived_hands(conn, record)?;
     Ok(placed("extended", &branch_id))
