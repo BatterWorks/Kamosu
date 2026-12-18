@@ -1255,6 +1255,7 @@
 						{#if readable && fixes.correcting === at}
 							<Correcting
 								{branchId}
+								versionId={recipe?.head_version_id}
 								lineIndex={at}
 								line={text}
 								reading={fixes.readingAt(at)}
@@ -1435,6 +1436,7 @@
 												<li class="border-b border-rule pb-3 pl-3">
 													<Correcting
 														{branchId}
+														versionId={recipe?.head_version_id}
 														lineIndex={own.index}
 														line={own.text}
 														reading={fixes.readingAt(own.index)}

@@ -2549,6 +2549,79 @@ pub const MIGRATIONS: &[Migration] = &[
         "#,
         ..Migration::SQL_ONLY
     },
+    Migration {
+        version: 82,
+        description: "a correction by hand belongs to the recipes it was made on (#849)",
+        sql: r#"
+        -- Kamosu's own Reading of a line is shared by every recipe holding
+        -- the Version, and names no Branch. A correction by hand names the
+        -- Branch it belongs to, and stands in every Language (`language` is
+        -- '' on it). Each correction made before is copied onto every recipe
+        -- holding its Version today, so nothing anybody sees changes, in the
+        -- Language that recipe reads the Version in where there is one.
+        ALTER TABLE readings RENAME TO old_readings;
+        CREATE TABLE readings (
+            version_id TEXT NOT NULL REFERENCES versions(id),
+            language TEXT NOT NULL,
+            branch_id TEXT NOT NULL DEFAULT '',
+            line_index INTEGER NOT NULL,
+            amount TEXT,
+            unit TEXT,
+            target TEXT,
+            updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+            food_id TEXT REFERENCES foods(id),
+            lineage_id TEXT,
+            by_hand INTEGER NOT NULL DEFAULT 0,
+            PRIMARY KEY (version_id, language, branch_id, line_index)
+        );
+        INSERT INTO readings (version_id, language, line_index, amount, unit, target, updated_at, food_id, lineage_id, by_hand)
+          SELECT version_id, language, line_index, amount, unit, target, updated_at, food_id, lineage_id, 0
+            FROM old_readings WHERE by_hand = 0;
+        CREATE TEMP TABLE holders AS
+          SELECT branch_versions.branch_id, branch_versions.version_id,
+                 COALESCE(branch_versions.language, branches.language) AS language
+            FROM branch_versions JOIN branches ON branches.id = branch_versions.branch_id
+          UNION
+          SELECT id, head_version_id, language FROM branches
+          UNION
+          -- A cooking reads its recipe's corrections, after the recipe is
+          -- gone too (#883).
+          SELECT branch_id, version_id, language FROM attempts
+           WHERE branch_id IS NOT NULL AND language IS NOT NULL;
+        INSERT OR IGNORE INTO readings (version_id, language, branch_id, line_index, amount, unit, target, updated_at, food_id, lineage_id, by_hand)
+          SELECT old_readings.version_id, '', holders.branch_id, line_index, amount, unit, target, updated_at, food_id, lineage_id, 1
+            FROM old_readings JOIN holders
+              ON holders.version_id = old_readings.version_id AND holders.language = old_readings.language
+           WHERE old_readings.by_hand = 1;
+        INSERT OR IGNORE INTO readings (version_id, language, branch_id, line_index, amount, unit, target, updated_at, food_id, lineage_id, by_hand)
+          SELECT old_readings.version_id, '', holders.branch_id, line_index, amount, unit, target, updated_at, food_id, lineage_id, 1
+            FROM old_readings JOIN holders ON holders.version_id = old_readings.version_id
+           WHERE old_readings.by_hand = 1;
+        -- The shared Reading that was a correction is not kept: every recipe
+        -- holding the Version has it as its own now, and a recipe that comes
+        -- to hold the Version later reads the line afresh rather than take
+        -- somebody's correction.
+        DROP TABLE old_readings;
+        CREATE INDEX readings_by_lineage ON readings(lineage_id) WHERE lineage_id IS NOT NULL;
+        CREATE INDEX readings_by_branch ON readings(branch_id, version_id) WHERE branch_id <> '';
+
+        ALTER TABLE step_uses_by_hand RENAME TO old_step_uses_by_hand;
+        CREATE TABLE step_uses_by_hand (
+            branch_id   TEXT NOT NULL,
+            version_id  TEXT NOT NULL REFERENCES versions(id),
+            step_index  INTEGER NOT NULL,
+            uses        TEXT NOT NULL,
+            updated_at  TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+            PRIMARY KEY (branch_id, version_id, step_index)
+        );
+        INSERT OR IGNORE INTO step_uses_by_hand (branch_id, version_id, step_index, uses, updated_at)
+          SELECT holders.branch_id, old.version_id, old.step_index, old.uses, old.updated_at
+            FROM old_step_uses_by_hand AS old JOIN holders ON holders.version_id = old.version_id;
+        DROP TABLE old_step_uses_by_hand;
+        DROP TABLE holders;
+        "#,
+        ..Migration::SQL_ONLY
+    },
 ];
 
 /// Migration 41's Rust half: a correction carried forward by a later save.
@@ -3156,6 +3229,11 @@ mod tests {
                 conn.execute_batch(r#"
                     INSERT INTO cookbooks (id, hand_id) VALUES ('c', 'h');
                     INSERT INTO lineages (id) VALUES ('l');
+                    -- Two Foods answer to the word read again, so the reader
+                    -- asks which is busiest, through the Readings' own key.
+                    INSERT INTO foods (id) VALUES ('f_1'), ('f_2');
+                    INSERT INTO food_names (food_id, language, name, name_folded, position) VALUES
+                        ('f_1', 'nl', 'boter', 'boter', 0), ('f_2', 'nl', 'boter', 'boter', 0);
                     INSERT INTO versions (id, content) VALUES ('v', '{"title":"Soupe","ingredients":[{"kind":"ingredient","text":"1,250 kg de pommes de terre"},{"kind":"ingredient","text":"1,300 g butter"},{"kind":"ingredient","text":"2 eetlepels boter"},{"kind":"ingredient","text":"1,500 g sugar"}]}');
                     INSERT INTO branches (id, lineage_id, cookbook_id, hand_id, language, head_version_id) VALUES
                         ('b_en', 'l', 'c', 'h', 'en', 'v'),
@@ -3174,7 +3252,16 @@ mod tests {
                 Ok(())
             }).unwrap();
         }
-        let db = Db::open(dir.path()).unwrap();
+        // Read as migration 80 left it: migration 82 later gives each
+        // correction to the recipes holding it (#849).
+        let db = Db::open_with_migrations(
+            dir.path(),
+            &MIGRATIONS[..=MIGRATIONS
+                .iter()
+                .position(|migration| migration.version == 80)
+                .unwrap()],
+        )
+        .unwrap();
         db.with_conn(|conn| {
             let amount = |language: &str, line_index: i64| -> String {
                 conn.query_row("SELECT amount FROM readings WHERE version_id = 'v' AND language = ?1 AND line_index = ?2", rusqlite::params![language, line_index], |row| row.get(0)).unwrap()
@@ -3262,6 +3349,65 @@ mod tests {
                 ("a_soup".to_string(), some("b_soup"), some("en")),
             ]
         );
+    }
+
+    /// **Migration 82 keeps every correction on every recipe that held it**
+    /// (#849), and lets Kamosu read the shared line again.
+    #[test]
+    fn migration_82_gives_each_holder_its_own_correction() {
+        let dir = tempfile::tempdir().unwrap();
+        {
+            let old = Db::open_with_migrations(
+                dir.path(),
+                &MIGRATIONS[..MIGRATIONS
+                    .iter()
+                    .position(|migration| migration.version == 82)
+                    .unwrap()],
+            )
+            .unwrap();
+            old.with_conn(|conn| {
+                conn.execute_batch(r#"
+                    INSERT INTO cookbooks (id, hand_id) VALUES ('c', 'h'), ('d', 'i');
+                    INSERT INTO lineages (id) VALUES ('l'), ('m');
+                    INSERT INTO versions (id, content) VALUES ('v', '{"title":"Soup","ingredients":[{"kind":"ingredient","text":"2 cups haricot beans"},{"kind":"ingredient","text":"1 onion"}],"steps":[{"kind":"step","text":"Cook."}]}');
+                    INSERT INTO branches (id, lineage_id, cookbook_id, hand_id, language, head_version_id) VALUES
+                        ('camille', 'l', 'c', 'h', 'en', 'v'),
+                        ('mum', 'm', 'd', 'i', 'en', 'v');
+                    INSERT INTO branch_versions (branch_id, sequence, version_id, hand_id, language) VALUES
+                        ('camille', 1, 'v', 'h', 'en'),
+                        ('mum', 1, 'v', 'i', 'en');
+                    INSERT INTO reading_languages (version_id, language) VALUES ('v', 'en');
+                    INSERT INTO readings (version_id, language, line_index, amount, unit, target, by_hand) VALUES
+                        ('v', 'en', 0, '999', 'kg', 'haricot beans', 1),
+                        ('v', 'en', 1, '1', NULL, 'onion', 0);
+                    INSERT INTO step_uses_by_hand (version_id, step_index, uses) VALUES ('v', 0, '[1]');
+                "#).unwrap();
+                Ok(())
+            }).unwrap();
+        }
+        let db = Db::open(dir.path()).unwrap();
+        db.with_conn(|conn| {
+            let reading = |branch: &str, line_index: i64| -> (String, Option<String>, i64) {
+                conn.query_row(
+                    "SELECT amount, unit, by_hand FROM readings WHERE version_id = 'v' AND branch_id = ?1 AND line_index = ?2",
+                    rusqlite::params![branch, line_index],
+                    |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+                ).unwrap()
+            };
+            for branch in ["camille", "mum"] {
+                assert_eq!(reading(branch, 0), ("999".into(), Some("kg".into()), 1), "{branch}");
+                let uses: String = conn.query_row(
+                    "SELECT uses FROM step_uses_by_hand WHERE branch_id = ?1 AND version_id = 'v' AND step_index = 0",
+                    [branch], |row| row.get(0)).unwrap();
+                assert_eq!(uses, "[1]");
+            }
+            let shared: i64 = conn.query_row(
+                "SELECT COUNT(*) FROM readings WHERE version_id = 'v' AND branch_id = '' AND line_index = 0",
+                [], |row| row.get(0)).unwrap();
+            assert_eq!(shared, 0, "the correction is no longer anybody's shared Reading");
+            assert_eq!(reading("", 1), ("1".into(), None, 0));
+            Ok(())
+        }).unwrap();
     }
 
     /// **Migration 79 names the Foods an Unknown-language recipe made**
@@ -3413,7 +3559,9 @@ mod tests {
             })
             .unwrap();
         }
-        let db = Db::open(dir.path()).unwrap();
+        // Read as migration 41 left it: migration 82 later gives each
+        // correction to the recipes holding it (#849).
+        let db = Db::open_with_migrations(dir.path(), &MIGRATIONS[..=before_41]).unwrap();
         let marked: Vec<(String, i64, bool)> = db
             .with_conn(|conn| {
                 let mut statement = conn

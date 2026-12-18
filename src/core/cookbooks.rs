@@ -1477,6 +1477,23 @@ fn carry_chain_to(
         params![onto, from, up_to],
     )
     .map_err(|e| OpError::internal(format!("cannot carry the chain onto the new Branch: {e}")))?;
+    // The corrections by hand made on those Versions go with them, as the
+    // two recipes held them between them before the Copy (#849).
+    for statement in [
+        "INSERT OR IGNORE INTO readings \
+         (version_id, language, branch_id, line_index, amount, unit, target, updated_at, food_id, lineage_id, by_hand) \
+         SELECT version_id, language, ?1, line_index, amount, unit, target, updated_at, food_id, lineage_id, by_hand \
+           FROM readings WHERE branch_id = ?2 AND branch_id <> '' \
+            AND version_id IN (SELECT version_id FROM branch_versions WHERE branch_id = ?1)",
+        "INSERT OR IGNORE INTO step_uses_by_hand (branch_id, version_id, step_index, uses, updated_at) \
+         SELECT ?1, version_id, step_index, uses, updated_at FROM step_uses_by_hand \
+          WHERE branch_id = ?2 \
+            AND version_id IN (SELECT version_id FROM branch_versions WHERE branch_id = ?1)",
+    ] {
+        conn.execute(statement, params![onto, from]).map_err(|e| {
+            OpError::internal(format!("cannot carry corrections onto the new Branch: {e}"))
+        })?;
+    }
     Ok(())
 }
 
@@ -2284,6 +2301,19 @@ fn fold_branch(conn: &Connection, drop: &str, keep: &str, into: &str) -> Result<
         params![drop, keep],
     )
     .map_err(|e| OpError::internal(format!("cannot move the import ledger: {e}")))?;
+    // The corrections by hand made on the one that goes are the kept one's,
+    // where it made none of its own to the same line or Step (#849).
+    for statement in [
+        "INSERT OR IGNORE INTO readings \
+         (version_id, language, branch_id, line_index, amount, unit, target, updated_at, food_id, lineage_id, by_hand) \
+         SELECT version_id, language, ?2, line_index, amount, unit, target, updated_at, food_id, lineage_id, by_hand \
+           FROM readings WHERE branch_id = ?1 AND branch_id <> ''",
+        "INSERT OR IGNORE INTO step_uses_by_hand (branch_id, version_id, step_index, uses, updated_at) \
+         SELECT ?2, version_id, step_index, uses, updated_at FROM step_uses_by_hand WHERE branch_id = ?1",
+    ] {
+        conn.execute(statement, params![drop, keep])
+            .map_err(|e| OpError::internal(format!("cannot move corrections: {e}")))?;
+    }
     // The cookings of the one that goes are cookings of the one kept (#883).
     super::cooking::cookings_move_to(conn, drop, keep, None)?;
     jobs::move_to_kept_recipe(conn, drop, keep)?;

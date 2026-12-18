@@ -792,6 +792,7 @@ fn bundle_contents(
                 reader: None,
             },
             &head,
+            &this,
             record["language"].as_str().unwrap_or(&language),
             1.0,
             &mut walk,
@@ -1027,7 +1028,7 @@ fn bundle_branch(conn: &Connection, branch_id: &str) -> Result<Value, OpError> {
             // The slot a signature would sit in, empty: v1 signs nothing, and
             // keeping the slot is what keeps that decision reversible.
             "signature": Value::Null,
-            "readings": bundle_readings(conn, &version_id, at_language.as_deref().unwrap_or(&language), line_count)?,
+            "readings": bundle_readings(conn, &version_id, at_language.as_deref().unwrap_or(&language), branch_id, line_count)?,
             "content": content,
         }));
     }
@@ -1085,14 +1086,16 @@ fn bundle_readings(
     conn: &Connection,
     version_id: &str,
     language: &str,
+    branch_id: &str,
     line_count: usize,
 ) -> Result<Vec<Value>, OpError> {
     let mut slots = vec![Value::Null; line_count];
+    // The recipe's Readings as its sender reads them, corrections included.
     let mut statement = conn
-        .prepare(
-            "SELECT line_index, amount, unit, target, lineage_id, food_id \
-               FROM readings WHERE version_id = ?1 AND language = ?2",
-        )
+        .prepare(&format!(
+            "SELECT line_index, amount, unit, target, lineage_id, food_id FROM {} AS readings",
+            readings_read_by("?1", "?2", "?3")
+        ))
         .map_err(|e| OpError::internal(format!("cannot read Readings: {e}")))?;
     type Row = (
         i64,
@@ -1103,7 +1106,7 @@ fn bundle_readings(
         Option<String>,
     );
     let rows: Vec<Row> = statement
-        .query_map(params![version_id, language], |row| {
+        .query_map(params![version_id, language, branch_id], |row| {
             Ok((
                 row.get(0)?,
                 row.get(1)?,
@@ -1454,10 +1457,29 @@ fn write_carried_versions(
             if let Some(previous) = previous {
                 read_again_in_language(conn, version_id, &previous, reading_language)?;
             }
+            // The Readings this recipe arrived with stay its own where they
+            // differ from the ones held here, unless it corrected the
+            // Version itself already (#849): the Bundle may carry its
+            // sender's corrections, which are no longer the Version's.
+            write_carried_readings(
+                conn,
+                version_id,
+                reading_language,
+                Some(branch_id),
+                version,
+                food_matches,
+            )?;
         } else if mark_reading_language(conn, version_id, reading_language)? {
             // Each Language sent on a freshly received Version carries its
             // own Readings. Reading it again could discard a sender's correction.
-            write_carried_readings(conn, version_id, reading_language, version, food_matches)?;
+            write_carried_readings(
+                conn,
+                version_id,
+                reading_language,
+                None,
+                version,
+                food_matches,
+            )?;
         }
         if index + 1 == versions.len() {
             read_again_in_language(conn, version_id, reading_language, branch_language)?;
@@ -1466,19 +1488,46 @@ fn write_carried_versions(
     Ok(())
 }
 
+/// A Reading as it is compared with a carried one: amount, Unit, target
+/// and Lineage.
+type HeldReading = (
+    Option<String>,
+    Option<String>,
+    Option<String>,
+    Option<String>,
+);
+
 /// A carried Version's Readings, written as they were sent and never
 /// recomputed (ADR 0021) — a line the sender had no Reading for stays unread
 /// here too. A Food arrives as its names and goes through the one Food Match
 /// every door uses (ADR 0022), with every name it carried at once: that is the
 /// one place two names can hit two Foods, and doubt then makes a third. The
 /// import makes it once, however many Versions carry the line (#292).
+///
+/// `onto` names the recipe that arrived where the Version is held here
+/// already (#849): each carried Reading that differs from the one held here
+/// is kept on that recipe as its own, and the shared ones are left alone. A
+/// recipe that already corrected the Version keeps its corrections whole.
 fn write_carried_readings(
     conn: &Connection,
     version_id: &str,
     language: &str,
+    onto: Option<&str>,
     version: &Value,
     food_matches: &mut FoodMatches,
 ) -> Result<(), OpError> {
+    if let Some(onto) = onto {
+        let corrected: bool = conn
+            .query_row(
+                "SELECT EXISTS (SELECT 1 FROM readings WHERE version_id = ?1 AND branch_id = ?2)",
+                params![version_id, onto],
+                |row| row.get(0),
+            )
+            .map_err(|e| OpError::internal(format!("cannot read a recipe's corrections: {e}")))?;
+        if corrected {
+            return Ok(());
+        }
+    }
     let lines = version["content"]["ingredients"]
         .as_array()
         .map(Vec::as_slice)
@@ -1524,13 +1573,44 @@ fn write_carried_readings(
                 ))
             })
             .collect();
-        let food_id = match (lineage_id, names.is_empty()) {
-            (None, false) => Some(food_matches.resolve(conn, &names)?),
-            _ => None,
-        };
         if amount.is_none() && unit.is_none() && target.is_none() && lineage_id.is_none() {
             continue;
         }
+        // Resolved only for a Reading that is written: resolving can
+        // create a Food (#178).
+        let mut food_id = || match (lineage_id, names.is_empty()) {
+            (None, false) => food_matches.resolve(conn, &names).map(Some),
+            _ => Ok(None),
+        };
+        if let Some(onto) = onto {
+            let held: Option<HeldReading> =
+                conn.query_row(
+                    "SELECT amount, unit, target, lineage_id FROM readings \
+                      WHERE version_id = ?1 AND language = ?2 AND branch_id = '' AND line_index = ?3",
+                    params![version_id, language, index as i64],
+                    |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+                )
+                .optional()
+                .map_err(|e| OpError::internal(format!("cannot read a held Reading: {e}")))?;
+            let carried = (
+                amount.map(str::to_string),
+                unit.map(str::to_string),
+                target.map(str::to_string),
+                lineage_id.map(str::to_string),
+            );
+            if held.as_ref() != Some(&carried) {
+                let food_id = food_id()?;
+                conn.execute(
+                    "INSERT OR IGNORE INTO readings \
+                     (version_id, line_index, amount, unit, target, lineage_id, food_id, language, branch_id, by_hand) \
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, '', ?8, 1)",
+                    params![version_id, index as i64, amount, unit, target, lineage_id, food_id, onto],
+                )
+                .map_err(|e| OpError::internal(format!("cannot record a carried Reading: {e}")))?;
+            }
+            continue;
+        }
+        let food_id = food_id()?;
         // Left as the reader's (`by_hand` 0), so a re-read may improve it:
         // the Bundle does not say which Readings the sender corrected, and
         // the re-read reports every change it makes (#166, chosen there).

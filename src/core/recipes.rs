@@ -409,17 +409,9 @@ impl Core {
             // directly below. This holds identically for a Copy's first
             // save: it is starting exactly at this head.
             let kept = kept_lines(&head_content, &content);
+            let kept_steps = kept_steps(&head_content, &content);
             read_again_in_language(conn, &head_version_id, &old_language, &language)?;
             carry_forward_readings(conn, &head_version_id, &version_id, &language, &kept)?;
-            // So does a person's correction of which lines a Step uses, while
-            // the Step and those lines are as they were (#439).
-            carry_forward_step_uses(
-                conn,
-                &head_version_id,
-                &version_id,
-                &kept_steps(&head_content, &content),
-                &kept,
-            )?;
             // ADR 0002's other half, which the comment above used to defer:
             // a line this save actually wrote is read now (#71). A line it
             // did not write keeps whatever it had, so a Reading somebody
@@ -434,7 +426,7 @@ impl Core {
                 .as_deref()
                 .filter(|_| translates_version_id != head_translates);
             let source_language = renders_anew.map(|version| {
-                source_occurrence(conn, &lineage_id, branch_id, version)?.map(|(source, _)| version_language_on_branch(conn, &source, version)).transpose()
+                source_occurrence(conn, &lineage_id, branch_id, version)?.map(|(source, _)| version_language_on_branch(conn, &source, version).map(|language| (source, language))).transpose()
             }).transpose()?.flatten();
             let foods_created = foods_created_json(
                 &read_unread_lines(
@@ -443,7 +435,7 @@ impl Core {
                     &language,
                     &content,
                     Some(&lines_this_save_wrote(&kept)),
-                    renders_anew.zip(source_language.as_deref()),
+                    renders_anew.zip(source_language.as_ref()).map(|(version, (source, language))| (version, language.as_str(), source.as_str())),
                     Some(&caller.person_id),
                 )
                 .foods_created,
@@ -461,6 +453,15 @@ impl Core {
                     &caller.person_id,
                     &language,
                     &version_id,
+                )?;
+                // The Copy's new Version takes the corrections the head had
+                // on what the save kept, as its own (#849).
+                carry_forward_corrections(
+                    conn,
+                    (branch_id, &head_version_id),
+                    (&new_branch_id, &version_id),
+                    &kept,
+                    &kept_steps,
                 )?;
                 // Settled or not, the guess stands on the Copy as this save
                 // left it (#321).
@@ -592,6 +593,16 @@ impl Core {
                 )
                 .map_err(|e| OpError::internal(format!("cannot append Version: {e}")))?;
             }
+            // A person's corrections, of a Reading and of which lines a Step
+            // uses, go on while the lines and Steps they are about stay as
+            // they were (#439, #849).
+            carry_forward_corrections(
+                conn,
+                (branch_id, &head_version_id),
+                (branch_id, &version_id),
+                &kept,
+                &kept_steps,
+            )?;
             conn.execute(
                 "UPDATE branches SET head_version_id = ?1, language = ?3, language_guessed = ?4 \
                   WHERE id = ?2",
@@ -681,6 +692,16 @@ impl Core {
             };
             let from_language = version_language_on_branch(conn, branch_id, version_id)?;
             read_again_in_language(conn, version_id, &from_language, &language)?;
+            // The corrections the recipe holds now stay on what the Version
+            // put back keeps word for word, as a save's do (#849).
+            let head_content = version_content(conn, &head_version_id)?;
+            carry_forward_corrections(
+                conn,
+                (branch_id, &head_version_id),
+                (branch_id, version_id),
+                &kept_lines(&head_content, &content),
+                &kept_steps(&head_content, &content),
+            )?;
             conn.execute(
                 "INSERT INTO branch_versions \
                  (branch_id, sequence, version_id, parent_version_id, hand_id, access_key_id, translates_version_id, language) \
@@ -781,9 +802,10 @@ impl Core {
     /// - **`versions`.** Never deleted, by anyone, ever (ADR 0004, spec item
     ///   59). A Version is content-addressed and global: another Kitchen that
     ///   reached identical content holds the very same row.
-    /// - **`readings`.** Keyed on Version and Language. Deleting
-    ///   this Branch's Readings would take the Reading corrections off
-    ///   somebody else's copy of the same recipe.
+    /// - **`readings`.** Kamosu's own are keyed on Version and Language,
+    ///   and another recipe holding the Version reads them. This recipe's
+    ///   corrections by hand stay too, reached by nothing but its cookings,
+    ///   whose As Cooked is measured with them (#849).
     /// - **`attempts`.** The cooking history survives the recipe, chosen
     ///   deliberately on #120: losing eleven cooks because you tidied a
     ///   duplicate is a loss nobody asked for. An Attempt is a private diary
@@ -1024,12 +1046,13 @@ impl Core {
                 } else {
                     version["language"].as_str().unwrap_or(&language).to_string()
                 };
-                version["readings"] = json!(readings_for_version(conn, &version_id, &written_in_language, line_count)?);
+                version["readings"] = json!(readings_for_version(conn, &version_id, &written_in_language, branch_id, line_count)?);
                 version["measured"] = measured_for_version(
                     conn,
                     &version["content"],
                     &version_id,
                     &written_in_language,
+                    branch_id,
                     &reader,
                     scale,
                 )?;
@@ -1046,7 +1069,7 @@ impl Core {
                     &version["content"],
                     &readings,
                     Some(&written_in_language),
-                    &step_uses_by_hand(conn, &version_id)?,
+                    &step_uses_by_hand(conn, branch_id, &version_id)?,
                 );
                 // A Component unfolded (ADR 0008): the inner recipe, already
                 // scaled by how much of it this line asks for, to whatever
@@ -1062,6 +1085,7 @@ impl Core {
                     conn,
                     &Unfolds::ForReader { person_id, reader: &reader },
                     &version_id,
+                    branch_id,
                     &written_in_language,
                     scale,
                     &mut walk,
@@ -1448,6 +1472,7 @@ impl Core {
         &self,
         caller: &Caller,
         branch_id: &str,
+        shown: Option<&str>,
         step_index: i64,
         uses: Option<Vec<i64>>,
     ) -> Result<Value, OpError> {
@@ -1472,9 +1497,25 @@ impl Core {
                 .map_err(|e| OpError::internal(format!("cannot read Branch: {e}")))?
                 .ok_or_else(no_such_branch)?;
             ensure_reaches_branch(conn, branch_id, caller)?;
+            // As a corrected Reading does, the correction lands on the recipes
+            // its corrector sees that hold this Version, and no other (#849).
+            let reached = recipes_a_correction_reaches(conn, caller, branch_id, &head_version_id)?;
 
             let content: Value = serde_json::from_str(&content)
                 .map_err(|e| OpError::internal(format!("cannot read Version content: {e}")))?;
+            // Counted in the Version the page showed, moved to where the
+            // newest Version has the Step and its lines (#849).
+            let (step_index, uses) =
+                match shown_against_head(conn, branch_id, shown, &head_version_id, &content)? {
+                    None => (step_index, uses),
+                    Some(moved) => (
+                        moved.step(step_index)?,
+                        uses.map(|uses| {
+                            uses.into_iter().map(|line| moved.line(line)).collect::<Result<Vec<_>, _>>()
+                        })
+                        .transpose()?,
+                    ),
+                };
             let step = content["steps"]
                 .get(step_index as usize)
                 .ok_or_else(|| OpError::bad_request("no Step at that index"))?;
@@ -1486,11 +1527,14 @@ impl Core {
 
             match uses {
                 None => {
-                    conn.execute(
-                        "DELETE FROM step_uses_by_hand WHERE version_id = ?1 AND step_index = ?2",
-                        params![head_version_id, step_index],
-                    )
-                    .map_err(|e| OpError::internal(format!("cannot clear a Step's lines: {e}")))?;
+                    for recipe in &reached {
+                        conn.execute(
+                            "DELETE FROM step_uses_by_hand \
+                              WHERE branch_id = ?1 AND version_id = ?2 AND step_index = ?3",
+                            params![recipe, head_version_id, step_index],
+                        )
+                        .map_err(|e| OpError::internal(format!("cannot clear a Step's lines: {e}")))?;
+                    }
                 }
                 Some(mut uses) => {
                     uses.sort_unstable();
@@ -1505,15 +1549,17 @@ impl Core {
                             )));
                         }
                     }
-                    conn.execute(
-                        "INSERT INTO step_uses_by_hand (version_id, step_index, uses) \
-                         VALUES (?1, ?2, ?3) \
-                         ON CONFLICT (version_id, step_index) DO UPDATE SET \
-                            uses = excluded.uses, \
-                            updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')",
-                        params![head_version_id, step_index, json!(uses).to_string()],
-                    )
-                    .map_err(|e| OpError::internal(format!("cannot save a Step's lines: {e}")))?;
+                    for recipe in &reached {
+                        conn.execute(
+                            "INSERT INTO step_uses_by_hand (branch_id, version_id, step_index, uses) \
+                             VALUES (?1, ?2, ?3, ?4) \
+                             ON CONFLICT (branch_id, version_id, step_index) DO UPDATE SET \
+                                uses = excluded.uses, \
+                                updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')",
+                            params![recipe, head_version_id, step_index, json!(uses).to_string()],
+                        )
+                        .map_err(|e| OpError::internal(format!("cannot save a Step's lines: {e}")))?;
+                    }
                 }
             }
 
@@ -1524,9 +1570,10 @@ impl Core {
                 conn,
                 &head_version_id,
                 language.as_deref().unwrap_or(crate::language::UNKNOWN),
+                branch_id,
                 line_count,
             )?;
-            let by_hand = step_uses_by_hand(conn, &head_version_id)?;
+            let by_hand = step_uses_by_hand(conn, branch_id, &head_version_id)?;
             let cooking = cooking_for_version(&content, &readings, language.as_deref(), &by_hand);
             let now = &cooking["steps"][step_index as usize];
             Ok(json!({
@@ -1542,14 +1589,15 @@ impl Core {
 /// (#439), by Step.
 pub(super) fn step_uses_by_hand(
     conn: &Connection,
+    branch_id: &str,
     version_id: &str,
 ) -> Result<Vec<(usize, Vec<usize>)>, OpError> {
     let fail = |e: rusqlite::Error| OpError::internal(format!("cannot read a Step's lines: {e}"));
     let mut statement = conn
-        .prepare("SELECT step_index, uses FROM step_uses_by_hand WHERE version_id = ?1")
+        .prepare("SELECT step_index, uses FROM step_uses_by_hand WHERE branch_id = ?1 AND version_id = ?2")
         .map_err(fail)?;
     let rows = statement
-        .query_map(params![version_id], |row| {
+        .query_map(params![branch_id, version_id], |row| {
             Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?))
         })
         .map_err(fail)?
@@ -1566,19 +1614,64 @@ pub(super) fn step_uses_by_hand(
         .collect())
 }
 
-/// Carry each corrected Step forward onto a freshly saved Version where the
-/// save kept the Step word for word and every line it names, onto wherever
-/// they now sit (#439). A correction naming a line the save changed or took
-/// away is left behind, since what the Step uses may have changed with it.
-fn carry_forward_step_uses(
+/// **A save's corrections by hand** (#439, #849): on each line and Step the
+/// save kept word for word, the new Version on the recipe saved holds the
+/// correction its head had, wherever it now sits, or none where the head had
+/// none. So a save back to words the recipe once had does not bring back a
+/// correction from then on a line the head held too. A correction to a line
+/// the save wrote is left behind, as is one to a Step whose words or lines
+/// it changed, since what the Step uses may have changed with them. One the
+/// recipe made on the new Version's own words before stays on a line the
+/// save wrote: an import points a line of the Version it offers (#413), and
+/// taking the offer writes that line.
+///
+/// `from` is the recipe and Version saved from, `onto` the recipe and
+/// Version the save landed, a Copy's own where the save started one.
+fn carry_forward_corrections(
     conn: &Connection,
-    old_version_id: &str,
-    new_version_id: &str,
-    kept_steps: &[Option<usize>],
+    (from_branch, old_version_id): (&str, &str),
+    (onto_branch, new_version_id): (&str, &str),
     kept_lines: &[Option<usize>],
+    kept_steps: &[Option<usize>],
 ) -> Result<(), OpError> {
-    let corrected = step_uses_by_hand(conn, old_version_id)?;
+    let fail =
+        |e: rusqlite::Error| OpError::internal(format!("cannot carry a correction forward: {e}"));
+    for (new_index, old_index) in kept_lines.iter().enumerate() {
+        let Some(old_index) = old_index else {
+            continue;
+        };
+        conn.execute(
+            "DELETE FROM readings \
+              WHERE version_id = ?1 AND branch_id = ?2 AND branch_id <> '' AND line_index = ?3",
+            params![new_version_id, onto_branch, new_index as i64],
+        )
+        .map_err(fail)?;
+        conn.execute(
+            "INSERT INTO readings \
+             (version_id, language, branch_id, line_index, amount, unit, target, updated_at, food_id, lineage_id, by_hand) \
+             SELECT ?1, language, ?2, ?3, amount, unit, target, updated_at, food_id, lineage_id, by_hand \
+               FROM readings WHERE version_id = ?4 AND branch_id = ?5 AND branch_id <> '' AND line_index = ?6",
+            params![
+                new_version_id,
+                onto_branch,
+                new_index as i64,
+                old_version_id,
+                from_branch,
+                *old_index as i64
+            ],
+        )
+        .map_err(fail)?;
+    }
+    let corrected = step_uses_by_hand(conn, from_branch, old_version_id)?;
     for (new_step, old_step) in kept_steps.iter().enumerate() {
+        if old_step.is_none() {
+            continue;
+        }
+        conn.execute(
+            "DELETE FROM step_uses_by_hand WHERE branch_id = ?1 AND version_id = ?2 AND step_index = ?3",
+            params![onto_branch, new_version_id, new_step as i64],
+        )
+        .map_err(fail)?;
         let Some((_, uses)) = corrected.iter().find(|(step, _)| Some(*step) == *old_step) else {
             continue;
         };
@@ -1591,8 +1684,8 @@ fn carry_forward_step_uses(
         };
         moved.sort_unstable();
         conn.execute(
-            "INSERT OR IGNORE INTO step_uses_by_hand (version_id, step_index, uses) VALUES (?1, ?2, ?3)",
-            params![new_version_id, new_step as i64, json!(moved).to_string()],
+            "INSERT INTO step_uses_by_hand (branch_id, version_id, step_index, uses) VALUES (?1, ?2, ?3, ?4)",
+            params![onto_branch, new_version_id, new_step as i64, json!(moved).to_string()],
         )
         .map_err(|e| OpError::internal(format!("cannot carry a Step's lines forward: {e}")))?;
     }
@@ -1684,10 +1777,97 @@ fn two_whole_recipes(
 /// this is not `pairing.rs`, which lets case and spacing pass so that two
 /// pages line up for a cook comparing them. A Reading belongs to the exact
 /// words it read.
+///
+/// **Space at either end of the text is no part of the words** (#849). The
+/// Core keeps text as it arrives, and the edit screen sends every line
+/// trimmed, so a line an agent or a Bundle wrote with a space at its end
+/// would lose its correction to any save made on the screen. Nothing reads a
+/// line differently for the space around it, so pairing passes over it, and
+/// over nothing else.
 fn kept_lines(old_content: &Value, new_content: &Value) -> Vec<Option<usize>> {
     kept_rows(old_content, new_content, "ingredients", |old, new| {
-        old == new
+        without_outer_space(old) == without_outer_space(new)
     })
+}
+
+/// A line or Step with the space at either end of its text taken off, as
+/// [`kept_lines`] compares them.
+fn without_outer_space(row: &Value) -> Value {
+    let mut row = row.clone();
+    if let Some(text) = row["text"].as_str().map(str::trim) {
+        row["text"] = json!(text);
+    }
+    row
+}
+
+/// **Where what a page showed now sits** (#849): how the lines and Steps of
+/// `shown`, the Version a page was opened on, are paired with those of the
+/// newest Version, as a save pairs them. `None` where `shown` is the newest,
+/// or not named. A Version this recipe never held is refused.
+pub(super) fn shown_against_head(
+    conn: &Connection,
+    branch_id: &str,
+    shown: Option<&str>,
+    head_version_id: &str,
+    head_content: &Value,
+) -> Result<Option<Moved>, OpError> {
+    let Some(shown) = shown.filter(|shown| *shown != head_version_id) else {
+        return Ok(None);
+    };
+    let held: bool = conn
+        .query_row(
+            "SELECT EXISTS (SELECT 1 FROM branch_versions WHERE branch_id = ?1 AND version_id = ?2) \
+                 OR EXISTS (SELECT 1 FROM folded_versions WHERE branch_id = ?1 AND version_id = ?2)",
+            params![branch_id, shown],
+            |row| row.get(0),
+        )
+        .map_err(|e| OpError::internal(format!("cannot read a recipe's Versions: {e}")))?;
+    if !held {
+        return Err(OpError::bad_request(
+            "version_id names no Version of this recipe: send the one get_recipe answered",
+        ));
+    }
+    let shown_content = version_content(conn, shown)?;
+    Ok(Some(Moved {
+        lines: kept_lines(&shown_content, head_content),
+        steps: kept_steps(&shown_content, head_content),
+    }))
+}
+
+/// [`shown_against_head`]'s pairing: for each line and Step of the newest
+/// Version, the one of the Version shown it keeps word for word.
+pub(super) struct Moved {
+    lines: Vec<Option<usize>>,
+    steps: Vec<Option<usize>>,
+}
+
+impl Moved {
+    /// Where the line shown at `index` sits now.
+    pub(super) fn line(&self, index: i64) -> Result<i64, OpError> {
+        Self::now_at(&self.lines, index).ok_or_else(|| {
+            OpError::bad_request(format!(
+                "line {index} of the Version shown no longer reads word for word in the \
+                 recipe, which was saved since: read it again with get_recipe"
+            ))
+        })
+    }
+
+    /// Where the Step shown at `index` sits now.
+    pub(super) fn step(&self, index: i64) -> Result<i64, OpError> {
+        Self::now_at(&self.steps, index).ok_or_else(|| {
+            OpError::bad_request(format!(
+                "Step {index} of the Version shown no longer reads word for word in the \
+                 recipe, which was saved since: read it again with get_recipe"
+            ))
+        })
+    }
+
+    fn now_at(kept: &[Option<usize>], index: i64) -> Option<i64> {
+        let index = usize::try_from(index).ok()?;
+        kept.iter()
+            .position(|was| *was == Some(index))
+            .map(|now| now as i64)
+    }
 }
 
 /// Which Step of the old Version each Step of the new one keeps word for
@@ -1695,7 +1875,8 @@ fn kept_lines(old_content: &Value, new_content: &Value) -> Vec<Option<usize>> {
 /// count: a photograph put on a Step leaves what it uses as it was.
 fn kept_steps(old_content: &Value, new_content: &Value) -> Vec<Option<usize>> {
     kept_rows(old_content, new_content, "steps", |old, new| {
-        old["kind"] == new["kind"] && old["text"] == new["text"]
+        old["kind"] == new["kind"]
+            && without_outer_space(old)["text"] == without_outer_space(new)["text"]
     })
 }
 
@@ -1747,9 +1928,11 @@ fn carry_forward_readings(
             // thing that could notice.
             // So does `by_hand`: a correction carried onto the next Version
             // is still a correction, and a re-read must still leave it (#166).
+            // Kamosu's own Readings, which every recipe holding the Version
+            // shares. A person's are [`carry_forward_corrections`]'s.
             "INSERT OR IGNORE INTO readings (version_id, line_index, amount, unit, target, food_id, lineage_id, by_hand, language) \
              SELECT ?1, ?4, amount, unit, target, food_id, lineage_id, by_hand, language FROM readings \
-              WHERE version_id = ?2 AND line_index = ?3 AND language = ?5",
+              WHERE version_id = ?2 AND line_index = ?3 AND language = ?5 AND branch_id = ''",
             params![
                 new_version_id,
                 old_version_id,
@@ -1859,6 +2042,7 @@ impl Unfolds<'_> {
         content: &Value,
         version_id: &str,
         written_in_language: &str,
+        branch_id: &str,
         scale: f64,
     ) -> Result<Value, OpError> {
         match self {
@@ -1868,6 +2052,7 @@ impl Unfolds<'_> {
                     content,
                     version_id,
                     written_in_language,
+                    branch_id,
                     reader,
                     scale,
                 )
@@ -1875,7 +2060,15 @@ impl Unfolds<'_> {
             Unfolds::AsPassenger {
                 reader: Some(reader),
                 ..
-            } => measured_for_version(conn, content, version_id, written_in_language, reader, 1.0),
+            } => measured_for_version(
+                conn,
+                content,
+                version_id,
+                written_in_language,
+                branch_id,
+                reader,
+                1.0,
+            ),
             Unfolds::AsPassenger { reader: None, .. } | Unfolds::ForShopping { .. } => {
                 Ok(Value::Null)
             }
@@ -1927,18 +2120,22 @@ pub(super) fn unfold_components(
     conn: &Connection,
     how: &Unfolds<'_>,
     version_id: &str,
+    branch_id: &str,
     line_language: &str,
     scale: f64,
     walk: &mut Unfolding,
 ) -> Result<(), OpError> {
+    // As the recipe holding the Version reads it, its own corrections
+    // included: a Component is most often one (#849).
     let mut statement = conn
-        .prepare(
-            "SELECT line_index, amount, unit, lineage_id FROM readings \
-              WHERE version_id = ?1 AND language = ?2 AND lineage_id IS NOT NULL ORDER BY line_index",
-        )
+        .prepare(&format!(
+            "SELECT line_index, amount, unit, lineage_id FROM {} AS readings \
+              WHERE lineage_id IS NOT NULL ORDER BY line_index",
+            readings_read_by("?1", "?2", "?3")
+        ))
         .map_err(|e| OpError::internal(format!("cannot read Components: {e}")))?;
     let rows: Vec<(i64, Option<String>, Option<String>, String)> = statement
-        .query_map(params![version_id, line_language], |row| {
+        .query_map(params![version_id, line_language, branch_id], |row| {
             Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
         })
         .map_err(|e| OpError::internal(format!("cannot read Components: {e}")))?
@@ -2026,12 +2223,19 @@ pub(super) fn unfold_components(
         let inner_scale = share.unwrap_or(1.0);
 
         let line_count = content["ingredients"].as_array().map(Vec::len).unwrap_or(0);
-        let readings = readings_for_version(conn, &inner_version_id, &inner_language, line_count)?;
+        let readings = readings_for_version(
+            conn,
+            &inner_version_id,
+            &inner_language,
+            &branch_id,
+            line_count,
+        )?;
         let measured = how.measured(
             conn,
             &content,
             &inner_version_id,
             &inner_language,
+            &branch_id,
             inner_scale,
         )?;
 
@@ -2061,6 +2265,7 @@ pub(super) fn unfold_components(
             conn,
             how,
             &inner_version_id,
+            &branch_id,
             &inner_language,
             inner_scale,
             walk,
@@ -3011,6 +3216,7 @@ impl BranchHead {
                 reader: &reader,
             },
             &self.head_version_id,
+            &self.branch_id,
             &self.language,
             scale,
             &mut walk,
@@ -3032,7 +3238,7 @@ impl BranchHead {
             "language": self.language,
             "head_version_id": self.head_version_id,
             "content": content.clone(),
-            "readings": readings_for_version(conn, &self.head_version_id, &self.language, line_count)?,
+            "readings": readings_for_version(conn, &self.head_version_id, &self.language, &self.branch_id, line_count)?,
             // Both sides of the switch carry the measured line too, so a line
             // read while marking a Divergence says exactly what the same line
             // says on the recipe page.
@@ -3041,6 +3247,7 @@ impl BranchHead {
                 content,
                 &self.head_version_id,
                 &self.language,
+                &self.branch_id,
                 &reader,
                 scale,
             )?,

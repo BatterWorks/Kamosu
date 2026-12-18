@@ -219,8 +219,6 @@ impl Core {
     ///   before it copies.
     /// - **It makes no Translation.** A save that names the Version it
     ///   translates is refused.
-    /// - **It corrects no Reading another recipe holds too**, which is
-    ///   `JobKey::CorrectsItsReadings`.
     /// - **It creates one recipe, and only for a Job that has none** (#269),
     ///   which is `JobKey::CreatesItsRecipe`. A Job reading an Original
     ///   waits with no recipe, and until its agent creates one nothing else
@@ -300,28 +298,6 @@ impl Core {
                     "an agent's Job makes no Translation, so its save names no \
                      translates_version_id. Leave the field out",
                 ));
-            }
-            if mark == JobKey::CorrectsItsReadings {
-                let shared: bool = conn
-                    .query_row(
-                        "SELECT EXISTS (
-                            SELECT 1 FROM branch_versions
-                              JOIN branches ON branches.head_version_id = branch_versions.version_id
-                             WHERE branches.id = ?1 AND branch_versions.branch_id <> ?1)",
-                        params![its_recipe],
-                        |row| row.get(0),
-                    )
-                    .map_err(|e| {
-                        OpError::internal(format!("cannot look for the Version elsewhere: {e}"))
-                    })?;
-                if shared {
-                    return Err(OpError::bad_request(
-                        "another recipe reads word for word as this one does, so the two \
-                         hold this Version and its Readings between them, and correcting \
-                         one here would correct the other's. Save a change to this recipe \
-                         first, or leave the Reading and say so in your report",
-                    ));
-                }
             }
             Ok(())
         })

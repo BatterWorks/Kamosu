@@ -3419,9 +3419,11 @@ fn head_by_hand(app: &support::TestApp, branch_id: &str, line_index: i64) -> boo
         .db()
         .with_conn(|conn| {
             conn.query_row(
+                // The recipe's own correction where it has one (#849).
                 "SELECT by_hand FROM readings \
                   WHERE version_id = (SELECT head_version_id FROM branches WHERE id = ?1) \
-                    AND line_index = ?2",
+                    AND line_index = ?2 AND branch_id IN ('', ?1) \
+                  ORDER BY branch_id = '' LIMIT 1",
                 rusqlite::params![branch_id, line_index],
                 |row| row.get(0),
             )
@@ -4203,16 +4205,48 @@ fn as_if_the_reader_wrote(app: &support::TestApp, branch_id: &str, line_index: i
     app.core
         .db()
         .with_conn(|conn| {
-            conn.execute(
-                "UPDATE readings SET by_hand = 0 \
-                  WHERE line_index = ?2 \
+            // The recipe's correction becomes the shared Reading every
+            // recipe holding the Version reads, as the reader's is (#849).
+            conn.execute_batch("SAVEPOINT reader_wrote")
+                .map_err(|e| kamosu::core::OpError::internal(e.to_string()))?;
+            for statement in [
+                "DELETE FROM readings WHERE branch_id = '' AND line_index = ?2 \
                     AND version_id = (SELECT head_version_id FROM branches WHERE id = ?1)",
-                rusqlite::params![branch_id, line_index],
+                "UPDATE readings SET by_hand = 0, branch_id = '', \
+                        language = (SELECT language FROM branches WHERE id = ?1) \
+                  WHERE branch_id = ?1 AND line_index = ?2 \
+                    AND version_id = (SELECT head_version_id FROM branches WHERE id = ?1)",
+            ] {
+                conn.execute(statement, rusqlite::params![branch_id, line_index])
+                    .map_err(|e| kamosu::core::OpError::internal(e.to_string()))?;
+            }
+            conn.execute_batch("RELEASE reader_wrote")
+                .map_err(|e| kamosu::core::OpError::internal(e.to_string()))?;
+            Ok(())
+        })
+        .expect("the reader's Reading");
+}
+
+/// The amount of a line's shared Reading on a Branch's head, as a reader
+/// before #383 left it.
+fn as_an_older_reader_left_the_amount(
+    app: &support::TestApp,
+    branch_id: &str,
+    line_index: i64,
+    amount: &str,
+) {
+    app.core
+        .db()
+        .with_conn(|conn| {
+            conn.execute(
+                "UPDATE readings SET amount = ?3 WHERE branch_id = '' AND line_index = ?2 \
+                    AND version_id = (SELECT head_version_id FROM branches WHERE id = ?1)",
+                rusqlite::params![branch_id, line_index, amount],
             )
             .map_err(|e| kamosu::core::OpError::internal(e.to_string()))?;
             Ok(())
         })
-        .expect("the reader's Reading");
+        .expect("the older reader's amount");
 }
 
 /// Every Version id on the instance, and how many do not match their content.
@@ -16658,7 +16692,7 @@ mod web_link_importer {
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-    async fn a_job_key_corrects_no_reading_another_recipe_holds_too() {
+    async fn a_job_key_s_correction_stays_on_its_recipe_when_another_holds_the_version() {
         let app = support::spawn_app();
         let (cook, runner) = cook_and_runner(&app);
         // A recipe of the cook's, and the Job's recipe saved to read word
@@ -16685,24 +16719,13 @@ mod web_link_importer {
             "branch_id": held.branch_id, "line_index": 0,
             "amount": "999", "unit": "kg", "target": "haricots",
         });
-        let (status, refused) =
-            app.post_op("set_reading", Some(&held.job_key), &correction.to_string());
-        assert_eq!(status, 400, "{refused}");
-        assert_eq!(read_recipe(&app, &cook, &the_cooks_own), before);
-        assert_eq!(job(&app, &cook, &held.job_id)["status"], json!("running"));
-
-        // Once its recipe reads differently the Version is its own, and so
-        // are the Readings.
-        let (status, edited) = app.post_op(
-            "edit_recipe",
-            Some(&held.job_key),
-            &json!({ "branch_id": held.branch_id, "note": "Better the next day." }).to_string(),
-        );
-        assert_eq!(status, 200, "{edited}");
+        // A correction belongs to the recipe it is made on (#849), so the
+        // cook's own recipe keeps its Reading, though the cook sees both.
         let (status, read) =
             app.post_op("set_reading", Some(&held.job_key), &correction.to_string());
         assert_eq!(status, 200, "{read}");
         assert_eq!(read_recipe(&app, &cook, &the_cooks_own), before);
+        assert_eq!(job(&app, &cook, &held.job_id)["status"], json!("running"));
         let corrected = read_recipe(&app, &cook, &held.branch_id);
         assert_eq!(
             head_of(&corrected)["readings"][0]["amount"],
@@ -38320,8 +38343,14 @@ fn readings_held(app: &support::TestApp, version_id: &str) -> Vec<HeldReading> {
         .with_conn(|conn| {
             let mut statement = conn
                 .prepare(
-                    "SELECT line_index, amount, unit, target, lineage_id FROM readings \
-                      WHERE version_id = ?1 ORDER BY line_index",
+                    // Each line as a recipe holding the Version reads it:
+                    // a correction in place of Kamosu's Reading (#849).
+                    "SELECT line_index, amount, unit, target, lineage_id FROM readings AS held \
+                      WHERE version_id = ?1 \
+                        AND (branch_id <> '' OR NOT EXISTS (SELECT 1 FROM readings AS own \
+                              WHERE own.version_id = held.version_id \
+                                AND own.line_index = held.line_index AND own.branch_id <> '')) \
+                      ORDER BY line_index",
                 )
                 .unwrap();
             Ok(statement
@@ -42651,7 +42680,9 @@ async fn saying_a_recipe_is_english_reads_its_thousands_commas_again() {
         .to_string(),
     );
     let branch_id = created["result"]["branch_id"].as_str().unwrap().to_string();
-    // A person's Reading, however it reads, is never read again.
+    // A person's Reading, however it reads, is never read again. Typed while
+    // the recipe is French, `1,300` is kept as typed, a decimal comma, and
+    // stays so when the recipe is said to be English (#849).
     let (status, set) = app.post_op(
         "set_reading",
         Some(&key),
@@ -43027,6 +43058,9 @@ async fn reading_the_library_again_takes_out_an_english_thousands_comma() {
     );
     assert_eq!(status, 200, "{misread}");
     as_if_the_reader_wrote(&app, &branch_id, 0);
+    // A correction keeps `1,300` as an English recipe reads it since #849,
+    // so the older reader's figure is put back as it left it.
+    as_an_older_reader_left_the_amount(&app, &branch_id, 0, "1,300");
 
     let (status, asked) = app.post_op("reread_ingredient_lines", Some(&key), "{}");
     assert_eq!(status, 200, "{asked}");
@@ -43077,6 +43111,9 @@ async fn reading_the_library_again_reads_in_the_language_the_cook_set_last() {
     );
     assert_eq!(status, 200, "{misread}");
     as_if_the_reader_wrote(&app, &branch_id, 0);
+    // A correction keeps `1,300` as an English recipe reads it since #849,
+    // so the older reader's figure is put back as it left it.
+    as_an_older_reader_left_the_amount(&app, &branch_id, 0, "1,300");
 
     let (status, asked) = app.post_op("reread_ingredient_lines", Some(&key), "{}");
     assert_eq!(status, 200, "{asked}");
@@ -43884,8 +43921,16 @@ async fn deleting_a_recipe_deletes_no_version_and_no_other_branchs_reading() {
     assert_eq!(status, 200, "{read}");
 
     let versions_before = count_of(&app, "SELECT COUNT(*) FROM versions");
-    let readings_before = count_of(&app, "SELECT COUNT(*) FROM readings");
+    let others_readings = format!("SELECT COUNT(*) FROM readings WHERE branch_id <> '{mine}'");
+    let readings_before = count_of(&app, &others_readings);
     assert!(readings_before > 0, "the Reading was never written");
+    assert!(
+        count_of(
+            &app,
+            &format!("SELECT COUNT(*) FROM readings WHERE branch_id = '{theirs}'")
+        ) > 0,
+        "the variation holds the Version, and its Cook sees it, so the correction is its too"
+    );
 
     let (status, answered) = delete_recipe(&app, &key, &mine);
     assert_eq!(status, 200, "{answered}");
@@ -43907,10 +43952,11 @@ async fn deleting_a_recipe_deletes_no_version_and_no_other_branchs_reading() {
         "a Version no longer fingerprints to its own id"
     );
 
-    // And no Reading. They are keyed on `version_id`, not on a Branch, so
-    // sweeping this Branch's would take the correction off the other copy.
+    // And no other recipe's Reading. A correction belongs to each recipe it
+    // landed on (#849), so this recipe's own go with it and the other copy
+    // keeps its own, as Kamosu's shared Readings stay.
     assert_eq!(
-        count_of(&app, "SELECT COUNT(*) FROM readings"),
+        count_of(&app, &others_readings),
         readings_before,
         "deleting a Branch took a Reading off a Version another Branch holds"
     );
@@ -56639,4 +56685,503 @@ mod what_one_request_may_cost {
             10_000,
         );
     }
+}
+
+// --- A correction by hand stays with its recipe (#849) -----------------------
+
+/// The newest Version of a recipe as `key` reads it: its Readings and what
+/// each Step uses.
+fn head_as_read(app: &support::TestApp, key: &str, branch_id: &str) -> Value {
+    let (status, fetched) = app.post_op(
+        "get_recipe",
+        Some(key),
+        &json!({ "branch_id": branch_id }).to_string(),
+    );
+    assert_eq!(status, 200, "{fetched}");
+    fetched["result"]["versions"]
+        .as_array()
+        .unwrap()
+        .last()
+        .unwrap()
+        .clone()
+}
+
+/// A recipe `key` creates with these lines and Steps, and its first Version.
+fn soup_with(
+    app: &support::TestApp,
+    key: &str,
+    lines: &[&str],
+    steps: &[&str],
+) -> (String, String) {
+    let (status, created) = app.post_op(
+        "create_recipe",
+        Some(key),
+        &json!({
+            "language": "en",
+            "title": "Soup",
+            "ingredients": lines.iter().map(|text| json!({ "kind": "ingredient", "text": text })).collect::<Vec<_>>(),
+            "steps": steps.iter().map(|text| json!({ "kind": "step", "text": text })).collect::<Vec<_>>(),
+        })
+        .to_string(),
+    );
+    assert_eq!(status, 200, "{created}");
+    (
+        created["result"]["branch_id"].as_str().unwrap().to_string(),
+        created["result"]["head_version_id"]
+            .as_str()
+            .unwrap()
+            .to_string(),
+    )
+}
+
+/// Two Cookbooks that never see each other write the same soup, so they hold
+/// one Version. A correction in one reaches the recipes its corrector sees,
+/// and the other Cookbook's soup keeps what Kamosu read (#849).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_correction_reaches_only_the_recipes_its_corrector_sees() {
+    let app = support::spawn_app();
+    let (_, camille, _) = person_with_kitchen(&app, "Camille");
+    let (_, mum, _) = person_with_kitchen(&app, "Mum");
+    let lines = ["2 cups haricot beans", "1 onion"];
+    let steps = ["Soak the beans.", "Cook everything."];
+    let (camilles, version) = soup_with(&app, &camille, &lines, &steps);
+    let (camilles_other, other_version) = soup_with(&app, &camille, &lines, &steps);
+    let (mums, mums_version) = soup_with(&app, &mum, &lines, &steps);
+    assert_eq!(version, mums_version, "the same words are one Version");
+    assert_eq!(version, other_version);
+    let as_read = head_as_read(&app, &mum, &mums);
+
+    let (status, set) = app.post_op(
+        "set_reading",
+        Some(&camille),
+        &json!({
+            "branch_id": camilles, "line_index": 0,
+            "amount": "999", "unit": "kg", "target": "haricot beans",
+        })
+        .to_string(),
+    );
+    assert_eq!(status, 200, "{set}");
+    let (status, set) = app.post_op(
+        "set_step_uses",
+        Some(&camille),
+        &json!({ "branch_id": camilles, "step_index": 1, "uses": [1] }).to_string(),
+    );
+    assert_eq!(status, 200, "{set}");
+
+    for branch in [&camilles, &camilles_other] {
+        let head = head_as_read(&app, &camille, branch);
+        assert_eq!(head["readings"][0]["amount"], json!("999"), "{branch}");
+        assert_eq!(head["cooking"]["steps"][1]["uses"], json!([1]), "{branch}");
+        assert_eq!(
+            head["cooking"]["steps"][1]["by_hand"],
+            json!(true),
+            "{branch}"
+        );
+    }
+    let mums_now = head_as_read(&app, &mum, &mums);
+    assert_eq!(
+        mums_now["readings"], as_read["readings"],
+        "Mum's soup keeps its Readings"
+    );
+    assert_eq!(mums_now["measured"], as_read["measured"]);
+    assert_eq!(
+        mums_now["cooking"], as_read["cooking"],
+        "and what its Steps use"
+    );
+
+    // Mum's own correction reaches Camille's soups no more than Camille's
+    // reached hers.
+    let (status, set) = app.post_op(
+        "set_reading",
+        Some(&mum),
+        &json!({
+            "branch_id": mums, "line_index": 1,
+            "amount": "3", "unit": null, "target": "onions",
+        })
+        .to_string(),
+    );
+    assert_eq!(status, 200, "{set}");
+    assert_eq!(
+        head_as_read(&app, &mum, &mums)["readings"][1]["amount"],
+        json!("3")
+    );
+    assert_eq!(
+        head_as_read(&app, &camille, &camilles)["readings"][1]["amount"],
+        json!("1")
+    );
+}
+
+/// A save back to words the recipe once had keeps the corrections its head
+/// holds on the lines and Steps it leaves alone, rather than the Version's
+/// older ones (#849).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_save_back_to_older_words_keeps_the_corrections_made_since() {
+    let app = support::spawn_app();
+    let (_, key, _) = person_with_kitchen(&app, "Stéphane");
+    let lines = ["2 c. crème", "1 onion"];
+    let steps = ["Fry the onion.", "Stir in the cream."];
+    let (branch, first) = soup_with(&app, &key, &lines, &steps);
+    let as_read = head_as_read(&app, &key, &branch);
+    let save = |lines: &[&str]| {
+        let (status, saved) = app.post_op(
+            "edit_recipe",
+            Some(&key),
+            &json!({
+                "branch_id": branch,
+                "ingredients": lines.iter().map(|text| json!({ "kind": "ingredient", "text": text })).collect::<Vec<_>>(),
+            })
+            .to_string(),
+        );
+        assert_eq!(status, 200, "{saved}");
+        saved["result"]["version_id"].as_str().unwrap().to_string()
+    };
+
+    save(&["2 c. crème", "1 onion", "salt"]);
+    let (status, set) = app.post_op(
+        "set_reading",
+        Some(&key),
+        &json!({
+            "branch_id": branch, "line_index": 0,
+            "amount": "2", "unit": "tbsp", "target": "crème fraîche",
+        })
+        .to_string(),
+    );
+    assert_eq!(status, 200, "{set}");
+    let (status, set) = app.post_op(
+        "set_step_uses",
+        Some(&key),
+        &json!({ "branch_id": branch, "step_index": 0, "uses": [0, 1] }).to_string(),
+    );
+    assert_eq!(status, 200, "{set}");
+
+    assert_eq!(
+        save(&lines),
+        first,
+        "the salt taken out, the words are the first Version's"
+    );
+    let head = head_as_read(&app, &key, &branch);
+    assert_eq!(
+        head["readings"][0],
+        json!({ "amount": "2", "unit": "tbsp", "target": "crème fraîche", "lineage_id": null })
+    );
+    assert_eq!(head["readings"][1], as_read["readings"][1]);
+    assert_eq!(head["cooking"]["steps"][0]["uses"], json!([0, 1]));
+    assert_eq!(head["cooking"]["steps"][0]["by_hand"], json!(true));
+
+    // And back again: the correction taken away since stays away.
+    save(&["2 c. crème", "1 onion", "salt"]);
+    let (status, cleared) = app.post_op(
+        "set_reading",
+        Some(&key),
+        &json!({ "branch_id": branch, "line_index": 0 }).to_string(),
+    );
+    assert_eq!(status, 200, "{cleared}");
+    let (status, cleared) = app.post_op(
+        "set_step_uses",
+        Some(&key),
+        &json!({ "branch_id": branch, "step_index": 0, "uses": null }).to_string(),
+    );
+    assert_eq!(status, 200, "{cleared}");
+    save(&lines);
+    let head = head_as_read(&app, &key, &branch);
+    assert_eq!(
+        head["readings"][0],
+        json!(null),
+        "taken away by hand, the line stays unread"
+    );
+    assert_eq!(head["cooking"]["steps"][0]["by_hand"], json!(false));
+}
+
+/// A correction made on a page opened before somebody else's save lands on
+/// the line the page showed, wherever that line now sits, and is refused once
+/// the head no longer has it word for word (#849).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_correction_from_a_stale_page_lands_on_the_line_it_showed() {
+    let app = support::spawn_app();
+    let (_, key, _) = person_with_kitchen(&app, "Stéphane");
+    let (branch, shown) = soup_with(
+        &app,
+        &key,
+        &["200 g flour", "3 eggs", "100 g sugar"],
+        &["Beat the eggs.", "Fold in the flour."],
+    );
+    let (status, saved) = app.post_op(
+        "edit_recipe",
+        Some(&key),
+        &json!({
+            "branch_id": branch,
+            "ingredients": [
+                { "kind": "ingredient", "text": "1 pinch salt" },
+                { "kind": "ingredient", "text": "200 g flour" },
+                { "kind": "ingredient", "text": "3 eggs" },
+                { "kind": "ingredient", "text": "100 g sugar" },
+            ],
+            "steps": [
+                { "kind": "step", "text": "Salt the pan." },
+                { "kind": "step", "text": "Beat the eggs." },
+                { "kind": "step", "text": "Fold in the flour." },
+            ],
+        })
+        .to_string(),
+    );
+    assert_eq!(status, 200, "{saved}");
+
+    let (status, set) = app.post_op(
+        "set_reading",
+        Some(&key),
+        &json!({
+            "branch_id": branch, "version_id": shown, "line_index": 1,
+            "amount": "4", "unit": null, "target": "duck eggs",
+        })
+        .to_string(),
+    );
+    assert_eq!(status, 200, "{set}");
+    assert_eq!(set["result"]["line_index"], json!(2), "{set}");
+    let (status, set) = app.post_op(
+        "set_step_uses",
+        Some(&key),
+        &json!({ "branch_id": branch, "version_id": shown, "step_index": 0, "uses": [1] })
+            .to_string(),
+    );
+    assert_eq!(status, 200, "{set}");
+    assert_eq!(set["result"]["step_index"], json!(1), "{set}");
+    let head = head_as_read(&app, &key, &branch);
+    assert_eq!(head["readings"][2]["target"], json!("duck eggs"));
+    assert_eq!(
+        head["readings"][1]["target"],
+        json!("flour"),
+        "the flour is still flour"
+    );
+    assert_eq!(
+        head["cooking"]["steps"][1]["uses"],
+        json!([2]),
+        "the eggs, where they now sit"
+    );
+    assert_eq!(head["cooking"]["steps"][0]["by_hand"], json!(false));
+
+    // A line the head no longer has word for word is refused, and nothing
+    // changes.
+    let (status, saved) = app.post_op(
+        "edit_recipe",
+        Some(&key),
+        &json!({
+            "branch_id": branch,
+            "ingredients": [
+                { "kind": "ingredient", "text": "1 pinch salt" },
+                { "kind": "ingredient", "text": "250 g flour" },
+                { "kind": "ingredient", "text": "3 eggs" },
+                { "kind": "ingredient", "text": "100 g sugar" },
+            ],
+        })
+        .to_string(),
+    );
+    assert_eq!(status, 200, "{saved}");
+    let before = head_as_read(&app, &key, &branch);
+    let (status, refused) = app.post_op(
+        "set_reading",
+        Some(&key),
+        &json!({
+            "branch_id": branch, "version_id": shown, "line_index": 0,
+            "amount": "4", "unit": "kg", "target": "flour",
+        })
+        .to_string(),
+    );
+    assert_eq!(status, 400, "{refused}");
+    let (status, refused) = app.post_op(
+        "set_step_uses",
+        Some(&key),
+        &json!({ "branch_id": branch, "version_id": shown, "step_index": 1, "uses": [0] })
+            .to_string(),
+    );
+    assert_eq!(status, 400, "{refused}");
+    assert_eq!(head_as_read(&app, &key, &branch), before);
+}
+
+/// A line stored with a space at its end keeps its correction through a save
+/// that sends it trimmed, as the edit screen does (#849).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_correction_survives_a_save_that_trims_its_line() {
+    let app = support::spawn_app();
+    let (_, key, _) = person_with_kitchen(&app, "Stéphane");
+    let (branch, _) = soup_with(
+        &app,
+        &key,
+        &["2 c. crème ", "1 onion\n"],
+        &["Stir in the cream. "],
+    );
+    let (status, set) = app.post_op(
+        "set_reading",
+        Some(&key),
+        &json!({
+            "branch_id": branch, "line_index": 0,
+            "amount": "2", "unit": "tbsp", "target": "crème fraîche",
+        })
+        .to_string(),
+    );
+    assert_eq!(status, 200, "{set}");
+    let (status, set) = app.post_op(
+        "set_step_uses",
+        Some(&key),
+        &json!({ "branch_id": branch, "step_index": 0, "uses": [0, 1] }).to_string(),
+    );
+    assert_eq!(status, 200, "{set}");
+
+    let (status, saved) = app.post_op(
+        "edit_recipe",
+        Some(&key),
+        &json!({
+            "branch_id": branch,
+            "title": "Creamy soup",
+            "ingredients": [
+                { "kind": "ingredient", "text": "2 c. crème" },
+                { "kind": "ingredient", "text": "1 onion" },
+            ],
+            "steps": [{ "kind": "step", "text": "Stir in the cream." }],
+        })
+        .to_string(),
+    );
+    assert_eq!(status, 200, "{saved}");
+    let head = head_as_read(&app, &key, &branch);
+    assert_eq!(head["content"]["title"], json!("Creamy soup"));
+    assert_eq!(head["readings"][0]["target"], json!("crème fraîche"));
+    assert_eq!(head["cooking"]["steps"][0]["uses"], json!([0, 1]));
+    assert_eq!(head["cooking"]["steps"][0]["by_hand"], json!(true));
+}
+
+/// An amount typed into a correction is read as the recipe's Language reads
+/// its numbers before it is kept: `1,500` in an English recipe is fifteen
+/// hundred (#849, #383).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_typed_amount_is_read_with_the_recipe_s_thousands_rule() {
+    let app = support::spawn_app();
+    let (_, key, _) = person_with_kitchen(&app, "Stéphane");
+    let (branch, _) = soup_with(&app, &key, &["3 lb potatoes (about 1500 g)"], &[]);
+    let (status, set) = app.post_op(
+        "set_reading",
+        Some(&key),
+        &json!({
+            "branch_id": branch, "line_index": 0,
+            "amount": "1,500", "unit": "g", "target": "potatoes",
+        })
+        .to_string(),
+    );
+    assert_eq!(status, 200, "{set}");
+    assert_eq!(set["result"]["reading"]["amount"], json!("1500"), "{set}");
+    let head = head_as_read(&app, &key, &branch);
+    assert_eq!(head["readings"][0]["amount"], json!("1500"));
+}
+
+/// A recipe's corrections travel in its Bundle, and a Bundle received where
+/// the Version is held already, as when it comes back after the recipe was
+/// deleted, keeps them on the recipe it lands (#849).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_bundle_received_where_its_version_is_held_keeps_its_corrections() {
+    let app = support::spawn_app();
+    let (_, key, _) = person_with_kitchen(&app, "Stéphane");
+    let (branch, _) = soup_with(&app, &key, &["2 c. crème", "1 onion"], &[]);
+    let (status, set) = app.post_op(
+        "set_reading",
+        Some(&key),
+        &json!({
+            "branch_id": branch, "line_index": 0,
+            "amount": "2", "unit": "tbsp", "target": "crème fraîche",
+        })
+        .to_string(),
+    );
+    assert_eq!(status, 200, "{set}");
+    let as_corrected = head_as_read(&app, &key, &branch)["readings"].clone();
+    let bytes = bundle_of(&app, &key, &branch);
+    let (status, deleted) = delete_recipe(&app, &key, &branch);
+    assert_eq!(status, 200, "{deleted}");
+
+    let report = receive(&app, &key, &bytes);
+    let landed = report["arrived"][0]["branch_id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    assert_eq!(
+        head_as_read(&app, &key, &landed)["readings"],
+        as_corrected,
+        "{report}"
+    );
+}
+
+/// The Operator's re-read brings every recipe that did not correct a line to
+/// today's Reading of it, though another recipe holding the Version corrected
+/// it (#849).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn reading_the_library_again_reads_a_line_another_recipe_corrected() {
+    let app = support::spawn_app();
+    let (operator, _) = operator_with_kitchen(&app);
+    let (_, mum, _) = person_with_kitchen(&app, "Mum");
+    let lines = ["2 cups haricot beans", "1 onion"];
+    let (operators, _) = soup_with(&app, &operator, &lines, &[]);
+    let (mums, _) = soup_with(&app, &mum, &lines, &[]);
+    let (status, set) = app.post_op(
+        "set_reading",
+        Some(&operator),
+        &json!({
+            "branch_id": operators, "line_index": 0,
+            "amount": "999", "unit": "kg", "target": "haricot beans",
+        })
+        .to_string(),
+    );
+    assert_eq!(status, 200, "{set}");
+    let today = head_as_read(&app, &mum, &mums)["readings"][0].clone();
+    as_an_older_reader_left_the_amount(&app, &mums, 0, "9");
+    assert_eq!(
+        head_as_read(&app, &mum, &mums)["readings"][0]["amount"],
+        json!("9")
+    );
+
+    let (status, asked) = app.post_op("reread_ingredient_lines", Some(&operator), "{}");
+    assert_eq!(status, 200, "{asked}");
+    let job_id = asked["result"]["job_id"].as_str().expect("a job id");
+    let finished = support::wait_terminal(&app, Some(&operator), job_id);
+    assert_eq!(finished["status"], "completed", "{finished}");
+    assert_eq!(
+        head_as_read(&app, &mum, &mums)["readings"][0],
+        today,
+        "{finished}"
+    );
+    assert_eq!(
+        head_as_read(&app, &operator, &operators)["readings"][0]["amount"],
+        json!("999"),
+        "the correction stays"
+    );
+}
+
+/// A cooking reads the corrections of the recipe it was cooked from, after
+/// that recipe is deleted too (#849, #883).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_cooking_keeps_its_recipe_s_corrections_after_the_recipe_is_deleted() {
+    let app = support::spawn_app();
+    let (key, branch_id, _lineage, _kitchen) = recipe_ready_to_cook(&app, "Stéphane");
+    let (status, set) = app.post_op(
+        "set_reading",
+        Some(&key),
+        &json!({
+            "branch_id": branch_id, "line_index": 1,
+            "amount": "999", "unit": "g", "target": "riz",
+        })
+        .to_string(),
+    );
+    assert_eq!(status, 200, "{set}");
+    let attempt_id = cooking_katsu(&app, &key, &branch_id);
+    let mut cooked = katsu_as_written();
+    cooked["ingredients"][0]["text"] = json!("3 escalopes de poulet");
+    let (status, deviated) = app.post_op(
+        "set_as_cooked",
+        Some(&key),
+        &json!({ "attempt_id": attempt_id, "as_cooked": cooked }).to_string(),
+    );
+    assert_eq!(status, 200, "{deviated}");
+    let read = |app: &support::TestApp| {
+        let (_, diary) = app.post_op("list_attempts", Some(&key), "{}");
+        diary["result"]["attempts"][0]["as_cooked"]["readings"][1].clone()
+    };
+    assert_eq!(read(&app)["amount"], json!("999"));
+    let (status, deleted) = delete_recipe(&app, &key, &branch_id);
+    assert_eq!(status, 200, "{deleted}");
+    assert_eq!(read(&app)["amount"], json!("999"));
 }

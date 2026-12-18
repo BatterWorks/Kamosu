@@ -14,6 +14,7 @@
 
 ### Changed
 
+- `set_reading` and `set_step_uses` take `version_id`, the version a line or step was read in, and land the correction where that line now sits. An agent's Job may correct a Reading on its recipe when another recipe is written the same, which it was refused before: the correction stays on the Job's recipe. [#849]
 - In a French, Spanish or Dutch recipe, a full stop before three digits separates thousands, as those languages write it: `1.250 kg` is 1250 kg, where it was 1.25 kg. A recipe in English reads it as before. [#839]
 
 ### Fixed
@@ -41,6 +42,9 @@
 - The recipe page offers to keep a cooking's changes only on the version that was cooked. Before, it offered to keep a variation's cooking on the recipe itself, which wrote the variation over it. [#847]
 - **Start cooking** on a recipe while a cooking of one of its variations or translations is open starts a cooking of that recipe, and ends the other where you left it. Before, it took up the other cooking while showing this recipe, so the steps and ticks went to the wrong one. [#847]
 - Correcting a recipe’s language, restoring an older version or receiving a newer copy reads its ingredients in that language, keeping corrections made by hand. Copies and variations can measure the same written line in their own languages, and a cooking in the diary keeps the language of the recipe you cooked, after that recipe is deleted too. Before, changing one recipe’s language could leave its amounts wrong or change another recipe’s amounts, or a cooking’s. [#848] [#883]
+- Correcting how Kamosu read an ingredient, or which ingredients a step uses, changes your recipe and the recipes you can see that are written the same, and no one else's. Before, a cook in another Cookbook who wrote the same recipe word for word had their amounts changed by your correction. [#849]
+- A correction stays when you save the recipe back to words it once had, or put an older version back, and when a save trims a space from the end of a line. Made while someone else saved the recipe, it lands on the line you corrected, or is not saved when that line itself changed. Before, the correction was undone, or landed on another line. [#849]
+- An amount typed into a correction with a thousands separator, `1,500` g in an English recipe, is kept as fifteen hundred. Before, it was kept as 1.5. [#849]
 - Kamosu's image runs on the newest distroless base, with Debian's fixes to glibc and OpenSSL, and the agent's image is built again with the fixes Alpine has published since, among them sqlite's and dbus's. [#881]
 
 [#830]: https://github.com/BatterWorks/Kamosu/issues/830
@@ -59,6 +63,7 @@
 [#846]: https://github.com/BatterWorks/Kamosu/issues/846
 [#847]: https://github.com/BatterWorks/Kamosu/issues/847
 [#848]: https://github.com/BatterWorks/Kamosu/issues/848
+[#849]: https://github.com/BatterWorks/Kamosu/issues/849
 [#881]: https://github.com/BatterWorks/Kamosu/pull/881
 [#883]: https://github.com/BatterWorks/Kamosu/issues/883
 

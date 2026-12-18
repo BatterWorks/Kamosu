@@ -37,15 +37,10 @@ impl Core {
     /// **A line that already carries a Reading is left exactly as it is**,
     /// whether Kamosu wrote it or a person corrected it (ADR 0003).
     ///
-    /// **What this does not defend, said plainly** (ADR 0034's habit): a
-    /// Reading somebody *cleared* is indistinguishable from a line nothing has
-    /// read, because clearing one deletes its row and leaves no headstone. So
-    /// this fills it back in. The automatic path never does — a save reads only
-    /// the lines it wrote — and this is the Operator asking, in as many words,
-    /// for the unread lines to be read. Recording a deliberate emptiness would
-    /// mean a third state for every line in the library, to serve the cook who
-    /// cleared a Reading and then asked for a re-read; the honest trade is to
-    /// say so here rather than to build it.
+    /// **A Reading somebody cleared stays cleared** (#849): clearing one
+    /// writes an empty correction on the recipes it reached, which stands in
+    /// front of whatever this reads. A line every recipe holding the Version
+    /// corrected is not read at all, since nobody reads Kamosu's Reading of it.
     pub fn read_ingredient_lines(
         &self,
         progress: Option<&crate::jobs::JobProgress>,
@@ -92,10 +87,20 @@ impl Core {
                 continue;
             };
             read += self.db().with_conn(|conn| {
-                Ok(
-                    read_unread_lines(conn, &version_id, &language, &content, None, None, None)
-                        .written,
+                // A line every recipe holding the Version corrected by hand is
+                // read by nobody, and reading it could make again a Food its
+                // correction let go (#849).
+                let lines = lines_somebody_reads(conn, &version_id, &language, &content)?;
+                Ok(read_unread_lines(
+                    conn,
+                    &version_id,
+                    &language,
+                    &content,
+                    Some(&lines),
+                    None,
+                    None,
                 )
+                .written)
             })?;
         }
         Ok(json!({ "read": read }))
@@ -309,10 +314,16 @@ impl Core {
     /// exclusive with `target` — a Reading points at a Food or at a Recipe,
     /// never at both — and it names a Lineage rather than a Version, so it goes
     /// on resolving to whatever Branch of the dough its reader holds.
+    ///
+    /// **`shown` is the Version `line_index` counts in** (#849), the one the
+    /// page showed. Where the recipe was saved since, the correction lands on
+    /// that line where the newest Version has it, and is refused once no line
+    /// there reads word for word as it did. `None` counts in the newest.
     pub fn set_reading(
         &self,
         caller: &Caller,
         branch_id: &str,
+        shown: Option<&str>,
         line_index: i64,
         sent: Reading<'_>,
     ) -> Result<Value, OpError> {
@@ -346,6 +357,10 @@ impl Core {
 
             let content: Value = serde_json::from_str(&content)
                 .map_err(|e| OpError::internal(format!("cannot read Version content: {e}")))?;
+            let line_index = match shown_against_head(conn, branch_id, shown, &head_version_id, &content)? {
+                None => line_index,
+                Some(moved) => moved.line(line_index)?,
+            };
             let line = content["ingredients"]
                 .get(line_index as usize)
                 .ok_or_else(|| OpError::bad_request("no Ingredient Line at that index"))?;
@@ -355,7 +370,13 @@ impl Core {
                 ));
             }
 
-            let amount = amount.map(str::trim).filter(|v| !v.is_empty());
+            // Kept as the recipe's Language reads its numbers, since a kept
+            // correction is never read again (#849).
+            let amount = amount
+                .map(str::trim)
+                .filter(|v| !v.is_empty())
+                .map(|typed| crate::reading::with_thousands_read(typed, &language));
+            let amount = amount.as_deref();
             let unit = unit.map(str::trim).filter(|v| !v.is_empty());
             let target = target.map(str::trim).filter(|v| !v.is_empty());
             let lineage_id = lineage_id.map(str::trim).filter(|v| !v.is_empty());
@@ -370,12 +391,25 @@ impl Core {
                 ));
             }
 
+            // A correction lands on this recipe and on every other recipe
+            // holding the Version that its corrector sees, and on no other
+            // (#849): a recipe nobody here can see keeps its own Reading.
+            let reached = recipes_a_correction_reaches(conn, caller, branch_id, &head_version_id)?;
+
             if amount.is_none() && unit.is_none() && target.is_none() && lineage_id.is_none() {
-                conn.execute(
-                    "DELETE FROM readings WHERE version_id = ?1 AND line_index = ?2",
-                    params![head_version_id, line_index],
-                )
-                .map_err(|e| OpError::internal(format!("cannot clear Reading: {e}")))?;
+                // Taken away by hand: a row saying nothing, so the line stays
+                // unread on these recipes while others keep Kamosu's Reading.
+                for recipe in &reached {
+                    conn.execute(
+                        "INSERT INTO readings (version_id, language, branch_id, line_index, by_hand) \
+                         VALUES (?1, '', ?2, ?3, 1) \
+                         ON CONFLICT (version_id, language, branch_id, line_index) DO UPDATE SET \
+                            amount = NULL, unit = NULL, target = NULL, food_id = NULL, lineage_id = NULL, \
+                            by_hand = 1, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')",
+                        params![head_version_id, recipe, line_index],
+                    )
+                    .map_err(|e| OpError::internal(format!("cannot clear Reading: {e}")))?;
+                }
                 // A cleared Reading has nothing left to measure, so the line
                 // beneath goes with it.
                 return Ok(json!({
@@ -405,17 +439,20 @@ impl Core {
             // deleted, arriving without its passenger, or never being received
             // — so there is nothing to check here, and checking would refuse
             // the very pointer the decision exists to keep.
-            conn.execute(
-                // Marked as a person's, so a re-read leaves it (#166).
-                "INSERT INTO readings (version_id, language, line_index, amount, unit, target, food_id, lineage_id, by_hand) \
-                 SELECT ?1, language, ?2, ?3, ?4, ?5, ?6, ?7, 1 FROM reading_languages WHERE version_id = ?1 \
-                 ON CONFLICT (version_id, language, line_index) DO UPDATE SET \
-                    amount = excluded.amount, unit = excluded.unit, target = excluded.target, \
-                    food_id = excluded.food_id, lineage_id = excluded.lineage_id, by_hand = 1, \
-                    updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')",
-                params![head_version_id, line_index, amount, unit, target, food_id, lineage_id],
-            )
-            .map_err(|e| OpError::internal(format!("cannot save Reading: {e}")))?;
+            for recipe in &reached {
+                conn.execute(
+                    // Marked as a person's, so a re-read leaves it (#166),
+                    // and in no Language, since it holds in every one (#848).
+                    "INSERT INTO readings (version_id, language, branch_id, line_index, amount, unit, target, food_id, lineage_id, by_hand) \
+                     VALUES (?1, '', ?2, ?3, ?4, ?5, ?6, ?7, ?8, 1) \
+                     ON CONFLICT (version_id, language, branch_id, line_index) DO UPDATE SET \
+                        amount = excluded.amount, unit = excluded.unit, target = excluded.target, \
+                        food_id = excluded.food_id, lineage_id = excluded.lineage_id, by_hand = 1, \
+                        updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')",
+                    params![head_version_id, recipe, line_index, amount, unit, target, food_id, lineage_id],
+                )
+                .map_err(|e| OpError::internal(format!("cannot save Reading: {e}")))?;
+            }
 
             // The corrected Reading's own subordinate line, worked out here
             // rather than left for the next fetch — the moment somebody tells
@@ -423,8 +460,7 @@ impl Core {
             // corrected line now says (#49).
             let measured = measured_for_line(
                 conn,
-                &head_version_id,
-                &language,
+                (&head_version_id, &language, branch_id),
                 line_index,
                 line["text"].as_str(),
                 &Reader::of(conn, person_id)?,
@@ -1037,9 +1073,17 @@ fn merge_blast_radius(
 ) -> Result<MergeBlastRadius, OpError> {
     let ingredient_lines: i64 = conn
         .query_row(
+            // Each recipe's newest lines as it reads them: its own
+            // correction, or the shared Reading of a line it did not correct
+            // (#849).
             "SELECT COUNT(*) FROM readings \
                JOIN branches ON branches.head_version_id = readings.version_id \
-                 AND branches.language = readings.language \
+                 AND (readings.branch_id = branches.id \
+                   OR (readings.branch_id = '' AND branches.language = readings.language \
+                       AND NOT EXISTS (SELECT 1 FROM readings AS own \
+                                        WHERE own.version_id = readings.version_id \
+                                          AND own.branch_id = branches.id \
+                                          AND own.line_index = readings.line_index))) \
               WHERE readings.food_id = ?1",
             params![absorbed_food_id],
             |row| row.get(0),
@@ -1066,8 +1110,37 @@ const LEGACY_REACHABLE_READING: &str =
 const REACHABLE_READING: &str = "EXISTS (SELECT 1 FROM branch_versions \
                                    JOIN branches ON branches.id = branch_versions.branch_id \
                                    WHERE branch_versions.version_id = readings.version_id \
-                                     AND (COALESCE(branch_versions.language, branches.language) = readings.language \
-                                       OR (branches.head_version_id = readings.version_id AND branches.language = readings.language)))";
+                                     AND (readings.branch_id = branches.id \
+                                       OR (readings.branch_id = '' \
+                                         AND (COALESCE(branch_versions.language, branches.language) = readings.language \
+                                           OR (branches.head_version_id = readings.version_id AND branches.language = readings.language)) \
+                                         AND NOT EXISTS (SELECT 1 FROM readings AS own \
+                                                          WHERE own.version_id = readings.version_id \
+                                                            AND own.branch_id = branches.id \
+                                                            AND own.line_index = readings.line_index))))";
+
+/// **The Readings one recipe reads a Version by** (#849), as a SQL table
+/// expression over the three placeholders naming the Version, the Language
+/// it is read in and the Branch reading it.
+///
+/// Kamosu's own Reading of a line comes from its words, so every recipe
+/// holding the Version shares it: those rows name no Branch. A correction by
+/// hand is a person's, and belongs to the recipe it was made on and the
+/// recipes its corrector could see: those rows name their Branch, and stand
+/// in every Language, as a correction kept across a change of Language does
+/// (#848). A recipe's own correction takes the place of the shared Reading of
+/// its line. One that says nothing at all is a Reading taken away by hand,
+/// and leaves the line unread. A Branch of `''` reads the shared rows alone.
+pub(super) fn readings_read_by(version: &str, language: &str, branch: &str) -> String {
+    format!(
+        "(SELECT * FROM readings WHERE version_id = {version} AND language = {language} AND branch_id = '' \
+            AND line_index NOT IN (SELECT line_index FROM readings \
+                                    WHERE version_id = {version} AND branch_id = {branch} AND branch_id <> '') \
+          UNION ALL \
+          SELECT * FROM readings WHERE version_id = {version} AND branch_id = {branch} AND branch_id <> '' \
+            AND (amount IS NOT NULL OR unit IS NOT NULL OR target IS NOT NULL OR lineage_id IS NOT NULL))"
+    )
+}
 
 /// How many Readings some Branch still holds point at a Food.
 fn reachable_reading_count(conn: &Connection, food_id: &str) -> Result<i64, OpError> {
@@ -1293,6 +1366,45 @@ struct HeldVersion {
     head_of: Vec<String>,
 }
 
+/// **The recipes a correction to a Version on `branch_id` lands on** (#849):
+/// that one, and every other recipe holding the Version, as its head or in
+/// its history, in a Cookbook the corrector sees. An agent's Job reaches its
+/// own recipe alone, as it reaches nothing else.
+pub(super) fn recipes_a_correction_reaches(
+    conn: &Connection,
+    caller: &Caller,
+    branch_id: &str,
+    version_id: &str,
+) -> Result<Vec<String>, OpError> {
+    let mut reached = vec![branch_id.to_string()];
+    if caller.job_id.is_some() {
+        return Ok(reached);
+    }
+    let fail =
+        |e: rusqlite::Error| OpError::internal(format!("cannot read who holds a Version: {e}"));
+    let others: Vec<String> = conn
+        .prepare(&format!(
+            "SELECT id FROM branches \
+              WHERE (head_version_id = ?1 \
+                     OR EXISTS (SELECT 1 FROM branch_versions \
+                                 WHERE branch_versions.branch_id = branches.id \
+                                   AND branch_versions.version_id = ?1)) \
+                AND {} ORDER BY id",
+            visible_to("branches", "?2")
+        ))
+        .map_err(fail)?
+        .query_map(params![version_id, caller.person_id], |row| row.get(0))
+        .map_err(fail)?
+        .collect::<Result<_, _>>()
+        .map_err(fail)?;
+    for other in others {
+        if !reached.contains(&other) {
+            reached.push(other);
+        }
+    }
+    Ok(reached)
+}
+
 /// Record that a Version has Readings in this Language, even when every
 /// line is unread. A cleared Reading stays cleared when the Language changes.
 pub(super) fn mark_reading_language(
@@ -1360,6 +1472,20 @@ pub(super) fn read_again_in_language(
 /// Migration 80: the previous store did not say which Language read a line.
 /// Correct only automatic Readings that could differ between Languages.
 pub(crate) fn repair_reading_languages(conn: &Connection) -> Result<(), String> {
+    // Reading a line again speaks of the recipe a Reading belongs to, which
+    // migration 82 adds (#849). Here every Reading is still the Version's, so
+    // the column says so for each row until then.
+    let has_branch: bool = conn
+        .query_row(
+            "SELECT EXISTS (SELECT 1 FROM pragma_table_info('readings') WHERE name = 'branch_id')",
+            [],
+            |row| row.get(0),
+        )
+        .map_err(|e| e.to_string())?;
+    if !has_branch {
+        conn.execute_batch("ALTER TABLE readings ADD COLUMN branch_id TEXT NOT NULL DEFAULT ''")
+            .map_err(|e| e.to_string())?;
+    }
     let versions = conn
         .prepare("SELECT version_id, language FROM reading_languages WHERE EXISTS (SELECT 1 FROM branch_versions WHERE branch_versions.version_id = reading_languages.version_id)")
         .and_then(|mut statement| {
@@ -1397,6 +1523,43 @@ pub(crate) fn repair_reading_languages(conn: &Connection) -> Result<(), String> 
     Ok(())
 }
 
+/// The lines of a Version some recipe reads Kamosu's Reading of in
+/// `language`: every line but those each recipe holding the Version in that
+/// Language corrected by hand (#849). A cooking of a deleted recipe is not
+/// asked: reading a line for it alone would make again a Food its
+/// correction let go, and it reads its recipe's correction anyway.
+fn lines_somebody_reads(
+    conn: &Connection,
+    version_id: &str,
+    language: &str,
+    content: &Value,
+) -> Result<HashSet<usize>, OpError> {
+    let fail = |e: rusqlite::Error| OpError::internal(format!("cannot read corrections: {e}"));
+    let corrected_everywhere: HashSet<usize> = conn
+        .prepare(
+            "SELECT DISTINCT line_index FROM readings AS own \
+              WHERE own.version_id = ?1 AND own.branch_id <> '' \
+                AND NOT EXISTS (SELECT 1 FROM branches \
+                                 WHERE ((branches.head_version_id = ?1 AND branches.language = ?2) \
+                                        OR EXISTS (SELECT 1 FROM branch_versions \
+                                                    WHERE branch_versions.branch_id = branches.id \
+                                                      AND branch_versions.version_id = ?1 \
+                                                      AND COALESCE(branch_versions.language, branches.language) = ?2)) \
+                                   AND NOT EXISTS (SELECT 1 FROM readings AS theirs \
+                                                    WHERE theirs.version_id = ?1 \
+                                                      AND theirs.branch_id = branches.id \
+                                                      AND theirs.line_index = own.line_index))",
+        )
+        .map_err(fail)?
+        .query_map(params![version_id, language], |row| row.get::<_, i64>(0))
+        .map_err(fail)?
+        .filter_map(|line| line.ok().and_then(|line| usize::try_from(line).ok()))
+        .collect();
+    let count = content["ingredients"].as_array().map_or(0, Vec::len);
+    Ok((0..count)
+        .filter(|line| !corrected_everywhere.contains(line))
+        .collect())
+}
 /// What reading one Version's lines again did.
 struct Reread {
     /// One entry per line whose Reading changed: its title, line and the
@@ -1436,6 +1599,22 @@ fn reread_version(
     let Some(content) = content.and_then(|c| serde_json::from_str::<Value>(&c).ok()) else {
         return Ok(reread);
     };
+    // Migration 80 reads lines again before migration 82 makes the recipe
+    // part of a Reading's key (#849), so the key is asked for here.
+    let per_recipe: bool = conn
+        .query_row(
+            "SELECT EXISTS (SELECT 1 FROM pragma_table_info('readings') \
+              WHERE name = 'branch_id' AND pk > 0)",
+            [],
+            |row| row.get(0),
+        )
+        .map_err(fail)?;
+    let shared = " AND branch_id = ''";
+    let conflict = if per_recipe {
+        "(version_id, language, branch_id, line_index)"
+    } else {
+        "(version_id, language, line_index)"
+    };
     let no_lines = Vec::new();
     for (index, line) in content["ingredients"]
         .as_array()
@@ -1459,8 +1638,10 @@ fn reread_version(
         );
         let held: Option<Row> = conn
             .query_row(
-                "SELECT amount, unit, target, lineage_id, food_id, by_hand FROM readings \
-                  WHERE version_id = ?1 AND line_index = ?2 AND language = ?3",
+                &format!(
+                    "SELECT amount, unit, target, lineage_id, food_id, by_hand FROM readings \
+                      WHERE version_id = ?1 AND line_index = ?2 AND language = ?3{shared}"
+                ),
                 params![version.version_id, index as i64, version.language],
                 |row| {
                     Ok((
@@ -1485,11 +1666,26 @@ fn reread_version(
         if !reads_again(text, before.as_ref()) {
             continue;
         }
-        if let Some((_, _, _, lineage_id, _, by_hand)) = &held
-            && (*by_hand || lineage_id.is_some())
+        // A line a person corrected keeps its correction on their recipes,
+        // which stand in front of this shared row, so it is counted as kept
+        // and the row is still read again for every other recipe (#166, #849).
+        let corrected_on_a_recipe: bool = conn
+            .query_row(
+                "SELECT EXISTS (SELECT 1 FROM readings \
+                  WHERE version_id = ?1 AND line_index = ?2 AND branch_id <> '')",
+                params![version.version_id, index as i64],
+                |row| row.get(0),
+            )
+            .map_err(fail)?;
+        if held
+            .as_ref()
+            .is_some_and(|(_, _, _, lineage_id, _, by_hand)| *by_hand || lineage_id.is_some())
         {
             reread.kept_by_hand += 1;
             continue;
+        }
+        if corrected_on_a_recipe {
+            reread.kept_by_hand += 1;
         }
         let now = crate::reading::read_line(text, &version.language);
         if before == now {
@@ -1498,7 +1694,9 @@ fn reread_version(
         match &now {
             None => {
                 conn.execute(
-                    "DELETE FROM readings WHERE version_id = ?1 AND line_index = ?2 AND language = ?3",
+                    &format!(
+                        "DELETE FROM readings WHERE version_id = ?1 AND line_index = ?2 AND language = ?3{shared}"
+                    ),
                     params![version.version_id, index as i64, version.language],
                 )
                 .map_err(fail)?;
@@ -1526,12 +1724,14 @@ fn reread_version(
                         .transpose()?
                 };
                 conn.execute(
-                    "INSERT INTO readings (version_id, line_index, amount, unit, target, food_id, lineage_id, by_hand, language) \
-                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, NULL, 0, ?7) \
-                     ON CONFLICT (version_id, language, line_index) DO UPDATE SET \
-                        amount = excluded.amount, unit = excluded.unit, target = excluded.target, \
-                        food_id = excluded.food_id, lineage_id = NULL, by_hand = 0, \
-                        updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')",
+                    &format!(
+                        "INSERT INTO readings (version_id, line_index, amount, unit, target, food_id, lineage_id, by_hand, language) \
+                         VALUES (?1, ?2, ?3, ?4, ?5, ?6, NULL, 0, ?7) \
+                         ON CONFLICT {conflict} DO UPDATE SET \
+                            amount = excluded.amount, unit = excluded.unit, target = excluded.target, \
+                            food_id = excluded.food_id, lineage_id = NULL, by_hand = 0, \
+                            updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')"
+                    ),
                     params![
                         version.version_id,
                         index as i64,
@@ -1598,7 +1798,7 @@ pub(super) fn read_unread_lines(
     language: &str,
     content: &Value,
     lines: Option<&HashSet<usize>>,
-    renders: Option<(&str, &str)>,
+    renders: Option<(&str, &str, &str)>,
     saver: Option<&str>,
 ) -> LinesRead {
     // Read once, and only for a recipe in Unknown Language: where its word
@@ -1606,8 +1806,7 @@ pub(super) fn read_unread_lines(
     let named_in = std::cell::OnceCell::new();
     let no_lines = Vec::new();
     let ingredients = content["ingredients"].as_array().unwrap_or(&no_lines);
-    let rendered = renders
-        .and_then(|(source, language)| RenderedFoods::of(conn, source, language, ingredients));
+    let rendered = renders.and_then(|source| RenderedFoods::of(conn, source, ingredients));
     let mut read = LinesRead::default();
     if let Err(error) = mark_reading_language(conn, version_id, language) {
         tracing::warn!(target: "kamosu::reading", %error, version_id, "a Version was left unread");
@@ -1626,7 +1825,9 @@ pub(super) fn read_unread_lines(
         // Before the word is resolved, not after: resolving can create a Food
         // (#178). A failed check leaves the line unread rather than risk one.
         let already_read = conn
-            .prepare_cached("SELECT 1 FROM readings WHERE version_id = ?1 AND line_index = ?2 AND language = ?3")
+            .prepare_cached(
+                "SELECT 1 FROM readings WHERE version_id = ?1 AND line_index = ?2 AND language = ?3 AND branch_id = ''",
+            )
             .and_then(|mut statement| statement.exists(params![version_id, index as i64, language]))
             .inspect_err(|error| {
                 tracing::warn!(
@@ -1777,8 +1978,7 @@ impl RenderedFoods {
     /// are not the same shape.
     fn of(
         conn: &Connection,
-        source_version_id: &str,
-        source_language: &str,
+        (source_version_id, source_language, source_branch): (&str, &str, &str),
         ingredients: &[Value],
     ) -> Option<Self> {
         let source = version_content(conn, source_version_id).ok()?;
@@ -1793,7 +1993,7 @@ impl RenderedFoods {
         }
         // The source is read in its own Language, which a Translation's is
         // not: `1,020 g` is a thousand grams only in English (#383).
-        let foods = source_foods(conn, source_version_id, source_language)
+        let foods = source_foods(conn, source_version_id, source_language, source_branch)
             .inspect_err(|error| {
                 tracing::warn!(
                     target: "kamosu::reading",
@@ -1853,12 +2053,14 @@ fn source_foods(
     conn: &Connection,
     version_id: &str,
     language: &str,
+    branch_id: &str,
 ) -> Result<HashMap<i64, SourceFood>, rusqlite::Error> {
-    conn.prepare_cached(
-        "SELECT line_index, food_id, by_hand, amount, unit, target FROM readings \
-          WHERE version_id = ?1 AND language = ?2 AND food_id IS NOT NULL AND lineage_id IS NULL",
-    )?
-    .query_map(params![version_id, language], |row| {
+    conn.prepare_cached(&format!(
+        "SELECT line_index, food_id, by_hand, amount, unit, target FROM {} AS readings \
+          WHERE food_id IS NOT NULL AND lineage_id IS NULL",
+        readings_read_by("?1", "?2", "?3")
+    ))?
+    .query_map(params![version_id, language, branch_id], |row| {
         let set_by_hand = row
             .get::<_, bool>(2)?
             .then(|| {
@@ -1917,16 +2119,18 @@ pub(super) fn readings_for_version(
     conn: &Connection,
     version_id: &str,
     language: &str,
+    branch_id: &str,
     line_count: usize,
 ) -> Result<Vec<Value>, OpError> {
     let mut slots = vec![Value::Null; line_count];
     let mut statement = conn
-        .prepare(
-            "SELECT line_index, amount, unit, target, lineage_id FROM readings WHERE version_id = ?1 AND language = ?2",
-        )
+        .prepare(&format!(
+            "SELECT line_index, amount, unit, target, lineage_id FROM {} AS readings",
+            readings_read_by("?1", "?2", "?3")
+        ))
         .map_err(|e| OpError::internal(format!("cannot read Readings: {e}")))?;
     let rows = statement
-        .query_map(params![version_id, language], |row| {
+        .query_map(params![version_id, language, branch_id], |row| {
             Ok((
                 row.get::<_, i64>(0)?,
                 row.get::<_, Option<String>>(1)?,
@@ -1985,6 +2189,7 @@ pub(super) fn measured_for_version(
     content: &Value,
     version_id: &str,
     written_in_language: &str,
+    branch_id: &str,
     reader: &Reader,
     scale: f64,
 ) -> Result<Value, OpError> {
@@ -1995,7 +2200,7 @@ pub(super) fn measured_for_version(
     let ingredient_lines = content["ingredients"].as_array().unwrap_or(&no_lines);
     let step_lines = content["steps"].as_array().unwrap_or(&no_lines);
 
-    let readings = readings_to_measure(conn, version_id, written_in_language)?;
+    let readings = readings_to_measure(conn, version_id, written_in_language, branch_id)?;
     // What decides a bare `180°` in a Step, which could be either dial (#150).
     let written_in = units::written_in_words(
         crate::words::of(written_in_language),
@@ -2280,6 +2485,7 @@ pub(super) fn readings_to_measure(
     conn: &Connection,
     version_id: &str,
     language: &str,
+    branch_id: &str,
 ) -> Result<Vec<Measurable>, OpError> {
     let mut statement = conn
         .prepare(&format!(
@@ -2288,12 +2494,12 @@ pub(super) fn readings_to_measure(
                     (SELECT {NAMES_IN_ORDER} FROM food_names \
                       WHERE food_names.food_id = readings.food_id), \
                     readings.food_id \
-               FROM readings LEFT JOIN foods ON foods.id = readings.food_id \
-              WHERE readings.version_id = ?1 AND readings.language = ?2",
+               FROM {} AS readings LEFT JOIN foods ON foods.id = readings.food_id",
+            readings_read_by("?1", "?2", "?3")
         ))
         .map_err(|e| OpError::internal(format!("cannot read Readings to measure: {e}")))?;
     let rows = statement
-        .query_map(params![version_id, language], |row| {
+        .query_map(params![version_id, language, branch_id], |row| {
             Ok((
                 row.get::<_, i64>(0)?,
                 row.get::<_, Option<String>>(1)?,
@@ -2475,6 +2681,7 @@ pub(super) fn as_cooked_measured(
     conn: &Connection,
     cooked_from_version_id: &str,
     written_in_language: &str,
+    cooked_on_branch: &str,
     as_cooked: &Value,
     reader: &Reader,
     cooking_yield: &Value,
@@ -2491,11 +2698,17 @@ pub(super) fn as_cooked_measured(
         .unwrap_or(Value::Null);
     let no_lines = Vec::new();
     let recipe_lines = cooked_from["ingredients"].as_array().unwrap_or(&no_lines);
-    let stored = readings_to_measure(conn, cooked_from_version_id, written_in_language)?;
+    let stored = readings_to_measure(
+        conn,
+        cooked_from_version_id,
+        written_in_language,
+        cooked_on_branch,
+    )?;
     let stored_slots = readings_for_version(
         conn,
         cooked_from_version_id,
         written_in_language,
+        cooked_on_branch,
         recipe_lines.len(),
     )?;
     // Scaled against the Yield the Version cooked was written for, as its own
@@ -2701,16 +2914,17 @@ pub(crate) fn is_multiplier(wanted: &Value) -> bool {
 /// The subordinate line for ONE Ingredient Line — what `set_reading` answers
 /// with, so a corrected Reading redraws its own row without Kamosu working out
 /// every other line of the recipe to throw them away.
+/// `held` is the Version, the Language it is read in, and the recipe reading
+/// it, whose corrections it reads (#849).
 fn measured_for_line(
     conn: &Connection,
-    version_id: &str,
-    language: &str,
+    (version_id, language, branch_id): (&str, &str, &str),
     line_index: i64,
     text: Option<&str>,
     reader: &Reader,
     scale: f64,
 ) -> Result<Value, OpError> {
-    Ok(readings_to_measure(conn, version_id, language)?
+    Ok(readings_to_measure(conn, version_id, language, branch_id)?
         .iter()
         .find(|reading| reading.line_index == line_index)
         .map_or(Value::Null, |reading| reading.worded(reader, scale, text)))

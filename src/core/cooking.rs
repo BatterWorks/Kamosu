@@ -1567,10 +1567,29 @@ pub(super) fn measure_as_cooked(conn: &Connection, attempt: &mut Value) -> Resul
         version_id,
         &version_content(conn, version_id)?,
     )?;
+    // The corrections by hand of the recipe it was cooked on (#849). A
+    // cooking from before #883 names none, and takes the oldest recipe of its
+    // Lineage that holds the Version, as its Language is asked of them.
+    let cooked_on: Option<String> = conn
+        .query_row(
+            "SELECT COALESCE(attempts.branch_id, \
+                    (SELECT branches.id FROM branches \
+                       JOIN branch_versions ON branch_versions.branch_id = branches.id \
+                      WHERE branches.lineage_id = attempts.lineage_id \
+                        AND branch_versions.version_id = attempts.version_id \
+                      ORDER BY branches.created_at, branches.id LIMIT 1)) \
+               FROM attempts WHERE id = ?1",
+            params![attempt["id"].as_str().unwrap_or_default()],
+            |row| row.get(0),
+        )
+        .optional()
+        .map(Option::flatten)
+        .map_err(|e| OpError::internal(format!("cannot read the cooking's recipe: {e}")))?;
     let measured = as_cooked_measured(
         conn,
         version_id,
         &language,
+        cooked_on.as_deref().unwrap_or_default(),
         &attempt["as_cooked"]["content"],
         &Reader::of(conn, person_id)?,
         &attempt["cooking_yield"],

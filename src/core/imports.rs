@@ -1710,8 +1710,8 @@ fn point_line(
 
     let set_by_hand: bool = conn
         .query_row(
-            "SELECT by_hand FROM readings WHERE version_id = ?1 AND line_index = ?2 AND language = ?3",
-            params![version_id, line_index, language],
+            "SELECT by_hand FROM readings WHERE version_id = ?1 AND line_index = ?2 AND branch_id = ?3",
+            params![version_id, line_index, lines_on.branch_id],
             |row| row.get(0),
         )
         .optional()
@@ -1752,14 +1752,15 @@ fn point_line(
         }
     };
     mark_reading_language(conn, version_id, &language)?;
+    // Set on the recipe the import landed, as a correction by hand is (#849).
     conn.execute(
-        "INSERT INTO readings (version_id, line_index, amount, unit, target, food_id, lineage_id, by_hand, language) \
-         VALUES (?1, ?2, ?3, ?4, NULL, NULL, ?5, 1, ?6) \
-         ON CONFLICT (version_id, language, line_index) DO UPDATE SET \
+        "INSERT INTO readings (version_id, line_index, amount, unit, target, food_id, lineage_id, by_hand, language, branch_id) \
+         VALUES (?1, ?2, ?3, ?4, NULL, NULL, ?5, 1, '', ?6) \
+         ON CONFLICT (version_id, language, branch_id, line_index) DO UPDATE SET \
             amount = excluded.amount, unit = excluded.unit, target = NULL, \
             food_id = NULL, lineage_id = excluded.lineage_id, by_hand = 1, \
             updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')",
-        params![version_id, line_index, amount, unit, lineage_id, language],
+        params![version_id, line_index, amount, unit, lineage_id, lines_on.branch_id],
     )
     .map_err(|e| OpError::internal(format!("cannot save the Component: {e}")))?;
     Ok(())

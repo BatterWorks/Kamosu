@@ -98,12 +98,11 @@ pub enum JobKey {
     /// `translates_version_id`, which makes a save a Translation's.
     WritesItsRecipe,
     /// Corrects a Reading of the Job's recipe (#264): held as
-    /// `WritesItsRecipe` is, and to one thing more. A Reading belongs to a
-    /// Version, and a Version is its content's fingerprint, so two recipes
-    /// that read word for word alike hold one Version and its Readings
-    /// between them. While another recipe holds the newest Version of the
-    /// Job's, correcting its Reading would correct that recipe's too, and is
-    /// refused.
+    /// `WritesItsRecipe` is. Two recipes that read word for word alike hold
+    /// one Version, and a correction a Job makes lands on its own recipe
+    /// alone, never on the other holder's (#849). Kept as a mark of its own,
+    /// apart from `WritesItsRecipe`, so the list of what a Job Key may call
+    /// still says which Operations correct rather than save.
     CorrectsItsReadings,
     /// Stores a Photograph, which belongs to no recipe until a save names
     /// it (#264). Refused, and the Job failed, where the asker's own change
@@ -4249,7 +4248,16 @@ pub static OPERATIONS: LazyLock<Vec<Operation>> = LazyLock::new(|| {
                       Reading of each line left word for word as it was onto \
                       the new Version and never reads that line again, so \
                       this is how to correct a misreading without rewording \
-                      the line.",
+                      the line. The correction lands on this recipe and on \
+                      every other recipe you see that holds the same Version, \
+                      and on no other recipe. Send `version_id`, the Version \
+                      `line_index` counts in, as get_recipe answered it: \
+                      where the recipe has been saved since, the correction \
+                      lands on that line where it now sits, and is refused \
+                      once the line no longer reads word for word as it did. \
+                      Left out, `line_index` counts in the newest Version. An \
+                      amount is kept as the recipe's Language reads its \
+                      numbers, so `1,500` in an English recipe is 1500.",
             permission: Permission::Person,
             kind: Kind::Immediate,
             write: true,
@@ -4262,6 +4270,8 @@ pub static OPERATIONS: LazyLock<Vec<Operation>> = LazyLock::new(|| {
                 "type": "object",
                 "properties": {
                     "branch_id": { "type": "string" },
+                    // The Version the caller read `line_index` in (#849).
+                    "version_id": { "type": "string" },
                     "line_index": { "type": "integer", "minimum": 0 },
                     "amount": { "type": ["string", "null"] },
                     "unit": { "type": ["string", "null"] },
@@ -4309,7 +4319,15 @@ pub static OPERATIONS: LazyLock<Vec<Operation>> = LazyLock::new(|| {
                       carries the correction onto the new Version while the \
                       Step and every line it names stay word for word as they \
                       were, wherever they now sit, and drops it once either \
-                      changes (ADR 0054).",
+                      changes (ADR 0054). The correction lands on this recipe \
+                      and on every other recipe you see that holds the same \
+                      Version, and on no other recipe. Send `version_id`, the \
+                      Version `step_index` and `uses` count in, as get_recipe \
+                      answered it: where the recipe has been saved since, the \
+                      correction lands where that Step and those lines now \
+                      sit, and is refused once one of them no longer reads \
+                      word for word as it did. Left out, they count in the \
+                      newest Version.",
             permission: Permission::Person,
             kind: Kind::Immediate,
             write: true,
@@ -4322,6 +4340,8 @@ pub static OPERATIONS: LazyLock<Vec<Operation>> = LazyLock::new(|| {
                 "type": "object",
                 "properties": {
                     "branch_id": { "type": "string" },
+                    // The Version the caller read the indexes in (#849).
+                    "version_id": { "type": "string" },
                     "step_index": { "type": "integer", "minimum": 0 },
                     "uses": {
                         "type": ["array", "null"],
