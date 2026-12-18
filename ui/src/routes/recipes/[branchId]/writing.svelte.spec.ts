@@ -1694,6 +1694,17 @@ describe('translating a recipe', () => {
 		});
 	});
 
+	it('names the Version it was translated from, though the recipe moved on since (#850)', async () => {
+		const { kamosu, rerender } = renderWriting({ ...TRANSLATED }, true, [], content(), 'fr');
+		await screen.findByRole('textbox', { name: 'Ingredient line 1' });
+		// Somebody saves the original while this stands open, and the page
+		// behind it reads the recipe again.
+		await rerender({ baseVersionId: 'v_newer' });
+		await saveThrough(/Save the translation/);
+		const input = kamosu.calls.find((call) => call.operation === 'start_translation')?.input;
+		expect(input).toMatchObject({ translates_version_id: 'v_opened' });
+	});
+
 	it('is never dressed as a fork, whoever writes the recipe being translated', async () => {
 		// `start_translation` makes a Branch of the same Lineage in your own
 		// Cookbook whoever writes the source, so #54's two sentences — save

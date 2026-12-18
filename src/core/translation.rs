@@ -177,7 +177,7 @@ impl Core {
                 .map_err(|e| OpError::internal(format!("cannot file Translation under Tags: {e}")))?;
             }
             let source = source_occurrence(conn, &lineage_id, &branch_id, &translates)?;
-            let source_language = source.as_ref().map(|(branch, _)| version_language_on_branch(conn, branch, &translates).map(|language| (branch.as_str(), language))).transpose()?;
+            let source_language = source.as_ref().map(|(branch, _)| language_held_or_folded(conn, branch, &translates).map(|language| (branch.as_str(), language))).transpose()?;
             // The input is the recipe as it now reads in the new Language, so
             // its lines are read here, in that Language, as a new recipe's are
             // (#172). No later save would: it carries an unchanged line's
@@ -412,6 +412,10 @@ pub(super) struct NewBranchLanguage {
 /// one. Answers it back so the caller stores what was checked rather than what
 /// was asked for.
 ///
+/// **A Version a collapse replaced counts** (#850): whoever is translating
+/// had it open when the original was saved again within the hour, and what
+/// they wrote renders that Version, not the one in its place.
+///
 /// A Translation of its own text is the one shape worth refusing outright —
 /// it would make staleness self-referential, and "how far behind itself has it
 /// fallen" is not a question.
@@ -428,7 +432,13 @@ pub(super) fn translated_source_version(
                   JOIN branches ON branches.id = branch_versions.branch_id \
                  WHERE branch_versions.version_id = ?1 \
                    AND branches.lineage_id = ?2 \
-                   AND branch_versions.branch_id <> ?3 )",
+                   AND branch_versions.branch_id <> ?3 ) \
+             OR EXISTS ( \
+                SELECT 1 FROM folded_versions \
+                  JOIN branches ON branches.id = folded_versions.branch_id \
+                 WHERE folded_versions.version_id = ?1 \
+                   AND branches.lineage_id = ?2 \
+                   AND folded_versions.branch_id <> ?3 )",
             params![version_id, lineage_id, translating_branch_id],
             |row| row.get(0),
         )
@@ -474,25 +484,37 @@ pub(super) fn has_translations(
     lineage_id: &str,
     branch_id: &str,
 ) -> Result<bool, OpError> {
+    // A Version a collapse replaced is held as much as one on the chain
+    // (#850): a Translation may render it.
+    let holds_what_it_renders = |branch: &str| {
+        format!(
+            "(EXISTS (SELECT 1 FROM branch_versions AS held \
+                       WHERE held.branch_id = {branch} \
+                         AND held.version_id = translation.translates_version_id) \
+              OR EXISTS (SELECT 1 FROM folded_versions AS held \
+                       WHERE held.branch_id = {branch} \
+                         AND held.version_id = translation.translates_version_id))"
+        )
+    };
+    let this_one_holds = holds_what_it_renders("?2");
+    let recorded_holds = holds_what_it_renders("branches.translated_from_branch_id");
     conn.query_row(
-        "SELECT EXISTS ( \
+        &format!(
+            "SELECT EXISTS ( \
             SELECT 1 FROM branch_versions AS translation \
               JOIN branches ON branches.id = translation.branch_id \
-              JOIN branch_versions AS source \
-                ON source.version_id = translation.translates_version_id \
              WHERE branches.lineage_id = ?1 \
                AND translation.branch_id <> ?2 \
-               AND source.branch_id = ?2 \
+               AND translation.translates_version_id IS NOT NULL \
+               AND {this_one_holds} \
                AND (branches.translated_from_branch_id = ?2 \
-                    OR (NOT EXISTS ( \
-                          SELECT 1 FROM branch_versions AS recorded \
-                           WHERE recorded.branch_id = branches.translated_from_branch_id \
-                             AND recorded.version_id = translation.translates_version_id) \
+                    OR (NOT {recorded_holds} \
                         AND (SELECT cookbook_id FROM branches WHERE id = ?2) IN ( \
                           SELECT visible_cookbooks.cookbook_id FROM visible_cookbooks \
                             JOIN cookbook_authors \
                               ON cookbook_authors.person_id = visible_cookbooks.person_id \
-                           WHERE cookbook_authors.cookbook_id = branches.cookbook_id))) )",
+                           WHERE cookbook_authors.cookbook_id = branches.cookbook_id))) )"
+        ),
         params![lineage_id, branch_id],
         |row| row.get(0),
     )
@@ -545,6 +567,10 @@ pub(super) fn translation_of_branch(
 
 /// The source Branch and occurrence a Translation renders, using the same
 /// choice for its ingredient Readings and its distance behind the source.
+///
+/// **A Version a collapse replaced sits just before the place it held**
+/// (#850). The row that holds that place now is a change the Translation
+/// never saw, so it counts as one the source has moved on.
 pub(super) fn source_occurrence(
     conn: &Connection,
     lineage_id: &str,
@@ -587,12 +613,14 @@ pub(super) fn source_occurrence(
     // wherever it now sits, as the recipe page's "not on your shelf" line
     // expects of one a translator no longer sees.
     conn.query_row(
-        "SELECT branch_versions.branch_id, branch_versions.sequence \
+        "SELECT held.branch_id, held.sequence \
                FROM branches AS translation \
                JOIN branches ON branches.lineage_id = translation.lineage_id \
-               JOIN branch_versions ON branch_versions.branch_id = branches.id \
+               JOIN (SELECT branch_id, sequence FROM branch_versions WHERE version_id = ?1 \
+                     UNION ALL \
+                     SELECT branch_id, sequence - 1 FROM folded_versions WHERE version_id = ?1) \
+                    AS held ON held.branch_id = branches.id \
               WHERE translation.id = ?3 \
-                AND branch_versions.version_id = ?1 \
                 AND branches.lineage_id = ?2 \
                 AND branches.id <> translation.id \
                 AND (branches.id = translation.translated_from_branch_id \
@@ -603,12 +631,56 @@ pub(super) fn source_occurrence(
                          WHERE cookbook_authors.cookbook_id = translation.cookbook_id)) \
               ORDER BY branches.id IS translation.translated_from_branch_id DESC, \
                        branches.cookbook_id = translation.cookbook_id DESC, \
-                       branches.created_at ASC, branch_versions.sequence DESC LIMIT 1",
+                       branches.created_at ASC, held.sequence DESC LIMIT 1",
         params![translates_version_id, lineage_id, branch_id],
         |row| Ok((row.get(0)?, row.get(1)?)),
     )
     .optional()
     .map_err(|e| OpError::internal(format!("cannot read the source Branch: {e}")))
+}
+
+/// The Language a Branch held this Version in, latest first, counting a
+/// Version a collapse replaced as [`source_occurrence`] does (#850). That one
+/// has no row of its own, and is read in the Language of the row in its place.
+pub(super) fn language_held_or_folded(
+    conn: &Connection,
+    source_branch_id: &str,
+    version_id: &str,
+) -> Result<String, OpError> {
+    conn.query_row(
+        "SELECT CASE WHEN held.version_id = branches.head_version_id THEN branches.language \
+                     ELSE COALESCE(held.language, branches.language) END \
+           FROM branches \
+           JOIN (SELECT branch_id, version_id, language, sequence AS place, 0 AS folded \
+                   FROM branch_versions WHERE branch_id = ?1 AND version_id = ?2 \
+                 UNION ALL \
+                 SELECT row.branch_id, row.version_id, row.language, folded.sequence - 1, 1 \
+                   FROM folded_versions AS folded \
+                   JOIN branch_versions AS row \
+                     ON row.branch_id = folded.branch_id AND row.sequence = folded.sequence \
+                  WHERE folded.branch_id = ?1 AND folded.version_id = ?2) \
+                AS held ON held.branch_id = branches.id \
+          ORDER BY held.place DESC, held.folded DESC LIMIT 1",
+        params![source_branch_id, version_id],
+        |row| row.get(0),
+    )
+    .map_err(|e| OpError::internal(format!("cannot read the source Version's Language: {e}")))
+}
+
+/// Whether a Branch is a Translation, one received without its original
+/// among them (#850). That one's pointer named a Version this instance never
+/// had, so it was dropped on the way in, and what it was translated from is
+/// recorded on the Branch instead (`place_carried_branch`).
+pub(super) fn is_translation(conn: &Connection, branch_id: &str) -> Result<bool, OpError> {
+    if translation_source(conn, branch_id)?.is_some() {
+        return Ok(true);
+    }
+    conn.query_row(
+        "SELECT translated_from_branch_id IS NOT NULL FROM branches WHERE id = ?1",
+        params![branch_id],
+        |row| row.get(0),
+    )
+    .map_err(|e| OpError::internal(format!("cannot read what a Branch translates: {e}")))
 }
 
 /// One of the Languages Kamosu is written in — the guard on anything named per

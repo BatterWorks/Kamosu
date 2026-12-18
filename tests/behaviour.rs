@@ -19003,6 +19003,43 @@ mod web_link_importer {
         assert_eq!(can["result"]["can_read_again"], json!(true));
     }
 
+    /// **Issue #850.** A Translation's Source names the original's page, so an
+    /// agent reading it again would write the original's Language over it.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_translation_is_not_read_again() {
+        let app = support::spawn_app();
+        let cook = cook_beside_a_runner(&app, true);
+        let original = typed_by_hand(&app, &cook, Some(A_SOURCE_LINK));
+        let words = json!({
+            "branch_id": original,
+            "language": "es",
+            "title": "Sopa",
+            "ingredients": [{ "kind": "ingredient", "text": "200 g de alubias" }],
+            "source": { "text": "a.example", "link": A_SOURCE_LINK },
+        });
+        let (status, translated) =
+            app.post_op("start_translation", Some(&cook), &words.to_string());
+        assert_eq!(status, 200, "{translated}");
+        let translation = translated["result"]["branch_id"].as_str().unwrap();
+        let before = recipes_and_agent_jobs(&app);
+
+        let (_, can) = can_read_again(&app, Some(&cook), translation);
+        assert_eq!(
+            can["result"],
+            json!({
+                "can_read_again": false, "from": "link", "link": A_SOURCE_LINK,
+                "original": null, "reason": "a_translation",
+            })
+        );
+        let (status, refused) = read_again(&app, Some(&cook), translation);
+        assert_eq!(status, 400, "{refused}");
+        assert_eq!(refused["error"]["reason"], json!("a_translation"));
+        assert_eq!(recipes_and_agent_jobs(&app), before, "no Job");
+
+        // The original still is.
+        asked_to_read_again(&app, &cook, &original);
+    }
+
     /// The case the ticket settles by default: a recipe the Cookbook holds
     /// and did not write. The asker's change would start a Copy and a Job
     /// never makes one, so the ask is refused at once.
@@ -22409,6 +22446,281 @@ async fn an_agent_translating_writes_under_the_persons_credential_and_the_kitche
         json!(person),
         "the author is the Person; the agent only held the pen"
     );
+}
+
+/// **Issue #850.** A Translation written while the original changed names the
+/// Version it was written from, and is behind what came after. Where the
+/// original was saved again within the hour, that save folded the Version
+/// away, and the Translation may name it all the same.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_translation_names_the_version_it_was_written_from_though_the_source_moved() {
+    for folds in [false, true] {
+        let app = support::spawn_app();
+        let (_person, key, _) = person_with_kitchen(&app, "Stéphane");
+        let english = shelve_recipe(&app, &key, english_mousse());
+        let post = |operation: &str, input: Value| {
+            let (status, answer) = app.post_op(operation, Some(&key), &input.to_string());
+            assert_eq!(status, 200, "{operation}: {answer}");
+            answer["result"].clone()
+        };
+        let opened = post("get_recipe", json!({ "branch_id": english }))["head_version_id"].clone();
+
+        // The original changes while the Translation is being written: as a
+        // Version after the one opened, or folded into its place.
+        let mut less = english_mousse();
+        less["branch_id"] = json!(english);
+        less["ingredients"][0]["text"] = json!("150 g of dark chocolate for baking");
+        if !folds {
+            less["base_version_id"] = json!("v_another");
+        }
+        let moved = post("save_recipe_version", less.clone());
+        assert_eq!(moved["collapsed"], json!(folds), "{moved}");
+
+        let mut input = french_mousse();
+        input["branch_id"] = json!(english);
+        input["language"] = json!("fr");
+        input["translates_version_id"] = opened.clone();
+        let translated = post("start_translation", input);
+        let behind = |count: i64| {
+            json!({
+                "translates_version_id": opened,
+                "source_branch_id": english,
+                "versions_behind": count,
+            })
+        };
+        assert_eq!(translated["translation"], behind(1), "folds: {folds}");
+
+        // The line that changed since renders the opened Version's, at the
+        // same amount, so it takes that line's Food and makes none.
+        let made = translated["foods_created"].to_string();
+        assert!(!made.contains("chocolat"), "folds: {folds}: {made}");
+
+        // One more change is one more behind, and an edit of the
+        // Translation's own words claims nothing (ADR 0006).
+        less["base_version_id"] = json!("v_another");
+        less["note"] = json!("Serve it cold.");
+        post("save_recipe_version", less);
+        let french = translated["branch_id"].clone();
+        post(
+            "edit_recipe",
+            json!({ "branch_id": french, "note": "Servez bien frais." }),
+        );
+        let read = post("get_recipe", json!({ "branch_id": french }));
+        assert_eq!(read["translation"], behind(2), "folds: {folds}");
+
+        // Brought up to date, it is behind nothing.
+        let head = post("get_recipe", json!({ "branch_id": english }))["head_version_id"].clone();
+        let caught_up = post(
+            "edit_recipe",
+            json!({ "branch_id": french, "translates_version_id": head }),
+        );
+        assert_eq!(caught_up["translates_version_id"], head);
+        let read = post("get_recipe", json!({ "branch_id": french }));
+        assert_eq!(read["translation"]["versions_behind"], json!(0));
+    }
+}
+
+/// **Issue #850.** A replaced Version is read in the Language it was replaced
+/// in, not in the one an earlier place on the chain says.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_replaced_versions_lines_are_read_in_the_language_it_was_replaced_in() {
+    let app = support::spawn_app();
+    let (_person, key, _) = person_with_kitchen(&app, "Stéphane");
+    let post = |operation: &str, input: Value| {
+        let (status, answer) = app.post_op(operation, Some(&key), &input.to_string());
+        assert_eq!(status, 200, "{operation}: {answer}");
+        answer["result"].clone()
+    };
+    let bread = post(
+        "create_recipe",
+        json!({
+            "title": "Bread",
+            "language": "fr",
+            "ingredients": [{ "kind": "ingredient", "text": "1,020 g flour" }],
+        }),
+    )["branch_id"]
+        .clone();
+    post(
+        "set_recipe_language",
+        json!({ "branch_id": bread, "language": "en" }),
+    );
+    let opened = post("get_recipe", json!({ "branch_id": bread }))["head_version_id"].clone();
+    let saved = post(
+        "edit_recipe",
+        json!({ "branch_id": bread, "note": "Knead it well." }),
+    );
+    assert_eq!(saved["collapsed"], json!(true), "{saved}");
+    let translated = post(
+        "start_translation",
+        json!({
+            "branch_id": bread,
+            "language": "es",
+            "title": "Pan",
+            "ingredients": [{ "kind": "ingredient", "text": "1020 g de harina" }],
+            "translates_version_id": opened,
+        }),
+    );
+    assert_eq!(translated["foods_created"], json!([]), "{translated}");
+}
+
+/// **Issue #850.** A Translation that names a Version its original replaced is
+/// behind it still once the two Cookbooks part, and once they join again.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_translation_of_a_replaced_version_stays_behind_through_leaving_and_joining() {
+    let app = support::spawn_app();
+    let (_, stephane) = someone(&app, "Stéphane");
+    let (_, camille) = someone(&app, "Camille");
+    write_together(&app, &stephane, &camille);
+    let english = shelve_recipe(&app, &stephane, english_mousse());
+    let opened = read_branch(&app, &camille, &english)["head_version_id"].clone();
+    let (status, saved) = app.post_op(
+        "edit_recipe",
+        Some(&stephane),
+        &json!({ "branch_id": english, "note": "Serve it cold." }).to_string(),
+    );
+    assert_eq!(status, 200, "{saved}");
+    assert_eq!(
+        read_branch(&app, &camille, &english)["versions"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1,
+        "the save replaced the Version"
+    );
+    let mut words = french_mousse();
+    words["translates_version_id"] = opened;
+    let french = translate(&app, &camille, &english, "fr", words);
+    let behind = |when: &str| {
+        let translation = read_branch(&app, &camille, &french)["translation"].clone();
+        assert!(translation["source_branch_id"].is_string(), "{when}");
+        assert_eq!(translation["versions_behind"], json!(1), "{when}");
+    };
+    behind("together");
+    let (status, left) = app.post_op("leave_cookbook", Some(&camille), "{}");
+    assert_eq!(status, 200, "{left}");
+    behind("parted");
+    write_together(&app, &stephane, &camille);
+    behind("joined again");
+}
+
+/// **Issue #850.** A Translation that names a Version its original replaced
+/// travels labelled, as any stale one does (ADR 0006), and one that travels
+/// without its original is still known for a Translation, which no agent
+/// reads again.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_translation_of_a_replaced_version_travels_behind_and_alone_is_still_one() {
+    let sender = support::spawn_app();
+    let (_, key, _) = person_with_kitchen(&sender, "Stéphane");
+    let english = shelve_recipe(&sender, &key, english_mousse());
+    let head = |app: &support::TestApp, key: &str, branch: &str| {
+        let (status, read) = app.post_op(
+            "get_recipe",
+            Some(key),
+            &json!({ "branch_id": branch }).to_string(),
+        );
+        assert_eq!(status, 200, "{read}");
+        read["result"].clone()
+    };
+    let opened = head(&sender, &key, &english)["head_version_id"].clone();
+    let (status, saved) = sender.post_op(
+        "edit_recipe",
+        Some(&key),
+        &json!({ "branch_id": english, "note": "Serve it cold." }).to_string(),
+    );
+    assert_eq!(status, 200, "{saved}");
+    assert_eq!(saved["result"]["collapsed"], json!(true), "{saved}");
+    let mut input = french_mousse();
+    input["branch_id"] = json!(english);
+    input["language"] = json!("fr");
+    input["translates_version_id"] = opened.clone();
+    input["source"] = json!({ "text": "a.example", "link": "https://a.example/mousse" });
+    let (status, translated) = sender.post_op("start_translation", Some(&key), &input.to_string());
+    assert_eq!(status, 200, "{translated}");
+    let french = translated["result"]["branch_id"].as_str().unwrap();
+
+    let arrived = |app: &support::TestApp, key: &str, bytes: &[u8], title: &str| {
+        let report = receive(app, key, bytes);
+        report["arrived"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["title"] == json!(title))
+            .unwrap_or_else(|| panic!("{title} arrived: {report}"))["branch_id"]
+            .as_str()
+            .unwrap()
+            .to_string()
+    };
+
+    // Beside its original.
+    let both = support::spawn_app();
+    let (_, theirs, _) = person_with_kitchen(&both, "Nadia");
+    let bytes = bundle_of(&sender, &key, &english);
+    let original = arrived(&both, &theirs, &bytes, "Chocolate Mousse");
+    let translation = arrived(&both, &theirs, &bytes, "Mousse au chocolat");
+    assert_eq!(
+        head(&both, &theirs, &translation)["translation"],
+        json!({
+            "translates_version_id": opened,
+            "source_branch_id": original,
+            "versions_behind": 1,
+        })
+    );
+
+    // Alone, it says nothing of an original that is not here, and once it is
+    // the receiver's own it is still not read again.
+    let alone = support::spawn_app();
+    let (_, theirs, _) = person_with_kitchen(&alone, "Nadia");
+    alone
+        .core
+        .mint_runner_key(None, "the kitchen's Runner")
+        .unwrap();
+    let bytes = bundle_of(&sender, &key, french);
+    let received = arrived(&alone, &theirs, &bytes, "Mousse au chocolat");
+    assert_eq!(head(&alone, &theirs, &received)["translation"], json!(null));
+    let still_not_read_again = |app: &support::TestApp, key: &str, branch: &str| {
+        let (_, own) = app.post_op(
+            "edit_recipe",
+            Some(key),
+            &json!({ "branch_id": branch, "note": "La nôtre." }).to_string(),
+        );
+        let (_, can) = app.post_op(
+            "can_read_recipe_again",
+            Some(key),
+            &json!({ "branch_id": own["result"]["branch_id"] }).to_string(),
+        );
+        assert_eq!(can["result"]["reason"], json!("a_translation"), "{can}");
+    };
+    still_not_read_again(&alone, &theirs, &received);
+
+    // Received alone where the original was held, then brought up to a
+    // Version of the original that never came: it is one still.
+    let later = support::spawn_app();
+    let (_, theirs, _) = person_with_kitchen(&later, "Nadia");
+    later
+        .core
+        .mint_runner_key(None, "the kitchen's Runner")
+        .unwrap();
+    receive(&later, &theirs, &bundle_of(&sender, &key, &english));
+    let (status, moved) = sender.post_op(
+        "edit_recipe",
+        Some(&key),
+        &json!({ "branch_id": english, "note": "Serve it warm." }).to_string(),
+    );
+    assert_eq!(status, 200, "{moved}");
+    let (status, caught_up) = sender.post_op(
+        "edit_recipe",
+        Some(&key),
+        &json!({
+            "branch_id": french,
+            "note": "Servez tiède.",
+            "translates_version_id": moved["result"]["version_id"],
+        })
+        .to_string(),
+    );
+    assert_eq!(status, 200, "{caught_up}");
+    let bytes = bundle_of(&sender, &key, french);
+    let received = arrived(&later, &theirs, &bytes, "Mousse au chocolat");
+    still_not_read_again(&later, &theirs, &received);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

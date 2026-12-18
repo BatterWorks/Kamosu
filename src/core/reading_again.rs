@@ -24,6 +24,9 @@ enum CannotReadAgain {
     WouldStartACopy,
     /// No agent would read it.
     NoRunner,
+    /// It is a Translation (#850). Its Source is its original's, so an agent
+    /// would read the original's page and write that Language over it.
+    ATranslation,
     /// It has been read again already, which a recipe is once, so that
     /// nobody runs up the cost of an agent on it by asking over and over.
     AlreadyReadAgain,
@@ -42,6 +45,7 @@ impl CannotReadAgain {
             CannotReadAgain::NotACoAuthor => "not_a_co_author",
             CannotReadAgain::WouldStartACopy => "would_start_a_copy",
             CannotReadAgain::NoRunner => "no_runner",
+            CannotReadAgain::ATranslation => "a_translation",
             CannotReadAgain::AlreadyReadAgain => "already_read_again",
             CannotReadAgain::NeedsTheFile => "needs_the_file",
             CannotReadAgain::NothingToRead => "nothing_to_read",
@@ -68,6 +72,12 @@ impl CannotReadAgain {
                 reason,
                 "this Kamosu has no Runner, so no agent would read the recipe again. An \
                  Operator mints a Runner Key and runs a Runner beside Kamosu first",
+            ),
+            CannotReadAgain::ATranslation => OpError::refused_because(
+                reason,
+                "this recipe is a Translation, and what there is to read is in the original's \
+                 Language, so an agent would write the original's words over it. Have the \
+                 original read again, then bring this Translation up to it",
             ),
             CannotReadAgain::AlreadyReadAgain => OpError::refused_because(
                 reason,
@@ -343,6 +353,8 @@ fn what_to_read_again(
         Some(CannotReadAgain::WouldStartACopy)
     } else if !has_runner {
         Some(CannotReadAgain::NoRunner)
+    } else if is_translation(conn, branch_id)? {
+        Some(CannotReadAgain::ATranslation)
     } else if jobs::read_again_already(conn, branch_id)? {
         Some(CannotReadAgain::AlreadyReadAgain)
     } else if from.is_some() {

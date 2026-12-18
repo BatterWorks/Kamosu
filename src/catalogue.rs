@@ -5901,6 +5901,8 @@ pub static OPERATIONS: LazyLock<Vec<Operation>> = LazyLock::new(|| {
                       that finished, or one stopped while a Runner held it, the \
                       ask is refused with reason `already_read_again`. One that \
                       failed, or was stopped while it waited, does not count. \
+                      A Translation is never read again: the ask is refused \
+                      with reason `a_translation`, so have its original read. \
                       A variation is a recipe of its own, read again once too. \
                       The agent's saves become one new Version under \
                       your Hand, so the earlier one stays in the History. Where \
@@ -5970,7 +5972,9 @@ pub static OPERATIONS: LazyLock<Vec<Operation>> = LazyLock::new(|| {
                       `not_a_co_author` when you see the recipe and do not \
                       write its Cookbook, `would_start_a_copy` when your \
                       Cookbook received it and did not write it, `no_runner` \
-                      when no agent would read it, `already_read_again` when \
+                      when no agent would read it, `a_translation` when it is \
+                      a Translation, whose original is read instead, \
+                      `already_read_again` when \
                       it has been read again already, which a recipe is once, \
                       `needs_the_file` when what \
                       it was read from is no longer kept and has to be handed \
@@ -6018,6 +6022,7 @@ pub static OPERATIONS: LazyLock<Vec<Operation>> = LazyLock::new(|| {
                     "reason": {
                         "enum": [
                             "not_a_co_author", "would_start_a_copy", "no_runner",
+                            "a_translation",
                             "already_read_again", "needs_the_file", "nothing_to_read",
                             null
                         ],
@@ -7528,8 +7533,11 @@ fn start_translation_input_schema() -> Value {
         "translates_version_id".to_string(),
         json!({
             "type": "string",
-            "description": "Which Version of the source this renders. Defaults to \
-                             where the source stands now.",
+            "description": "Which Version of the source this renders: send the \
+                             `head_version_id` `get_recipe` answered with the words you \
+                             translated, so a change saved since is counted as one \
+                             this Translation is behind. Defaults to where the \
+                             source stands now.",
         }),
     );
     map.insert("name".to_string(), json!({ "type": "string" }));

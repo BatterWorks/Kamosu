@@ -1477,6 +1477,20 @@ fn carry_chain_to(
         params![onto, from, up_to],
     )
     .map_err(|e| OpError::internal(format!("cannot carry the chain onto the new Branch: {e}")))?;
+    // What each place on the chain held before a collapse goes with it, so a
+    // Translation that renders such a Version is still measured where its
+    // source becomes this Copy (#850).
+    conn.execute(
+        "INSERT OR IGNORE INTO folded_versions (branch_id, version_id, sequence) \
+         SELECT ?1, version_id, sequence FROM folded_versions \
+          WHERE branch_id = ?2 AND (?3 IS NULL OR sequence <= ?3)",
+        params![onto, from, up_to],
+    )
+    .map_err(|e| {
+        OpError::internal(format!(
+            "cannot carry the folded Versions onto the new Branch: {e}"
+        ))
+    })?;
     // The corrections by hand made on those Versions go with them, as the
     // two recipes held them between them before the Copy (#849).
     for statement in [
@@ -2256,6 +2270,15 @@ fn fold_branch(conn: &Connection, drop: &str, keep: &str, into: &str) -> Result<
         params![drop, keep],
     )
     .map_err(|e| OpError::internal(format!("cannot move a Translation's source: {e}")))?;
+    // It may render a Version a collapse replaced, so those go along (#850).
+    // The kept chain begins with all of the other one, or is the same, so
+    // each place is the same place.
+    conn.execute(
+        "INSERT OR IGNORE INTO folded_versions (branch_id, version_id, sequence) \
+         SELECT ?2, version_id, sequence FROM folded_versions WHERE branch_id = ?1",
+        params![drop, keep],
+    )
+    .map_err(|e| OpError::internal(format!("cannot move the folded Versions: {e}")))?;
     conn.execute(
         "UPDATE OR IGNORE shopping_choices SET branch_id = ?2 WHERE branch_id = ?1",
         params![drop, keep],
