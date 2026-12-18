@@ -122,7 +122,9 @@ cooking this dish. The recipe then offers **Read it in French** at the top,
 and the translation says when the recipe it came from has changed since.
 
 The same panel says which language the recipe is written in. If Kamosu
-guessed wrong, tap the right one.
+guessed wrong, tap the right one. Kamosu reads the ingredients in the
+language you chose, keeping any amounts you corrected by hand. Other copies
+and variations keep their own language and amounts.
 
 ## Next
 

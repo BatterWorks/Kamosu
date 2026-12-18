@@ -2445,6 +2445,53 @@ pub const MIGRATIONS: &[Migration] = &[
         foreign_keys_off: false,
         then: Some(crate::core::name_the_nameless_foods),
     },
+    Migration {
+        version: 80,
+        description: "Readings belong to a Version in a Language (#848)",
+        sql: r#"
+        -- For a Bundle that recorded no occurrence Language, preserve the
+        -- Branch Language it was read in before later changes could move it.
+        UPDATE branch_versions SET language = (SELECT language FROM branches WHERE id = branch_id)
+         WHERE language IS NULL;
+        CREATE TABLE reading_languages (
+            version_id TEXT NOT NULL REFERENCES versions(id),
+            language TEXT NOT NULL,
+            PRIMARY KEY (version_id, language)
+        );
+        INSERT OR IGNORE INTO reading_languages
+          SELECT branch_versions.version_id, COALESCE(branch_versions.language, branches.language)
+            FROM branch_versions JOIN branches ON branches.id = branch_versions.branch_id;
+        INSERT OR IGNORE INTO reading_languages
+          SELECT head_version_id, language FROM branches;
+        INSERT OR IGNORE INTO reading_languages
+          SELECT id, 'unknown' FROM versions
+           WHERE NOT EXISTS (SELECT 1 FROM reading_languages WHERE version_id = versions.id);
+        UPDATE branch_versions SET language = (SELECT language FROM branches WHERE id = branch_id)
+         WHERE sequence = (SELECT MAX(sequence) FROM branch_versions AS held WHERE held.branch_id = branch_versions.branch_id);
+        ALTER TABLE readings RENAME TO old_readings;
+        CREATE TABLE readings (
+            version_id TEXT NOT NULL REFERENCES versions(id),
+            language TEXT NOT NULL,
+            line_index INTEGER NOT NULL,
+            amount TEXT,
+            unit TEXT,
+            target TEXT,
+            updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+            food_id TEXT REFERENCES foods(id),
+            lineage_id TEXT,
+            by_hand INTEGER NOT NULL DEFAULT 0,
+            PRIMARY KEY (version_id, language, line_index)
+        );
+        INSERT INTO readings
+          SELECT old_readings.version_id, reading_languages.language, line_index, amount, unit,
+                 target, updated_at, food_id, lineage_id, by_hand
+            FROM old_readings JOIN reading_languages USING (version_id);
+        DROP TABLE old_readings;
+        CREATE INDEX readings_by_lineage ON readings(lineage_id) WHERE lineage_id IS NOT NULL;
+        "#,
+        then: Some(crate::core::repair_reading_languages),
+        ..Migration::SQL_ONLY
+    },
 ];
 
 /// Migration 41's Rust half: a correction carried forward by a later save.
@@ -3034,6 +3081,55 @@ mod tests {
             read("SELECT sent_yield FROM planned_meals WHERE id = 'pm_b'"),
             [None]
         );
+    }
+
+    #[test]
+    fn migration_80_reads_shared_versions_in_each_held_language() {
+        let dir = tempfile::tempdir().unwrap();
+        {
+            let old = Db::open_with_migrations(
+                dir.path(),
+                &MIGRATIONS[..MIGRATIONS
+                    .iter()
+                    .position(|migration| migration.version == 80)
+                    .unwrap()],
+            )
+            .unwrap();
+            old.with_conn(|conn| {
+                conn.execute_batch(r#"
+                    INSERT INTO cookbooks (id, hand_id) VALUES ('c', 'h');
+                    INSERT INTO lineages (id) VALUES ('l');
+                    INSERT INTO versions (id, content) VALUES ('v', '{"title":"Soupe","ingredients":[{"kind":"ingredient","text":"1,250 kg de pommes de terre"},{"kind":"ingredient","text":"1,300 g butter"},{"kind":"ingredient","text":"2 eetlepels boter"},{"kind":"ingredient","text":"1,500 g sugar"}]}');
+                    INSERT INTO branches (id, lineage_id, cookbook_id, hand_id, language, head_version_id) VALUES
+                        ('b_en', 'l', 'c', 'h', 'en', 'v'),
+                        ('b_fr', 'l', 'c', 'h', 'fr', 'v'),
+                        ('b_nl', 'l', 'c', 'h', 'nl', 'v');
+                    INSERT INTO branch_versions (branch_id, sequence, version_id, hand_id, language) VALUES
+                        ('b_en', 1, 'v', 'h', 'en'),
+                        ('b_fr', 1, 'v', 'h', 'fr'),
+                        ('b_nl', 1, 'v', 'h', 'nl');
+                    INSERT INTO readings (version_id, line_index, amount, unit, target, by_hand) VALUES
+                        ('v', 0, '1250', 'kg', 'pommes de terre', 0),
+                        ('v', 1, '30', 'g', 'butter', 1),
+                        ('v', 2, '2', NULL, 'eetlepels boter', 0),
+                        ('v', 3, '42', 'g', 'sugar', 0);
+                "#).unwrap();
+                Ok(())
+            }).unwrap();
+        }
+        let db = Db::open(dir.path()).unwrap();
+        db.with_conn(|conn| {
+            let amount = |language: &str, line_index: i64| -> String {
+                conn.query_row("SELECT amount FROM readings WHERE version_id = 'v' AND language = ?1 AND line_index = ?2", rusqlite::params![language, line_index], |row| row.get(0)).unwrap()
+            };
+            assert_eq!(amount("en", 0), "1250");
+            assert_eq!(amount("fr", 0), "1,250");
+            for language in ["en", "fr", "nl"] { assert_eq!(amount(language, 1), "30");
+                assert_eq!(amount(language, 3), "42", "a carried correction stays"); }
+            let unit: Option<String> = conn.query_row("SELECT unit FROM readings WHERE version_id = 'v' AND language = 'nl' AND line_index = 2", [], |row| row.get(0)).unwrap();
+            assert!(unit.is_some());
+            Ok(())
+        }).unwrap();
     }
 
     /// **Migration 79 names the Foods an Unknown-language recipe made**

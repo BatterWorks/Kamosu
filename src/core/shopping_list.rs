@@ -321,6 +321,7 @@ impl Core {
                 person_id,
                 &head.lineage_id,
                 &head.head_version_id,
+                &head.language,
                 &content,
             )?;
             Ok(json!({
@@ -700,7 +701,15 @@ pub(super) fn shopping_list(conn: &Connection, person_id: &str) -> Result<Value,
         };
         bases.push((
             entry,
-            basis_lines(conn, &reader, person_id, lineage_id, version_id, content)?,
+            basis_lines(
+                conn,
+                &reader,
+                person_id,
+                lineage_id,
+                version_id,
+                &branch_head(conn, &entry.branch_id)?.language,
+                content,
+            )?,
         ));
     }
     let gathered = bases
@@ -780,16 +789,24 @@ fn basis_lines(
     person_id: &str,
     lineage_id: &str,
     version_id: &str,
+    language: &str,
     content: &Value,
 ) -> Result<Vec<Value>, OpError> {
-    let mut lines = version_basis_lines(conn, reader, version_id, content, Reached::chosen())?;
+    let mut lines = version_basis_lines(
+        conn,
+        reader,
+        version_id,
+        language,
+        content,
+        Reached::chosen(),
+    )?;
 
     let unfolds = Unfolds::ForShopping { person_id, reader };
     let mut walk = Unfolding {
         open: vec![lineage_id.to_string()],
         ..Unfolding::default()
     };
-    unfold_components(conn, &unfolds, version_id, 1.0, &mut walk)?;
+    unfold_components(conn, &unfolds, version_id, language, 1.0, &mut walk)?;
 
     // The Components whose own written line comes off, and the ones beneath
     // which no amount can honestly be worked out. Both are held as the `path`
@@ -806,7 +823,9 @@ fn basis_lines(
         // or a repeat the walk stopped at — keeps its written line and
         // contributes nothing. `inside` holds only the ones that opened, so
         // finding this path there *is* the test.
-        let Some((_, inner_version_id)) = walk.inside.iter().find(|(at, _)| *at == path) else {
+        let Some((_, inner_version_id, inner_language)) =
+            walk.inside.iter().find(|(at, _, _)| *at == path)
+        else {
             continue;
         };
         let share = if beneath(&unmeasured, &path) {
@@ -821,6 +840,7 @@ fn basis_lines(
             conn,
             reader,
             inner_version_id,
+            inner_language,
             &component["content"],
             Reached {
                 path: &path,
@@ -930,10 +950,11 @@ fn version_basis_lines(
     conn: &Connection,
     reader: &Reader,
     version_id: &str,
+    language: &str,
     content: &Value,
     reached: Reached<'_>,
 ) -> Result<Vec<Value>, OpError> {
-    let readings = readings_to_measure(conn, version_id)?;
+    let readings = readings_to_measure(conn, version_id, language)?;
     let food_ids = readings
         .iter()
         .filter_map(|reading| reading.food_id.clone())

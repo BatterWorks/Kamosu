@@ -35113,6 +35113,47 @@ async fn a_line_changed_while_cooking_is_measured_for_the_amount_being_cooked() 
     );
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn language_readings_follow_a_cooking_after_its_recipe_is_deleted() {
+    let app = support::spawn_app();
+    let (_, key, _) = person_with_kitchen(&app, "Stéphane");
+    reads_in(&app, &key, "en", "metric");
+    let branch = shelve_recipe(
+        &app,
+        &key,
+        json!({"title": "Beef", "language": "en", "ingredients": [{"kind":"ingredient","text":"1 pound ground beef"}]}),
+    );
+    let (status, started) = app.post_op(
+        "start_attempt",
+        Some(&key),
+        &json!({"branch_id": branch}).to_string(),
+    );
+    assert_eq!(status, 200, "{started}");
+    let attempt = started["result"]["id"].clone();
+    let (status, cooked) = app.post_op("set_as_cooked", Some(&key), &json!({"attempt_id": attempt, "as_cooked": {"title": "Beef", "ingredients": [{"kind":"ingredient","text":"1 pound ground beef"}], "steps": [{"kind":"step","text":"Fry."}]}}).to_string());
+    assert_eq!(status, 200, "{cooked}");
+    let before = cooked["result"]["as_cooked"]["measured"]["ingredients"].clone();
+    assert!(before[0].as_str().unwrap().contains("455 g"), "{before}");
+    let (status, deleted) = app.post_op(
+        "delete_recipe",
+        Some(&key),
+        &json!({"branch_id": branch}).to_string(),
+    );
+    assert_eq!(status, 200, "{deleted}");
+    let (status, diary) = app.post_op("list_attempts", Some(&key), "{}");
+    assert_eq!(status, 200, "{diary}");
+    let entry = diary["result"]["attempts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|entry| entry["id"] == attempt)
+        .unwrap();
+    assert_eq!(
+        entry["as_cooked"]["measured"]["ingredients"], before,
+        "{entry}"
+    );
+}
+
 /// A recipe with a variation: a cooking of the variation is kept onto the
 /// variation, though the diary opens the recipe at the Branch the shelf does.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -42518,8 +42559,8 @@ async fn saying_a_recipe_is_english_reads_its_thousands_commas_again() {
     assert_eq!(status, 200, "{said}");
     assert_eq!(amounts(&key, &cleared), [json!(null)]);
 
-    // A Kitchen-mate saying their Copy is French changes neither recipe's
-    // amounts: the two share one Version, and the owner's is English.
+    // A Kitchen-mate saying their Copy is French reads it in French.
+    // The owner's English recipe keeps its amounts.
     let (_, mate_key, _) = person_with_kitchen(&app, "Marie");
     ask_into_kitchen(&app, &key, &kitchen_id, &mate_key);
     let (status, said) = app.post_op(
@@ -42530,8 +42571,266 @@ async fn saying_a_recipe_is_english_reads_its_thousands_commas_again() {
     assert_eq!(status, 200, "{said}");
     let copy = said["result"]["branch_id"].as_str().unwrap();
     assert_ne!(copy, branch_id, "{said}");
-    assert_eq!(amounts(&mate_key, copy), [json!("1020"), json!("1,300")]);
+    assert_eq!(amounts(&mate_key, copy), [json!("1,020"), json!("1,300")]);
     assert_eq!(amounts(&key, &branch_id), [json!("1020"), json!("1,300")]);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn language_readings_follow_the_guess_when_it_settles() {
+    let app = support::spawn_app();
+    let (_, key, _) = person_with_kitchen(&app, "Stéphane");
+    let branch = shelve_recipe(
+        &app,
+        &key,
+        json!({
+            "title": "Lait", "ingredients": [{"kind": "ingredient", "text": "1,250 l de lait"}]
+        }),
+    );
+    let before = recipe_of(&app, &key, &branch);
+    assert_eq!(before["language"], "en", "{before}");
+    assert_eq!(before["versions"][0]["readings"][0]["amount"], "1250");
+    let (status, saved) = app.post_op("edit_recipe", Some(&key), &json!({
+        "branch_id": branch, "steps": [
+            {"kind": "step", "text": "Faire chauffer le lait dans une grande casserole."},
+            {"kind": "step", "text": "Ajouter le sucre et mélanger doucement jusqu'à ce que le lait soit chaud."}
+        ]
+    }).to_string());
+    assert_eq!(status, 200, "{saved}");
+    assert_eq!(saved["result"]["language"], "fr", "{saved}");
+    let after = recipe_of(&app, &key, &branch);
+    assert_eq!(
+        after["versions"].as_array().unwrap().last().unwrap()["readings"][0]["amount"],
+        "1,250",
+        "{after}"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn language_readings_follow_an_older_version_into_a_variation_copy_or_restore() {
+    let app = support::spawn_app();
+    let (_, key, kitchen) = person_with_kitchen(&app, "Stéphane");
+    let branch = shelve_recipe(
+        &app,
+        &key,
+        json!({
+            "language": "en", "title": "Soupe", "ingredients": [
+                {"kind": "ingredient", "text": "1,250 kg de pommes de terre"},
+                {"kind": "ingredient", "text": "1,300 g butter"}
+            ]
+        }),
+    );
+    let first = recipe_of(&app, &key, &branch)["head_version_id"].clone();
+    let (status, set) = app.post_op(
+        "set_reading",
+        Some(&key),
+        &json!({
+            "branch_id": branch, "line_index": 1, "amount": "30", "unit": "g", "target": "butter"
+        })
+        .to_string(),
+    );
+    assert_eq!(status, 200, "{set}");
+    backdate_branch_head(&app, &branch);
+    let (status, saved) = app.post_op(
+        "edit_recipe",
+        Some(&key),
+        &json!({
+            "branch_id": branch, "title": "Soupe d'hiver"
+        })
+        .to_string(),
+    );
+    assert_eq!(status, 200, "{saved}");
+    let (status, said) = app.post_op(
+        "set_recipe_language",
+        Some(&key),
+        &json!({
+            "branch_id": branch, "language": "fr"
+        })
+        .to_string(),
+    );
+    assert_eq!(status, 200, "{said}");
+    let (_, mate, _) = person_with_kitchen(&app, "Marie");
+    ask_into_kitchen(&app, &key, &kitchen, &mate);
+    for (operation, credential) in [
+        ("start_variation", &key),
+        ("keep_version_as_copy", &mate),
+        ("put_back_version", &key),
+    ] {
+        let mut input = json!({"branch_id": branch, "version_id": first});
+        if operation != "put_back_version" {
+            input["name"] = json!("Classic");
+        }
+        let (status, result) = app.post_op(operation, Some(credential), &input.to_string());
+        assert_eq!(status, 200, "{operation}: {result}");
+        let held = result["result"]["branch_id"].as_str().unwrap();
+        let recipe = recipe_of(&app, credential, held);
+        assert_eq!(recipe["language"], "fr", "{recipe}");
+        let readings = &recipe["versions"].as_array().unwrap().last().unwrap()["readings"];
+        assert_eq!(readings[0]["amount"], "1,250", "{operation}: {recipe}");
+        assert_eq!(readings[1]["amount"], "30", "{operation}: {recipe}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn language_readings_follow_the_branch_when_measuring_and_reading_the_library_again() {
+    let app = support::spawn_app();
+    let (operator, _) = operator_with_kitchen(&app);
+    let (_, key, kitchen) = person_with_kitchen(&app, "Camille");
+    app.post_op(
+        "set_reading_preferences",
+        Some(&key),
+        &json!({"reading_measures": "metric", "reading_language": "en"}).to_string(),
+    );
+    let branch = shelve_recipe(
+        &app,
+        &key,
+        json!({
+            "language": "en", "title": "Beef and butter", "ingredients": [
+                {"kind": "ingredient", "text": "1 pound ground beef"},
+                {"kind": "ingredient", "text": "2 eetlepels boter"},
+                {"kind": "ingredient", "text": "1,020 g flour"}
+            ]
+        }),
+    );
+    let (status, varied) = app.post_op(
+        "start_variation",
+        Some(&key),
+        &json!({"branch_id": branch, "name": "Variation"}).to_string(),
+    );
+    assert_eq!(status, 200, "{varied}");
+    let variation = varied["result"]["branch_id"].as_str().unwrap();
+    let (status, said) = app.post_op(
+        "set_recipe_language",
+        Some(&key),
+        &json!({"branch_id": variation, "language": "nl"}).to_string(),
+    );
+    assert_eq!(status, 200, "{said}");
+    let (_, mate, _) = person_with_kitchen(&app, "Marie");
+    ask_into_kitchen(&app, &key, &kitchen, &mate);
+    let (status, said) = app.post_op(
+        "set_recipe_language",
+        Some(&mate),
+        &json!({"branch_id": branch, "language": "fr"}).to_string(),
+    );
+    assert_eq!(status, 200, "{said}");
+    let copy = said["result"]["branch_id"].as_str().unwrap();
+    let verify = || {
+        let original = recipe_of(&app, &key, &branch);
+        let head = original["versions"].as_array().unwrap().last().unwrap();
+        assert!(
+            head["measured"]["ingredients"][0]
+                .as_str()
+                .unwrap()
+                .contains("455 g"),
+            "{original}"
+        );
+        assert_eq!(head["readings"][2]["amount"], "1020", "{original}");
+        let dutch = recipe_of(&app, &key, variation);
+        let head = dutch["versions"].as_array().unwrap().last().unwrap();
+        assert!(!head["readings"][1]["unit"].is_null(), "{dutch}");
+        let french = recipe_of(&app, &mate, copy);
+        assert_eq!(
+            french["versions"].as_array().unwrap().last().unwrap()["readings"][2]["amount"],
+            "1,020",
+            "{french}"
+        );
+        let (status, basis) = app.post_op(
+            "shopping_basis",
+            Some(&key),
+            &json!({"branch_id": branch}).to_string(),
+        );
+        assert_eq!(status, 200, "{basis}");
+        assert_eq!(
+            basis["result"]["lines"][0]["food"]["unit_id"], "pound",
+            "{basis}"
+        );
+        assert_eq!(
+            basis["result"]["lines"][2]["food"]["amount"], 1020.0,
+            "{basis}"
+        );
+        let (status, scaled) = app.post_op(
+            "get_recipe",
+            Some(&key),
+            &json!({"branch_id": branch, "wanted_yield": {"amount": "2", "noun": ""}}).to_string(),
+        );
+        assert_eq!(status, 200, "{scaled}");
+        let english = scaled["result"]["versions"]
+            .as_array()
+            .unwrap()
+            .last()
+            .unwrap()["measured"]["ingredients"][2]
+            .as_str()
+            .unwrap();
+        assert!(
+            english.contains("2040 g") || english.contains("2.04 kg"),
+            "{english}"
+        );
+        let (status, basis) = app.post_op(
+            "shopping_basis",
+            Some(&mate),
+            &json!({"branch_id": copy}).to_string(),
+        );
+        assert_eq!(status, 200, "{basis}");
+        assert_eq!(
+            basis["result"]["lines"][2]["food"]["amount"], 1.02,
+            "{basis}"
+        );
+    };
+    verify();
+    let (status, asked) = app.post_op("reread_ingredient_lines", Some(&operator), "{}");
+    assert_eq!(status, 200, "{asked}");
+    let finished = support::wait_terminal(
+        &app,
+        Some(&operator),
+        asked["result"]["job_id"].as_str().unwrap(),
+    );
+    assert_eq!(finished["status"], "completed", "{finished}");
+    verify();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn language_readings_follow_a_bundle_sent_again_after_a_language_change() {
+    let there = support::spawn_app();
+    let (_, key, _) = person_with_kitchen(&there, "Stéphane");
+    let branch = shelve_recipe(
+        &there,
+        &key,
+        json!({"language": "en", "title": "Soupe", "ingredients": [
+            {"kind": "ingredient", "text": "1,250 kg de pommes de terre"},
+            {"kind": "ingredient", "text": "1,300 g butter"}
+        ]}),
+    );
+    let here = support::spawn_app();
+    let receiver = a_receiver(&here);
+    let first = receive(&here, &receiver, &bundle_of(&there, &key, &branch));
+    let held = landed_as(&first, &branch);
+    let (status, corrected) = here.post_op("set_reading", Some(&receiver), &json!({"branch_id": held, "line_index": 1, "amount": "30", "unit": "g", "target": "butter"}).to_string());
+    assert_eq!(status, 200, "{corrected}");
+    let (status, corrected) = there.post_op("set_reading", Some(&key), &json!({"branch_id": branch, "line_index": 1, "amount": "42", "unit": "g", "target": "butter"}).to_string());
+    assert_eq!(status, 200, "{corrected}");
+    let (status, said) = there.post_op(
+        "set_recipe_language",
+        Some(&key),
+        &json!({"branch_id": branch, "language": "fr"}).to_string(),
+    );
+    assert_eq!(status, 200, "{said}");
+    let report = receive(&here, &receiver, &bundle_of(&there, &key, &branch));
+    assert_eq!(
+        arrived_row(&report, &branch)["status"],
+        "extended",
+        "{report}"
+    );
+    let recipe = recipe_of(&here, &receiver, &held);
+    assert_eq!(recipe["language"], "fr", "{recipe}");
+    let head = recipe["versions"].as_array().unwrap().last().unwrap();
+    assert_eq!(head["readings"][0]["amount"], "1,250", "{recipe}");
+    assert_eq!(head["readings"][1]["amount"], "30", "{recipe}");
+    let fresh = support::spawn_app();
+    let fresh_key = a_receiver(&fresh);
+    let first = receive(&fresh, &fresh_key, &bundle_of(&there, &key, &branch));
+    let fresh_branch = landed_as(&first, &branch);
+    let fresh_recipe = recipe_of(&fresh, &fresh_key, &fresh_branch);
+    let head = fresh_recipe["versions"].as_array().unwrap().last().unwrap();
+    assert_eq!(head["readings"][1]["amount"], "42", "{fresh_recipe}");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

@@ -364,7 +364,14 @@ fn gather_sheet(
         open: vec![lineage_id.clone()],
         ..Unfolding::default()
     };
-    unfold_components(conn, &unfolds, &head_version_id, scale, &mut walk)?;
+    unfold_components(
+        conn,
+        &unfolds,
+        &head_version_id,
+        &language,
+        scale,
+        &mut walk,
+    )?;
     // Which Language each Component is held in, so the page can mark one that
     // is not its own (ADR 0023).
     for component in &mut walk.found {

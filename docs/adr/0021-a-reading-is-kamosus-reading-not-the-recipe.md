@@ -8,6 +8,8 @@ Where a Reading points at a **Food**, the Bundle carries the Food's **names — 
 
 This **sharpens** [ADR 0004](./0004-one-lineage-many-branches.md) rather than reversing it. That ADR says a Version is named by a fingerprint "of the recipe state alone" and never says whether a Reading is part of the state. It is not.
 
+**Amended by [#848](https://github.com/BatterWorks/Kamosu/issues/848).** A Version holds Readings in each Language in which it is read. A new Language re-reads only the automatic interpretations that differ, keeping corrections by hand. A Bundle of a Version already held in that Language keeps the local Readings. One arriving in a new Language carries the local Readings into it on the same rules. The library re-read visits each held Language of each Version.
+
 ## Why
 
 - **A Reading is largely produced by a parser, and a parser is a moving part.** [#3](https://github.com/BatterWorks/Kamosu/issues/3) put ingredient parsing in a separate worker process. Inside the fingerprint, two people who fix the same typo in the same Step independently — words now identical, so they must converge — are reported as **diverged** if their two parsers read `1 c. crème` even slightly differently. Neither can see why, because what is on screen is the same on both sides.
@@ -27,7 +29,7 @@ This **sharpens** [ADR 0004](./0004-one-lineage-many-branches.md) rather than re
 
 ## Consequences
 
-- **When a Version you already hold arrives carrying different Readings, yours stay.** One rule, and the same shape [ADR 0015](./0015-a-name-is-not-identification-it-is-a-reminder.md) accepted for two authorship claims on one Version.
+- **When a Version you already hold arrives carrying different Readings in a held Language, yours stay.** One rule, and the same shape [ADR 0015](./0015-a-name-is-not-identification-it-is-a-reminder.md) accepted for two authorship claims on one Version.
 - **A parser upgrade cannot re-fingerprint the library**, because Readings are stored when written and never silently recomputed. This is the practical reason the decision matters, not a side effect.
 - **A re-read someone asks for is not a silent recomputation** ([#166](https://github.com/BatterWorks/Kamosu/issues/166)). The Operator can have the whole library read again with the current reader, and it reports every Reading it changed. It replaces only the reader's own work: a Reading a person set is marked as theirs and left exactly as it is.
 - **[#20](https://github.com/BatterWorks/Kamosu/issues/20) receives exactly what it needs and nothing misleading**: a set of names per Food, in up to three Languages, with no identity claim attached. What to do with them — match automatically, offer for confirmation, or always land as new — is that ticket's to decide.
