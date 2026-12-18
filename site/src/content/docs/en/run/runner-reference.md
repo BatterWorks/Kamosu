@@ -47,7 +47,8 @@ These are the Jobs that go to an agent, once a Runner Key exists:
 - Pasted text, a PDF (a scan included), a photo of a page or a video's link,
   from **Add a recipe** on Recipes, under *Kamosu's AI reads it for you*. The
   recipe appears when the agent creates it.
-- A recipe a Co-author asks to have read again, from its page.
+- A recipe a Co-author asks to have read again, from its page. A translation
+  is not read again, only the recipe it came from.
 
 ## What the published agent is
 

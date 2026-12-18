@@ -4569,6 +4569,7 @@ describe('reading the recipe again (#279)', () => {
 		['a recipe received and never changed', 'would_start_a_copy'],
 		['a recipe with nothing to read again', 'nothing_to_read'],
 		['a recipe read again already', 'already_read_again'],
+		['a translation, whose link is the original’s page (#850)', 'a_translation'],
 	] as const)('offers nothing to %s', async (_, reason) => {
 		const { kamosu } = renderRecipe(
 			forked({

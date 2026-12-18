@@ -153,7 +153,7 @@ What an agent's **Job** reads when that is not a link: a PDF, pasted text, or on
 _Avoid_: Attachment, upload, source file, scan
 
 **Read Again**:
-A Co-author asking for an **Agent** to read a recipe a second time, from its **Original** or from its **Source**'s link. What the agent saves is one new **Version** under the asker's **Hand**, with the one before it kept in the History. A recipe is read again once. Not to be confused with an Operator having the library's **Readings** read again, which reads Ingredient Lines and makes no Version (ADR 0048, as amended by #279).
+A Co-author asking for an **Agent** to read a recipe a second time, from its **Original** or from its **Source**'s link. What the agent saves is one new **Version** under the asker's **Hand**, with the one before it kept in the History. A recipe is read again once, and a **Translation** never, since what there is to read is in its original's Language. Not to be confused with an Operator having the library's **Readings** read again, which reads Ingredient Lines and makes no Version (ADR 0048, as amended by #279).
 _Avoid_: Re-import, refresh, rescan, retry
 
 **Export**:

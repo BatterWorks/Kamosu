@@ -2,7 +2,7 @@
 
 A recipe in another language is not another recipe and not a second copy of the text inside one recipe. It is a **Branch** of the same **Lineage**, carrying a **Language**.
 
-Each Version on a translation Branch records, alongside its parent, the Version of the source Branch it **translates**. That pointer moves forward every time the translation is brought up to date, so how far behind a translation has fallen is arithmetic over current facts rather than a flag anyone maintains.
+Each Version on a translation Branch records, alongside its parent, the Version of the source Branch it **translates**. That pointer moves forward every time the translation is brought up to date, so how far behind a translation has fallen is arithmetic over current facts rather than a flag anyone maintains. _(Amended by [#850](https://github.com/BatterWorks/Kamosu/issues/850): **a translation may name a Version its source replaced.** A source saved again within the hour replaces its newest Version in place, perhaps while somebody is translating it. The translation names the Version it was written from all the same, and is behind the one that took its place. A Bundle carries the replaced Version with the translation that names it.)_
 
 **Language** is a property of a Branch, may be **Unknown**, and is detected from the recipe's full text on save: set when absent, offered when it disagrees with an existing label, never changed silently.
 

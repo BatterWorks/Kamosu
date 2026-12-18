@@ -408,6 +408,9 @@ impl Core {
                         }
                     }
                 };
+                if let Fate::Placed { branch_id, .. } = &fate {
+                    keep_carried_folds(conn, branch_id, record)?;
+                }
                 if !matches!(fate, Fate::Refused(_)) {
                     transaction
                         .commit()
@@ -820,6 +823,11 @@ fn bundle_contents(
     for translation in &mut carried[1..translations_end] {
         translation.record["translates_branch_id"] = shared_travelling_id.clone();
     }
+    let rendered: Vec<String> = order[1..translations_end].to_vec();
+    let folded = folded_versions_rendered(conn, branch_id, &rendered)?;
+    if !folded.is_empty() {
+        carried[0].record["folded_versions"] = json!(folded);
+    }
 
     let mut hashes: Vec<String> = Vec::new();
     for branch in &carried {
@@ -847,6 +855,72 @@ fn bundle_contents(
         missing_photographs: Vec::new(),
     };
     Ok((contents, hashes))
+}
+
+/// The Versions a collapse replaced on `branch_id` that one of these
+/// Translations renders, as the Bundle carries them (#850): its place on the
+/// chain and its words. Without them a receiver has nothing for the
+/// Translation to point at, and a stale Translation travels labelled
+/// (ADR 0006). One that nobody rendered is never carried.
+fn folded_versions_rendered(
+    conn: &Connection,
+    branch_id: &str,
+    translations: &[String],
+) -> Result<Vec<Value>, OpError> {
+    let failed = |e| OpError::internal(format!("cannot read what a Translation renders: {e}"));
+    let mut statement = conn
+        .prepare(
+            "SELECT folded.version_id, folded.sequence, versions.content \
+               FROM folded_versions AS folded JOIN versions ON versions.id = folded.version_id \
+              WHERE folded.branch_id = ?1 \
+                AND EXISTS (SELECT 1 FROM branch_versions AS translation \
+                             WHERE translation.branch_id IN (SELECT value FROM json_each(?2)) \
+                               AND translation.translates_version_id = folded.version_id) \
+              ORDER BY folded.sequence, folded.version_id",
+        )
+        .map_err(failed)?;
+    let rows: Vec<(String, i64, String)> = statement
+        .query_map(params![branch_id, json!(translations).to_string()], |row| {
+            Ok((row.get(0)?, row.get(1)?, row.get(2)?))
+        })
+        .map_err(failed)?
+        .collect::<Result<_, _>>()
+        .map_err(failed)?;
+    rows.into_iter()
+        .map(|(version_id, sequence, content)| {
+            let content: Value = serde_json::from_str(&content).map_err(|e| {
+                OpError::internal(format!("a Version's content is unreadable: {e}"))
+            })?;
+            Ok(json!({ "version_id": version_id, "sequence": sequence, "content": content }))
+        })
+        .collect()
+}
+
+/// Keep the folded Versions a Bundle carried, on the Branch just placed, so
+/// the Translations after it have them to point at (#850). One whose content
+/// is not what its id says, or whose place the chain does not have, is passed
+/// over: it costs a Translation's count and nothing else.
+fn keep_carried_folds(conn: &Connection, branch_id: &str, record: &Value) -> Result<(), OpError> {
+    let failed = |e| OpError::internal(format!("cannot keep a folded Version: {e}"));
+    for folded in record["folded_versions"].as_array().into_iter().flatten() {
+        let (id, text) = stored_version(&folded["content"]);
+        if folded["version_id"].as_str() != Some(id.as_str()) {
+            continue;
+        }
+        conn.execute(
+            "INSERT OR IGNORE INTO versions (id, content) VALUES (?1, ?2)",
+            params![id, text],
+        )
+        .map_err(failed)?;
+        conn.execute(
+            "INSERT OR IGNORE INTO folded_versions (branch_id, version_id, sequence) \
+             SELECT branch_id, ?2, sequence FROM branch_versions \
+              WHERE branch_id = ?1 AND sequence = ?3",
+            params![branch_id, id, folded["sequence"].as_i64()],
+        )
+        .map_err(failed)?;
+    }
+    Ok(())
 }
 
 /// Say that a Bundle carried away the head of every Branch it holds (#328).
@@ -1227,8 +1301,10 @@ impl Fate {
 /// names one it carried and that Branch was placed (#570): `placed_at` holds
 /// each placed Branch's Local id by its Travelling id. A Translation that
 /// names none, as every Bundle written before did, or names one refused here,
-/// records nothing and is measured as before. One already held keeps what it
-/// had.
+/// is measured as before. Where the Version it renders is not here either, it
+/// records that Version's id instead: no Branch answers to it, so it changes no
+/// measure, and it is all that still says this is a Translation (#850). One
+/// already held keeps what it had, and records that id only where it had none.
 ///
 /// A Branch placed here is the sender's writing, and **arrives**: the first
 /// change to it starts a Branch of the receiver's own. The one exception is a
@@ -1271,6 +1347,14 @@ fn place_carried_branch(
         title: title.to_string(),
     };
 
+    let missing_source = match versions
+        .last()
+        .and_then(|version| version["translates_version_id"].as_str())
+    {
+        Some(rendered) if !version_is_stored(conn, rendered)? => Some(rendered),
+        _ => None,
+    };
+
     let (branch_id, verdict) = match receiving(conn, cookbook_id, record)? {
         Receiving::Held {
             branch_id, verdict, ..
@@ -1308,7 +1392,8 @@ fn place_carried_branch(
             };
             let translated_from = record["translates_branch_id"]
                 .as_str()
-                .and_then(|carried| placed_at.get(carried));
+                .and_then(|carried| placed_at.get(carried))
+                .map_or(missing_source, |placed| Some(placed.as_str()));
             // The origin address is a hint and stays one: stored as it came, never
             // fetched, and carried on unchanged by every reshare (ADR 0020).
             conn.execute(
@@ -1363,9 +1448,16 @@ fn place_carried_branch(
         // The Language a Bundle carries is the sender's, never a guess here
         // (#321).
         "UPDATE branches SET head_version_id = ?1, language = ?2, language_guessed = 0, \
-                origin_address = COALESCE(?3, origin_address) \
+                origin_address = COALESCE(?3, origin_address), \
+                translated_from_branch_id = COALESCE(translated_from_branch_id, ?5) \
           WHERE id = ?4",
-        params![head_version_id, language, origin_address, branch_id],
+        params![
+            head_version_id,
+            language,
+            origin_address,
+            branch_id,
+            missing_source
+        ],
     )
     .map_err(|e| OpError::internal(format!("cannot move Branch head: {e}")))?;
     // Its cookings read in the Language it now says (#883).
@@ -1373,6 +1465,16 @@ fn place_carried_branch(
     follow_written_yield(conn, &branch_id, head_version_id)?;
     remember_arrived_hands(conn, record)?;
     Ok(placed("extended", &branch_id))
+}
+
+/// Whether this instance has a Version's words, on whatever Branch or none.
+fn version_is_stored(conn: &Connection, version_id: &str) -> Result<bool, OpError> {
+    conn.query_row(
+        "SELECT EXISTS (SELECT 1 FROM versions WHERE id = ?1)",
+        params![version_id],
+        |row| row.get(0),
+    )
+    .map_err(|e| OpError::internal(format!("cannot read Version: {e}")))
 }
 
 /// Write carried Versions onto a Branch's chain, each at the sequence it
@@ -1397,15 +1499,8 @@ fn write_carried_versions(
     for (index, version) in versions.iter().enumerate() {
         let version_id = version["version_id"].as_str().unwrap_or_default();
         let translates = match version["translates_version_id"].as_str() {
-            Some(id) => conn
-                .query_row(
-                    "SELECT id FROM versions WHERE id = ?1",
-                    params![id],
-                    |row| row.get::<_, String>(0),
-                )
-                .optional()
-                .map_err(|e| OpError::internal(format!("cannot read Version: {e}")))?,
-            None => None,
+            Some(id) if version_is_stored(conn, id)? => Some(id),
+            _ => None,
         };
         let language = version["language"]
             .as_str()

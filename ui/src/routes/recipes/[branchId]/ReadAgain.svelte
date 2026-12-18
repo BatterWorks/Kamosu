@@ -9,9 +9,9 @@
 	each time (never from the phone, `reads.ts`). Everyone else sees nothing
 	here: someone who sees the recipe through a Kitchen, an instance with no
 	Runner, a recipe with nothing to read again, one received and never
-	changed, and one already read again, which a recipe is once (#279). The
-	page draws none of it while an agent's Job stands on the recipe, since the
-	card above Cook this says so.
+	changed, a translation (#850), and one already read again, which a recipe
+	is once (#279). The page draws none of it while an agent's Job stands on
+	the recipe, since the card above Cook this says so.
 
 	**It asks in place.** Reading again takes an agent minutes and costs
 	whoever runs it, so the first press says so and asks; the second sends.

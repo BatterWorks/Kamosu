@@ -426,7 +426,7 @@ impl Core {
                 .as_deref()
                 .filter(|_| translates_version_id != head_translates);
             let source_language = renders_anew.map(|version| {
-                source_occurrence(conn, &lineage_id, branch_id, version)?.map(|(source, _)| version_language_on_branch(conn, &source, version).map(|language| (source, language))).transpose()
+                source_occurrence(conn, &lineage_id, branch_id, version)?.map(|(source, _)| language_held_or_folded(conn, &source, version).map(|language| (source, language))).transpose()
             }).transpose()?.flatten();
             let foods_created = foods_created_json(
                 &read_unread_lines(

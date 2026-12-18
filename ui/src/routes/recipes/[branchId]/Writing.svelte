@@ -1214,7 +1214,13 @@
 			// shape and are read apart rather than merged (#106, ADR 0006).
 			const answered = translatingInto
 				? {
-						...(await kamosu.startTranslation({ ...common, language: translatingInto })),
+						// The Version these words render, so a change saved to the
+						// original meanwhile is one this is behind (#850).
+						...(await kamosu.startTranslation({
+							...common,
+							language: translatingInto,
+							translates_version_id: openedFrom,
+						})),
 						// A Translation's first Version is its own first Version:
 						// it joins nothing and forks nothing, and it declared the
 						// Language it is in, so there is no offer to make.

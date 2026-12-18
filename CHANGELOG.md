@@ -45,6 +45,8 @@
 - Correcting how Kamosu read an ingredient, or which ingredients a step uses, changes your recipe and the recipes you can see that are written the same, and no one else's. Before, a cook in another Cookbook who wrote the same recipe word for word had their amounts changed by your correction. [#849]
 - A correction stays when you save the recipe back to words it once had, or put an older version back, and when a save trims a space from the end of a line. Made while someone else saved the recipe, it lands on the line you corrected, or is not saved when that line itself changed. Before, the correction was undone, or landed on another line. [#849]
 - An amount typed into a correction with a thousands separator, `1,500` g in an English recipe, is kept as fifteen hundred. Before, it was kept as 1.5. [#849]
+- A translation written while its original changed says it is behind that change. Before, it said it was up to date, and the change never reached it. An agent says which version it translated with `translates_version_id` in `start_translation`, which no longer refuses one the original replaced within the hour. [#850]
+- **Read it again** is no longer offered on a translation, and `read_recipe_again` refuses one with reason `a_translation`. Before, the AI agent read the original's page and wrote the original's language over the translation. [#850]
 - Kamosu's image runs on the newest distroless base, with Debian's fixes to glibc and OpenSSL, and the agent's image is built again with the fixes Alpine has published since, among them sqlite's and dbus's. [#881]
 
 [#830]: https://github.com/BatterWorks/Kamosu/issues/830
@@ -64,6 +66,7 @@
 [#847]: https://github.com/BatterWorks/Kamosu/issues/847
 [#848]: https://github.com/BatterWorks/Kamosu/issues/848
 [#849]: https://github.com/BatterWorks/Kamosu/issues/849
+[#850]: https://github.com/BatterWorks/Kamosu/issues/850
 [#881]: https://github.com/BatterWorks/Kamosu/pull/881
 [#883]: https://github.com/BatterWorks/Kamosu/issues/883
 
