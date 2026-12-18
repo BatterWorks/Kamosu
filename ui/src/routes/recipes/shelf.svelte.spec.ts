@@ -104,6 +104,7 @@ const shelfTag = (id: string, name: string, recipes: number, cookbook_id = 'c_1'
 	language: 'en',
 	names: [{ language: 'en', name }],
 	recipes,
+	own_recipes: recipes,
 	language_fallback: false,
 });
 
@@ -569,6 +570,7 @@ describe('the recipes screen', () => {
 						language: 'en',
 						names: [{ language: 'en', name: 'weeknight' }],
 						recipes: 12,
+						own_recipes: 12,
 						language_fallback: true,
 					},
 				],
@@ -779,6 +781,7 @@ describe('the recipes screen', () => {
 						language: 'fr',
 						names: [{ language: 'fr', name: 'mijoté' }],
 						recipes: 7,
+						own_recipes: 7,
 						// The Core says this, not the screen (#104).
 						language_fallback: true,
 					},
@@ -3449,6 +3452,12 @@ describe('the recipes screen offline', () => {
 		// Folded as Kamosu folds a search: no capitals, no accents.
 		await fireEvent.input(screen.getByRole('searchbox'), { target: { value: 'creme' } });
 		await vi.waitFor(() => expect(titles()).toEqual(['Crème brûlée']));
+
+		// Every word, in any order, however its apostrophe was typed (#851).
+		await fireEvent.input(screen.getByRole('searchbox'), { target: { value: '"tart" marc\'s' } });
+		await vi.waitFor(() => expect(titles()).toEqual(['Marc’s Tart']));
+		await fireEvent.input(screen.getByRole('searchbox'), { target: { value: 'soup  miso' } });
+		await vi.waitFor(() => expect(titles()).toEqual(['Miso Soup']));
 
 		await fireEvent.input(screen.getByRole('searchbox'), { target: { value: 'osso buco' } });
 		expect(await screen.findByText('Nothing called “osso buco”')).toBeInTheDocument();

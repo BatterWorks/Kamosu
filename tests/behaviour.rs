@@ -6898,6 +6898,175 @@ async fn a_tag_counts_its_recipes_as_the_shelf_counts_them() {
     assert_eq!(tags["tags"][0]["recipes"], json!(2));
 }
 
+/// A word listed once filters to every recipe filed under it, whatever Language
+/// each Cookbook named it in, and the number beside it is the number the shelf
+/// shows (#851). What changing the Tag reaches is another number: this
+/// Cookbook's recipes alone.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_word_in_two_languages_is_one_filter_and_its_count_is_the_shelfs() {
+    let app = support::spawn_app();
+    let (_, key, kitchen_id) = person_with_kitchen(&app, "Stéphane");
+    let (_, mate_key, _) = person_with_kitchen(&app, "Marc");
+    let (_, stranger_key, _) = person_with_kitchen(&app, "Hélène");
+    let (_, club_key, club_id) = person_with_kitchen(&app, "Camille");
+    ask_into_kitchen(&app, &key, &kitchen_id, &mate_key);
+    // A second Kitchen, seeing the reader's Cookbook and one the first does not.
+    ask_into_kitchen(&app, &club_key, &club_id, &key);
+
+    let mine = tag_in(&app, &key, "en", "Pâtisserie");
+    let theirs = tag_in(&app, &mate_key, "fr", "pâtisserie");
+    let bread = tag_in(&app, &mate_key, "fr", "Pain");
+    // The same word in the same Language, kept by another Cookbook.
+    let clubs = tag_in(&app, &club_key, "en", "Pâtisserie");
+    let strangers = tag_in(&app, &stranger_key, "en", "Pâtisserie");
+    for (who, tag, title) in [
+        (&key, &mine, "Éclairs"),
+        (&mate_key, &theirs, "Saint-honoré"),
+        (&mate_key, &theirs, "Tarte au citron"),
+        (&mate_key, &bread, "Baguette"),
+        (&club_key, &clubs, "Paris-Brest"),
+        (&stranger_key, &strangers, "Religieuses"),
+    ] {
+        let branch = recipe_in(&app, who, title);
+        file_under(&app, who, &branch, tag, true);
+    }
+
+    let listed = |input: Value| {
+        let (status, answer) = app.post_op("list_tags", Some(&key), &input.to_string());
+        assert_eq!(status, 200, "{answer}");
+        answer["result"]["tags"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|tag| tag["name"].as_str().unwrap().to_lowercase() == "pâtisserie")
+            .cloned()
+            .collect::<Vec<_>>()
+    };
+    let cookbook_of = |tag: &str| {
+        listed(json!({ "everywhere": true }))
+            .iter()
+            .chain(&listed(json!({})))
+            .find(|held| held["id"] == json!(tag))
+            .unwrap()["cookbook_id"]
+            .clone()
+    };
+    let own = cookbook_of(&mine);
+
+    // The whole shelf, one Kitchen's and one Cookbook's each list the word
+    // once, and each count is what that shelf shows under it.
+    for (reach, filter, shown) in [
+        (json!({}), json!({}), 4),
+        (json!({ "everywhere": true }), json!({}), 4),
+        (
+            json!({ "kitchen_id": kitchen_id }),
+            json!({ "kitchen_id": kitchen_id }),
+            3,
+        ),
+        (
+            json!({ "kitchen_id": club_id }),
+            json!({ "kitchen_id": club_id }),
+            2,
+        ),
+        (
+            json!({ "cookbook_id": own }),
+            json!({ "cookbook_id": own }),
+            1,
+        ),
+    ] {
+        let words = listed(reach.clone());
+        assert_eq!(words.len(), 1, "{reach}: {words:?}");
+        assert_eq!(words[0]["recipes"], json!(shown), "{reach}");
+        assert_eq!(words[0]["own_recipes"], json!(1), "{reach}");
+        let mut asked = filter;
+        asked["tag_id"] = words[0]["id"].clone();
+        assert_eq!(shelf(&app, &key, asked).len(), shown, "{reach}");
+    }
+
+    // Asked by the Kitchen-mate's own Tag, as a chip on their recipe does, it
+    // is the same filter.
+    let by_theirs = shelf(&app, &key, json!({ "tag_id": theirs }));
+    assert_eq!(
+        titles(&by_theirs),
+        ["Éclairs", "Paris-Brest", "Saint-honoré", "Tarte au citron"]
+    );
+
+    // Deleting a Tag leaves the Kitchen-mate's filing where it was.
+    let (status, deleted) = app.post_op(
+        "delete_tag",
+        Some(&key),
+        &json!({ "tag_id": mine }).to_string(),
+    );
+    assert_eq!(status, 200, "{deleted}");
+    assert_eq!(shelf(&app, &key, json!({ "tag_id": theirs })).len(), 3);
+}
+
+/// One Cookbook can keep a word twice, once per Language, as an import filing in
+/// English beside a cook filing in French leaves it. Both are the one word to
+/// the shelf, and changing either reaches its own recipes alone (#851).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn one_cookbooks_word_in_two_languages_counts_as_the_shelf_does() {
+    let app = support::spawn_app();
+    let (_, key, _) = person_with_kitchen(&app, "Stéphane");
+    for (language, title) in [("en", "Cheesecake"), ("fr", "Île flottante")] {
+        let tag = tag_in(&app, &key, language, "Dessert");
+        let branch = recipe_in(&app, &key, title);
+        file_under(&app, &key, &branch, &tag, true);
+    }
+    let (status, answer) = app.post_op("list_tags", Some(&key), "{}");
+    assert_eq!(status, 200, "{answer}");
+    let tags = answer["result"]["tags"].as_array().unwrap();
+    assert_eq!(tags.len(), 2, "{tags:?}");
+    for tag in tags {
+        assert_eq!(tag["recipes"], json!(2), "{tag}");
+        assert_eq!(tag["own_recipes"], json!(1), "{tag}");
+        assert_eq!(
+            shelf(&app, &key, json!({ "tag_id": tag["id"] })).len(),
+            2,
+            "{tag}"
+        );
+    }
+}
+
+/// A filter follows the word the reader is shown (#851). *Entrées* is a starter
+/// in French, so *Starters*, named *Entrées* there, does not take in an English
+/// *Entrées*. Asked for *Entrées* itself, the shelf shows every recipe filed
+/// under that word in any Language.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_tags_other_name_does_not_pull_in_another_languages_word() {
+    let app = support::spawn_app();
+    let (_, key, kitchen_id) = person_with_kitchen(&app, "Stéphane");
+    let (_, mate_key, _) = person_with_kitchen(&app, "Marc");
+    ask_into_kitchen(&app, &key, &kitchen_id, &mate_key);
+
+    let starters = tag_in(&app, &key, "en", "Starters");
+    let (status, named) = app.post_op(
+        "rename_tag",
+        Some(&key),
+        &json!({ "tag_id": starters, "language": "fr", "name": "Entrées" }).to_string(),
+    );
+    assert_eq!(status, 200, "{named}");
+    let mains = tag_in(&app, &mate_key, "en", "Entrées");
+    let french = tag_in(&app, &mate_key, "fr", "Entrées");
+    for (who, tag, title) in [
+        (&key, &starters, "Gougères"),
+        (&mate_key, &mains, "Pot roast"),
+        (&mate_key, &french, "Poireaux vinaigrette"),
+    ] {
+        let branch = recipe_in(&app, who, title);
+        file_under(&app, who, &branch, tag, true);
+    }
+
+    // The French name the two Cookbooks share is one word; the English is not.
+    assert_eq!(
+        titles(&shelf(&app, &key, json!({ "tag_id": starters }))),
+        ["Gougères", "Poireaux vinaigrette"]
+    );
+    assert_eq!(
+        titles(&shelf(&app, &key, json!({ "tag_id": mains }))),
+        ["Gougères", "Poireaux vinaigrette", "Pot roast"]
+    );
+}
+
 /// Whether a Tag's name is in the reader's own Language is **the Core's answer**
 /// (#104), in the same word a shelf entry already uses for the same fact.
 ///
@@ -20547,6 +20716,161 @@ async fn an_accent_left_off_still_finds_the_recipe() {
         ["Gâteau Au Chocolat"],
         "refusing this over an accent buried three presses deep is a search that looks broken"
     );
+}
+
+/// Somebody types *boeuf* on a keyboard with no œ on it, an apostrophe comes out
+/// curly or straight by the phone, and a hyphen is a matter of taste (#851).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_word_typed_another_way_still_finds_the_recipe() {
+    let app = support::spawn_app();
+    let (_person, key, _) = person_with_kitchen(&app, "Stéphane");
+    shelve(&app, &key, "Bœuf bourguignon");
+    shelve(&app, &key, "Aebleskiver");
+    shelve_recipe(
+        &app,
+        &key,
+        json!({
+            "title": "Steak night",
+            "ingredients": [
+                { "kind": "ingredient", "text": "1 T-bone" },
+                { "kind": "ingredient", "text": "huile d’olive" },
+                { "kind": "ingredient", "text": "Za'atar" },
+                { "kind": "ingredient", "text": "2 œufs" },
+            ],
+        }),
+    );
+
+    for (typed, title) in [
+        ("boeuf", "Bœuf bourguignon"),
+        ("BŒUF", "Bœuf bourguignon"),
+        ("boeuf bourguignon", "Bœuf bourguignon"),
+        ("æbleskiver", "Aebleskiver"),
+        ("oeufs", "Steak night"),
+        ("d'olive", "Steak night"),
+        ("d‘olive", "Steak night"),
+        ("za’atar", "Steak night"),
+        ("zaʼatar", "Steak night"),
+        ("t-bone", "Steak night"),
+        ("t bone", "Steak night"),
+        ("tbone", "Steak night"),
+    ] {
+        let found = shelf(&app, &key, json!({ "query": typed }));
+        assert_eq!(titles(&found), [title], "searching {typed}");
+    }
+    let found = shelf(&app, &key, json!({ "query": "oeufs" }));
+    assert_eq!(
+        found[0]["matched"]["line"],
+        json!("2 œufs"),
+        "quoted as the recipe writes it"
+    );
+}
+
+/// Every word typed has to be in the recipe, in any order and any of the places
+/// a search reads (#851). The line quoted is from the last place that was
+/// needed, since that is the one the card does not already explain.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn several_words_find_a_recipe_holding_each_of_them_anywhere() {
+    let app = support::spawn_app();
+    let (_person, key, _) = person_with_kitchen(&app, "Stéphane");
+    let dough = shelve(&app, &key, "Pizza dough");
+    shelve_recipe(
+        &app,
+        &key,
+        json!({
+            "title": "Cold noodles",
+            "note": "Better the next day.",
+            "ingredients": [
+                { "kind": "ingredient", "text": "200 g noodles" },
+                { "kind": "ingredient", "text": "1 cucumber" },
+            ],
+            "steps": [
+                { "kind": "step", "text": "Boil the noodles." },
+                { "kind": "section", "text": "To serve" },
+                { "kind": "step", "text": "Scatter with peanuts." },
+                { "kind": "step", "text": "Add cucumber and more peanuts." },
+            ],
+        }),
+    );
+    let baking = tag_in(&app, &key, "en", "baking");
+    file_under(&app, &key, &dough, &baking, true);
+
+    let search = |query: &str| shelf(&app, &key, json!({ "query": query }));
+    for typed in [
+        "dough pizza",
+        "pizza  dough",
+        "\"pizza dough\"",
+        "“dough” pizza",
+        "« dough pizza »",
+        "dough, pizza",
+    ] {
+        assert_eq!(titles(&search(typed)), ["Pizza dough"], "searching {typed}");
+    }
+
+    let matched = |query: &str| {
+        let found = search(query);
+        assert_eq!(found.len(), 1, "searching {query}: {found:#?}");
+        let matched = &found[0]["matched"];
+        (
+            matched["where"].as_str().unwrap().to_string(),
+            matched["line"].as_str().unwrap().to_string(),
+            matched["step_number"].clone(),
+        )
+    };
+    let said = |where_: &str, line: &str, step: Value| (where_.to_string(), line.to_string(), step);
+    // One word in the title, one in a Step.
+    assert_eq!(
+        matched("peanuts cold"),
+        said("step", "Scatter with peanuts.", json!(2))
+    );
+    // A Step holding both words explains more than one holding either.
+    assert_eq!(
+        matched("peanuts more"),
+        said("step", "Add cucumber and more peanuts.", json!(3))
+    );
+    // A title, a Tag and a note each count as a place.
+    assert_eq!(matched("baking dough"), said("tag", "baking", Value::Null));
+    assert_eq!(
+        matched("noodles better"),
+        said("note", "Better the next day.", Value::Null)
+    );
+
+    // One word missing is no match, and nor is a query holding no word.
+    assert!(search("pizza peanuts").is_empty());
+    assert!(search("noodles almonds").is_empty());
+    assert!(search("\"").is_empty());
+
+    // Only the words in the order of the title are its exact title.
+    shelve(&app, &key, "Dough pizza");
+    assert_eq!(
+        titles(&search("pizza dough")),
+        ["Pizza dough", "Dough pizza"]
+    );
+    assert_eq!(
+        titles(&search("\"dough  pizza\"")),
+        ["Dough pizza", "Pizza dough"]
+    );
+}
+
+/// One recipe is one entry however many Languages it is written in, so a word
+/// of one and a word of another are both words of it (#851, ADR 0006).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn words_from_a_recipe_and_its_translation_find_it_together() {
+    let app = support::spawn_app();
+    let (_person, key, _) = person_with_kitchen(&app, "Stéphane");
+    let soup = shelve_recipe(
+        &app,
+        &key,
+        json!({ "title": "Onion soup", "language": "en" }),
+    );
+    let (status, translated) = app.post_op(
+        "start_translation",
+        Some(&key),
+        &json!({ "branch_id": soup, "language": "fr", "title": "Gratinée" }).to_string(),
+    );
+    assert_eq!(status, 200, "{translated}");
+
+    let found = shelf(&app, &key, json!({ "query": "gratinee onion" }));
+    assert_eq!(titles(&found), ["Onion soup"]);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

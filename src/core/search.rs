@@ -1,6 +1,7 @@
 //! Finding a recipe: word search, and Meaning Search when an instance has
 //! turned it on (ADR 0029).
 
+use super::search_words::{Folded, SearchWords};
 use super::*;
 
 impl Core {
@@ -305,7 +306,7 @@ impl Core {
         cooking: &[&str],
     ) -> Result<Value, OpError> {
         let query = query.map(str::trim).filter(|q| !q.is_empty());
-        let needle = query.map(folded_for_search);
+        let words = query.map(SearchWords::of);
 
         // The query is embedded here, outside the database lock, because model
         // inference is tens of milliseconds and the lock is the whole
@@ -409,39 +410,22 @@ impl Core {
                 let title = content["title"].as_str().unwrap_or_default().to_string();
 
                 let hit = meaning.get(&lineage_id);
-                let matched = match &needle {
+                let matched = match &words {
                     None => None,
-                    Some(needle) => {
+                    Some(words) => {
                         // Searched across **every** Branch of this Lineage, not
-                        // only the one the card opens. A Translation is a Branch
-                        // of the same Lineage (ADR 0006), and it is that
-                        // multilingual model that makes the match: type
-                        // *chocolat* and the recipe whose English rendering you
-                        // are shown must still be found. The best rung any
-                        // Branch reaches is the one the entry carries.
-                        let mut best: Option<(u8, Value)> = None;
-                        for branch in of_lineage {
-                            let read = if branch.branch_id == shown.branch_id {
-                                content.clone()
-                            } else {
-                                version_content(conn, &branch.head_version_id)?
-                            };
-                            let branch_title = read["title"].as_str().unwrap_or_default();
-                            let found =
-                                match_recipe(conn, branch, person_id, &read, branch_title, needle)?;
-                            if let Some(found) = found
-                                && best.as_ref().is_none_or(|(rank, _)| found.0 < *rank)
-                            {
-                                best = Some(found);
-                            }
+                        // only the one the card opens, which is the first.
+                        let mut written = vec![(shown, content.clone())];
+                        for branch in &of_lineage[1..] {
+                            written.push((branch, version_content(conn, &branch.head_version_id)?));
                         }
-                        best
+                        match_recipe(conn, &written, person_id, &reading_language, words)?
                     }
                 };
 
                 // The unsearched shelf is every recipe, in one flat rank: this
                 // screen opens on it before anybody has typed anything.
-                if needle.is_none() {
+                if words.is_none() {
                     entries.push((
                         0.0,
                         folded_for_search(&title),
@@ -462,11 +446,11 @@ impl Core {
                 // scale and the better of the two both places the entry and
                 // chooses the line it quotes — so a result is always standing
                 // where the line it shows put it.
-                let words = matched
+                let by_word = matched
                     .as_ref()
                     .map(|(rank, _)| crate::meaning::word_score(*rank));
                 let sense = hit.and_then(|hit| crate::meaning::score(hit.similarity));
-                let by_words = match (words, sense) {
+                let by_words = match (by_word, sense) {
                     (None, None) => {
                         // Neither half found it. It is not on this answer — but
                         // it may still be the closest thing there is, and
@@ -491,7 +475,7 @@ impl Core {
                         }
                         continue;
                     }
-                    (Some(words), sense) => sense.is_none_or(|sense| words >= sense),
+                    (Some(by_word), sense) => sense.is_none_or(|sense| by_word >= sense),
                     (None, Some(_)) => false,
                 };
 
@@ -600,40 +584,6 @@ pub(super) fn spawn_meaning_search(core: Arc<Core>) {
             }
         }
     });
-}
-
-/// The Branches carrying one Tag, for the shelf's Tag filter (#104).
-///
-/// Read once before the shelf's loop rather than asked per Lineage: the filter
-/// is a set membership test, and forty recipes would otherwise be forty
-/// queries.
-///
-/// **By its word, across every Cookbook the reader may see** (#131, question
-/// 3). A shelf mixing several Cookbooks shows "Dessert" once however many of
-/// them file by it, so filtering by it finds the recipes each of them filed
-/// there — any Tag sharing one of this one's words, in the same Language.
-fn branches_with_tag(
-    conn: &rusqlite::Connection,
-    tag_id: &str,
-    person_id: &str,
-) -> Result<HashSet<String>, OpError> {
-    let mut statement = conn
-        .prepare(
-            "SELECT branch_tags.branch_id FROM branch_tags \
-              WHERE branch_tags.tag_id IN ( \
-                    SELECT alike.tag_id FROM tag_names AS alike \
-                      JOIN tag_names AS this \
-                        ON this.language = alike.language AND this.name_folded = alike.name_folded \
-                     WHERE this.tag_id = ?1 \
-                       AND alike.cookbook_id IN \
-                           (SELECT cookbook_id FROM visible_cookbooks WHERE person_id = ?2))",
-        )
-        .map_err(|e| OpError::internal(format!("cannot read a Tag's recipes: {e}")))?;
-    statement
-        .query_map(params![tag_id, person_id], |row| row.get(0))
-        .map_err(|e| OpError::internal(format!("cannot read a Tag's recipes: {e}")))?
-        .collect::<Result<_, _>>()
-        .map_err(|e| OpError::internal(format!("cannot read a Tag's recipes: {e}")))
 }
 
 /// The fold two spellings of one word share **for the purpose of finding it**
@@ -757,50 +707,108 @@ fn matched_by(line: &Value, by: &str) -> Value {
     matched
 }
 
+/// One line of a recipe a search reads, and where it stands.
+struct SearchedLine {
+    where_: &'static str,
+    text: String,
+    step_number: Option<usize>,
+}
+
 /// What in one recipe carries the words searched for, and the line to quote for
-/// it — a result that cannot explain itself is noise (ADR 0027).
+/// it: a result that cannot explain itself is noise (ADR 0027).
 ///
-/// The order below is the ranking, and its first rung is the one the whole
-/// design rests on: **an exact title wins**, because most searching is
-/// navigation — you know the recipe's name and you are typing it to get there.
-/// After that, the more of the recipe a match had to reach into, the further
-/// down it sits.
+/// **Every word has to be in the recipe, wherever it is** (#851): one in the
+/// title and one in a Step is a match, and so is one in each of two lines. The
+/// recipe is read across every Branch handed in, the one its card opens first.
+/// A Translation is a Branch of the same Lineage (ADR 0006), so *chocolat*
+/// finds the recipe whose English rendering is the one shown.
+///
+/// The places are read in the order of the ranking, and the first rung is the
+/// one the whole design rests on: **an exact title wins**, because most
+/// searching is navigation. After that a recipe stands at the last place that
+/// had to be read to find every word, so the more of it a match had to reach
+/// into, the further down it sits. The line quoted is from that place, the one
+/// holding the most of the words no earlier place held.
 ///
 /// The last rung reaches this Person's own Attempts and nobody else's. A
 /// Kitchen-mate's *burnt it again, honestly* turning up when you search *burnt*
 /// is a different act from her showing you.
 fn match_recipe(
     conn: &rusqlite::Connection,
-    branch: &ShelfBranch,
+    written: &[(&ShelfBranch, Value)],
     person_id: &str,
-    content: &Value,
-    title: &str,
-    needle: &str,
+    reading_language: &str,
+    words: &SearchWords,
 ) -> Result<Option<(u8, Value)>, OpError> {
-    let carries = |text: &str| folded_for_search(text).contains(needle);
-    let quote = |rank: u8, where_: &str, line: &str, step_number: Option<usize>| {
-        Some((
+    let mut missing: Vec<&Folded> = words.all().iter().collect();
+    if missing.is_empty() {
+        return Ok(None);
+    }
+    let quote = |rank: u8, line: &SearchedLine| {
+        (
             rank,
-            json!({ "where": where_, "line": line, "step_number": step_number }),
-        ))
+            json!({
+                "where": line.where_,
+                "line": line.text,
+                "step_number": line.step_number,
+            }),
+        )
+    };
+    let line = |where_: &'static str, text: &str| SearchedLine {
+        where_,
+        text: text.to_string(),
+        step_number: None,
+    };
+    // Reads one place, and answers once no word is missing any more.
+    let mut read = |rank: u8, lines: Vec<SearchedLine>| -> Option<(u8, Value)> {
+        let mut best: Option<((usize, usize), &SearchedLine)> = None;
+        let mut found = vec![false; missing.len()];
+        for line in &lines {
+            let folded = Folded::of(&line.text);
+            let mut new = 0;
+            for (at, word) in missing.iter().enumerate() {
+                if folded.holds(word) {
+                    found[at] = true;
+                    new += 1;
+                }
+            }
+            if new == 0 {
+                continue;
+            }
+            let all = words.all().iter().filter(|word| folded.holds(word)).count();
+            if best.is_none_or(|(most, _)| (new, all) > most) {
+                best = Some(((new, all), line));
+            }
+        }
+        let mut found = found.into_iter();
+        missing.retain(|_| !found.next().unwrap_or(false));
+        let (_, line) = best?;
+        missing.is_empty().then(|| quote(rank, line))
     };
 
-    if folded_for_search(title) == needle {
-        return Ok(quote(0, "title", title, None));
+    let titles: Vec<SearchedLine> = written
+        .iter()
+        .filter_map(|(_, content)| content["title"].as_str())
+        .map(|title| line("title", title))
+        .collect();
+    if let Some(title) = titles.iter().find(|title| words.are_exactly(&title.text)) {
+        return Ok(Some(quote(0, title)));
     }
-    if carries(title) {
-        return Ok(quote(1, "title", title, None));
+    if let Some(found) = read(1, titles) {
+        return Ok(Some(found));
     }
 
-    for tag in tags_of_branch(conn, &branch.branch_id, person_id)? {
-        if let Some(name) = tag["name"].as_str()
-            && carries(name)
-        {
-            return Ok(quote(2, "tag", name, None));
+    let mut tags = Vec::new();
+    for (branch, _) in written {
+        for word in tag_words_of_branch(conn, &branch.branch_id, reading_language)? {
+            tags.push(line("tag", &word));
         }
     }
+    if let Some(found) = read(2, tags) {
+        return Ok(Some(found));
+    }
 
-    // A Section header — "For the sauce" — is a line of the recipe like any
+    // A Section header, "For the sauce", is a line of the recipe like any
     // other and is searched with the rest, but it is not an ingredient and not
     // a step, so it is answered as what it is rather than mislabelled as one.
     //
@@ -810,32 +818,40 @@ fn match_recipe(
     // follows it by one, and a result that points at the wrong step is worse
     // than one that points nowhere.
     for (kind, rank, where_) in [("ingredients", 3, "ingredient"), ("steps", 4, "step")] {
-        if let Some(lines) = content[kind].as_array() {
+        let mut lines = Vec::new();
+        for (_, content) in written {
             let mut number = 0;
-            for line in lines {
-                let section = line["kind"].as_str() == Some("section");
+            for each in content[kind].as_array().into_iter().flatten() {
+                let section = each["kind"].as_str() == Some("section");
                 if !section {
                     number += 1;
                 }
-                if let Some(text) = line["text"].as_str()
-                    && carries(text)
-                {
-                    return Ok(if section {
-                        quote(rank, "section", text, None)
-                    } else {
-                        quote(rank, where_, text, (kind == "steps").then_some(number))
+                if let Some(text) = each["text"].as_str() {
+                    lines.push(SearchedLine {
+                        where_: if section { "section" } else { where_ },
+                        text: text.to_string(),
+                        step_number: (kind == "steps" && !section).then_some(number),
                     });
                 }
             }
         }
+        if let Some(found) = read(rank, lines) {
+            return Ok(Some(found));
+        }
     }
 
-    if let Some(note) = content["note"].as_str()
-        && carries(note)
-    {
-        return Ok(quote(5, "note", note, None));
+    let notes = written
+        .iter()
+        .filter_map(|(_, content)| content["note"].as_str())
+        .map(|note| line("note", note))
+        .collect();
+    if let Some(found) = read(5, notes) {
+        return Ok(Some(found));
     }
 
+    let Some((branch, _)) = written.first() else {
+        return Ok(None);
+    };
     let attempts =
         |e: rusqlite::Error| OpError::internal(format!("cannot read this Person's Attempts: {e}"));
     let mut statement = conn
@@ -845,16 +861,13 @@ fn match_recipe(
               ORDER BY created_at DESC",
         )
         .map_err(attempts)?;
-    let notes: Vec<String> = statement
+    let diary: Vec<String> = statement
         .query_map(params![branch.lineage_id, person_id], |row| row.get(0))
         .map_err(attempts)?
         .collect::<Result<_, _>>()
         .map_err(attempts)?;
-    for note in &notes {
-        if carries(note) {
-            return Ok(quote(6, "attempt", note, None));
-        }
-    }
-
-    Ok(None)
+    Ok(read(
+        6,
+        diary.iter().map(|note| line("attempt", note)).collect(),
+    ))
 }

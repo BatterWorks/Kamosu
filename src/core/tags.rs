@@ -60,6 +60,9 @@ impl Core {
     /// A Cookbook named beside a Kitchen answers for the Cookbook alone. The
     /// last two answer one entry per word, your own first, since a shelf's
     /// filter matches the word across Cookbooks (#131, answer 3).
+    ///
+    /// Each Tag's `recipes` is counted over the shelf it filters: the Cookbook
+    /// or the Kitchen named here, and the whole shelf with neither (#851).
     pub fn list_tags(
         &self,
         caller: &Caller,
@@ -104,7 +107,7 @@ impl Core {
             let mut seen: HashSet<String> = HashSet::new();
             let mut tags: Vec<Value> = Vec::new();
             for id in &ids {
-                let tag = tag_summary(conn, id, person_id)?;
+                let tag = tag_summary_within(conn, id, person_id, kitchen_id, cookbook_id)?;
                 let word = folded_word(tag["name"].as_str().unwrap_or_default());
                 if merged && !seen.insert(word) {
                     continue;
@@ -418,27 +421,34 @@ fn tag_summary(
     tag_id: &str,
     viewer_person_id: &str,
 ) -> Result<Value, OpError> {
-    let cookbook_id = cookbook_of_tag(conn, tag_id)?;
-    let mut statement = conn
-        .prepare("SELECT language, name FROM tag_names WHERE tag_id = ?1")
-        .map_err(|e| OpError::internal(format!("cannot read Tag names: {e}")))?;
-    let named: Vec<(String, String)> = statement
-        .query_map(params![tag_id], |row| Ok((row.get(0)?, row.get(1)?)))
-        .map_err(|e| OpError::internal(format!("cannot read Tag names: {e}")))?
-        .collect::<Result<_, _>>()
-        .map_err(|e| OpError::internal(format!("cannot read Tag names: {e}")))?;
+    tag_summary_within(conn, tag_id, viewer_person_id, None, None)
+}
 
+/// [`tag_summary`], its `recipes` counted over the shelf of one Kitchen or one
+/// Cookbook where one is named. A Cookbook named beside a Kitchen answers
+/// alone, as it does in `list_tags`.
+fn tag_summary_within(
+    conn: &rusqlite::Connection,
+    tag_id: &str,
+    viewer_person_id: &str,
+    kitchen_id: Option<&str>,
+    cookbook_id: Option<&str>,
+) -> Result<Value, OpError> {
+    let of_cookbook = cookbook_of_tag(conn, tag_id)?;
+    let named = names_of_tag(conn, tag_id)?;
     let reading_language = reading_language_of(conn, viewer_person_id)?;
     let shown = shown_name(&named, &reading_language);
+    let word = shown.map(|(_, name)| folded_word(name));
     let names = names_json(&named);
 
     Ok(json!({
         "id": tag_id,
-        "cookbook_id": cookbook_id,
+        "cookbook_id": of_cookbook,
         "name": shown.map(|(_, name)| name.as_str()),
         "language": shown.map(|(language, _)| language.as_str()),
         "names": names,
-        "recipes": recipes_with_tag(conn, tag_id)?,
+        "recipes": recipes_under_word(conn, tag_id, viewer_person_id, word.as_deref(), kitchen_id, cookbook_id)?,
+        "own_recipes": recipes_with_tag(conn, tag_id)?,
         // Whether the word above is NOT in this reader's Reading Language
         // (#104). Said here rather than worked out by a screen, for the reason
         // a shelf entry's `language_fallback` is: the Reading Language lives on
@@ -449,17 +459,111 @@ fn tag_summary(
     }))
 }
 
-/// How many recipes carry a Tag — **distinct Lineages, not Branches** (#104).
+/// Every name a Tag has, as `(language, name)`.
+fn names_of_tag(
+    conn: &rusqlite::Connection,
+    tag_id: &str,
+) -> Result<Vec<(String, String)>, OpError> {
+    let mut statement = conn
+        .prepare("SELECT language, name FROM tag_names WHERE tag_id = ?1")
+        .map_err(|e| OpError::internal(format!("cannot read Tag names: {e}")))?;
+    statement
+        .query_map(params![tag_id], |row| Ok((row.get(0)?, row.get(1)?)))
+        .map_err(|e| OpError::internal(format!("cannot read Tag names: {e}")))?
+        .collect::<Result<_, _>>()
+        .map_err(|e| OpError::internal(format!("cannot read Tag names: {e}")))
+}
+
+/// Which rows of `branch_tags` are filed under the word of the Tag `?1`, as a
+/// SQL condition. `?2` is the reader and `?3` the word they are shown for it,
+/// in the fold
+/// `tag_names` keeps.
+///
+/// **By its word, across every Cookbook the reader may see** (#131, question
+/// 3). A shelf mixing several Cookbooks shows "Dessert" once however many of
+/// them file by it, so filtering by it finds the recipes each of them filed
+/// there. That is every Tag holding the word shown, in whatever Language it
+/// was named (#851): `list_tags` merges on the word alone, and a French
+/// *Pâtisserie* left out of an English one would be listed nowhere. A Tag
+/// sharing another of this one's words in the same Language is the same word
+/// too, so an English *Soup* that is also a French *Soupe* finds a
+/// Kitchen-mate's *Soupe*.
+///
+/// The shelf's filter and the count beside a Tag both ask this, which is what
+/// keeps them one number.
+const FILED_UNDER_WORD: &str = "(branch_tags.tag_id = ?1 OR branch_tags.tag_id IN ( \
+        SELECT alike.tag_id FROM tag_names AS alike \
+         WHERE alike.cookbook_id IN \
+               (SELECT cookbook_id FROM visible_cookbooks WHERE person_id = ?2) \
+           AND (alike.name_folded = ?3 \
+                OR EXISTS (SELECT 1 FROM tag_names AS this \
+                            WHERE this.tag_id = ?1 \
+                              AND this.language = alike.language \
+                              AND this.name_folded = alike.name_folded))))";
+
+/// The Branches filed under one Tag's word, for the shelf's Tag filter (#104).
+///
+/// Read once before the shelf's loop rather than asked per Lineage: the filter
+/// is a set membership test, and forty recipes would otherwise be forty
+/// queries.
+pub(super) fn branches_with_tag(
+    conn: &rusqlite::Connection,
+    tag_id: &str,
+    person_id: &str,
+) -> Result<HashSet<String>, OpError> {
+    let named = names_of_tag(conn, tag_id)?;
+    let reading_language = reading_language_of(conn, person_id)?;
+    let word = shown_name(&named, &reading_language).map(|(_, name)| folded_word(name));
+    let mut statement = conn
+        .prepare(&format!(
+            "SELECT branch_tags.branch_id FROM branch_tags WHERE {FILED_UNDER_WORD}"
+        ))
+        .map_err(|e| OpError::internal(format!("cannot read a Tag's recipes: {e}")))?;
+    statement
+        .query_map(params![tag_id, person_id, word], |row| row.get(0))
+        .map_err(|e| OpError::internal(format!("cannot read a Tag's recipes: {e}")))?
+        .collect::<Result<_, _>>()
+        .map_err(|e| OpError::internal(format!("cannot read a Tag's recipes: {e}")))
+}
+
+/// How many recipes the shelf shows when filtered by a Tag: **distinct
+/// Lineages, not Branches** (#104), filed under its word in any Cookbook on
+/// that shelf (#851).
 ///
 /// Counted that way because it is a number the screen sets beside the shelf's
 /// own. A Tag says *9 recipes* in Settings and the shelf says *9 tagged batch
 /// cook*, and the shelf is one entry per Lineage (ADR 0027): counting rows of
 /// `branch_tags` would say ten the moment somebody tagged both a recipe and its
 /// Translation, which is one recipe on every screen that shows it.
-///
-/// No permission question here. A Tag belongs to one Cookbook and so does
-/// every Branch that can carry it, so a caller who may see the Tag at all may
-/// see everything counted.
+fn recipes_under_word(
+    conn: &rusqlite::Connection,
+    tag_id: &str,
+    person_id: &str,
+    word: Option<&str>,
+    kitchen_id: Option<&str>,
+    cookbook_id: Option<&str>,
+) -> Result<i64, OpError> {
+    conn.query_row(
+        &format!(
+            "SELECT COUNT(DISTINCT branches.lineage_id) FROM branch_tags \
+               JOIN branches ON branches.id = branch_tags.branch_id \
+              WHERE {FILED_UNDER_WORD} \
+                AND CASE \
+                      WHEN ?5 IS NOT NULL THEN branches.cookbook_id = ?5 \
+                      WHEN ?4 IS NOT NULL THEN branches.cookbook_id IN ({}) \
+                      ELSE 1 \
+                    END",
+            cookbooks_seen_in("?4"),
+        ),
+        params![tag_id, person_id, word, kitchen_id, cookbook_id],
+        |row| row.get(0),
+    )
+    .map_err(|e| OpError::internal(format!("cannot count a Tag's recipes: {e}")))
+}
+
+/// How many recipes this one Tag is on: what renaming, merging or deleting it
+/// reaches. Another Tag of the same word, a Kitchen-mate's or this Cookbook's
+/// own in another Language, is untouched by all three.
 fn recipes_with_tag(conn: &rusqlite::Connection, tag_id: &str) -> Result<i64, OpError> {
     conn.query_row(
         "SELECT COUNT(DISTINCT branches.lineage_id) FROM branch_tags \
@@ -477,21 +581,39 @@ pub(super) fn tags_of_branch(
     branch_id: &str,
     viewer_person_id: &str,
 ) -> Result<Vec<Value>, OpError> {
-    let ids: Vec<String> = {
-        let mut statement = conn
-            .prepare(
-                "SELECT branch_tags.tag_id FROM branch_tags \
-                 JOIN tags ON tags.id = branch_tags.tag_id \
-                 WHERE branch_tags.branch_id = ?1 ORDER BY tags.created_at, tags.id",
-            )
-            .map_err(|e| OpError::internal(format!("cannot read a recipe's Tags: {e}")))?;
-        statement
-            .query_map(params![branch_id], |row| row.get(0))
-            .map_err(|e| OpError::internal(format!("cannot read a recipe's Tags: {e}")))?
-            .collect::<Result<_, _>>()
-            .map_err(|e| OpError::internal(format!("cannot read a recipe's Tags: {e}")))?
-    };
-    ids.iter()
+    tag_ids_of_branch(conn, branch_id)?
+        .iter()
         .map(|id| tag_summary(conn, id, viewer_person_id))
         .collect()
+}
+
+/// The words of the Tags one recipe carries, as a reader of this Language is
+/// shown them. A search reads these on every recipe and shows no count, so
+/// none is made.
+pub(super) fn tag_words_of_branch(
+    conn: &rusqlite::Connection,
+    branch_id: &str,
+    reading_language: &str,
+) -> Result<Vec<String>, OpError> {
+    let mut words = Vec::new();
+    for tag_id in tag_ids_of_branch(conn, branch_id)? {
+        let named = names_of_tag(conn, &tag_id)?;
+        words.extend(shown_name(&named, reading_language).map(|(_, name)| name.clone()));
+    }
+    Ok(words)
+}
+
+fn tag_ids_of_branch(conn: &rusqlite::Connection, branch_id: &str) -> Result<Vec<String>, OpError> {
+    let mut statement = conn
+        .prepare(
+            "SELECT branch_tags.tag_id FROM branch_tags \
+             JOIN tags ON tags.id = branch_tags.tag_id \
+             WHERE branch_tags.branch_id = ?1 ORDER BY tags.created_at, tags.id",
+        )
+        .map_err(|e| OpError::internal(format!("cannot read a recipe's Tags: {e}")))?;
+    statement
+        .query_map(params![branch_id], |row| row.get(0))
+        .map_err(|e| OpError::internal(format!("cannot read a recipe's Tags: {e}")))?
+        .collect::<Result<_, _>>()
+        .map_err(|e| OpError::internal(format!("cannot read a recipe's Tags: {e}")))
 }

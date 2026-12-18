@@ -19,8 +19,12 @@
 	and deleting each ask once, inside the sheet.
 
 	THE COUNT IS ON EVERY ROW, and it is the same number the shelf shows for the
-	same tag, because both count Lineages (`recipes_with_tag`). That is what
-	makes deleting an informed act rather than a leap.
+	same tag, because the Core asks both the same question (`FILED_UNDER_WORD`).
+	The shelf takes in recipes filed under the same word by another Tag, a
+	Kitchen-mate's or this Cookbook's own in another Language, and changing this
+	one touches none of those (#851). So the sheet says how many a change
+	reaches, and renaming, merging and deleting each say it again.
+	That is what makes deleting an informed act rather than a leap.
 
 	NOTHING HERE CHANGES A RECIPE (ADR 0035), and the page says so once at the
 	top rather than on every row. A rename reaches every recipe carrying the Tag
@@ -121,6 +125,14 @@
 		);
 	});
 
+	/**
+	 * How many recipes a change to this Tag reaches: those it is on itself.
+	 * `recipes` is the shelf's number, which counts another Tag's of the same
+	 * word too, and renaming, merging or deleting touches none of those
+	 * (#851). `??`: a list the phone kept before #851 has the one number.
+	 */
+	const changes = (tag: Tag) => (tag.own_recipes as number | undefined) ?? tag.recipes;
+
 	const recipes = (count: number) =>
 		count === 1 ? m.settings_tags_one_recipe() : m.settings_tags_recipes({ count });
 
@@ -178,7 +190,7 @@
 		}
 		renamed = null;
 		return act(async () => {
-			renamed = (await kamosu.renameTag({ tag_id: tag.id, language, name: word })).recipes;
+			renamed = (await kamosu.renameTag({ tag_id: tag.id, language, name: word })).own_recipes;
 		}, 'tag');
 	}
 
@@ -296,11 +308,11 @@
 							class="mt-1 min-h-12 w-full rounded-sm border border-accent bg-card px-2 font-display text-title font-semibold text-ink"
 						/>
 						<p class="mt-2 text-read text-ink">
-							{tag.recipes === 0
+							{changes(tag) === 0
 								? m.settings_tags_rename_reaches_none()
-								: tag.recipes === 1
+								: changes(tag) === 1
 									? m.settings_tags_rename_reaches_one()
-									: m.settings_tags_rename_reaches({ count: tag.recipes })}
+									: m.settings_tags_rename_reaches({ count: changes(tag) })}
 						</p>
 						<div class="mt-4 grid grid-cols-2 gap-3">
 							<button type="button" class="second-button" onclick={() => (step = 'tag')}>
@@ -329,6 +341,11 @@
 						{tag.recipes === 1
 							? m.settings_tags_on_one()
 							: m.settings_tags_on({ count: tag.recipes })}
+						{#if changes(tag) < tag.recipes}
+							{changes(tag) === 0
+								? m.settings_tags_reaches_none()
+								: m.settings_tags_reaches_only({ count: changes(tag) })}
+						{/if}
 					</p>
 					{#if renamed !== null}
 						<p class="mt-2 text-read text-accent" role="status">
@@ -452,12 +469,12 @@
 					{m.settings_tags_merge_title({ from: word.name, into: intoName })}
 				</h2>
 				<p class="mt-2 text-body text-ink">
-					{tag.recipes === 0
+					{changes(tag) === 0
 						? m.settings_tags_merge_said_none({ from: word.name })
-						: tag.recipes === 1
+						: changes(tag) === 1
 							? m.settings_tags_merge_said_one({ from: word.name, into: intoName })
 							: m.settings_tags_merge_said({
-									count: tag.recipes,
+									count: changes(tag),
 									from: word.name,
 									into: intoName,
 								})}
@@ -477,11 +494,11 @@
 					{m.settings_tags_delete_title({ tag: word.name })}
 				</h2>
 				<p class="mt-2 text-body text-ink">
-					{tag.recipes === 0
+					{changes(tag) === 0
 						? m.settings_tags_delete_said_none()
-						: tag.recipes === 1
+						: changes(tag) === 1
 							? m.settings_tags_delete_said_one()
-							: m.settings_tags_delete_said({ count: tag.recipes })}
+							: m.settings_tags_delete_said({ count: changes(tag) })}
 				</p>
 				<button
 					type="button"

@@ -20,6 +20,7 @@
 
 import { m } from '#lib/paraglide/messages.js';
 import { languageName } from '#lib/language.js';
+import { stretchesOf } from '#lib/search-words.js';
 import type { SearchRecipesOutput } from '#lib/api/catalogue.js';
 
 export type Entry = SearchRecipesOutput['recipes'][number];
@@ -90,43 +91,17 @@ export interface Part {
  * A quoted line cut where it holds a word that was searched for, so the card
  * can set those words bold and a reader sees why it matched (#650). Only a
  * word match is marked: a meaning match's line does not hold the words typed,
- * which is its point. Words of one letter are not marked, since they would
- * light up half the line. Case is ignored, as the search ignores it.
+ * which is its point. A word is found as the search finds it, so *boeuf* marks
+ * *bœuf* (#851).
  */
 export function parts(line: string, query: string | null, by: Matched['by']): Part[] {
-	const words =
-		by === 'words' && query
-			? query
-					.toLocaleLowerCase()
-					.split(/\s+/)
-					.filter((word) => word.length > 1)
-			: [];
-	if (words.length === 0) return [{ text: line, typed: false }];
-	const lower = line.toLocaleLowerCase();
-	// Lower-casing can change a string's length (İ, ẞ); marking then falls back to none.
-	if (lower.length !== line.length) return [{ text: line, typed: false }];
 	const out: Part[] = [];
 	let at = 0;
-	while (at < line.length) {
-		let found = -1;
-		let word = '';
-		for (const each of words) {
-			const index = lower.indexOf(each, at);
-			if (
-				index !== -1 &&
-				(found === -1 || index < found || (index === found && each.length > word.length))
-			) {
-				found = index;
-				word = each;
-			}
-		}
-		if (found === -1) {
-			out.push({ text: line.slice(at), typed: false });
-			break;
-		}
-		if (found > at) out.push({ text: line.slice(at, found), typed: false });
-		out.push({ text: line.slice(found, found + word.length), typed: true });
-		at = found + word.length;
+	for (const { from, to } of by === 'words' && query ? stretchesOf(line, query) : []) {
+		if (from > at) out.push({ text: line.slice(at, from), typed: false });
+		out.push({ text: line.slice(from, to), typed: true });
+		at = to;
 	}
+	if (at < line.length || out.length === 0) out.push({ text: line.slice(at), typed: false });
 	return out;
 }

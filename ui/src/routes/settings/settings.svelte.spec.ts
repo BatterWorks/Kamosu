@@ -1286,13 +1286,20 @@ describe('the settings screen', () => {
 		},
 	};
 
-	const settingsTag = (id: string, name: string, recipes: number, language = 'en') => ({
+	const settingsTag = (
+		id: string,
+		name: string,
+		recipes: number,
+		language = 'en',
+		own_recipes = recipes,
+	) => ({
 		id,
 		cookbook_id: 'c_1',
 		name,
 		language,
 		names: [{ language, name }],
 		recipes,
+		own_recipes,
 		// The Core decides this against the Reading Language (#104); this
 		// Person reads in English, which `readsInAmerican` above says.
 		language_fallback: language !== 'en',
@@ -1306,7 +1313,7 @@ describe('the settings screen', () => {
 			await screen.findByText('No tags yet. Add one to a recipe and it appears here.'),
 		).toBeInTheDocument();
 		// And it says what a change to a tag reaches.
-		expect(screen.getByText(/reaches every recipe with the tag/)).toBeInTheDocument();
+		expect(screen.getByText(/reaches every recipe of yours with the tag/)).toBeInTheDocument();
 	});
 
 	/** A tag's row, which opens its sheet (#653). */
@@ -1352,6 +1359,57 @@ describe('the settings screen', () => {
 		expect(sheet.getByRole('button', { name: /Merge into another tag/ })).toBeInTheDocument();
 		expect(sheet.getByRole('button', { name: 'Delete this tag…' })).toBeInTheDocument();
 		expect(sheet.getByRole('button', { name: 'Close' })).toBeInTheDocument();
+	});
+
+	it('counts as the shelf does, and says what a change reaches (#851)', async () => {
+		renderScreen(Tags, {
+			...withKitchen,
+			list_tags: {
+				tags: [
+					settingsTag('t_dessert', 'dessert', 5, 'en', 3),
+					settingsTag('t_party', 'party', 1, 'en', 0),
+				],
+			},
+			rename_tag: settingsTag('t_dessert', 'desserts', 4, 'en', 3),
+		});
+
+		// The shelf's number, on the row, the sheet and the way to the shelf.
+		expect(await screen.findByRole('button', { name: /dessert/ })).toHaveTextContent('5 recipes');
+		let sheet = within(await openTag(/dessert/));
+		expect(
+			sheet.getByText('On 5 recipes. Tap the name to change it. Changes here reach only 3.'),
+		).toBeInTheDocument();
+		expect(sheet.getByRole('link', { name: /See its 5 recipes/ })).toBeInTheDocument();
+
+		// This Cookbook's number, on what a change reaches.
+		await fireEvent.click(sheet.getByRole('button', { name: 'Delete this tag…' }));
+		expect(
+			sheet.getByText('The tag comes off its 3 recipes. The recipes are untouched.'),
+		).toBeInTheDocument();
+		await fireEvent.click(sheet.getByRole('button', { name: 'dessert' }));
+		await fireEvent.click(sheet.getByRole('button', { name: /Merge into another tag/ }));
+		await fireEvent.click(sheet.getByRole('button', { name: /party/ }));
+		expect(
+			sheet.getByText('Its 3 recipes take the tag party, and dessert is gone.'),
+		).toBeInTheDocument();
+		await fireEvent.click(sheet.getByRole('button', { name: 'Other tags' }));
+		await fireEvent.click(sheet.getByRole('button', { name: 'dessert' }));
+		await fireEvent.click(sheet.getByRole('button', { name: 'Rename dessert' }));
+		expect(sheet.getByText('The new name shows on all 3 recipes at once.')).toBeInTheDocument();
+		await fireEvent.input(sheet.getByRole('textbox', { name: 'Tag name' }), {
+			target: { value: 'desserts' },
+		});
+		await fireEvent.click(sheet.getByRole('button', { name: 'Save the name' }));
+		expect(await sheet.findByText('Renamed on 3 recipes, all at once.')).toBeInTheDocument();
+		await fireEvent.click(sheet.getByRole('button', { name: 'Close' }));
+
+		// A word only another Tag's recipe is under still opens the shelf.
+		sheet = within(await openTag(/party/));
+		expect(
+			sheet.getByText('On 1 recipe. Tap the name to change it. Changes here reach none.'),
+		).toBeInTheDocument();
+		await fireEvent.click(sheet.getByRole('button', { name: 'Delete this tag…' }));
+		expect(sheet.getByText('None of your recipes has this tag.')).toBeInTheDocument();
 	});
 
 	it('renames a tag from its name, saying it reaches every recipe at once', async () => {

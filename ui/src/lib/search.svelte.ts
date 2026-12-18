@@ -29,6 +29,7 @@
 
 import { OperationError } from '#lib/api/client.js';
 import { refreshed } from '#lib/offline/device.svelte.js';
+import { areExactly, holdsEvery, searchWords } from '#lib/search-words.js';
 import type { KamosuClient, SearchRecipesInput, SearchRecipesOutput } from '#lib/api/catalogue.js';
 
 /**
@@ -58,17 +59,6 @@ export function shelfAsk(held: SearchRecipesInput = {}): SearchRecipesInput {
 }
 
 /**
- * A title folded close to the way Kamosu folds a search, `folded_for_search`
- * on the server: decomposed, lower case, its accents taken off. Typing
- * *creme* on a phone keyboard finds *Crème brûlée* there, and does here too.
- * The server's full Unicode case folding also turns *ß* into *ss*, which
- * `toLowerCase` does not, so that one is written out.
- */
-function folded(text: string): string {
-	return text.normalize('NFD').toLowerCase().replace(/ß/g, 'ss').replace(/\p{M}/gu, '');
-}
-
-/**
  * Whether the phone can answer this ask from the kept whole shelf (#811),
  * words being the one thing it can narrow by. A kept entry says the title
  * on its card and nothing else a filter reads: no Tag, no Kitchen, nothing
@@ -87,7 +77,7 @@ export function answerableFromKept(input: SearchRecipesInput): boolean {
 }
 
 /**
- * The kept whole shelf, narrowed to the titles holding the words (#811).
+ * The kept whole shelf, narrowed to the titles holding every word (#811).
  * Kamosu's own search also reads Tags, ingredients, steps, Notes, Attempts
  * and the titles of a recipe's other Branches, so the screen says this one
  * reads titles alone.
@@ -99,9 +89,9 @@ export function narrowKept(whole: SearchRecipesOutput, query: string | null): Se
 	const asked = query?.trim() || null;
 	if (asked === null) return { query: null, closest: false, recipes: whole.recipes };
 
-	const needle = folded(asked);
+	const words = searchWords(asked);
 	const found = whole.recipes
-		.filter((entry) => folded(entry.title).includes(needle))
+		.filter((entry) => holdsEvery(entry.title, words))
 		.map((entry) => ({
 			...entry,
 			matched: {
@@ -111,7 +101,7 @@ export function narrowKept(whole: SearchRecipesOutput, query: string | null): Se
 				step_number: null,
 			},
 		}));
-	const exact = (title: string) => (folded(title) === needle ? 0 : 1);
+	const exact = (title: string) => (areExactly(words, title) ? 0 : 1);
 	found.sort((a, b) => exact(a.title) - exact(b.title));
 	return { query: asked, closest: false, recipes: found };
 }

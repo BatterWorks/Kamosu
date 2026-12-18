@@ -1261,10 +1261,11 @@ export type CreateTagOutput = {
 		language: string;
 		name: string;
 	}[];
+	own_recipes: number;
 	recipes: number;
 };
 
-/** List every Tag your own Cookbook files by. Each is shown in the reader's Reading Language where it has a name there. With `everywhere`, every word any Cookbook you may see files by, one entry per word — what a shelf filters by. With a `kitchen_id`, the same for the Cookbooks seen in that one Kitchen of yours. */
+/** List every Tag your own Cookbook files by. Each is shown in the reader's Reading Language where it has a name there. With `everywhere`, every word any Cookbook you may see files by, one entry per word — what a shelf filters by. With a `kitchen_id`, the same for the Cookbooks seen in that one Kitchen of yours. A Tag's `recipes` is how many recipes search_recipes answers with that `tag_id`, another Tag's of the same word among them, and with the same `kitchen_id` or `cookbook_id` beside it where you named one. `own_recipes` is how many this Tag itself is on: what renaming, merging or deleting it reaches. */
 export type ListTagsInput = {
 	as_operator?: boolean;
 	cookbook_id?: string;
@@ -1283,6 +1284,7 @@ export type ListTagsOutput = {
 			language: string;
 			name: string;
 		}[];
+		own_recipes: number;
 		recipes: number;
 	}[];
 };
@@ -1304,6 +1306,7 @@ export type RenameTagOutput = {
 		language: string;
 		name: string;
 	}[];
+	own_recipes: number;
 	recipes: number;
 };
 
@@ -1323,6 +1326,7 @@ export type MergeTagsOutput = {
 		language: string;
 		name: string;
 	}[];
+	own_recipes: number;
 	recipes: number;
 };
 
@@ -1355,6 +1359,7 @@ export type SetRecipeTagOutput = {
 			language: string;
 			name: string;
 		}[];
+		own_recipes: number;
 		recipes: number;
 	}[];
 };
@@ -1467,6 +1472,7 @@ export type CreateRecipeOutput = {
 			language: string;
 			name: string;
 		}[];
+		own_recipes: number;
 		recipes: number;
 	}[];
 	translation: {
@@ -1762,6 +1768,7 @@ export type StartVariationOutput = {
 			language: string;
 			name: string;
 		}[];
+		own_recipes: number;
 		recipes: number;
 	}[];
 	translation: {
@@ -1966,6 +1973,7 @@ export type KeepVersionAsCopyOutput = {
 			language: string;
 			name: string;
 		}[];
+		own_recipes: number;
 		recipes: number;
 	}[];
 	translation: {
@@ -2261,6 +2269,7 @@ export type StartTranslationOutput = {
 			language: string;
 			name: string;
 		}[];
+		own_recipes: number;
 		recipes: number;
 	}[];
 	translation: {
@@ -2950,7 +2959,7 @@ export type UploadPhotographOutput = {
 	photograph_id: string;
 };
 
-/** The shelf, and searching it. With no query: everything the Kitchens this Person cooks in hold, merged, alphabetical, one entry per Lineage, each titled in the reader's Reading Language with a marked fallback. With a query: the same shelf narrowed to what matched, an exact title first, every entry quoting the line that matched. One Operation either way — Meaning Search arrives here rather than beside it (ADR 0027, ADR 0029). */
+/** The shelf, and searching it. With no query: everything the Kitchens this Person cooks in hold, merged, alphabetical, one entry per Lineage, each titled in the reader's Reading Language with a marked fallback. With a query: the same shelf narrowed to the recipes holding every word of it, in any order and any place, an exact title first, every entry quoting the line that matched. One Operation either way — Meaning Search arrives here rather than beside it (ADR 0027, ADR 0029). */
 export type SearchRecipesInput = {
 	cookbook_id?: string | null;
 	cooking?: ("never_cooked" | "cooked_unrated" | "again" | "tweak" | "no")[];
@@ -3167,6 +3176,7 @@ export type GetRecipeOutput = {
 			language: string;
 			name: string;
 		}[];
+		own_recipes: number;
 		recipes: number;
 	}[];
 	translation: {
@@ -13215,6 +13225,9 @@ export const CATALOGUE = [
 					},
 					"type": "array"
 				},
+				"own_recipes": {
+					"type": "integer"
+				},
 				"recipes": {
 					"type": "integer"
 				}
@@ -13226,6 +13239,7 @@ export const CATALOGUE = [
 				"language",
 				"names",
 				"recipes",
+				"own_recipes",
 				"language_fallback"
 			],
 			"type": "object"
@@ -13233,7 +13247,7 @@ export const CATALOGUE = [
 	},
 	{
 		"name": "list_tags",
-		"summary": "List every Tag your own Cookbook files by. Each is shown in the reader's Reading Language where it has a name there. With `everywhere`, every word any Cookbook you may see files by, one entry per word — what a shelf filters by. With a `kitchen_id`, the same for the Cookbooks seen in that one Kitchen of yours.",
+		"summary": "List every Tag your own Cookbook files by. Each is shown in the reader's Reading Language where it has a name there. With `everywhere`, every word any Cookbook you may see files by, one entry per word — what a shelf filters by. With a `kitchen_id`, the same for the Cookbooks seen in that one Kitchen of yours. A Tag's `recipes` is how many recipes search_recipes answers with that `tag_id`, another Tag's of the same word among them, and with the same `kitchen_id` or `cookbook_id` beside it where you named one. `own_recipes` is how many this Tag itself is on: what renaming, merging or deleting it reaches.",
 		"permission": "person",
 		"kind": "immediate",
 		"input_schema": {
@@ -13304,6 +13318,9 @@ export const CATALOGUE = [
 								},
 								"type": "array"
 							},
+							"own_recipes": {
+								"type": "integer"
+							},
 							"recipes": {
 								"type": "integer"
 							}
@@ -13315,6 +13332,7 @@ export const CATALOGUE = [
 							"language",
 							"names",
 							"recipes",
+							"own_recipes",
 							"language_fallback"
 						],
 						"type": "object"
@@ -13401,6 +13419,9 @@ export const CATALOGUE = [
 					},
 					"type": "array"
 				},
+				"own_recipes": {
+					"type": "integer"
+				},
 				"recipes": {
 					"type": "integer"
 				}
@@ -13412,6 +13433,7 @@ export const CATALOGUE = [
 				"language",
 				"names",
 				"recipes",
+				"own_recipes",
 				"language_fallback"
 			],
 			"type": "object"
@@ -13481,6 +13503,9 @@ export const CATALOGUE = [
 					},
 					"type": "array"
 				},
+				"own_recipes": {
+					"type": "integer"
+				},
 				"recipes": {
 					"type": "integer"
 				}
@@ -13492,6 +13517,7 @@ export const CATALOGUE = [
 				"language",
 				"names",
 				"recipes",
+				"own_recipes",
 				"language_fallback"
 			],
 			"type": "object"
@@ -13608,6 +13634,9 @@ export const CATALOGUE = [
 								},
 								"type": "array"
 							},
+							"own_recipes": {
+								"type": "integer"
+							},
 							"recipes": {
 								"type": "integer"
 							}
@@ -13619,6 +13648,7 @@ export const CATALOGUE = [
 							"language",
 							"names",
 							"recipes",
+							"own_recipes",
 							"language_fallback"
 						],
 						"type": "object"
@@ -14166,6 +14196,9 @@ export const CATALOGUE = [
 								},
 								"type": "array"
 							},
+							"own_recipes": {
+								"type": "integer"
+							},
 							"recipes": {
 								"type": "integer"
 							}
@@ -14177,6 +14210,7 @@ export const CATALOGUE = [
 							"language",
 							"names",
 							"recipes",
+							"own_recipes",
 							"language_fallback"
 						],
 						"type": "object"
@@ -15791,6 +15825,9 @@ export const CATALOGUE = [
 								},
 								"type": "array"
 							},
+							"own_recipes": {
+								"type": "integer"
+							},
 							"recipes": {
 								"type": "integer"
 							}
@@ -15802,6 +15839,7 @@ export const CATALOGUE = [
 							"language",
 							"names",
 							"recipes",
+							"own_recipes",
 							"language_fallback"
 						],
 						"type": "object"
@@ -16941,6 +16979,9 @@ export const CATALOGUE = [
 								},
 								"type": "array"
 							},
+							"own_recipes": {
+								"type": "integer"
+							},
 							"recipes": {
 								"type": "integer"
 							}
@@ -16952,6 +16993,7 @@ export const CATALOGUE = [
 							"language",
 							"names",
 							"recipes",
+							"own_recipes",
 							"language_fallback"
 						],
 						"type": "object"
@@ -18510,6 +18552,9 @@ export const CATALOGUE = [
 								},
 								"type": "array"
 							},
+							"own_recipes": {
+								"type": "integer"
+							},
 							"recipes": {
 								"type": "integer"
 							}
@@ -18521,6 +18566,7 @@ export const CATALOGUE = [
 							"language",
 							"names",
 							"recipes",
+							"own_recipes",
 							"language_fallback"
 						],
 						"type": "object"
@@ -22140,7 +22186,7 @@ export const CATALOGUE = [
 	},
 	{
 		"name": "search_recipes",
-		"summary": "The shelf, and searching it. With no query: everything the Kitchens this Person cooks in hold, merged, alphabetical, one entry per Lineage, each titled in the reader's Reading Language with a marked fallback. With a query: the same shelf narrowed to what matched, an exact title first, every entry quoting the line that matched. One Operation either way — Meaning Search arrives here rather than beside it (ADR 0027, ADR 0029).",
+		"summary": "The shelf, and searching it. With no query: everything the Kitchens this Person cooks in hold, merged, alphabetical, one entry per Lineage, each titled in the reader's Reading Language with a marked fallback. With a query: the same shelf narrowed to the recipes holding every word of it, in any order and any place, an exact title first, every entry quoting the line that matched. One Operation either way — Meaning Search arrives here rather than beside it (ADR 0027, ADR 0029).",
 		"permission": "person",
 		"kind": "immediate",
 		"input_schema": {
@@ -23159,6 +23205,9 @@ export const CATALOGUE = [
 								},
 								"type": "array"
 							},
+							"own_recipes": {
+								"type": "integer"
+							},
 							"recipes": {
 								"type": "integer"
 							}
@@ -23170,6 +23219,7 @@ export const CATALOGUE = [
 							"language",
 							"names",
 							"recipes",
+							"own_recipes",
 							"language_fallback"
 						],
 						"type": "object"
@@ -41841,7 +41891,7 @@ export interface KamosuClient {
 	removeCookbookAuthor(input: RemoveCookbookAuthorInput): Promise<Answer<'remove_cookbook_author'>>;
 	/** Create a Tag in your own Cookbook, named in one Language. A word the Cookbook already files under returns the Tag it already has rather than making a second. */
 	createTag(input: CreateTagInput): Promise<Answer<'create_tag'>>;
-	/** List every Tag your own Cookbook files by. Each is shown in the reader's Reading Language where it has a name there. With `everywhere`, every word any Cookbook you may see files by, one entry per word — what a shelf filters by. With a `kitchen_id`, the same for the Cookbooks seen in that one Kitchen of yours. */
+	/** List every Tag your own Cookbook files by. Each is shown in the reader's Reading Language where it has a name there. With `everywhere`, every word any Cookbook you may see files by, one entry per word — what a shelf filters by. With a `kitchen_id`, the same for the Cookbooks seen in that one Kitchen of yours. A Tag's `recipes` is how many recipes search_recipes answers with that `tag_id`, another Tag's of the same word among them, and with the same `kitchen_id` or `cookbook_id` beside it where you named one. `own_recipes` is how many this Tag itself is on: what renaming, merging or deleting it reaches. */
 	listTags(input: ListTagsInput): Promise<Answer<'list_tags'>>;
 	/** Name a Tag in one Language, or change the name it has there. Reaches every recipe carrying it at once, and mints no Version. */
 	renameTag(input: RenameTagInput): Promise<Answer<'rename_tag'>>;
@@ -41901,7 +41951,7 @@ export interface KamosuClient {
 	renameVersion(input: RenameVersionInput): Promise<Answer<'rename_version'>>;
 	/** Upload a Photograph, base64-encoded. It is the fallback for a Door that cannot carry raw bytes (ADR 0001). A browser uses the out-of-band `POST /api/photographs` instead. Two uploads of the same picture answer the same id. */
 	uploadPhotograph(input: UploadPhotographInput): Promise<Answer<'upload_photograph'>>;
-	/** The shelf, and searching it. With no query: everything the Kitchens this Person cooks in hold, merged, alphabetical, one entry per Lineage, each titled in the reader's Reading Language with a marked fallback. With a query: the same shelf narrowed to what matched, an exact title first, every entry quoting the line that matched. One Operation either way — Meaning Search arrives here rather than beside it (ADR 0027, ADR 0029). */
+	/** The shelf, and searching it. With no query: everything the Kitchens this Person cooks in hold, merged, alphabetical, one entry per Lineage, each titled in the reader's Reading Language with a marked fallback. With a query: the same shelf narrowed to the recipes holding every word of it, in any order and any place, an exact title first, every entry quoting the line that matched. One Operation either way — Meaning Search arrives here rather than beside it (ADR 0027, ADR 0029). */
 	searchRecipes(input: SearchRecipesInput): Promise<Answer<'search_recipes'>>;
 	/** Read Home: the computed shelves of recipes. They answer *show me something* rather than handing back a search box: recently added (newest first), cooked most, quick tonight, never cooked (shuffled each time it is asked for, so it is not the newest again), recently opened. Each is one card per Lineage in the reader's Reading Language, in the same shape the library's shelf answers in. A shelf with nothing on it is left out rather than sent empty, so an instance holding no recipes answers with no shelves at all. All five are counted from recipes and Attempts that already exist, except *recently opened*, which reads what `note_recipe_opened` remembered (ADR 0011, ADR 0027, ADR 0042). */
 	homeShelves(input?: HomeShelvesInput): Promise<Answer<'home_shelves'>>;

@@ -590,6 +590,7 @@ describe('a Divergence', () => {
 			language: 'en',
 			names: [{ language: 'en', name: 'spicy' }],
 			recipes: 14,
+			own_recipes: 14,
 			// The Core decides this, against the Reading Language (#104).
 			language_fallback: false,
 		};
@@ -3631,6 +3632,7 @@ describe("the recipe's page, read plainly (#649)", () => {
 							name: 'Dinner',
 							names: [{ language: 'en', name: 'Dinner' }],
 							recipes: 1,
+							own_recipes: 1,
 						},
 					],
 				},

@@ -3,6 +3,7 @@ title: Search and Tags
 description: Find a recipe by any word in it, narrow the list by Cookbook, cooking or tag, and tag recipes with your own words.
 describes:
   - src/core/search.rs
+  - src/core/search_words.rs
   - src/core/tags.rs
   - ui/src/routes/recipes/+page.svelte
   - ui/src/routes/recipes/FilterList.svelte
@@ -21,6 +22,11 @@ Tap **Recipes** at the foot of the screen, then the box
 *Name, ingredient, step…* at the top, and type a word. The list keeps only the
 recipes with that word, and shows under each where it found it, such as
 *Ingredient: 1 aubergine*.
+
+Type several words to find the recipes that have all of them, in any order:
+*noodles peanuts* finds one with noodles in its name and peanuts in a step.
+Accents, capitals, hyphens and quotation marks make no difference, and *boeuf*
+finds *bœuf*.
 
 ![Recipes on a phone with aubergine typed in the search box: 1 found, Summer ratatouille, sliced and baked, with Ingredient 1 aubergine under it](../pictures/search-and-tags/search.png)
 
@@ -48,7 +54,7 @@ after **Cooked or not**, tap **Done**.
 
 ![Cooked or not open over Recipes: Shows recipes that match any you tick, then Never cooked, Cooked, not rated, Would cook again, Would change something and Wouldn't cook again, and Show all recipes and Done](../pictures/search-and-tags/filter-cooked.png)
 
-![Tags open over Recipes: Shows only recipes with the tag you tap, then Dessert 6, Weeknight 6, Noodles 4 and more, each with how many recipes have it](../pictures/search-and-tags/filter-tags.png)
+![Tags open over Recipes: Shows only recipes with the tag you tap, then Dessert 6, Weeknight 6, Instagram 4 and more, each with how many recipes have it](../pictures/search-and-tags/filter-tags.png)
 
 Your choice then shows as a dark button above the list, such as *Mum's ✕*.
 Tap it to show every recipe again. The search box's **✕** clears the search.
@@ -69,9 +75,10 @@ Tap a tag on a recipe to see every recipe with it.
 
 ## Tidy your tags
 
-Open **Settings**, then **Tags**. Each tag shows how many recipes have it.
+Open **Settings**, then **Tags**. Each tag shows how many recipes have it,
+including other people's that you can see. A change here leaves theirs alone.
 
-![Tags in Settings: A change here reaches every recipe with the tag, then Baking, Dessert, Drinks and the others, each with how many recipes have it](../pictures/search-and-tags/tags.png)
+![Tags in Settings: A change here reaches every recipe of yours with the tag, then Baking, Dessert, Drinks and the others, each with how many recipes have it](../pictures/search-and-tags/tags.png)
 
 Tap one to:
 

@@ -29,6 +29,7 @@ const tag = (id: string, name: string, recipes = 0, language = 'en'): Tag => ({
 	language,
 	names: [{ language, name }],
 	recipes,
+	own_recipes: recipes,
 	// The Core decides this, against the Reading Language on the account (#104).
 	// A screen never works it out, so a test says what the Core would have said.
 	language_fallback: language !== 'en',
@@ -42,6 +43,7 @@ const MIJOTE: Tag = {
 	language: 'fr',
 	names: [{ language: 'fr', name: 'mijoté' }],
 	recipes: 7,
+	own_recipes: 7,
 	language_fallback: true,
 };
 

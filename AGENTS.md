@@ -651,6 +651,10 @@ src/core/           the Core, one file per area, all adding to one `Core`:
                     Attempts on their own calendar each time the plan is
                     read (ADR 0058, #486, #487, #488, #489)
   search.rs         word search and Meaning Search
+  search_words.rs   the words of a search and whether a line holds one:
+                    ligatures, apostrophes and hyphens read either way.
+                    ui/src/lib/search-words.ts is the same rule for the
+                    phone, so change the two together (#851)
   security_record.rs
                     the Security Record: sign-ins, wrong passwords, keys
                     and changes to the instance, kept 90 days, each also
