@@ -35154,6 +35154,159 @@ async fn language_readings_follow_a_cooking_after_its_recipe_is_deleted() {
     );
 }
 
+/// **A cooking keeps the Language it was cooked in** (#883). One Version held
+/// in French and, through a variation, in English: the French cooking reads
+/// `1,250 kg` as one and a quarter kilos and the English one as 1250, and
+/// each keeps reading its own once both recipes are deleted. The English
+/// cooking is a start held on a phone, as one sent offline arrives.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_cooking_keeps_its_language_when_its_version_is_shared_and_deleted() {
+    let app = support::spawn_app();
+    let (_, key, _) = person_with_kitchen(&app, "Stéphane");
+    reads_in(&app, &key, "en", "us");
+    let post = |operation: &str, input: Value| {
+        let (status, answer) = app.post_op(operation, Some(&key), &input.to_string());
+        assert_eq!(status, 200, "{operation}: {answer}");
+        answer["result"].clone()
+    };
+    let as_cooked = json!({
+        "title": "X 883 diary",
+        "ingredients": [{ "kind": "ingredient", "text": "1,250 kg flour" }],
+        "steps": [{ "kind": "step", "text": "Mix." }],
+    });
+    let french = shelve_recipe(
+        &app,
+        &key,
+        json!({
+            "title": "X 883 diary",
+            "language": "fr",
+            "ingredients": [{ "kind": "ingredient", "text": "1,250 kg flour" }],
+        }),
+    );
+    let cooked_in_french = post("start_attempt", json!({ "branch_id": french }))["id"].clone();
+    post(
+        "set_as_cooked",
+        json!({ "attempt_id": cooked_in_french, "as_cooked": as_cooked }),
+    );
+    post("finish_attempt", json!({ "attempt_id": cooked_in_french }));
+
+    let english = post(
+        "start_variation",
+        json!({ "branch_id": french, "name": "English" }),
+    )["branch_id"]
+        .clone();
+    post(
+        "set_recipe_language",
+        json!({ "branch_id": english, "language": "en" }),
+    );
+    let english_head =
+        post("get_recipe", json!({ "branch_id": english }))["versions"][0]["version_id"].clone();
+    let cooked_in_english = "at_88388388388388aa";
+    post(
+        "start_attempt",
+        json!({
+            "branch_id": english,
+            "version_id": english_head,
+            "attempt_id": cooked_in_english,
+            "started_at": minutes_ago(&app, 1),
+        }),
+    );
+    post(
+        "set_as_cooked",
+        json!({ "attempt_id": cooked_in_english, "as_cooked": as_cooked }),
+    );
+
+    let amount_of = |attempt: &Value| {
+        let diary = post("list_attempts", json!({}));
+        let entry = diary["attempts"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|entry| &entry["id"] == attempt)
+            .unwrap_or_else(|| panic!("{attempt} is in the diary: {diary}"))
+            .clone();
+        entry["as_cooked"]["readings"][0]["amount"].clone()
+    };
+    let cooked_in_english = json!(cooked_in_english);
+    let measured_of = |attempt: &Value| {
+        let diary = post("list_attempts", json!({}));
+        diary["attempts"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|entry| &entry["id"] == attempt)
+            .unwrap()["as_cooked"]["measured"]["ingredients"][0]
+            .clone()
+    };
+    // A reader in pounds sees each read as its cook read it: a kilo and a
+    // quarter, or twelve hundred and fifty kilos.
+    let (a_kilo_and_a_quarter, twelve_hundred_kilos) =
+        (json!("about 2¾ lb"), json!("about 2755¾ lb"));
+    assert_eq!(amount_of(&cooked_in_french), json!("1,250"), "held in both");
+    assert_eq!(amount_of(&cooked_in_english), json!("1250"), "held in both");
+    assert_eq!(measured_of(&cooked_in_french), a_kilo_and_a_quarter);
+    assert_eq!(measured_of(&cooked_in_english), twelve_hundred_kilos);
+
+    post("delete_recipe", json!({ "branch_id": english }));
+    post("delete_recipe", json!({ "branch_id": french }));
+    assert_eq!(amount_of(&cooked_in_french), json!("1,250"), "held in none");
+    assert_eq!(amount_of(&cooked_in_english), json!("1250"), "held in none");
+    assert_eq!(measured_of(&cooked_in_french), a_kilo_and_a_quarter);
+    assert_eq!(measured_of(&cooked_in_english), twelve_hundred_kilos);
+}
+
+/// **A cooking from before #883 has no Language of its own**, and the diary
+/// still reads it: in the Language of the recipe holding it, and once that
+/// is deleted, in one the Version was read in.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_cooking_saved_before_it_kept_its_language_still_reads() {
+    let app = support::spawn_app();
+    let (_, key, _) = person_with_kitchen(&app, "Stéphane");
+    reads_in(&app, &key, "en", "metric");
+    let post = |operation: &str, input: Value| {
+        let (status, answer) = app.post_op(operation, Some(&key), &input.to_string());
+        assert_eq!(status, 200, "{operation}: {answer}");
+        answer["result"].clone()
+    };
+    let french = shelve_recipe(
+        &app,
+        &key,
+        json!({
+            "title": "X 883 old diary",
+            "language": "fr",
+            "ingredients": [{ "kind": "ingredient", "text": "1,250 kg flour" }],
+        }),
+    );
+    let attempt = post("start_attempt", json!({ "branch_id": french }))["id"].clone();
+    post(
+        "set_as_cooked",
+        json!({ "attempt_id": attempt, "as_cooked": {
+            "title": "X 883 old diary",
+            "ingredients": [{ "kind": "ingredient", "text": "1,250 kg flour" }],
+            "steps": [{ "kind": "step", "text": "Mix." }],
+        } }),
+    );
+    // As migration 81 leaves a cooking whose Language could not be told.
+    app.core
+        .db()
+        .with_conn(|conn| {
+            conn.execute(
+                "UPDATE attempts SET language = NULL, branch_id = NULL WHERE id = ?1",
+                rusqlite::params![attempt.as_str().unwrap()],
+            )
+            .map(|_| ())
+            .map_err(|e| kamosu::core::OpError::internal(e.to_string()))
+        })
+        .expect("forget the Language");
+    let amount = || {
+        let diary = post("list_attempts", json!({}));
+        diary["attempts"][0]["as_cooked"]["readings"][0]["amount"].clone()
+    };
+    assert_eq!(amount(), json!("1,250"), "off the recipe holding it");
+    post("delete_recipe", json!({ "branch_id": french }));
+    assert_eq!(amount(), json!("1,250"), "off a Language it was read in");
+}
+
 /// A recipe with a variation: a cooking of the variation is kept onto the
 /// variation, though the diary opens the recipe at the Branch the shelf does.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -45440,6 +45593,70 @@ async fn leaving_a_kitchen_keeps_one_branch_of_each_recipe_cooked() {
     );
 }
 
+/// **A cooking kept on leaving follows the cook's own Copy** (#883): Hélène
+/// cooks Stéphane's French recipe, leaves the Kitchen and keeps a Copy.
+/// Saying her Copy is in English rewords her diary; saying his is leaves it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_cooking_kept_on_leaving_follows_the_cooks_own_copy() {
+    let app = support::spawn_app();
+    let (_, stephane) = someone(&app, "Stéphane");
+    let (helene_id, helene) = someone(&app, "Hélène");
+    let family = kitchen_of(&app, &stephane, "Family", &[&helene]);
+    let post = |key: &str, operation: &str, input: Value| {
+        let (status, answer) = app.post_op(operation, Some(key), &input.to_string());
+        assert_eq!(status, 200, "{operation}: {answer}");
+        answer["result"].clone()
+    };
+    let his = shelve_recipe(
+        &app,
+        &stephane,
+        json!({
+            "title": "X 883 kept",
+            "language": "fr",
+            "ingredients": [{ "kind": "ingredient", "text": "1,250 kg flour" }],
+        }),
+    );
+    let attempt = post(&helene, "start_attempt", json!({ "branch_id": his }))["id"].clone();
+    post(
+        &helene,
+        "set_as_cooked",
+        json!({ "attempt_id": attempt, "as_cooked": {
+            "title": "X 883 kept",
+            "ingredients": [{ "kind": "ingredient", "text": "1,250 kg flour" }],
+            "steps": [{ "kind": "step", "text": "Mix." }],
+        } }),
+    );
+    post(&helene, "finish_attempt", json!({ "attempt_id": attempt }));
+    post(
+        &helene,
+        "remove_kitchen_member",
+        json!({ "kitchen_id": family, "person_id": helene_id }),
+    );
+    let amount = || {
+        post(&helene, "list_attempts", json!({}))["attempts"][0]["as_cooked"]["readings"][0]
+            ["amount"]
+            .clone()
+    };
+    assert_eq!(amount(), json!("1,250"));
+    post(
+        &stephane,
+        "set_recipe_language",
+        json!({ "branch_id": his, "language": "en" }),
+    );
+    assert_eq!(amount(), json!("1,250"), "his recipe is no longer hers");
+    let hers = cookbook_of(&app, &helene_id);
+    let copy = scalar::<String>(
+        &app,
+        &format!("SELECT id FROM branches WHERE cookbook_id = '{hers}'"),
+    );
+    post(
+        &helene,
+        "set_recipe_language",
+        json!({ "branch_id": copy, "language": "en" }),
+    );
+    assert_eq!(amount(), json!("1250"), "her own Copy says");
+}
+
 /// **Separating loses no recipe and no Version** (ADR 0041, #131 question 7).
 /// Each Co-author leaves with a Branch of every recipe, its whole history
 /// behind it; whoever started a recipe keeps the Branch itself, with its id
@@ -47362,6 +47579,27 @@ mod mealie {
             assert_eq!(attempt["version_id"], pizza["versions"][0]["version_id"]);
             assert_eq!(attempt["resumable"], json!(false));
         }
+        // Each keeps the Language its recipe arrived in (#883), so the diary
+        // reads it so once the pizza is deleted.
+        let recorded: Vec<Option<String>> = app
+            .core
+            .db()
+            .with_conn(|conn| {
+                let mut statement = conn
+                    .prepare("SELECT language FROM attempts WHERE branch_id = ?1")
+                    .unwrap();
+                Ok(statement
+                    .query_map(rusqlite::params![pizza_row["branch_id"].as_str()], |row| {
+                        row.get(0)
+                    })
+                    .unwrap()
+                    .collect::<Result<_, _>>()
+                    .unwrap())
+            })
+            .unwrap();
+        let language = pizza["language"].as_str().map(str::to_string);
+        assert!(language.is_some(), "{pizza}");
+        assert_eq!(recorded, vec![language; 2]);
 
         // The Cabin's cake stayed in the file.
         assert_eq!(recipes_held(&app), 3);

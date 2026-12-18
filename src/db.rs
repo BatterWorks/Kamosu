@@ -2492,6 +2492,63 @@ pub const MIGRATIONS: &[Migration] = &[
         then: Some(crate::core::repair_reading_languages),
         ..Migration::SQL_ONLY
     },
+    Migration {
+        version: 81,
+        description: "a cooking keeps the Language it was cooked in (#883)",
+        sql: r#"
+        -- The Branch a cooking was started on and the Language that Branch
+        -- read the Version cooked in, so the diary reads an As Cooked as the
+        -- cook read it once no Branch holds the Version, or several hold it
+        -- in different Languages. No foreign key: a cooking outlives its
+        -- recipe. NULL where it was never known, and the diary then asks
+        -- the Branches still holding the Version, as before.
+        ALTER TABLE attempts ADD COLUMN branch_id TEXT;
+        ALTER TABLE attempts ADD COLUMN language TEXT;
+
+        -- A cooking from before this one: where the Branches of its recipe
+        -- that held the Version when it began agree on one Language, that
+        -- is the one; else where every Branch holding it now agrees, as for
+        -- a cooking imported with a date before its recipe arrived. Where
+        -- they disagree it stays unknown. A Branch's own head is read in
+        -- the Branch's Language, any earlier occurrence in its own. A
+        -- variation or Copy carries its chain's dates, so the Branch's own
+        -- date says when it began to hold anything.
+        CREATE TEMP TABLE held_when_cooked AS
+          SELECT attempts.id AS attempt_id, branches.id AS branch_id,
+                 CASE WHEN branches.head_version_id = attempts.version_id
+                      THEN branches.language
+                      ELSE COALESCE(branch_versions.language, branches.language) END AS language,
+                 branches.created_at <= attempts.created_at
+                   AND branch_versions.created_at <= attempts.created_at AS held_then
+            FROM attempts
+            JOIN branches ON branches.lineage_id = attempts.lineage_id
+            JOIN branch_versions ON branch_versions.branch_id = branches.id
+                                AND branch_versions.version_id = attempts.version_id;
+        UPDATE attempts SET language = (
+            SELECT MIN(language) FROM held_when_cooked
+             WHERE attempt_id = attempts.id AND held_then
+            HAVING COUNT(DISTINCT language) = 1);
+        UPDATE attempts SET language = (
+            SELECT MIN(language) FROM held_when_cooked WHERE attempt_id = attempts.id
+            HAVING COUNT(DISTINCT language) = 1)
+         WHERE language IS NULL;
+        -- Of the Branches reading it so, the one its cook opens: their own,
+        -- unnamed, oldest, as a shelf chooses.
+        UPDATE attempts SET branch_id = (
+            SELECT held_when_cooked.branch_id
+              FROM held_when_cooked JOIN branches ON branches.id = held_when_cooked.branch_id
+             WHERE held_when_cooked.attempt_id = attempts.id
+               AND held_when_cooked.language = attempts.language
+             ORDER BY held_when_cooked.held_then DESC,
+                      branches.cookbook_id IN (SELECT cookbook_id FROM cookbook_authors
+                                                WHERE person_id = attempts.person_id) DESC,
+                      branches.name IS NULL DESC, branches.created_at, branches.id
+             LIMIT 1)
+         WHERE language IS NOT NULL;
+        DROP TABLE held_when_cooked;
+        "#,
+        ..Migration::SQL_ONLY
+    },
 ];
 
 /// Migration 41's Rust half: a correction carried forward by a later save.
@@ -3130,6 +3187,81 @@ mod tests {
             assert!(unit.is_some());
             Ok(())
         }).unwrap();
+    }
+
+    /// **Migration 81 gives each cooking the Language it was cooked in**
+    /// (#883), where the Branches that held its Version when it began agree,
+    /// or else every Branch holding it now does. Where they disagree, or none
+    /// holds it, it stays unknown and the diary falls back as before.
+    #[test]
+    fn migration_81_records_the_language_a_cooking_was_cooked_in() {
+        let dir = tempfile::tempdir().unwrap();
+        let before_81 = MIGRATIONS
+            .iter()
+            .position(|m| m.version == 81)
+            .expect("migration 81");
+        {
+            let old = Db::open_with_migrations(dir.path(), &MIGRATIONS[..before_81]).unwrap();
+            old.with_conn(|conn| {
+                conn.pragma_update(None, "foreign_keys", "OFF").unwrap();
+                conn.execute_batch(
+                    r#"
+                    INSERT INTO versions (id, content) VALUES
+                      ('v', '{"title":"Pain"}'), ('w', '{"title":"Soup"}'),
+                      ('x', '{"title":"Gone"}');
+                    INSERT INTO branches (id, lineage_id, cookbook_id, hand_id, language, head_version_id, name, created_at) VALUES
+                      ('b_fr', 'l', 'c', 'h', 'fr', 'v', NULL, '2026-11-01T10:00:00.000Z'),
+                      ('b_en', 'l', 'c', 'h', 'en', 'v', 'English', '2026-11-03T10:00:00.000Z'),
+                      ('b_soup', 'm', 'c', 'h', 'en', 'w', NULL, '2026-11-01T10:00:00.000Z'),
+                      ('b_soup_too', 'm', 'c', 'h', 'en', 'w', 'Spicier', '2026-11-01T10:00:00.000Z');
+                    -- The variation carries its parent's occurrence, date and all.
+                    INSERT INTO branch_versions (branch_id, sequence, version_id, hand_id, language, created_at) VALUES
+                      ('b_fr', 1, 'v', 'h', 'fr', '2026-11-01T10:00:00.000Z'),
+                      ('b_en', 1, 'v', 'h', 'fr', '2026-11-01T10:00:00.000Z'),
+                      ('b_en', 2, 'v', 'h', 'en', '2026-11-03T10:05:00.000Z'),
+                      ('b_soup', 1, 'w', 'h', 'en', '2026-11-01T10:00:00.000Z'),
+                      ('b_soup_too', 1, 'w', 'h', 'en', '2026-11-01T10:00:00.000Z');
+                    INSERT INTO attempts (id, lineage_id, person_id, version_id, created_at, last_action_at, finished_at) VALUES
+                      ('a_before_the_variation', 'l', 'p', 'v', '2026-11-02T10:00:00.000Z', '2026-11-02T10:00:00.000Z', '2026-11-02T11:00:00.000Z'),
+                      ('a_after_the_variation', 'l', 'p', 'v', '2026-11-04T10:00:00.000Z', '2026-11-04T10:00:00.000Z', '2026-11-04T11:00:00.000Z'),
+                      ('a_soup', 'm', 'p', 'w', '2026-10-01T10:00:00.000Z', '2026-10-01T10:00:00.000Z', NULL),
+                      ('a_gone', 'n', 'p', 'x', '2026-11-02T10:00:00.000Z', '2026-11-02T10:00:00.000Z', NULL);
+                    "#,
+                )
+                .map_err(|e| OpError::internal(e.to_string()))
+            })
+            .unwrap();
+        }
+        let db = Db::open(dir.path()).unwrap();
+        let recorded: Vec<(String, Option<String>, Option<String>)> = db
+            .with_conn(|conn| {
+                let mut statement = conn
+                    .prepare("SELECT id, branch_id, language FROM attempts ORDER BY id")
+                    .unwrap();
+                Ok(statement
+                    .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))
+                    .unwrap()
+                    .collect::<Result<_, _>>()
+                    .unwrap())
+            })
+            .unwrap();
+        let some = |text: &str| Some(text.to_string());
+        assert_eq!(
+            recorded,
+            [
+                ("a_after_the_variation".to_string(), None, None),
+                (
+                    "a_before_the_variation".to_string(),
+                    some("b_fr"),
+                    some("fr")
+                ),
+                ("a_gone".to_string(), None, None),
+                // Cooked before its Branches held it, as an imported cooking
+                // dates it: every Branch holding it agrees, and the unnamed
+                // one is the one it is recorded on.
+                ("a_soup".to_string(), some("b_soup"), some("en")),
+            ]
+        );
     }
 
     /// **Migration 79 names the Foods an Unknown-language recipe made**

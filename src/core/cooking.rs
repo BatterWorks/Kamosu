@@ -88,6 +88,10 @@ impl Core {
             };
 
             let moment = written_moment(conn, started_at)?;
+            // The Language this Branch reads the Version in, kept on the
+            // cooking (#883). None where the Branch no longer holds it.
+            let (cooked_on, cooked_in) =
+                where_cooked(conn, branch_id, &pinned_version_id)?.unzip();
 
             // The same start sent twice: a phone that sent it and never heard
             // the answer sends it again, and must get the same cooking back.
@@ -149,9 +153,18 @@ impl Core {
                     conn.execute(
                         "INSERT INTO attempts (id, lineage_id, person_id, version_id, \
                                                created_at, last_action_at, finished_at, \
-                                               finish_awaited_at) \
-                         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6, ?6)",
-                        params![id, lineage_id, person_id, pinned_version_id, moment, finished],
+                                               finish_awaited_at, branch_id, language) \
+                         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6, ?6, ?7, ?8)",
+                        params![
+                            id,
+                            lineage_id,
+                            person_id,
+                            pinned_version_id,
+                            moment,
+                            finished,
+                            cooked_on,
+                            cooked_in
+                        ],
                     )
                     .map_err(|e| OpError::internal(format!("cannot start Attempt: {e}")))?;
                     return attempt_by_id(conn, id);
@@ -170,9 +183,10 @@ impl Core {
                 .map(str::to_string)
                 .unwrap_or_else(|| new_id("at"));
             conn.execute(
-                "INSERT INTO attempts (id, lineage_id, person_id, version_id, created_at, last_action_at) \
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?5)",
-                params![id, lineage_id, person_id, pinned_version_id, moment],
+                "INSERT INTO attempts (id, lineage_id, person_id, version_id, created_at, last_action_at, \
+                                       branch_id, language) \
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?5, ?6, ?7)",
+                params![id, lineage_id, person_id, pinned_version_id, moment, cooked_on, cooked_in],
             )
             .map_err(|e| OpError::internal(format!("cannot start Attempt: {e}")))?;
             attempt_by_id(conn, &id)
@@ -969,11 +983,12 @@ impl Core {
                 measure_as_cooked(conn, entry)?;
             }
 
-            // Keyed by Lineage *and* the Version cooked, because those are the
-            // two things the answer turns on: a Lineage that has left the shelf
-            // is titled from the Version, and two Attempts on one Lineage can
-            // be pinned to different Versions.
-            let mut looked_up: HashMap<(String, String), Value> = HashMap::new();
+            // Keyed by Lineage, the Version cooked and the Language it was
+            // cooked in, because those are what the answer turns on: a Lineage
+            // that has left the shelf is titled from the Version, two Attempts
+            // on one Lineage can be pinned to different Versions, and one
+            // Version can be cooked in two Languages (#883).
+            let mut looked_up: HashMap<(String, String, Option<String>), Value> = HashMap::new();
             for entry in &mut entries {
                 let lineage_id = entry["lineage_id"]
                     .as_str()
@@ -983,17 +998,20 @@ impl Core {
                     .as_str()
                     .expect("version_id is always a string")
                     .to_string();
-                let recipe = match looked_up.get(&(lineage_id.clone(), version_id.clone())) {
+                let recorded = recorded_language(conn, entry["id"].as_str().unwrap_or_default())?;
+                let key = (lineage_id, version_id, recorded);
+                let recipe = match looked_up.get(&key) {
                     Some(known) => known.clone(),
                     None => {
                         let found = diary_recipe(
                             conn,
                             person_id,
                             &reading_language,
-                            &lineage_id,
-                            &version_id,
+                            &key.0,
+                            &key.1,
+                            key.2.clone(),
                         )?;
-                        looked_up.insert((lineage_id, version_id), found.clone());
+                        looked_up.insert(key, found.clone());
                         found
                     }
                 };
@@ -1543,6 +1561,7 @@ pub(super) fn measure_as_cooked(conn: &Connection, attempt: &mut Value) -> Resul
         .expect("version_id is always a string");
     let language = cooked_language(
         conn,
+        recorded_language(conn, attempt["id"].as_str().unwrap_or_default())?,
         person_id,
         attempt["lineage_id"].as_str().unwrap_or_default(),
         version_id,
@@ -1586,6 +1605,7 @@ fn diary_recipe(
     reading_language: &str,
     lineage_id: &str,
     version_id: &str,
+    recorded: Option<String>,
 ) -> Result<Value, OpError> {
     let on_the_shelf: Option<(String, Option<String>)> = conn
         .query_row(
@@ -1618,7 +1638,7 @@ fn diary_recipe(
         .map_err(|e| OpError::internal(format!("cannot read the Version cooked: {e}")))?
         .and_then(|text| serde_json::from_str(&text).ok())
         .unwrap_or(Value::Null);
-    let language = cooked_language(conn, person_id, lineage_id, version_id, &cooked)?;
+    let language = cooked_language(conn, recorded, person_id, lineage_id, version_id, &cooked)?;
 
     // `title` is an `Option` only because reading it out of JSON is: every
     // Version carries a non-empty title by construction (`parse_recipe_content`
@@ -1636,22 +1656,46 @@ fn diary_recipe(
     }))
 }
 
-/// The Language the Version cooked is written in, for its Yield's noun (#737).
+/// The Language a cooking recorded when it was written (#883), or none for
+/// one written before that, or whose Branch no longer held its Version.
+fn recorded_language(conn: &Connection, attempt_id: &str) -> Result<Option<String>, OpError> {
+    conn.query_row(
+        "SELECT language FROM attempts WHERE id = ?1",
+        params![attempt_id],
+        |row| row.get(0),
+    )
+    .optional()
+    .map(Option::flatten)
+    .map_err(|e| OpError::internal(format!("cannot read the cooking's Language: {e}")))
+}
+
+/// The Language the Version cooked is written in, for its Yield's noun (#737)
+/// and its As Cooked's Readings.
 ///
-/// A Version is its content (ADR 0004), so another recipe written alike, or
-/// somebody's Copy, holds the same one and may say another Language of it.
-/// This asks the Branches of this recipe the cook sees, their own first. A
-/// Branch holding it twice had its Language set, and the later occurrence
-/// says. Where the cook sees none, the Version’s stored Reading Languages
-/// keep its interpretation available to the diary.
+/// The cooking's own record says first (#883): the Language the Branch it
+/// was cooked on read the Version in then, moved since only by setting that
+/// Branch's Language. A Version is its content (ADR 0004), so another recipe
+/// written alike, or a variation, holds the same one and may say another
+/// Language of it, and the record keeps the cooking out of theirs once its
+/// own recipe is gone.
+///
+/// A cooking with no record falls back. This asks the Branches of this
+/// recipe the cook sees, their own first. A Branch holding it twice had its
+/// Language set, and the later occurrence says. Where the cook sees none,
+/// the Version's stored Reading Languages keep its interpretation available
+/// to the diary.
 fn cooked_language(
     conn: &Connection,
+    recorded: Option<String>,
     person_id: &str,
     lineage_id: &str,
     version_id: &str,
     content: &Value,
 ) -> Result<String, OpError> {
-    let recorded: Option<String> = conn
+    if let Some(recorded) = recorded {
+        return Ok(recorded);
+    }
+    let on_a_branch: Option<String> = conn
         .query_row(
             &format!(
                 "SELECT CASE WHEN branches.head_version_id = ?3 THEN branches.language ELSE COALESCE(branch_versions.language, branches.language) END \
@@ -1668,8 +1712,8 @@ fn cooked_language(
         )
         .optional()
         .map_err(|e| OpError::internal(format!("cannot read a Version's Language: {e}")))?;
-    if let Some(recorded) = recorded {
-        return Ok(recorded);
+    if let Some(on_a_branch) = on_a_branch {
+        return Ok(on_a_branch);
     }
     let detected = crate::language::detect_content(content).unwrap_or(crate::language::UNKNOWN);
     // A diary can outlive its recipe. Prefer a Language in which the Version
@@ -1831,6 +1875,8 @@ fn cooking_version_id(conn: &Connection, attempt_id: &str) -> Result<Option<Stri
 /// A cooking that is over before Kamosu hears of it: one another app recorded
 /// (#418, ADR 0053), written whole and finished, never started.
 pub(super) struct FinishedAttempt<'a> {
+    /// The Branch it arrived on, whose Language it was cooked in (#883).
+    pub branch_id: &'a str,
     pub lineage_id: &'a str,
     pub person_id: &'a str,
     pub version_id: &'a str,
@@ -1846,10 +1892,22 @@ pub(super) fn record_finished_attempt(
     attempt: FinishedAttempt<'_>,
 ) -> Result<String, OpError> {
     let id = new_id("at");
+    // A Version the import offered beside the recipe is on no chain yet,
+    // and is read in the recipe's Language.
+    let cooked_in = match version_language_if_held(conn, attempt.branch_id, attempt.version_id)? {
+        Some(held) => held,
+        None => conn
+            .query_row(
+                "SELECT language FROM branches WHERE id = ?1",
+                params![attempt.branch_id],
+                |row| row.get(0),
+            )
+            .map_err(|e| OpError::internal(format!("cannot read Branch: {e}")))?,
+    };
     conn.execute(
         "INSERT INTO attempts (id, lineage_id, person_id, version_id, note, photographs, \
-                               finished_at, created_at, last_action_at) \
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?7, ?7)",
+                               finished_at, created_at, last_action_at, branch_id, language) \
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?7, ?7, ?8, ?9)",
         params![
             id,
             attempt.lineage_id,
@@ -1858,10 +1916,76 @@ pub(super) fn record_finished_attempt(
             attempt.note,
             serde_json::to_string(attempt.photographs).expect("Photograph ids serialise"),
             attempt.finished_at,
+            attempt.branch_id,
+            cooked_in,
         ],
     )
     .map_err(|e| OpError::internal(format!("cannot write the cooking: {e}")))?;
     Ok(id)
+}
+
+/// Where a cooking of `version_id` on `branch_id` was cooked (#883): that
+/// Branch, and the Language it reads the Version in. None where the Branch
+/// no longer holds it, as for a start held on a phone while the recipe was
+/// deleted, and the diary then falls back.
+fn where_cooked<'a>(
+    conn: &Connection,
+    branch_id: &'a str,
+    version_id: &str,
+) -> Result<Option<(&'a str, String)>, OpError> {
+    Ok(
+        version_language_if_held(conn, branch_id, version_id)?
+            .map(|language| (branch_id, language)),
+    )
+}
+
+/// The cookings recorded on `branch_id` read their Versions in the Language
+/// the Branch reads them in now (#883): called wherever a Branch's Language
+/// moves, so correcting the recipe you cooked corrects the diary, and a
+/// cooking of the same Version through another Branch keeps its own. A
+/// cooking of a Version the Branch no longer holds keeps what it has.
+pub(super) fn cookings_follow_branch_language(
+    conn: &Connection,
+    branch_id: &str,
+) -> Result<(), OpError> {
+    let fail =
+        |e: rusqlite::Error| OpError::internal(format!("cannot read the cookings' Language: {e}"));
+    let versions: Vec<String> = conn
+        .prepare("SELECT DISTINCT version_id FROM attempts WHERE branch_id = ?1")
+        .map_err(fail)?
+        .query_map(params![branch_id], |row| row.get(0))
+        .map_err(fail)?
+        .collect::<Result<_, _>>()
+        .map_err(fail)?;
+    for version_id in versions {
+        if let Some(language) = version_language_if_held(conn, branch_id, &version_id)? {
+            conn.execute(
+                "UPDATE attempts SET language = ?1 WHERE branch_id = ?2 AND version_id = ?3",
+                params![language, branch_id, version_id],
+            )
+            .map_err(|e| OpError::internal(format!("cannot move the cookings' Language: {e}")))?;
+        }
+    }
+    Ok(())
+}
+
+/// The cookings on `from` belong to `to` from now on, `person`'s alone where
+/// one is named (#883): a Copy kept on leaving, or a Branch folded into
+/// another as two Cookbooks join. Each keeps the Language it was cooked in
+/// until `to`'s Language is next set.
+pub(super) fn cookings_move_to(
+    conn: &Connection,
+    from: &str,
+    to: &str,
+    person: Option<&str>,
+) -> Result<(), OpError> {
+    conn.execute(
+        "UPDATE attempts SET branch_id = ?2 \
+          WHERE branch_id = ?1 AND (?3 IS NULL OR person_id = ?3)",
+        params![from, to, person],
+    )
+    .map_err(|e| OpError::internal(format!("cannot move the cookings: {e}")))?;
+    Ok(())
 }
 
 /// The Version a cooking pinned to `version_id` counts for on this Branch:

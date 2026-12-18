@@ -40,7 +40,7 @@
 - A recipe opened or printed without choosing how much is scaled to your cooking of it only while that cooking can still be resumed, and only when it is a cooking of the version on screen. Before, a cooking for eight left weeks ago, or one of a variation, scaled the recipe, its Sheet and what it added to the Shopping List. [#847]
 - The recipe page offers to keep a cooking's changes only on the version that was cooked. Before, it offered to keep a variation's cooking on the recipe itself, which wrote the variation over it. [#847]
 - **Start cooking** on a recipe while a cooking of one of its variations or translations is open starts a cooking of that recipe, and ends the other where you left it. Before, it took up the other cooking while showing this recipe, so the steps and ticks went to the wrong one. [#847]
-- Correcting a recipe’s language, restoring an older version or receiving a newer copy reads its ingredients in that language, keeping corrections made by hand. Copies and variations can measure the same written line in their own languages. Before, changing one recipe’s language could leave its amounts wrong or change another recipe’s amounts. [#848]
+- Correcting a recipe’s language, restoring an older version or receiving a newer copy reads its ingredients in that language, keeping corrections made by hand. Copies and variations can measure the same written line in their own languages, and a cooking in the diary keeps the language of the recipe you cooked, after that recipe is deleted too. Before, changing one recipe’s language could leave its amounts wrong or change another recipe’s amounts, or a cooking’s. [#848] [#883]
 - Kamosu's image runs on the newest distroless base, with Debian's fixes to glibc and OpenSSL, and the agent's image is built again with the fixes Alpine has published since, among them sqlite's and dbus's. [#881]
 
 [#830]: https://github.com/BatterWorks/Kamosu/issues/830
@@ -60,6 +60,7 @@
 [#847]: https://github.com/BatterWorks/Kamosu/issues/847
 [#848]: https://github.com/BatterWorks/Kamosu/issues/848
 [#881]: https://github.com/BatterWorks/Kamosu/pull/881
+[#883]: https://github.com/BatterWorks/Kamosu/issues/883
 
 ## v0.7.0 - 2026-12-04
 

@@ -438,6 +438,7 @@ impl Core {
                     let attempt_id = super::cooking::record_finished_attempt(
                         &tx,
                         super::cooking::FinishedAttempt {
+                            branch_id: &lines_on.branch_id,
                             lineage_id: &lineage_id,
                             person_id: &caller.person_id,
                             version_id: &version_id,
