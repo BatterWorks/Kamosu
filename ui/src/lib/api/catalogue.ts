@@ -350,12 +350,13 @@ export type RenewHoldOutput = {
 	renew_within_seconds: number;
 };
 
-/** Say how the Job this Runner holds ended. For a Runner alone, with the Runner Key that took the Job. `outcome` is `completed`, or `failed` when something went wrong on the way, or `could_not_be_read` when the agent says the thing holds no recipe it can read. The last two need `reason`, one sentence the cook reads in the Import Report. A Job reported `failed` waits to be tried again, and ends as failed once it has been tried as often as Kamosu tries one. `could_not_be_read` ends it as failed at once. `report` is the agent's own report, passed on as it wrote it. A Runner whose hold is gone is refused and told so, as is one whose Job was cancelled, and a Job it never held is answered as a Job that is not there. */
+/** Say how the Job this Runner holds ended. For a Runner alone, with the Runner Key that took the Job. `outcome` is `completed`, or `failed` when something went wrong on the way, or `could_not_be_read` when the agent says the thing holds no recipe it can read. A Job whose agent saved nothing is refused `completed`, unless the recipe has ingredients or steps and the report says `already_matched`. The last two need `reason`, one sentence the cook reads in the Import Report. A Job reported `failed` waits to be tried again, and ends as failed once it has been tried as often as Kamosu tries one. `could_not_be_read` ends it as failed at once. `report` is the agent's own report, passed on as it wrote it. A Runner whose hold is gone is refused and told so, as is one whose Job was cancelled, and a Job it never held is answered as a Job that is not there. */
 export type ReportOnJobInput = {
 	job_id: string;
 	outcome: "completed" | "failed" | "could_not_be_read";
 	reason?: string;
 	report?: {
+		already_matched?: boolean;
 		left_undone?: string[];
 		likely_duplicates?: string[];
 		unsure?: string[];
@@ -1604,7 +1605,7 @@ export type CreateRecipeOutput = {
 	writes: boolean;
 };
 
-/** Save a whole new state of a Recipe onto a Branch. It is the whole recipe as written, replacing what was there: every field left out is erased. For a partial change use edit_recipe instead. A re-save by the same Hand within 60 minutes of the last one collapses into the Version already being shaped, unless another Branch, a Translation, a Bundle or a cooking already holds that Version, or an agent's Job saved it. A save with a Job Key collapses into the one Version its Job started. Once that Job has saved, its next save is refused, failing the Job, if anyone else saved the recipe or holds that Version. A collapsed save keeps the name and change_note the Version already has unless it sends new ones. A save that changes nothing but sends a new name or change_note writes them onto the Version being shaped, or is refused once it is no longer being shaped. A save that changes nothing but names a new translates_version_id moves the newest Version's pointer to it, at any time, and writes no Version. Changing a recipe your Cookbook did not write, a Kitchen-mate's or one that arrived, is a Copy: a new Branch of the same Lineage in your own Cookbook, carrying the whole chain up to the Version you changed, and the Branch you changed is left untouched. */
+/** Save a whole new state of a Recipe onto a Branch. It is the whole recipe as written, replacing what was there: every field left out is erased. For a partial change use edit_recipe instead. A re-save by the same Hand within 60 minutes of the last one collapses into the Version already being shaped, unless another Branch, a Translation, a Bundle or a cooking already holds that Version, or an agent's Job saved it. A save with a Job Key collapses into the one Version its Job started. Its saves are refused, failing the Job, if anyone else saved the recipe since the hand-over or holds that Version. A collapsed save keeps the name and change_note the Version already has unless it sends new ones. A save that changes nothing but sends a new name or change_note writes them onto the Version being shaped, or is refused once it is no longer being shaped. A save that changes nothing but names a new translates_version_id moves the newest Version's pointer to it, at any time, and writes no Version. Changing a recipe your Cookbook did not write, a Kitchen-mate's or one that arrived, is a Copy: a new Branch of the same Lineage in your own Cookbook, carrying the whole chain up to the Version you changed, and the Branch you changed is left untouched. */
 export type SaveRecipeVersionInput = {
 	as_operator?: boolean;
 	base_version_id?: string;
@@ -2453,6 +2454,7 @@ export type ImportInput = {
 export type ImportOutput = {
 	agent_jobs?: {
 		agent_report?: {
+			already_matched?: boolean;
 			left_undone?: string[];
 			likely_duplicates?: string[];
 			unsure?: string[];
@@ -2543,6 +2545,7 @@ export type ImportCroutonInput = {
 export type ImportCroutonOutput = {
 	agent_jobs?: {
 		agent_report?: {
+			already_matched?: boolean;
 			left_undone?: string[];
 			likely_duplicates?: string[];
 			unsure?: string[];
@@ -2634,6 +2637,7 @@ export type ImportFromAnotherAppInput = {
 export type ImportFromAnotherAppOutput = {
 	agent_jobs?: {
 		agent_report?: {
+			already_matched?: boolean;
 			left_undone?: string[];
 			likely_duplicates?: string[];
 			unsure?: string[];
@@ -2822,6 +2826,7 @@ export type ImportWebLinkInput = {
 export type ImportWebLinkOutput = {
 	agent_jobs?: {
 		agent_report?: {
+			already_matched?: boolean;
 			left_undone?: string[];
 			likely_duplicates?: string[];
 			unsure?: string[];
@@ -3587,6 +3592,7 @@ export type ImportBundleInput = {
 export type ImportBundleOutput = {
 	agent_jobs?: {
 		agent_report?: {
+			already_matched?: boolean;
 			left_undone?: string[];
 			likely_duplicates?: string[];
 			unsure?: string[];
@@ -9157,7 +9163,7 @@ export const CATALOGUE = [
 	},
 	{
 		"name": "report_on_job",
-		"summary": "Say how the Job this Runner holds ended. For a Runner alone, with the Runner Key that took the Job. `outcome` is `completed`, or `failed` when something went wrong on the way, or `could_not_be_read` when the agent says the thing holds no recipe it can read. The last two need `reason`, one sentence the cook reads in the Import Report. A Job reported `failed` waits to be tried again, and ends as failed once it has been tried as often as Kamosu tries one. `could_not_be_read` ends it as failed at once. `report` is the agent's own report, passed on as it wrote it. A Runner whose hold is gone is refused and told so, as is one whose Job was cancelled, and a Job it never held is answered as a Job that is not there.",
+		"summary": "Say how the Job this Runner holds ended. For a Runner alone, with the Runner Key that took the Job. `outcome` is `completed`, or `failed` when something went wrong on the way, or `could_not_be_read` when the agent says the thing holds no recipe it can read. A Job whose agent saved nothing is refused `completed`, unless the recipe has ingredients or steps and the report says `already_matched`. The last two need `reason`, one sentence the cook reads in the Import Report. A Job reported `failed` waits to be tried again, and ends as failed once it has been tried as often as Kamosu tries one. `could_not_be_read` ends it as failed at once. `report` is the agent's own report, passed on as it wrote it. A Runner whose hold is gone is refused and told so, as is one whose Job was cancelled, and a Job it never held is answered as a Job that is not there.",
 		"permission": "runner",
 		"kind": "immediate",
 		"input_schema": {
@@ -9180,6 +9186,10 @@ export const CATALOGUE = [
 					"additionalProperties": false,
 					"description": "The agent's own report on its work, present once a Runner has passed one on.",
 					"properties": {
+						"already_matched": {
+							"description": "True when the agent found that the recipe already matched its source, and saved nothing. A Job that saves nothing completes only with this, and never on a recipe with no ingredients and no steps. Kamosu drops it from any other Job's report.",
+							"type": "boolean"
+						},
 						"left_undone": {
 							"description": "What the agent did not do, a sentence each: an Ingredient Line it could not read, a Step it left out, a photo it could not fetch.",
 							"items": {
@@ -15016,7 +15026,7 @@ export const CATALOGUE = [
 	},
 	{
 		"name": "save_recipe_version",
-		"summary": "Save a whole new state of a Recipe onto a Branch. It is the whole recipe as written, replacing what was there: every field left out is erased. For a partial change use edit_recipe instead. A re-save by the same Hand within 60 minutes of the last one collapses into the Version already being shaped, unless another Branch, a Translation, a Bundle or a cooking already holds that Version, or an agent's Job saved it. A save with a Job Key collapses into the one Version its Job started. Once that Job has saved, its next save is refused, failing the Job, if anyone else saved the recipe or holds that Version. A collapsed save keeps the name and change_note the Version already has unless it sends new ones. A save that changes nothing but sends a new name or change_note writes them onto the Version being shaped, or is refused once it is no longer being shaped. A save that changes nothing but names a new translates_version_id moves the newest Version's pointer to it, at any time, and writes no Version. Changing a recipe your Cookbook did not write, a Kitchen-mate's or one that arrived, is a Copy: a new Branch of the same Lineage in your own Cookbook, carrying the whole chain up to the Version you changed, and the Branch you changed is left untouched.",
+		"summary": "Save a whole new state of a Recipe onto a Branch. It is the whole recipe as written, replacing what was there: every field left out is erased. For a partial change use edit_recipe instead. A re-save by the same Hand within 60 minutes of the last one collapses into the Version already being shaped, unless another Branch, a Translation, a Bundle or a cooking already holds that Version, or an agent's Job saved it. A save with a Job Key collapses into the one Version its Job started. Its saves are refused, failing the Job, if anyone else saved the recipe since the hand-over or holds that Version. A collapsed save keeps the name and change_note the Version already has unless it sends new ones. A save that changes nothing but sends a new name or change_note writes them onto the Version being shaped, or is refused once it is no longer being shaped. A save that changes nothing but names a new translates_version_id moves the newest Version's pointer to it, at any time, and writes no Version. Changing a recipe your Cookbook did not write, a Kitchen-mate's or one that arrived, is a Copy: a new Branch of the same Lineage in your own Cookbook, carrying the whole chain up to the Version you changed, and the Branch you changed is left untouched.",
 		"permission": "person",
 		"kind": "immediate",
 		"input_schema": {
@@ -19633,6 +19643,10 @@ export const CATALOGUE = [
 								"additionalProperties": false,
 								"description": "The agent's own report on its work, present once a Runner has passed one on.",
 								"properties": {
+									"already_matched": {
+										"description": "True when the agent found that the recipe already matched its source, and saved nothing. A Job that saves nothing completes only with this, and never on a recipe with no ingredients and no steps. Kamosu drops it from any other Job's report.",
+										"type": "boolean"
+									},
 									"left_undone": {
 										"description": "What the agent did not do, a sentence each: an Ingredient Line it could not read, a Step it left out, a photo it could not fetch.",
 										"items": {
@@ -19679,7 +19693,7 @@ export const CATALOGUE = [
 								"type": "string"
 							},
 							"made_by_agent": {
-								"description": "Present and true once the Job has completed: an agent made this recipe. Nothing on the recipe itself says so.",
+								"description": "Present and true once the Job has completed: an agent made this recipe. Nothing on the recipe itself says so. Absent where the agent saved nothing, since the recipe already matched its source: `agent_report` then says `already_matched`.",
 								"type": "boolean"
 							},
 							"original_gone": {
@@ -20094,6 +20108,10 @@ export const CATALOGUE = [
 								"additionalProperties": false,
 								"description": "The agent's own report on its work, present once a Runner has passed one on.",
 								"properties": {
+									"already_matched": {
+										"description": "True when the agent found that the recipe already matched its source, and saved nothing. A Job that saves nothing completes only with this, and never on a recipe with no ingredients and no steps. Kamosu drops it from any other Job's report.",
+										"type": "boolean"
+									},
 									"left_undone": {
 										"description": "What the agent did not do, a sentence each: an Ingredient Line it could not read, a Step it left out, a photo it could not fetch.",
 										"items": {
@@ -20140,7 +20158,7 @@ export const CATALOGUE = [
 								"type": "string"
 							},
 							"made_by_agent": {
-								"description": "Present and true once the Job has completed: an agent made this recipe. Nothing on the recipe itself says so.",
+								"description": "Present and true once the Job has completed: an agent made this recipe. Nothing on the recipe itself says so. Absent where the agent saved nothing, since the recipe already matched its source: `agent_report` then says `already_matched`.",
 								"type": "boolean"
 							},
 							"original_gone": {
@@ -20559,6 +20577,10 @@ export const CATALOGUE = [
 								"additionalProperties": false,
 								"description": "The agent's own report on its work, present once a Runner has passed one on.",
 								"properties": {
+									"already_matched": {
+										"description": "True when the agent found that the recipe already matched its source, and saved nothing. A Job that saves nothing completes only with this, and never on a recipe with no ingredients and no steps. Kamosu drops it from any other Job's report.",
+										"type": "boolean"
+									},
 									"left_undone": {
 										"description": "What the agent did not do, a sentence each: an Ingredient Line it could not read, a Step it left out, a photo it could not fetch.",
 										"items": {
@@ -20605,7 +20627,7 @@ export const CATALOGUE = [
 								"type": "string"
 							},
 							"made_by_agent": {
-								"description": "Present and true once the Job has completed: an agent made this recipe. Nothing on the recipe itself says so.",
+								"description": "Present and true once the Job has completed: an agent made this recipe. Nothing on the recipe itself says so. Absent where the agent saved nothing, since the recipe already matched its source: `agent_report` then says `already_matched`.",
 								"type": "boolean"
 							},
 							"original_gone": {
@@ -21503,6 +21525,10 @@ export const CATALOGUE = [
 								"additionalProperties": false,
 								"description": "The agent's own report on its work, present once a Runner has passed one on.",
 								"properties": {
+									"already_matched": {
+										"description": "True when the agent found that the recipe already matched its source, and saved nothing. A Job that saves nothing completes only with this, and never on a recipe with no ingredients and no steps. Kamosu drops it from any other Job's report.",
+										"type": "boolean"
+									},
 									"left_undone": {
 										"description": "What the agent did not do, a sentence each: an Ingredient Line it could not read, a Step it left out, a photo it could not fetch.",
 										"items": {
@@ -21549,7 +21575,7 @@ export const CATALOGUE = [
 								"type": "string"
 							},
 							"made_by_agent": {
-								"description": "Present and true once the Job has completed: an agent made this recipe. Nothing on the recipe itself says so.",
+								"description": "Present and true once the Job has completed: an agent made this recipe. Nothing on the recipe itself says so. Absent where the agent saved nothing, since the recipe already matched its source: `agent_report` then says `already_matched`.",
 								"type": "boolean"
 							},
 							"original_gone": {
@@ -25391,6 +25417,10 @@ export const CATALOGUE = [
 								"additionalProperties": false,
 								"description": "The agent's own report on its work, present once a Runner has passed one on.",
 								"properties": {
+									"already_matched": {
+										"description": "True when the agent found that the recipe already matched its source, and saved nothing. A Job that saves nothing completes only with this, and never on a recipe with no ingredients and no steps. Kamosu drops it from any other Job's report.",
+										"type": "boolean"
+									},
 									"left_undone": {
 										"description": "What the agent did not do, a sentence each: an Ingredient Line it could not read, a Step it left out, a photo it could not fetch.",
 										"items": {
@@ -25437,7 +25467,7 @@ export const CATALOGUE = [
 								"type": "string"
 							},
 							"made_by_agent": {
-								"description": "Present and true once the Job has completed: an agent made this recipe. Nothing on the recipe itself says so.",
+								"description": "Present and true once the Job has completed: an agent made this recipe. Nothing on the recipe itself says so. Absent where the agent saved nothing, since the recipe already matched its source: `agent_report` then says `already_matched`.",
 								"type": "boolean"
 							},
 							"original_gone": {
@@ -41818,7 +41848,7 @@ export interface KamosuClient {
 	askForWork(input: AskForWorkInput): Promise<Answer<'ask_for_work'>>;
 	/** Keep hold of the Job this Runner is working. For a Runner alone, with the Runner Key that took the Job. Moves the hold's deadline on and answers the new one in `held_until`. Call it again within `renew_within_seconds`, for as long as the agent works. Refused once the hold is gone, because the deadline passed or the Job ended: stop the agent then, and ask for work again. This is how a Runner learns that its Job was cancelled, and the refusal says so. */
 	renewHold(input: RenewHoldInput): Promise<Answer<'renew_hold'>>;
-	/** Say how the Job this Runner holds ended. For a Runner alone, with the Runner Key that took the Job. `outcome` is `completed`, or `failed` when something went wrong on the way, or `could_not_be_read` when the agent says the thing holds no recipe it can read. The last two need `reason`, one sentence the cook reads in the Import Report. A Job reported `failed` waits to be tried again, and ends as failed once it has been tried as often as Kamosu tries one. `could_not_be_read` ends it as failed at once. `report` is the agent's own report, passed on as it wrote it. A Runner whose hold is gone is refused and told so, as is one whose Job was cancelled, and a Job it never held is answered as a Job that is not there. */
+	/** Say how the Job this Runner holds ended. For a Runner alone, with the Runner Key that took the Job. `outcome` is `completed`, or `failed` when something went wrong on the way, or `could_not_be_read` when the agent says the thing holds no recipe it can read. A Job whose agent saved nothing is refused `completed`, unless the recipe has ingredients or steps and the report says `already_matched`. The last two need `reason`, one sentence the cook reads in the Import Report. A Job reported `failed` waits to be tried again, and ends as failed once it has been tried as often as Kamosu tries one. `could_not_be_read` ends it as failed at once. `report` is the agent's own report, passed on as it wrote it. A Runner whose hold is gone is refused and told so, as is one whose Job was cancelled, and a Job it never held is answered as a Job that is not there. */
 	reportOnJob(input: ReportOnJobInput): Promise<Answer<'report_on_job'>>;
 	/** List this Person's browser Sessions by device and last use. `current` marks the Session asking, so it is never set when an Access Key asks. */
 	listSessions(input?: ListSessionsInput): Promise<Answer<'list_sessions'>>;
@@ -41910,7 +41940,7 @@ export interface KamosuClient {
 	setRelatedRecipe(input: SetRelatedRecipeInput): Promise<Answer<'set_related_recipe'>>;
 	/** Create a Recipe; a title is all it needs. It makes a Lineage, a Branch in this Kitchen, and a first Version. With a Job Key it creates the Job's own recipe, once, for a Job that has none yet: one reading pasted text, a PDF or a picture. */
 	createRecipe(input: CreateRecipeInput): Promise<Answer<'create_recipe'>>;
-	/** Save a whole new state of a Recipe onto a Branch. It is the whole recipe as written, replacing what was there: every field left out is erased. For a partial change use edit_recipe instead. A re-save by the same Hand within 60 minutes of the last one collapses into the Version already being shaped, unless another Branch, a Translation, a Bundle or a cooking already holds that Version, or an agent's Job saved it. A save with a Job Key collapses into the one Version its Job started. Once that Job has saved, its next save is refused, failing the Job, if anyone else saved the recipe or holds that Version. A collapsed save keeps the name and change_note the Version already has unless it sends new ones. A save that changes nothing but sends a new name or change_note writes them onto the Version being shaped, or is refused once it is no longer being shaped. A save that changes nothing but names a new translates_version_id moves the newest Version's pointer to it, at any time, and writes no Version. Changing a recipe your Cookbook did not write, a Kitchen-mate's or one that arrived, is a Copy: a new Branch of the same Lineage in your own Cookbook, carrying the whole chain up to the Version you changed, and the Branch you changed is left untouched. */
+	/** Save a whole new state of a Recipe onto a Branch. It is the whole recipe as written, replacing what was there: every field left out is erased. For a partial change use edit_recipe instead. A re-save by the same Hand within 60 minutes of the last one collapses into the Version already being shaped, unless another Branch, a Translation, a Bundle or a cooking already holds that Version, or an agent's Job saved it. A save with a Job Key collapses into the one Version its Job started. Its saves are refused, failing the Job, if anyone else saved the recipe since the hand-over or holds that Version. A collapsed save keeps the name and change_note the Version already has unless it sends new ones. A save that changes nothing but sends a new name or change_note writes them onto the Version being shaped, or is refused once it is no longer being shaped. A save that changes nothing but names a new translates_version_id moves the newest Version's pointer to it, at any time, and writes no Version. Changing a recipe your Cookbook did not write, a Kitchen-mate's or one that arrived, is a Copy: a new Branch of the same Lineage in your own Cookbook, carrying the whole chain up to the Version you changed, and the Branch you changed is left untouched. */
 	saveRecipeVersion(input: SaveRecipeVersionInput): Promise<Answer<'save_recipe_version'>>;
 	/** Change some fields of a Recipe, keeping the rest. Send only the fields that change. A field left out keeps what the recipe has, and null clears it; the title alone can be changed but never cleared. Ingredients and steps are each replaced whole, so changing one line means sending that whole list, but not the other one. Otherwise exactly save_recipe_version: the result is saved as the recipe's new state, a re-edit by the same Hand within 60 minutes collapses into the Version being shaped (unless another Branch, a Translation, a Bundle or a cooking already holds it, or an agent's Job saved it), an edit with a Job Key collapses and is refused as its save is, and changing a recipe your Cookbook did not write is a Copy. A collapsed edit keeps the name and change_note the Version already has unless it sends new ones, and an edit sending only a name or change_note writes them onto the Version being shaped, or is refused once that Version is no longer being shaped. An edit that changes nothing but names a new translates_version_id moves the newest Version's pointer to it, at any time, and writes no Version. An Ingredient Line the edit leaves word for word as it was keeps its Reading as it was, a misreading included; correct one with set_reading. */
 	editRecipe(input: EditRecipeInput): Promise<Answer<'edit_recipe'>>;

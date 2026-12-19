@@ -2139,6 +2139,7 @@ fn arrival_agent_jobs(report: Option<&Value>) -> Vec<Value> {
 /// work one arrival, however many Reports name the Job.
 ///
 /// Each Job gains its `status`. One an agent completed says `made_by_agent`,
+/// unless its report says the recipe already matched its source (#855),
 /// and one whose Original was deleted says `original_gone` (#270). One whose
 /// agent said it holds no recipe says `could_not_be_read` (#276).
 /// One a Runner reported on carries the agent's own report. One that failed,
@@ -2181,7 +2182,12 @@ pub(super) fn report_with_agent_jobs_as_they_stand(
             }
             _ => None,
         };
-        if state.status == jobs::JobStatus::Completed {
+        // One that found nothing to change wrote nothing of it (#855).
+        let already_matched = state
+            .report
+            .as_ref()
+            .is_some_and(jobs::says_already_matched);
+        if state.status == jobs::JobStatus::Completed && !already_matched {
             row["made_by_agent"] = json!(true);
         }
         if let Some(agent_report) = state.report {

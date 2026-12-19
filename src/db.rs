@@ -2622,6 +2622,22 @@ pub const MIGRATIONS: &[Migration] = &[
         "#,
         ..Migration::SQL_ONLY
     },
+    Migration {
+        version: 83,
+        description: "what a Job's recipe held when its Job Key was handed over (#855)",
+        sql: r#"
+        -- The newest Version of the Job's recipe when the Runner was handed
+        -- this Job Key. The Job's first save is refused where the recipe has
+        -- another one by then: somebody saved it while the agent worked.
+        -- Kept for each key and not for the Job, since two Runners may each
+        -- be handed the Job, with the recipe changed in between. Null where
+        -- the Job had no recipe yet, and on a key from before this, which is
+        -- held to nothing. A migration that gives Versions new ids moves
+        -- this with them.
+        ALTER TABLE job_keys ADD COLUMN handed_version_id TEXT;
+        "#,
+        ..Migration::SQL_ONLY
+    },
 ];
 
 /// Migration 41's Rust half: a correction carried forward by a later save.

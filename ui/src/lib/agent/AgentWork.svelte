@@ -51,9 +51,15 @@
 		every?: number;
 		/**
 		 * Said once the Job has ended, however it ended, whether it was
-		 * reading a recipe again, and when it ended (#279).
+		 * reading a recipe again, when it ended (#279), and whether the
+		 * recipe already matched its source, so that nothing changed (#855).
 		 */
-		ended?: (status: GetJobOutput['status'], readingAgain: boolean, at: string) => void;
+		ended?: (
+			status: GetJobOutput['status'],
+			readingAgain: boolean,
+			at: string,
+			alreadyMatched: boolean,
+		) => void;
 	}
 
 	let {
@@ -81,6 +87,10 @@
 	/** A Job reading a recipe again is updating it, which the page says (#272). */
 	const isReadingAgain = (read: GetJobOutput) =>
 		(read.result as { source_kind?: string } | null)?.source_kind === 'read_again';
+	/** Its agent said the recipe already matched its source (#855). */
+	const hasAlreadyMatched = (read: GetJobOutput) =>
+		(read.result as { agent_jobs?: { agent_report?: { already_matched?: boolean } }[] } | null)
+			?.agent_jobs?.[0]?.agent_report?.already_matched === true;
 	const readingAgain = $derived(job !== undefined && isReadingAgain(job));
 	const sentence = $derived(saying === 'leave' && readingAgain ? 'updating' : saying);
 
@@ -96,7 +106,7 @@
 				if (stopped) return;
 				job = read;
 				if (!working(read.status)) {
-					ended?.(read.status, isReadingAgain(read), read.updated_at);
+					ended?.(read.status, isReadingAgain(read), read.updated_at, hasAlreadyMatched(read));
 					return;
 				}
 				if (read.status === 'queued') {
@@ -136,7 +146,7 @@
 			await kamosu.cancelJob({ job_id: jobId });
 			stopped = true;
 			asking = false;
-			ended?.('cancelled', readingAgain, new Date().toISOString());
+			ended?.('cancelled', readingAgain, new Date().toISOString(), false);
 		} catch (error) {
 			if (!(error instanceof OperationError)) throw error;
 			said = error.message;

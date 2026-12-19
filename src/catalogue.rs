@@ -1127,7 +1127,10 @@ pub static OPERATIONS: LazyLock<Vec<Operation>> = LazyLock::new(|| {
                       alone, with the Runner Key that took the Job. `outcome` \
                       is `completed`, or `failed` when something went wrong \
                       on the way, or `could_not_be_read` when the agent says \
-                      the thing holds no recipe it can read. The last two \
+                      the thing holds no recipe it can read. A Job whose \
+                      agent saved nothing is refused `completed`, unless the \
+                      recipe has ingredients or steps and the report says \
+                      `already_matched`. The last two \
                       need `reason`, one sentence the cook reads in the \
                       Import Report. A Job reported `failed` waits to be \
                       tried again, and ends as failed once it has been \
@@ -2193,9 +2196,9 @@ pub static OPERATIONS: LazyLock<Vec<Operation>> = LazyLock::new(|| {
                       cooking already holds that Version, or an agent's Job \
                       saved it. A save \
                       with a Job Key collapses into the one Version its Job \
-                      started. Once that Job has saved, \
-                      its next save is refused, failing the Job, if anyone \
-                      else saved the recipe or holds that Version. A collapsed save keeps the name and \
+                      started. Its saves are refused, \
+                      failing the Job, if anyone else saved the recipe since \
+                      the hand-over or holds that Version. A collapsed save keeps the name and \
                       change_note the Version already has unless it sends new \
                       ones. A save that changes nothing but sends a new name \
                       or change_note writes them onto the Version being \
@@ -8101,7 +8104,10 @@ fn import_report_schema() -> Value {
                             "type": "boolean",
                             "description": "Present and true once the Job has completed: \
                                              an agent made this recipe. Nothing on the \
-                                             recipe itself says so.",
+                                             recipe itself says so. Absent where the \
+                                             agent saved nothing, since the recipe \
+                                             already matched its source: `agent_report` then says \
+                                             `already_matched`.",
                         },
                         "agent_report": agent_report_schema(),
                         "original_gone": {
@@ -8172,7 +8178,8 @@ fn import_report_schema() -> Value {
 
 /// An agent's own report on a Job (ADR 0048, #262): what a Runner passes on
 /// with `report_on_job`, and what the Import Report shows of it. Kamosu keeps
-/// it as written and acts on none of it. A list the agent leaves out is kept
+/// it as written and acts on none of it but `already_matched`, which lets a
+/// Job that saved nothing complete (#855). A list the agent leaves out is kept
 /// empty, and Kamosu refuses a list of more than 100 entries and an entry of
 /// more than 2,000 characters.
 fn agent_report_schema() -> Value {
@@ -8208,6 +8215,14 @@ fn agent_report_schema() -> Value {
                                  with nothing pointing at it, for an Operator to \
                                  tidy.",
                 "items": { "type": "string" },
+            },
+            "already_matched": {
+                "type": "boolean",
+                "description": "True when the agent found that the recipe already \
+                                 matched its source, and saved nothing. A Job that \
+                                 saves nothing completes only with this, and never on \
+                                 a recipe with no ingredients and no steps. Kamosu \
+                                 drops it from any other Job's report.",
             },
         },
         "additionalProperties": false,

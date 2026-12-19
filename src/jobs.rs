@@ -381,6 +381,7 @@ impl crate::core::Core {
                         session_id: None,
                         // A Job Key asks for no Job (ADR 0048).
                         job_id: None,
+                        job_handed_version_id: None,
                         // As it was asked for. Whether the asker may still
                         // act as an Operator is asked of the account as it
                         // stands now (`looks_after`).
@@ -962,6 +963,8 @@ pub fn move_to_kept_import(
 
 /// The latest agent's Job that completed on a recipe, which says an agent
 /// has read it (#271).
+/// One that wrote the recipe comes before one that found
+/// nothing to change, so a Report naming it still says an agent wrote it.
 pub fn agent_job_completed_on(
     conn: &Connection,
     branch_id: &str,
@@ -970,7 +973,8 @@ pub fn agent_job_completed_on(
         "SELECT jobs.id
            FROM agent_jobs JOIN jobs ON jobs.id = agent_jobs.job_id
           WHERE agent_jobs.branch_id = ?1 AND jobs.status = 'completed'
-          ORDER BY jobs.updated_at DESC
+          ORDER BY json_extract(agent_jobs.report, '$.already_matched') IS 1,
+                   jobs.updated_at DESC
           LIMIT 1",
         params![branch_id],
         |row| row.get(0),
@@ -1171,6 +1175,12 @@ pub const WOULD_START_A_COPY: &str = "the person who asked cannot change this re
 /// two of its saves (#265). The cook reads it in the Import Report.
 pub const CHANGED_WHILE_IT_WORKED: &str = "the recipe was changed while the agent worked on it, \
      so the agent stopped rather than write over that change. What it had saved before is kept";
+
+/// The reason an agent's Job ends with when somebody saved the recipe between
+/// the Job being handed over and its first save (#855). The cook reads it in
+/// the Import Report.
+pub const CHANGED_BEFORE_IT_SAVED: &str = "the recipe was changed while the agent worked on it, \
+     so the agent stopped rather than write over that change. It had saved nothing yet";
 
 /// The reason an agent's Job ends with when somebody cooked the Version it was
 /// still shaping (#536): the cooking names that Version, so the Job may
@@ -1376,8 +1386,9 @@ pub fn take_for_runner(
     )
     .map_err(failed)?;
     tx.execute(
-        "INSERT INTO job_keys (secret_hash, job_id, runner_key_id, ask) VALUES (?1, ?2, ?3, ?4)",
-        params![hash_secret(&job_key), job_id, runner_key_id, ask],
+        "INSERT INTO job_keys (secret_hash, job_id, runner_key_id, ask, handed_version_id)
+         VALUES (?1, ?2, ?3, ?4, (SELECT head_version_id FROM branches WHERE id = ?5))",
+        params![hash_secret(&job_key), job_id, runner_key_id, ask, branch_id],
     )
     .map_err(failed)?;
     let held_until = tx
@@ -1601,10 +1612,28 @@ impl AgentOutcome {
     }
 }
 
+/// The Job a Runner reports on, as what it may report depends on it.
+struct HeldToReport {
+    branch_id: Option<String>,
+    its_own_import: bool,
+    /// The Job's agent saved onto its recipe, on this try or an earlier one.
+    wrote_a_version: bool,
+    /// The recipe has no Ingredient Line and no Step as it stands.
+    recipe_is_bare: bool,
+}
+
+/// Whether an agent's report says the recipe already matched its source, so
+/// that it saved nothing (#855).
+pub fn says_already_matched(report: &Value) -> bool {
+    report["already_matched"] == json!(true)
+}
+
 /// End the try `runner_key_id` holds, as that Runner reports it (#262).
 /// `reason` is the sentence a failed Job carries, and `report` is the agent's
-/// own, already checked. A Job reported failed waits to be tried again unless
-/// that was its last try (#266). Any other report ends it.
+/// own, already checked. One that saved nothing onto its recipe did not
+/// complete, unless that recipe has something in it and the report says it
+/// already matched its source (#855). A Job reported failed waits to be tried
+/// again unless that was its last try (#266). Any other report ends it.
 ///
 /// Only the Runner Key holding a Job reports on it. One whose hold is gone is
 /// told so. A Job it never held, and one that never was, are answered alike,
@@ -1619,19 +1648,42 @@ pub fn end_as_reported(
 ) -> Result<(), OpError> {
     let failed = |e| OpError::internal(format!("cannot end the Job: {e}"));
     release_lapsed_holds(conn)?;
-    let held: Option<(Option<String>, bool)> = conn
+    let held = conn
         .query_row(
             &format!(
-                "SELECT agent_jobs.branch_id, {ITS_OWN_IMPORT}
+                "SELECT agent_jobs.branch_id, {ITS_OWN_IMPORT},
+                        EXISTS (SELECT 1 FROM branch_versions
+                                 WHERE branch_versions.job_id = jobs.id),
+                        NOT EXISTS (
+                            SELECT 1 FROM branches
+                              JOIN versions ON versions.id = branches.head_version_id,
+                                   json_each(versions.content) AS field,
+                                   json_each(field.value) AS line
+                             WHERE branches.id = agent_jobs.branch_id
+                               AND field.key IN ('ingredients', 'steps')
+                               AND json_extract(line.value, '$.kind') IN ('ingredient', 'step'))
                    FROM agent_jobs JOIN jobs ON jobs.id = agent_jobs.job_id
                   WHERE jobs.id = ?1 AND jobs.status = 'running' AND agent_jobs.held_by = ?2"
             ),
             params![job_id, runner_key_id],
-            |row| Ok((row.get(0)?, row.get(1)?)),
+            |row| {
+                Ok(HeldToReport {
+                    branch_id: row.get(0)?,
+                    its_own_import: row.get(1)?,
+                    wrote_a_version: row.get(2)?,
+                    recipe_is_bare: row.get(3)?,
+                })
+            },
         )
         .optional()
         .map_err(failed)?;
-    let Some((branch_id, its_own_import)) = held else {
+    let Some(HeldToReport {
+        branch_id,
+        its_own_import,
+        wrote_a_version,
+        recipe_is_bare,
+    }) = held
+    else {
         return Err(not_held(conn, runner_key_id, job_id)?);
     };
     // A Job with no recipe makes its own, so one that made none did
@@ -1641,6 +1693,29 @@ pub fn end_as_reported(
             "the agent created no recipe, so this Job did not complete. Report it failed or \
              could_not_be_read, with the reason",
         ));
+    }
+    // Nor did one that saved nothing onto the recipe it had. Left bare, the
+    // recipe would stay so, since what a completed Job read is not read a
+    // second time. One with lines or steps may have needed nothing, and then
+    // its agent has to say so (#855).
+    let already_matched = outcome == AgentOutcome::Completed
+        && !wrote_a_version
+        && !recipe_is_bare
+        && says_already_matched(report);
+    if outcome == AgentOutcome::Completed && !wrote_a_version && !already_matched {
+        return Err(OpError::bad_request(if recipe_is_bare {
+            "the agent saved nothing and the recipe has no ingredients and no steps, so this \
+             Job did not complete. Report it failed or could_not_be_read, with the reason"
+        } else {
+            "the agent saved nothing, so this Job did not complete. Where the recipe already \
+             matched its source, say so with already_matched in report. Otherwise report it \
+             failed or could_not_be_read, with the reason"
+        }));
+    }
+    // Said of anything else, it is not so, and nobody is shown it.
+    let mut report = report.clone();
+    if !already_matched && let Some(fields) = report.as_object_mut() {
+        fields.remove("already_matched");
     }
     let tx = conn.unchecked_transaction().map_err(failed)?;
     let ended = match outcome {

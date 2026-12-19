@@ -471,15 +471,20 @@ folder:
 
 - `outcome` is `completed`; `failed`, when something went wrong on the way; or
   `could_not_be_read`, when the thing holds no recipe the agent can read.
+  Kamosu refuses `completed` from an agent that saved nothing. The one
+  exception is a recipe that has ingredients or steps, where `report` says
+  `already_matched`.
 - `reason` is one sentence, which the cook reads in the Import Report. The last
   two outcomes need it, and `completed` takes none.
-- `report` is optional, with any outcome, and so is each list in it:
+- `report` is optional, with any outcome, and so is each field in it:
   - `left_undone`: sentences saying what the agent did not do.
   - `unsure`: sentences saying what it wrote and was unsure of.
   - `likely_duplicates`: the `branch_id` of each recipe already in the library
     that may be the same dish. The Import Report links to each.
   - `unused_foods`: the names of Foods its corrections left with nothing
     pointing at them.
+  - `already_matched`: `true` when the agent found that the recipe already
+    matched its source, and saved nothing. The Import Report says so.
 
   Each list takes up to 100 entries of up to 2,000 characters, none blank.
   Kamosu refuses any other field.
@@ -551,8 +556,9 @@ Three more edges:
 
 - **A Job leaves one new Version.** However many times the agent saves, its
   saves shape that one Version, and the History keeps what was there before.
-- **If someone else saves the recipe while the agent works**, the agent's next
-  save is refused and the Job fails, keeping what the agent had saved.
+- **If someone else saves the recipe after the Runner took the Job**, the
+  agent's next save is refused and the Job fails, its first save included. What
+  the agent had saved before stays.
 - **It never makes a Copy.** If the person who asked has left the Cookbook that
   holds the recipe, the write is refused and the Job fails with that reason.
 
@@ -571,6 +577,8 @@ with a person beside it have to say what to do instead of asking:
   `likely_duplicates`. Save the recipe anyway.
 - **Name the Foods a correction leaves unused** in `unused_foods`. The agent
   cannot delete a Food; an Operator tidies them.
+- **Say `already_matched`** when the recipe needed no change. Without
+  it, a Job that saved nothing is refused as completed and tried again.
 - **Use `could_not_be_read`** when the thing holds no recipe, and say why in
   one sentence.
 - **Read the page you were given, or a copy of it.** A page that refuses

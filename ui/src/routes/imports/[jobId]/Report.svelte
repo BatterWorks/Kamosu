@@ -205,7 +205,7 @@
 			(row) =>
 				row.bare &&
 				!madeBranches.includes(row.branch_id) &&
-				!keptAsItWas.includes(row) &&
+				!asItWas.includes(row) &&
 				!atWorkOn.includes(row.branch_id),
 		),
 	);
@@ -529,9 +529,15 @@
 	function agentEnded(id: string) {
 		if (id !== jobId) again += 1;
 	}
-	/** The Jobs whose agent made its recipe. Only these have notes to look over. */
+	/** The Jobs whose agent made its recipe. */
 	const made = $derived(agentJobs.filter((agent) => agent.made_by_agent && agent.branch_id));
 	const madeBranches = $derived(made.map((agent) => agent.branch_id));
+	/** The Jobs whose agent found nothing to change in the recipe (#855). */
+	const matchedJobs = $derived(
+		agentJobs.filter((agent) => agent.agent_report?.already_matched && agent.branch_id),
+	);
+	/** Every Job an agent finished: those with notes to look over. */
+	const finished = $derived([...made, ...matchedJobs]);
 	const failed = $derived(agentJobs.filter((agent) => agent.status === 'failed'));
 
 	/**
@@ -589,6 +595,14 @@
 		),
 	);
 
+	/** A recipe that already said what its source says (#855). */
+	const alreadyMatched = $derived(
+		arrived.filter((row) => matchedJobs.some((agent) => agent.branch_id === row.branch_id)),
+	);
+
+	/** The recipes an agent left as they were, whichever way its Job ended. */
+	const asItWas = $derived([...keptAsItWas, ...alreadyMatched]);
+
 	/**
 	 * The recipes an agent thinks may be the same dish, by their names now.
 	 * One that cannot be opened (deleted, or in a Cookbook the cook has left)
@@ -598,7 +612,9 @@
 	/** Whether they have been read, so "Nothing needs you" is not said before. */
 	let duplicatesRead = $state(false);
 	$effect(() => {
-		const ids = [...new Set(made.flatMap((agent) => agent.agent_report?.likely_duplicates ?? []))];
+		const ids = [
+			...new Set(finished.flatMap((agent) => agent.agent_report?.likely_duplicates ?? [])),
+		];
 		let current = true;
 		duplicatesRead = false;
 		Promise.all(
@@ -633,7 +649,7 @@
 	const writtenNew = $derived(writtenBy.filter((row) => row.status !== 'unchanged'));
 	const writtenBefore = $derived(writtenBy.filter((row) => row.status === 'unchanged'));
 
-	const toLookAt = $derived(made.filter((agent) => notesOf(agent).length));
+	const toLookAt = $derived(finished.filter((agent) => notesOf(agent).length));
 
 	/** How many entries of a list show before "Show N more". */
 	const SHOWN = 3;
@@ -675,6 +691,7 @@
 	/** Under a row behind Show it: what became of it. */
 	const rowNote = (row: Report['arrived'][number]) => {
 		if (keptAsItWas.includes(row)) return m.report_as_it_was_row();
+		if (alreadyMatched.includes(row)) return m.report_already_matched_row();
 		return [
 			madeBranches.includes(row.branch_id)
 				? m.report_written_by_agent_row()
@@ -781,8 +798,8 @@
 		</p>
 	{:else}
 		<p class="mt-4 text-body text-ink-2">
-			{#if keptAsItWas.length}
-				{m.report_lede_kept({ title: keptAsItWas[0].title })}
+			{#if asItWas.length}
+				{m.report_lede_kept({ title: asItWas[0].title })}
 			{:else if handed && arrived.length === 0 && made.length === 0}
 				{m.report_lede_nothing()}
 			{:else}
@@ -974,6 +991,9 @@
 			{/if}
 			{#each keptAsItWas as row (row.branch_id)}
 				<p class="mt-2 text-read">{m.report_as_it_was({ title: row.title })}</p>
+			{/each}
+			{#each alreadyMatched as row (row.branch_id)}
+				<p class="mt-2 text-read">{m.report_already_matched({ title: row.title })}</p>
 			{/each}
 			{#if siteIcons}
 				<p class="mt-2 text-read text-ink-2">{m.report_site_icons({ count: siteIcons })}</p>

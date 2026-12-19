@@ -15476,6 +15476,18 @@ mod web_link_importer {
         app.post_op("report_on_job", credential, &body.to_string())
     }
 
+    /// The agent holding the Job `handed` saves onto its recipe, without which
+    /// a Job on one does not complete (#855).
+    fn the_agent_saves(app: &support::TestApp, handed: &Value) {
+        let (status, saved) = app.post_op(
+            "edit_recipe",
+            handed["job_key"].as_str(),
+            &json!({ "branch_id": handed["branch_id"], "note": "As the agent read it." })
+                .to_string(),
+        );
+        assert_eq!(status, 200, "{saved}");
+    }
+
     /// What an agent says of its own work, as a Runner passes it on.
     fn an_agents_report() -> Value {
         json!({
@@ -15582,10 +15594,12 @@ mod web_link_importer {
         // The Job already held got the notes as they stood when it was
         // taken. Asking again for it hands over what stands now, and so
         // does every Job taken from now on.
+        let handed = ask_for_work(&app, &runner);
         assert_eq!(
-            ask_for_work(&app, &runner)["house_notes"],
+            handed["house_notes"],
             json!("Grams, never cups.\nTag desserts Sweet.")
         );
+        the_agent_saves(&app, &handed);
         let (_, report) = report_on_job(
             &app,
             Some(&runner),
@@ -15658,6 +15672,7 @@ mod web_link_importer {
         let handed = &handed["structuredContent"]["job"];
         assert_eq!(handed["job_id"], json!(job_id), "{handed}");
         assert_eq!(handed["branch_id"], json!(branch_id));
+        the_agent_saves(&app, handed);
 
         let reported = call(
             "report_on_job",
@@ -15685,7 +15700,9 @@ mod web_link_importer {
         // Still held by the Runner that took it, and by no other.
         let other = another_runner(&restarted, "a second Runner");
         assert_eq!(ask_for_work(&restarted, &other), Value::Null);
-        assert_eq!(ask_for_work(&restarted, &runner)["job_id"], json!(job_id));
+        let handed = ask_for_work(&restarted, &runner);
+        assert_eq!(handed["job_id"], json!(job_id));
+        the_agent_saves(&restarted, &handed);
         let (status, reported) = report_on_job(
             &restarted,
             Some(&runner),
@@ -15699,7 +15716,7 @@ mod web_link_importer {
         let app = support::spawn_app();
         let (key, runner) = cook_and_runner(&app);
         let (import_job, job_id, branch_id) = a_job_waiting(&app, &key);
-        ask_for_work(&app, &runner);
+        let handed = ask_for_work(&app, &runner);
 
         // While the agent works, the Report says so and nothing more.
         let working = job(&app, &key, &import_job)["result"].clone();
@@ -15708,6 +15725,7 @@ mod web_link_importer {
             json!([{ "job_id": job_id, "branch_id": branch_id, "status": "running" }])
         );
 
+        the_agent_saves(&app, &handed);
         let (status, reported) = report_on_job(
             &app,
             Some(&runner),
@@ -15768,7 +15786,7 @@ mod web_link_importer {
         let app = support::spawn_app();
         let (key, runner) = cook_and_runner(&app);
         let (import_job, job_id, _) = a_job_waiting(&app, &key);
-        ask_for_work(&app, &runner);
+        the_agent_saves(&app, &ask_for_work(&app, &runner));
 
         let (status, reported) = report_on_job(
             &app,
@@ -15936,7 +15954,7 @@ mod web_link_importer {
         let (status, refused) = report_on_job(&app, Some(&runner), completed.clone());
         assert_eq!(status, 404, "{refused}");
 
-        ask_for_work(&app, &runner);
+        the_agent_saves(&app, &ask_for_work(&app, &runner));
 
         // Another Runner Key is answered as if the Job were not there.
         let (status, refused) = report_on_job(&app, Some(&other_runner), completed.clone());
@@ -16571,6 +16589,12 @@ mod web_link_importer {
 
         // Once the Job has ended the Job Key is nobody's, and is refused the
         // listing as a Secret naming nobody is (#534).
+        saved_by_the_job(
+            &app,
+            &held,
+            "save_recipe_version",
+            the_recipe_an_agent_read(&held.branch_id),
+        );
         let (status, reported) = report_on_job(
             &app,
             Some(&held.runner),
@@ -16606,6 +16630,12 @@ mod web_link_importer {
         for outcome in ["completed", "could_not_be_read"] {
             let held = a_job_held_for(&app, &cook, &runner);
             assert_eq!(read(&held).0, 200);
+            saved_by_the_job(
+                &app,
+                &held,
+                "save_recipe_version",
+                the_recipe_an_agent_read(&held.branch_id),
+            );
             let mut report = json!({ "job_id": held.job_id, "outcome": outcome });
             if outcome != "completed" {
                 report["reason"] = json!("The page would not load.");
@@ -16690,6 +16720,7 @@ mod web_link_importer {
             access_key_id: None,
             session_id: None,
             job_id: None,
+            job_handed_version_id: None,
             as_operator: false,
             add_only: false,
         };
@@ -17447,7 +17478,8 @@ mod web_link_importer {
 
         // The next Runner that asks is handed it.
         let second = another_runner(&app, "a second Runner");
-        assert_eq!(ask_for_work(&app, &second)["job_id"], json!(job_id));
+        let handed = ask_for_work(&app, &second);
+        assert_eq!(handed["job_id"], json!(job_id));
         assert_eq!(job(&app, &cook, &job_id)["status"], json!("running"));
 
         // The first is refused both its calls, in words that say why.
@@ -17473,6 +17505,7 @@ mod web_link_importer {
         // It holds nothing now, and the second holds the Job still.
         assert_eq!(ask_for_work(&app, &runner), Value::Null);
         assert_eq!(renew_hold(&app, Some(&second), &job_id).0, 200);
+        the_agent_saves(&app, &handed);
         let (status, reported) = report_on_job(
             &app,
             Some(&second),
@@ -17503,6 +17536,7 @@ mod web_link_importer {
         assert_eq!(reads_with(&app, its_own).0, 200);
         assert_eq!(reads_with(&app, &held.job_key).0, 200);
 
+        the_agent_saves(&app, &handed);
         let (status, reported) = report_on_job(
             &app,
             Some(&second),
@@ -17686,7 +17720,9 @@ mod web_link_importer {
         assert_eq!(status, 200, "{disabled}");
 
         // Hers is the older and it is passed over.
-        assert_eq!(ask_for_work(&app, &runner)["job_id"], json!(stephanes_job));
+        let handed = ask_for_work(&app, &runner);
+        assert_eq!(handed["job_id"], json!(stephanes_job));
+        the_agent_saves(&app, &handed);
         let (status, reported) = report_on_job(
             &app,
             Some(&runner),
@@ -18190,6 +18226,7 @@ mod web_link_importer {
         assert_eq!(listed["result"]["jobs"], json!([]), "{listed}");
 
         // A Co-author reads how the Job ended too.
+        the_agent_saves(&app, &handed);
         let (status, reported) = report_on_job(
             &app,
             Some(&people.runner),
@@ -18354,6 +18391,8 @@ mod web_link_importer {
         );
 
         // The Job ends, and the recipe no longer says so.
+        the_agent_saves(&app, &handed);
+        let recipe_after = super::read_as(&app, &people.co_author, &branch_id);
         let (status, reported) = report_on_job(
             &app,
             Some(&people.runner),
@@ -18367,7 +18406,7 @@ mod web_link_importer {
         }
         assert_eq!(
             super::read_as(&app, &people.co_author, &branch_id),
-            recipe_before
+            recipe_after
         );
 
         // Nor does a cancelled one, and a recipe that never had a Job says
@@ -18667,6 +18706,347 @@ mod web_link_importer {
         }
     }
 
+    /// The cook edits the recipe after the Runner was handed the Job and
+    /// before the agent saved anything (#855): the first save would write
+    /// over that as surely as a later one, so it is refused the same way.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_person_saving_before_a_jobs_first_save_has_it_refused_and_the_job_fails() {
+        let reason = kamosu::jobs::CHANGED_BEFORE_IT_SAVED;
+        for operation in ["save_recipe_version", "edit_recipe"] {
+            let app = support::spawn_app();
+            let (cook, runner) = cook_and_runner(&app);
+            let recipe = typed_by_hand(&app, &cook, Some(A_SOURCE_LINK));
+            let held = held_to_read_again(&app, &cook, &runner, &recipe);
+
+            // Within the hour of typing it, so this folds into the Version
+            // the agent was handed rather than starting another.
+            let asking = json!({
+                "branch_id": recipe,
+                "ingredients": [{ "kind": "ingredient", "text": "80 g haricots" }],
+            });
+            let (status, own) = app.post_op("edit_recipe", Some(&cook), &asking.to_string());
+            assert_eq!(status, 200, "{own}");
+            assert_eq!(own["result"]["collapsed"], json!(true), "{own}");
+            let as_the_person_left_it = read_recipe(&app, &cook, &recipe);
+
+            let input = if operation == "edit_recipe" {
+                json!({ "branch_id": recipe, "note": "Better the next day." })
+            } else {
+                the_recipe_an_agent_read_again(&recipe)
+            };
+            let (status, refused) = app.post_op(operation, Some(&held.job_key), &input.to_string());
+            assert_eq!(status, 400, "{operation}: {refused}");
+            assert_eq!(refused["error"]["message"], json!(reason), "{operation}");
+            the_job_failed_saying(&app, &held, reason);
+            assert_eq!(
+                read_recipe(&app, &cook, &recipe),
+                as_the_person_left_it,
+                "{operation}"
+            );
+
+            // The turn is given back, and an agent handed the recipe as it
+            // is now saves onto it.
+            let again = asked_to_read_again(&app, &cook, &recipe);
+            the_agent_reads_it_again(&app, &runner, &again, &recipe, "Soupe au pistou");
+        }
+    }
+
+    /// What a Job Key's first save is held to is what the recipe was when
+    /// that key was handed over (#855): the agent of a hold that lapsed is
+    /// refused, and the one handed the Job since is not.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn each_job_key_is_held_to_the_recipe_as_it_was_handed_over_with_it() {
+        for the_late_agent_saves in [false, true] {
+            let app = support::spawn_app();
+            let (cook, runner) = cook_and_runner(&app);
+            let recipe = typed_by_hand(&app, &cook, Some(A_SOURCE_LINK));
+            let held = held_to_read_again(&app, &cook, &runner, &recipe);
+            let (status, reported) = report_on_job(
+                &app,
+                Some(&runner),
+                json!({ "job_id": held.job_id, "outcome": "failed", "reason": "Timed out." }),
+            );
+            assert_eq!(status, 200, "{reported}");
+
+            let asking = json!({ "branch_id": recipe, "note": "No cheese for Léa." });
+            let (status, own) = app.post_op("edit_recipe", Some(&cook), &asking.to_string());
+            assert_eq!(status, 200, "{own}");
+            let handed = ask_marked(&app, &runner, "a later ask");
+            assert_eq!(handed["job_id"], json!(held.job_id), "{handed}");
+
+            let saver = if the_late_agent_saves {
+                held.job_key.as_str()
+            } else {
+                handed["job_key"].as_str().unwrap()
+            };
+            let whole = the_recipe_an_agent_read_again(&recipe).to_string();
+            let (status, saved) = app.post_op("save_recipe_version", Some(saver), &whole);
+            if the_late_agent_saves {
+                assert_eq!(status, 400, "{saved}");
+                assert_eq!(
+                    saved["error"]["message"],
+                    json!(kamosu::jobs::CHANGED_BEFORE_IT_SAVED)
+                );
+            } else {
+                assert_eq!(status, 200, "{saved}");
+            }
+        }
+    }
+
+    /// A Job on a bare recipe that saved nothing left it bare, so it did not
+    /// complete (#855). Once it has failed, the link sent again makes a Job.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_link_job_that_saved_nothing_does_not_complete_and_the_link_can_be_sent_again() {
+        let app = support::spawn_app();
+        let (cook, runner) = cook_and_runner(&app);
+        let url = a_page_with_no_recipe_data();
+        let first = import_web_link_and_wait(&app, &cook, &url);
+        let job_id = first["agent_jobs"][0]["job_id"].as_str().unwrap();
+        let recipe = first["agent_jobs"][0]["branch_id"].as_str().unwrap();
+        ask_for_work(&app, &runner);
+
+        for report in [json!({}), json!({ "already_matched": true })] {
+            let (status, refused) = report_on_job(
+                &app,
+                Some(&runner),
+                json!({ "job_id": job_id, "outcome": "completed", "report": report }),
+            );
+            assert_eq!(status, 400, "{refused}");
+            let message = refused["error"]["message"].as_str().unwrap();
+            assert!(message.contains("no ingredients and no steps"), "{message}");
+            assert_eq!(job(&app, &cook, job_id)["status"], json!("running"));
+        }
+
+        let (status, reported) = report_on_job(
+            &app,
+            Some(&runner),
+            json!({ "job_id": job_id, "outcome": "could_not_be_read", "reason": "A login page." }),
+        );
+        assert_eq!(status, 200, "{reported}");
+        let again = import_web_link_and_wait(&app, &cook, &url);
+        assert_ne!(again["agent_jobs"][0]["job_id"], json!(job_id), "{again}");
+        assert_eq!(
+            again["agent_jobs"][0]["branch_id"],
+            json!(recipe),
+            "{again}"
+        );
+        assert_eq!(again["agent_jobs"][0]["status"], json!("queued"), "{again}");
+    }
+
+    /// A recipe read again may have needed nothing, and completes only where
+    /// the agent says that (#855). The Report then says so in place of
+    /// saying an agent wrote the recipe.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_read_again_that_saved_nothing_completes_only_where_the_recipe_already_matched() {
+        let app = support::spawn_app();
+        let (cook, runner) = cook_and_runner(&app);
+        let recipe = typed_by_hand(&app, &cook, Some(A_SOURCE_LINK));
+        let before = read_recipe(&app, &cook, &recipe);
+        let held = held_to_read_again(&app, &cook, &runner, &recipe);
+
+        for report in [an_agents_report(), json!({ "already_matched": false })] {
+            let (status, refused) = report_on_job(
+                &app,
+                Some(&runner),
+                json!({ "job_id": held.job_id, "outcome": "completed", "report": report }),
+            );
+            assert_eq!(status, 400, "{refused}");
+            let message = refused["error"]["message"].as_str().unwrap();
+            assert!(message.contains("already_matched"), "{message}");
+        }
+
+        let (status, reported) = report_on_job(
+            &app,
+            Some(&runner),
+            json!({
+                "job_id": held.job_id, "outcome": "completed",
+                "report": { "already_matched": true, "unsure": ["The salt."] },
+            }),
+        );
+        assert_eq!(status, 200, "{reported}");
+        let ended = job(&app, &cook, &held.job_id);
+        assert_eq!(ended["status"], json!("completed"), "{ended}");
+        assert_eq!(
+            ended["result"]["agent_jobs"],
+            json!([{
+                "job_id": held.job_id,
+                "branch_id": recipe,
+                "status": "completed",
+                "agent_report": {
+                    "left_undone": [], "unsure": ["The salt."],
+                    "likely_duplicates": [], "unused_foods": [],
+                    "already_matched": true,
+                },
+            }])
+        );
+        assert_eq!(read_recipe(&app, &cook, &recipe), before);
+    }
+
+    /// An agent left over from a hold that lapsed, saving after the next one
+    /// has (#855): the head is the Job's own Version by then, and what the
+    /// late agent never read is the cook's change under it.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_late_agent_that_never_read_the_cooks_change_is_refused_after_the_next_one_saved() {
+        for the_cook_saves in [true, false] {
+            let app = support::spawn_app();
+            let (cook, runner) = cook_and_runner(&app);
+            let recipe = typed_by_hand(&app, &cook, Some(A_SOURCE_LINK));
+            let late = held_to_read_again(&app, &cook, &runner, &recipe);
+            let (status, reported) = report_on_job(
+                &app,
+                Some(&runner),
+                json!({ "job_id": late.job_id, "outcome": "failed", "reason": "Timed out." }),
+            );
+            assert_eq!(status, 200, "{reported}");
+            if the_cook_saves {
+                let asking = json!({ "branch_id": recipe, "note": "No cheese for Léa." });
+                let (status, own) = app.post_op("edit_recipe", Some(&cook), &asking.to_string());
+                assert_eq!(status, 200, "{own}");
+            }
+            let next = ask_marked(&app, &runner, "a later ask");
+            the_agent_saves(&app, &next);
+            // One handed the Job's own Version read everything, and may
+            // still save once that has been folded into another.
+            let third = ask_marked(&app, &runner, "a third ask");
+            let again = json!({ "branch_id": recipe, "title": "Soupe de Nice" }).to_string();
+            let (status, saved) = app.post_op("edit_recipe", next["job_key"].as_str(), &again);
+            assert_eq!(status, 200, "{saved}");
+            let again = json!({ "branch_id": recipe, "title": "Soupe au pistou" }).to_string();
+            let (status, saved) = app.post_op("edit_recipe", third["job_key"].as_str(), &again);
+            assert_eq!(status, 200, "{saved}");
+
+            let whole = the_recipe_an_agent_read_again(&recipe).to_string();
+            let (status, saved) = app.post_op("save_recipe_version", Some(&late.job_key), &whole);
+            if the_cook_saves {
+                assert_eq!(status, 400, "{saved}");
+                let reason = kamosu::jobs::CHANGED_BEFORE_IT_SAVED;
+                assert_eq!(saved["error"]["message"], json!(reason));
+            } else {
+                assert_eq!(status, 200, "{saved}");
+            }
+        }
+    }
+
+    /// A bare recipe matches no source, so reading it again completes no
+    /// more than its link's own Job does (#855), and its turn is given back.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_bare_recipe_read_again_does_not_complete_as_already_matched() {
+        let app = support::spawn_app();
+        let (cook, runner) = cook_and_runner(&app);
+        let first = a_job_held_for(&app, &cook, &runner);
+        let gone = json!({
+            "job_id": first.job_id, "outcome": "could_not_be_read", "reason": "A login page.",
+        });
+        assert_eq!(report_on_job(&app, Some(&runner), gone).0, 200);
+        let held = held_to_read_again(&app, &cook, &runner, &first.branch_id);
+        let (status, refused) = report_on_job(
+            &app,
+            Some(&runner),
+            json!({
+                "job_id": held.job_id, "outcome": "completed",
+                "report": { "already_matched": true },
+            }),
+        );
+        assert_eq!(status, 400, "{refused}");
+        assert_eq!(job(&app, &cook, &held.job_id)["status"], json!("running"));
+    }
+
+    /// The cook wrote the bare recipe in before the agent came to it (#855):
+    /// where that already matches the page, the link's Job completes.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_link_job_on_a_recipe_written_in_meanwhile_completes_as_already_matched() {
+        let app = support::spawn_app();
+        let (cook, runner) = cook_and_runner(&app);
+        let (import_job, job_id, recipe) = a_job_waiting(&app, &cook);
+        let whole = the_recipe_an_agent_read(&recipe).to_string();
+        let (status, own) = app.post_op("save_recipe_version", Some(&cook), &whole);
+        assert_eq!(status, 200, "{own}");
+        ask_for_work(&app, &runner);
+        let (status, reported) = report_on_job(
+            &app,
+            Some(&runner),
+            json!({
+                "job_id": job_id, "outcome": "completed",
+                "report": { "already_matched": true },
+            }),
+        );
+        assert_eq!(status, 200, "{reported}");
+        let report = job(&app, &cook, &import_job)["result"].clone();
+        let row = &report["agent_jobs"][0];
+        assert_eq!(row["status"], json!("completed"), "{report}");
+        assert_eq!(
+            row["agent_report"]["already_matched"],
+            json!(true),
+            "{report}"
+        );
+        assert!(row.get("made_by_agent").is_none(), "{report}");
+    }
+
+    /// A link sent again names the Job that wrote the recipe, not a later one
+    /// that found nothing to change (#855).
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_link_sent_again_after_a_reading_that_changed_nothing_still_says_an_agent_wrote_it() {
+        let app = support::spawn_app();
+        let (cook, runner) = cook_and_runner(&app);
+        let url = a_page_with_no_recipe_data();
+        let first = import_web_link_and_wait(&app, &cook, &url);
+        let recipe = first["agent_jobs"][0]["branch_id"].as_str().unwrap();
+        let handed = ask_for_work(&app, &runner);
+        let whole = json!({
+            "branch_id": recipe,
+            "ingredients": [{ "kind": "ingredient", "text": "4 eggs" }],
+        });
+        let key = handed["job_key"].as_str();
+        assert_eq!(app.post_op("edit_recipe", key, &whole.to_string()).0, 200);
+        let wrote = json!({ "job_id": handed["job_id"], "outcome": "completed" });
+        assert_eq!(report_on_job(&app, Some(&runner), wrote).0, 200);
+
+        let held = held_to_read_again(&app, &cook, &runner, recipe);
+        let matched = json!({
+            "job_id": held.job_id, "outcome": "completed", "report": { "already_matched": true },
+        });
+        assert_eq!(report_on_job(&app, Some(&runner), matched).0, 200);
+
+        let again = import_web_link_and_wait(&app, &cook, &url);
+        assert_eq!(
+            again["agent_jobs"][0]["job_id"], handed["job_id"],
+            "{again}"
+        );
+        assert_eq!(
+            again["agent_jobs"][0]["made_by_agent"],
+            json!(true),
+            "{again}"
+        );
+    }
+
+    /// The Version a Job saved says it changed the recipe, so a report that
+    /// nothing needed changing is not shown beside it (#855).
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn already_matched_is_dropped_from_the_report_of_a_job_that_saved() {
+        let app = support::spawn_app();
+        let (cook, runner) = cook_and_runner(&app);
+        let recipe = typed_by_hand(&app, &cook, Some(A_SOURCE_LINK));
+        let held = held_to_read_again(&app, &cook, &runner, &recipe);
+        saved_by_the_job(
+            &app,
+            &held,
+            "save_recipe_version",
+            the_recipe_an_agent_read_again(&recipe),
+        );
+        let mut report = an_agents_report();
+        report["already_matched"] = json!(true);
+        let (status, reported) = report_on_job(
+            &app,
+            Some(&runner),
+            json!({ "job_id": held.job_id, "outcome": "completed", "report": report }),
+        );
+        assert_eq!(status, 200, "{reported}");
+        let ended = job(&app, &cook, &held.job_id);
+        let row = &ended["result"]["agent_jobs"][0];
+        assert_eq!(row["made_by_agent"], json!(true), "{ended}");
+        assert_eq!(row["agent_report"], an_agents_report(), "{ended}");
+    }
+
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn a_copy_a_translation_or_a_bundle_holding_a_jobs_version_has_the_next_save_refused() {
         let reason = kamosu::jobs::HELD_ELSEWHERE;
@@ -18797,6 +19177,25 @@ mod web_link_importer {
         assert_eq!(status, 200, "{asked}");
         assert_eq!(asked["result"]["branch_id"], json!(branch_id), "{asked}");
         asked["result"]["job_id"].as_str().unwrap().to_string()
+    }
+
+    /// A recipe asked to be read again, its Job held by the Runner.
+    fn held_to_read_again(
+        app: &support::TestApp,
+        cook: &str,
+        runner: &str,
+        branch_id: &str,
+    ) -> HeldJob {
+        let job_id = asked_to_read_again(app, cook, branch_id);
+        let handed = ask_for_work(app, runner);
+        assert_eq!(handed["job_id"], json!(job_id), "{handed}");
+        HeldJob {
+            cook: cook.to_string(),
+            runner: runner.to_string(),
+            job_id,
+            branch_id: branch_id.to_string(),
+            job_key: handed["job_key"].as_str().expect("a Job Key").to_string(),
+        }
     }
 
     /// What the agent does once its Runner holds the Job: one whole save and
@@ -19171,6 +19570,7 @@ mod web_link_importer {
             assert_eq!(handed["job_id"], json!(job_id), "{handed}");
             assert_eq!(handed["link"], json!(link));
             assert_eq!(handed["branch_id"], json!(recipe));
+            the_agent_saves(&app, &handed);
             let (status, reported) = report_on_job(
                 &app,
                 Some(&runner),
@@ -45349,6 +45749,7 @@ fn as_person(person_id: &str) -> kamosu::core::Caller {
         access_key_id: None,
         session_id: None,
         job_id: None,
+        job_handed_version_id: None,
         as_operator: false,
         add_only: false,
     }
@@ -51791,6 +52192,12 @@ mod handing_an_original_to_an_agent {
         let (status, _, bytes) = fetch_original(&app, work["job_key"].as_str(), &job_id);
         assert_eq!(status, 200);
         assert_eq!(bytes, SCANNED);
+        let (status, saved) = app.post_op(
+            "edit_recipe",
+            work["job_key"].as_str(),
+            &json!({ "branch_id": recipe, "note": "As the scan has it." }).to_string(),
+        );
+        assert_eq!(status, 200, "{saved}");
         let (status, reported) = app.post_op(
             "report_on_job",
             Some(&at.runner),

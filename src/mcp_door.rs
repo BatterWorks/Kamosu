@@ -430,10 +430,10 @@ fn server_instructions() -> String {
         // words too.
         "- With a Job Key, every save of the Job collapses into the one \
          Version the Job started, however long after, and never into a \
-         Version from before the Job. Once the Job has saved, a save by \
-         anyone else, or another Branch, a Translation, a Bundle or a \
-         cooking holding that Version, has the Job's next save refused, and \
-         the Job fails."
+         Version from before the Job. A save by anyone else after the \
+         Job was handed over has its next save refused, the first included, \
+         and the Job fails. So does another Branch, a Translation, a Bundle \
+         or a cooking holding the Job's Version."
             .to_string(),
         // #165 is fixed, and this said the opposite until #265 found it.
         "- A collapsed save keeps the name and change_note the Version \

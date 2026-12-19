@@ -172,6 +172,9 @@ When `job.branch_id` is set, read that recipe with `get_recipe` first.
   has it right, such as an oven at 18 °C beside the source's own 350 °F,
   someone has corrected it. Keep the recipe's value, and say in `unsure`
   what the source says.
+  Where nothing else differs, save no version, and put
+  `"already_matched": true` in `report`. Its Readings and Tags are still
+  checked as below.
 
 ## One recipe
 
@@ -333,11 +336,16 @@ person learns what you did, in Kamosu's Import Report.
 }
 ```
 
-- `outcome` is `completed` once the recipe is saved and checked;
+- `outcome` is `completed` once the recipe is saved and checked. Kamosu
+  refuses it from a Job that saved nothing, unless the recipe already had
+  ingredient lines or steps and `report` says `"already_matched": true`. It is
   `could_not_be_read` when the thing holds no recipe you can read; `failed`
   when something went wrong on the way, such as a site refusing you or a tool
   breaking.
 - `reason` is one sentence the person reads. `could_not_be_read` and `failed`
   need it; `completed` takes none.
 - Each list in `report` is optional. Write each entry as one plain sentence.
+- `already_matched` in `report` is `true` only where the recipe already had
+  ingredient lines or steps, you checked it against its source, and you
+  found nothing to change. Leave it out otherwise.
 - `report.json` holds those fields and no others.

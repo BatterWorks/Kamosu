@@ -777,7 +777,7 @@
 	 * the line above Cook this that leads to its Import Report. Gone when
 	 * another recipe opens; afterwards the Report is under Brought in.
 	 */
-	let readAgainEnded = $state<{ jobId: string; at: string } | null>(null);
+	let readAgainEnded = $state<{ jobId: string; at: string; matched: boolean } | null>(null);
 	let readAgainFor: string | undefined;
 	$effect(() => {
 		if (readAgainFor !== branchId) readAgainEnded = null;
@@ -791,9 +791,10 @@
 		status: GetJobOutput['status'],
 		readingAgain: boolean,
 		at: string,
+		matched: boolean,
 	) {
 		endedJob = jobId;
-		if (status === 'completed' && readingAgain) readAgainEnded = { jobId, at };
+		if (status === 'completed' && readingAgain) readAgainEnded = { jobId, at, matched };
 		reread += 1;
 	}
 	const readings = $derived(here?.readings ?? recipe?.versions.at(-1)?.readings ?? []);
@@ -1089,7 +1090,8 @@
 					<AgentWork
 						{jobId}
 						mine={agentJob.yours}
-						ended={(status, readingAgain, at) => agentEnded(jobId, status, readingAgain, at)}
+						ended={(status, readingAgain, at, matched) =>
+							agentEnded(jobId, status, readingAgain, at, matched)}
 					/>
 				{/key}
 			{/if}
@@ -1098,7 +1100,9 @@
 					class="mx-gutter mt-4 border-l-3 border-accent bg-card px-3 py-2 text-read"
 					role="status"
 				>
-					{m.read_again_done({ time: aTime(readAgainEnded.at) })}
+					{readAgainEnded.matched
+						? m.read_again_matched({ time: aTime(readAgainEnded.at) })
+						: m.read_again_done({ time: aTime(readAgainEnded.at) })}
 					<a href="/imports/{readAgainEnded.jobId}" class="text-accent underline"
 						>{m.read_again_done_link()}</a
 					>

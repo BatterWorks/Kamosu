@@ -11,6 +11,16 @@ pub struct RunnerKey {
     pub name: String,
 }
 
+/// Whom a Job Key acts as, and for which Job.
+pub(super) struct JobKeyHolder {
+    pub person_id: String,
+    pub is_operator: bool,
+    pub job_id: String,
+    /// The newest Version of the Job's recipe when the key was handed over
+    /// (#855), where there was one.
+    pub handed_version_id: Option<String>,
+}
+
 impl Core {
     /// How often lapsed holds are looked for when no Runner calls.
     const HOLD_WATCH_EVERY: std::time::Duration = std::time::Duration::from_secs(5);
@@ -178,25 +188,29 @@ impl Core {
     }
 
     /// The Person a Job Key's hash names and the Job it is the key of, until
-    /// that Job ends: `(person_id, is_operator, job_id)`. A Job that has
-    /// ended, however it ended, and an asker who was disabled or deleted both
+    /// that Job ends. A Job that has ended, however it ended, and an asker
+    /// who was disabled or deleted both
     /// leave the Job Key naming nobody (ADR 0048). A hold that lapsed does
     /// not: the Job waits again and has not ended, and no Secret dies on a
     /// clock (ADR 0031, #266).
-    pub(super) fn lookup_job_key(
-        &self,
-        hash: &str,
-    ) -> Result<Option<(String, bool, String)>, OpError> {
+    pub(super) fn lookup_job_key(&self, hash: &str) -> Result<Option<JobKeyHolder>, OpError> {
         self.db().with_conn(|conn| {
             conn.query_row(
-                "SELECT jobs.person_id, people.is_operator, jobs.id
+                "SELECT jobs.person_id, people.is_operator, jobs.id, job_keys.handed_version_id
                    FROM job_keys
                    JOIN jobs ON jobs.id = job_keys.job_id
                    JOIN people ON people.id = jobs.person_id
                   WHERE job_keys.secret_hash = ?1 AND jobs.status IN ('queued', 'running')
                     AND people.disabled = 0 AND people.deleted = 0",
                 params![hash],
-                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+                |row| {
+                    Ok(JobKeyHolder {
+                        person_id: row.get(0)?,
+                        is_operator: row.get(1)?,
+                        job_id: row.get(2)?,
+                        handed_version_id: row.get(3)?,
+                    })
+                },
             )
             .optional()
             .map_err(|e| OpError::internal(format!("cannot resolve Credential: {e}")))
@@ -672,8 +686,10 @@ fn agent_entry(text: &str, field: &str) -> Result<String, OpError> {
 }
 
 /// An agent's own report as Kamosu keeps it: all four lists, each empty
-/// where the agent had nothing to say. The Catalogue's declaration has
-/// already checked its shape, so what is checked here is its size.
+/// where the agent had nothing to say, and `already_matched` where it said
+/// so. Whether that stands is `jobs::end_as_reported`'s to say (#855). The
+/// Catalogue's declaration has already checked its shape, so what is checked
+/// here is its size.
 fn agent_report(report: Option<&Value>) -> Result<Value, OpError> {
     let mut kept = serde_json::Map::new();
     for list in AGENT_REPORT_LISTS {
@@ -697,6 +713,9 @@ fn agent_report(report: Option<&Value>) -> Result<Value, OpError> {
             })
             .collect::<Result<Vec<_>, _>>()?;
         kept.insert(list.to_string(), json!(entries));
+    }
+    if report.is_some_and(jobs::says_already_matched) {
+        kept.insert("already_matched".to_string(), json!(true));
     }
     Ok(Value::Object(kept))
 }

@@ -281,6 +281,10 @@ pub struct Caller {
     /// route outside the Catalogue refuses it too, but storing a Photograph
     /// and fetching its own Job's Original.
     pub job_id: Option<String>,
+    /// The newest Version of the Job's recipe when this Job Key was handed
+    /// over (#855), which is what the agent had to read. None where the Job
+    /// had no recipe yet, and for every other Credential.
+    pub job_handed_version_id: Option<String>,
     /// True when this one call asked to act as an Operator, with
     /// `as_operator`, and may (#302, ADR 0049). Only then does an Operator
     /// reach a recipe beyond what they see as a Person.
@@ -946,6 +950,7 @@ impl Core {
                     access_key_id,
                     session_id,
                     job_id: None,
+                    job_handed_version_id: None,
                     as_operator: false,
                     add_only,
                 }))
@@ -960,14 +965,15 @@ impl Core {
                     // Key is no login, so what only a Person logged in
                     // directly may do stays out of its reach whatever its
                     // list comes to hold.
-                    Some((person_id, is_operator, job_id)) => Ok(Asker::Person(Caller {
-                        person_id,
+                    Some(holder) => Ok(Asker::Person(Caller {
+                        person_id: holder.person_id,
                         read_only: false,
                         via_access_key: true,
-                        is_operator,
+                        is_operator: holder.is_operator,
                         access_key_id: None,
                         session_id: None,
-                        job_id: Some(job_id),
+                        job_id: Some(holder.job_id),
+                        job_handed_version_id: holder.handed_version_id,
                         as_operator: false,
                         add_only: false,
                     })),
