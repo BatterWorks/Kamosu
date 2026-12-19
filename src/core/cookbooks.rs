@@ -1477,6 +1477,7 @@ fn carry_chain_to(
         params![onto, from, up_to],
     )
     .map_err(|e| OpError::internal(format!("cannot carry the chain onto the new Branch: {e}")))?;
+    carry_withheld_photographs(conn, from, onto)?;
     // What each place on the chain held before a collapse goes with it, so a
     // Translation that renders such a Version is still measured where its
     // source becomes this Copy (#850).
@@ -1720,6 +1721,12 @@ pub(super) fn delete_branch_rows(conn: &Connection, branch_id: &str) -> Result<(
     // An agent's Job on the recipe has nothing left to write (#261).
     jobs::end_for_deleted_recipe(conn, branch_id)?;
     for statement in [
+        // A cooking a phone held offline may still land on what the recipe
+        // held (#537), and on nothing else (#857).
+        "INSERT OR IGNORE INTO deleted_recipe_versions (lineage_id, version_id) \
+         SELECT branches.lineage_id, held.version_id FROM branches \
+           JOIN VERSIONS_HELD AS held ON held.branch_id = branches.id \
+          WHERE branches.id = ?1",
         "DELETE FROM branch_versions WHERE branch_id = ?1",
         "DELETE FROM folded_versions WHERE branch_id = ?1",
         "DELETE FROM branch_tags WHERE branch_id = ?1",
@@ -1737,7 +1744,8 @@ pub(super) fn delete_branch_rows(conn: &Connection, branch_id: &str) -> Result<(
         "DELETE FROM meaning_nothing_to_embed WHERE branch_id = ?1",
         "DELETE FROM branches WHERE id = ?1",
     ] {
-        conn.execute(statement, params![branch_id])
+        let statement = statement.replace("VERSIONS_HELD", VERSIONS_HELD);
+        conn.execute(&statement, params![branch_id])
             .map_err(|e| OpError::internal(format!("cannot delete Recipe: {e}")))?;
     }
     Ok(())
@@ -2270,6 +2278,7 @@ fn fold_branch(conn: &Connection, drop: &str, keep: &str, into: &str) -> Result<
         params![drop, keep],
     )
     .map_err(|e| OpError::internal(format!("cannot move a Translation's source: {e}")))?;
+    fold_withheld_photographs(conn, drop, keep)?;
     // It may render a Version a collapse replaced, so those go along (#850).
     // The kept chain begins with all of the other one, or is the same, so
     // each place is the same place.

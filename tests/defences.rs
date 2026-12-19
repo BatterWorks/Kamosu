@@ -2493,7 +2493,8 @@ async fn a_photograph_is_seen_only_by_whoever_can_already_see_it() {
         &data_dir,
         &main,
         kamosu::photographs::DisplaySize::Print,
-    );
+    )
+    .unwrap();
     let _ = std::fs::remove_file(&print_copy);
     assert_eq!(
         picture_answer(
@@ -2648,6 +2649,1100 @@ async fn a_photograph_is_seen_only_by_whoever_can_already_see_it() {
     assert_eq!(status, 200, "{ended}");
     let (status, _, _) = app.get_bytes(&format!("/s/{token}/photo/{main}"), None);
     assert_eq!(status, 404, "an ended link still hands out the picture");
+}
+
+// --- A picture id names a picture its saver may see, and nothing else (#857) --
+
+/// Run `sql` on the instance's database, for what no Door can write any more.
+fn in_the_database(app: &support::TestApp, sql: &str, values: &[&dyn rusqlite::ToSql]) {
+    app.core
+        .db()
+        .with_conn(|conn| {
+            conn.execute(sql, values)
+                .map_err(|e| kamosu::core::OpError::internal(e.to_string()))
+        })
+        .expect("write to the database");
+}
+
+/// Every way an ordinary cook names a picture in something they save, each as
+/// the Operation and what it is sent. `recipe` and `attempt` are their own.
+fn every_save_naming(recipe: &str, attempt: &str, picture: &str) -> Vec<(&'static str, Value)> {
+    let on_a_step = json!([{ "kind": "step", "text": "Stir.", "photo": picture }]);
+    vec![
+        (
+            "create_recipe",
+            json!({ "title": "Mine", "main_photo": picture }),
+        ),
+        (
+            "create_recipe",
+            json!({ "title": "Mine", "steps": on_a_step }),
+        ),
+        (
+            "save_recipe_version",
+            json!({ "branch_id": recipe, "title": "Mine", "main_photo": picture }),
+        ),
+        (
+            "save_recipe_version",
+            json!({ "branch_id": recipe, "title": "Mine", "steps": on_a_step }),
+        ),
+        (
+            "edit_recipe",
+            json!({ "branch_id": recipe, "main_photo": picture }),
+        ),
+        (
+            "start_translation",
+            json!({ "branch_id": recipe, "language": "fr", "title": "Le mien",
+                    "main_photo": picture }),
+        ),
+        (
+            "set_as_cooked",
+            json!({ "attempt_id": attempt,
+                    "as_cooked": { "title": "Mine", "main_photo": picture } }),
+        ),
+        (
+            "set_as_cooked",
+            json!({ "attempt_id": attempt, "as_cooked": { "title": "Mine", "steps": on_a_step } }),
+        ),
+        (
+            "edit_attempt",
+            json!({ "attempt_id": attempt, "photographs": [picture] }),
+        ),
+        (
+            "edit_attempt",
+            json!({ "attempt_id": attempt, "add_photographs": [picture] }),
+        ),
+        (
+            "finish_attempt",
+            json!({ "attempt_id": attempt, "photographs": [picture] }),
+        ),
+    ]
+}
+
+/// What importing one candidate naming `picture` says of it, with the rows it
+/// landed as.
+fn an_import_naming(app: &support::TestApp, key: &str, picture: &str) -> Value {
+    let (status, asked) = app.post_op(
+        "import",
+        Some(key),
+        &json!({
+            "source_kind": "a place recipes came from",
+            "candidates": [{ "foreign_id": "one", "title": "Mine", "main_photo": picture }],
+        })
+        .to_string(),
+    );
+    assert_eq!(status, 200, "{asked}");
+    let job_id = asked["result"]["job_id"].as_str().expect("a job id");
+    let finished = support::wait_terminal(app, Some(key), job_id);
+    assert_eq!(finished["status"], json!("completed"), "{finished}");
+    finished["result"].clone()
+}
+
+/// A cooking under way on one's own recipe.
+fn a_cooking_begun(app: &support::TestApp, key: &str, branch_id: &str) -> String {
+    let (status, started) = app.post_op(
+        "start_attempt",
+        Some(key),
+        &json!({ "branch_id": branch_id }).to_string(),
+    );
+    assert_eq!(status, 200, "{started}");
+    started["result"]["id"]
+        .as_str()
+        .expect("an Attempt")
+        .to_string()
+}
+
+fn read_recipe(app: &support::TestApp, key: &str, branch_id: &str) -> Value {
+    let (status, read) = app.post_op(
+        "get_recipe",
+        Some(key),
+        &json!({ "branch_id": branch_id }).to_string(),
+    );
+    assert_eq!(status, 200, "{read}");
+    read["result"].clone()
+}
+
+/// The newest Version a recipe reads as.
+fn newest(recipe: &Value) -> &Value {
+    recipe["versions"]
+        .as_array()
+        .and_then(|versions| versions.last())
+        .expect("a Version")
+}
+
+/// **A photo link is a Photograph's id and nothing else.** One that is
+/// anything else is refused by every save, and one an older Kamosu already
+/// stored reaches no file: not read, not told apart from a file that is not
+/// there, and no smaller copy written beside it. The recipe holding it can
+/// still be changed, and its next save leaves the link behind.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_photo_link_reaches_no_file_but_a_photograph() {
+    let beside = tempfile::tempdir().expect("a folder");
+    let data_dir = beside.path().join("data");
+    let outside = beside.path().join("outside");
+    std::fs::create_dir_all(&data_dir).unwrap();
+    std::fs::create_dir_all(&outside).unwrap();
+    let app = support::spawn_app_in(&data_dir);
+    let lucia = a_household(&app, "Lucía");
+    let recipe = a_recipe(&app, &lucia, "Mine");
+    let attempt = a_cooking_begun(&app, &lucia.key, &recipe);
+
+    // A real picture, so nothing but its place keeps it from being served.
+    let uploaded = an_upload(&app, &lucia.key, 1);
+    let (status, _, picture) =
+        app.get_bytes(&format!("/api/photographs/{uploaded}"), Some(&lucia.key));
+    assert_eq!(status, 200);
+    std::fs::write(outside.join("private.webp"), &picture).unwrap();
+
+    let climbing = "../../outside/private";
+    let digest = uploaded.strip_prefix("p_").expect("a Photograph's id");
+    let no_ids = [
+        climbing.to_string(),
+        outside.join("private").to_string_lossy().into_owned(),
+        "photo".to_string(),
+        "p_".to_string(),
+        "p_2c8e0c28a8401c65".to_string(),
+        digest.to_string(),
+        uploaded.to_uppercase(),
+        format!("{uploaded}/../{uploaded}"),
+        format!("{uploaded}\n"),
+    ];
+    for no_id in &no_ids {
+        for (operation, input) in every_save_naming(&recipe, &attempt, no_id) {
+            let (status, refused) = app.post_op(operation, Some(&lucia.key), &input.to_string());
+            assert_eq!(status, 400, "{operation} naming {no_id:?}: {refused}");
+        }
+        let report = an_import_naming(&app, &lucia.key, no_id);
+        assert_eq!(report["arrived"], json!([]), "{no_id:?}: {report}");
+        assert_eq!(
+            report["unreadable"][0]["foreign_id"],
+            json!("one"),
+            "{report}"
+        );
+    }
+
+    // One stored before any of that was refused.
+    let content = json!({ "title": "Mine", "main_photo": climbing,
+        "steps": [{ "kind": "step", "text": "Stir.", "photo": climbing }] });
+    let (version_id, text) = kamosu::fingerprint::stored_version(&content);
+    in_the_database(
+        &app,
+        "INSERT INTO versions (id, content) VALUES (?1, ?2)",
+        &[&version_id, &text],
+    );
+    in_the_database(
+        &app,
+        "UPDATE branch_versions SET version_id = ?1 WHERE branch_id = ?2",
+        &[&version_id, &recipe],
+    );
+    in_the_database(
+        &app,
+        "UPDATE branches SET head_version_id = ?1 WHERE id = ?2",
+        &[&version_id, &recipe],
+    );
+
+    let never = format!("p_{}", "0".repeat(64));
+    let asked = climbing.replace('/', "%2F");
+    for suffix in ["", "/card", "/page", "/print"] {
+        assert_eq!(
+            picture_answer(
+                &app,
+                Some(&lucia.key),
+                &format!("/api/photographs/{asked}{suffix}")
+            ),
+            picture_answer(
+                &app,
+                Some(&lucia.key),
+                &format!("/api/photographs/{never}{suffix}")
+            ),
+            "a file outside the Photographs is answered apart at {suffix:?}"
+        );
+    }
+    // Nor does a Bundle or a Share Link carry it.
+    use std::io::Read;
+    let (status, _, bundle) = app.get_bytes(&format!("/api/bundles/{recipe}"), Some(&lucia.key));
+    assert_eq!(status, 200);
+    let mut archive = zip::ZipArchive::new(std::io::Cursor::new(bundle)).unwrap();
+    for index in 0..archive.len() {
+        let mut held = Vec::new();
+        archive
+            .by_index(index)
+            .unwrap()
+            .read_to_end(&mut held)
+            .unwrap();
+        assert_ne!(
+            held, picture,
+            "a Bundle carried a file that is no Photograph"
+        );
+    }
+    let (status, shared) = app.post_op(
+        "share_recipe",
+        Some(&lucia.key),
+        &json!({ "branch_id": recipe, "public_address": "https://kamosu.example" }).to_string(),
+    );
+    assert_eq!(status, 200, "{shared}");
+    let token = shared["result"]["url"]
+        .as_str()
+        .and_then(|url| url.rsplit('/').next())
+        .expect("a token")
+        .to_string();
+    let (status, _, _) = app.get_bytes(&format!("/s/{token}/photo/{asked}"), None);
+    assert_eq!(
+        status, 404,
+        "a Share Link reached a file that is no Photograph"
+    );
+    let (status, _, _) = app.get_bytes(&format!("/s/{token}/card.png"), None);
+    assert!(status == 200 || status == 404, "{status}");
+    let left: Vec<String> = std::fs::read_dir(&outside)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    assert_eq!(left, ["private.webp"], "a copy was written outside");
+
+    // Cooked as written, it stores no As Cooked, and the recipe is changed as
+    // any other is. The link goes with the first save.
+    let attempt = {
+        let (status, gone) = app.post_op(
+            "delete_attempt",
+            Some(&lucia.key),
+            &json!({ "attempt_id": attempt }).to_string(),
+        );
+        assert_eq!(status, 200, "{gone}");
+        a_cooking_begun(&app, &lucia.key, &recipe)
+    };
+    let (status, cooked) = app.post_op(
+        "set_as_cooked",
+        Some(&lucia.key),
+        &json!({ "attempt_id": attempt, "as_cooked": { "title": "Mine", "main_photo": climbing,
+                 "steps": [{ "kind": "step", "text": "Stir." }] } })
+        .to_string(),
+    );
+    assert_eq!(status, 200, "{cooked}");
+    assert_eq!(cooked["result"]["as_cooked"], Value::Null, "{cooked}");
+    let (status, translated) = app.post_op(
+        "start_translation",
+        Some(&lucia.key),
+        &json!({ "branch_id": recipe, "language": "fr", "title": "Le mien",
+                 "main_photo": climbing })
+        .to_string(),
+    );
+    assert_eq!(status, 200, "{translated}");
+    assert_eq!(
+        newest(&translated["result"])["content"]["main_photo"],
+        Value::Null,
+        "{translated}"
+    );
+    let (status, edited) = app.post_op(
+        "edit_recipe",
+        Some(&lucia.key),
+        &json!({ "branch_id": recipe, "note": "Better the next day." }).to_string(),
+    );
+    assert_eq!(status, 200, "{edited}");
+    let read = read_recipe(&app, &lucia.key, &recipe);
+    let content = &newest(&read)["content"];
+    assert_eq!(content["note"], json!("Better the next day."));
+    assert_eq!(content["main_photo"], Value::Null, "{content}");
+    assert_eq!(content["steps"][0]["photo"], Value::Null, "{content}");
+}
+
+/// A Bundle with its one Branch's record rewritten, as a stranger may write it.
+fn a_bundle_rewritten(bytes: &[u8], change: impl FnOnce(&mut Value)) -> Vec<u8> {
+    use std::io::{Read, Write};
+    let mut archive = zip::ZipArchive::new(std::io::Cursor::new(bytes)).unwrap();
+    let mut crafted = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+    let mut change = Some(change);
+    for index in 0..archive.len() {
+        let mut entry = archive.by_index(index).unwrap();
+        let name = entry.name().unwrap().into_owned();
+        let mut held = Vec::new();
+        entry.read_to_end(&mut held).unwrap();
+        if name == ".kamosu/bundle.json" {
+            let mut sidecar: Value = serde_json::from_slice(&held).unwrap();
+            (change.take().expect("one sidecar"))(&mut sidecar["branches"][0]);
+            held = serde_json::to_vec(&sidecar).unwrap();
+        }
+        crafted
+            .start_file(name.as_str(), zip::write::SimpleFileOptions::default())
+            .unwrap();
+        crafted.write_all(&held).unwrap();
+    }
+    crafted.finish().unwrap().into_inner()
+}
+
+/// Put a photo link on a carried Version, under the id its words then have.
+fn name_a_photo(version: &mut Value, link: &str) {
+    version["content"]["main_photo"] = json!(link);
+    version["version_id"] = json!(kamosu::fingerprint::fingerprint_content(
+        &version["content"]
+    ));
+}
+
+/// Import a Bundle and answer its Report.
+fn importing_bundle(app: &support::TestApp, key: &str, bytes: &[u8]) -> Value {
+    use base64::Engine;
+    let data = base64::engine::general_purpose::STANDARD.encode(bytes);
+    let (status, asked) = app.post_op(
+        "import_bundle",
+        Some(key),
+        &json!({ "data": data }).to_string(),
+    );
+    assert_eq!(status, 200, "{asked}");
+    let job_id = asked["result"]["job_id"].as_str().expect("a job id");
+    let finished = support::wait_terminal(app, Some(key), job_id);
+    assert_eq!(finished["status"], json!("completed"), "{finished}");
+    finished["result"].clone()
+}
+
+/// **A Bundle naming a picture by anything but a Photograph's id is damaged.**
+/// Its words are kept, as any damaged Branch's are, and the link is not.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_bundle_brings_in_no_photo_link_that_is_no_photographs_id() {
+    let app = support::spawn_app();
+    let marc = a_household(&app, "Marc");
+    let nadia = a_household(&app, "Nadia");
+    let recipe = a_recipe(&app, &marc, "Focaccia");
+    let (status, _, bytes) = app.get_bytes(&format!("/api/bundles/{recipe}"), Some(&marc.key));
+    assert_eq!(status, 200);
+
+    let crafted = a_bundle_rewritten(&bytes, |branch| {
+        name_a_photo(&mut branch["versions"][0], "../../outside/private");
+    });
+    let report = importing_bundle(&app, &nadia.key, &crafted);
+    assert_eq!(report["arrived"], json!([]), "{report}");
+    let kept = report["unreadable"][0]["kept_as"]["branch_id"]
+        .as_str()
+        .unwrap_or_else(|| panic!("its words are kept: {report}"));
+    let read = read_recipe(&app, &nadia.key, kept);
+    assert_eq!(newest(&read)["content"]["title"], json!("Focaccia"));
+    assert_eq!(newest(&read)["content"]["main_photo"], Value::Null);
+    assert!(
+        !everything_stored(&app).contains("outside/private"),
+        "the link was stored"
+    );
+}
+
+/// **A Bundle short of a picture opens nobody else's.** One naming a picture it
+/// does not carry lands whole, as one whose sender lost the file does, and
+/// the recipe shows no picture: to Nadia, who holds the id of Marc's, through
+/// a variation, a translation, an edit, a cooking, a Share Link or a Bundle of
+/// it. Whether the picture is here is never said. Once she uploads the same
+/// picture and saves, it is hers to show.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_bundle_short_of_a_picture_opens_no_one_elses() {
+    let app = support::spawn_app();
+    let marc = a_household(&app, "Marc");
+    let nadia = a_household(&app, "Nadia");
+    let lea = a_household(&app, "Léa");
+    let (_, invite) = app.post_op(
+        "invite_to_kitchen",
+        Some(&nadia.key),
+        &json!({ "kitchen_id": nadia.kitchen }).to_string(),
+    );
+    let (status, joined) = app.post_op(
+        "accept_kitchen_invite",
+        Some(&lea.key),
+        &json!({ "secret": invite["result"]["secret"] }).to_string(),
+    );
+    assert_eq!(status, 200, "{joined}");
+    let marcs = an_upload(&app, &marc.key, 1);
+    let folded = an_upload(&app, &marc.key, 2);
+    let pizza = a_recipe(&app, &marc, "Pizza");
+    let (status, _, bytes) = app.get_bytes(&format!("/api/bundles/{pizza}"), Some(&marc.key));
+    assert_eq!(status, 200);
+    save_version(
+        &app,
+        &marc.key,
+        json!({ "branch_id": pizza, "title": "Pizza", "main_photo": marcs }),
+    );
+
+    let crafted = a_bundle_rewritten(&bytes, |branch| {
+        let mut replaced = json!({ "sequence": 1, "content": branch["versions"][0]["content"] });
+        name_a_photo(&mut replaced, &folded);
+        branch["folded_versions"] = json!([replaced]);
+        name_a_photo(&mut branch["versions"][0], &marcs);
+    });
+    let never = format!("p_{}", "0".repeat(64));
+    let of_nothing = a_bundle_rewritten(&bytes, |branch| {
+        branch["branch_id"] = json!("b_0000000000000001");
+        name_a_photo(&mut branch["versions"][0], &never);
+    });
+    let report = importing_bundle(&app, &nadia.key, &crafted);
+    let nothings = importing_bundle(&app, &nadia.key, &of_nothing);
+    assert_eq!(report["unreadable"], json!([]), "{report}");
+    assert_eq!(nothings["unreadable"], json!([]), "{nothings}");
+    let recipe = report["arrived"][0]["branch_id"]
+        .as_str()
+        .expect("it lands")
+        .to_string();
+    let lineage = report["arrived"][0]["lineage_id"].clone();
+
+    let opens = |key: &str, hash: &str| {
+        picture_answer(&app, Some(key), &format!("/api/photographs/{hash}")) == "200 — a picture"
+    };
+    let nobody_sees = |after: &str| {
+        for key in [&nadia.key, &lea.key] {
+            assert!(!opens(key, &marcs), "Marc's picture opens after {after}");
+            assert!(!opens(key, &folded), "a replaced one opens after {after}");
+        }
+    };
+    let done = |operation: &str, key: &str, input: Value| {
+        let (status, answered) = app.post_op(operation, Some(key), &input.to_string());
+        assert_eq!(status, 200, "{operation}: {answered}");
+        answered["result"].clone()
+    };
+    nobody_sees("the import");
+    // Changing a received recipe starts a Copy of her own (ADR 0007).
+    let words = json!([{ "kind": "step", "text": "Bake." }]);
+    let own = done(
+        "save_recipe_version",
+        &nadia.key,
+        json!({ "branch_id": recipe, "title": "Pizza", "main_photo": marcs, "steps": words }),
+    )["branch_id"]
+        .clone();
+    assert_ne!(own, json!(recipe));
+    nobody_sees("her own Copy");
+    let variation = done(
+        "start_variation",
+        &nadia.key,
+        json!({ "branch_id": own, "name": "Spicier" }),
+    );
+    nobody_sees("a variation");
+    for branch in [&own, &variation["branch_id"]] {
+        done(
+            "save_recipe_version",
+            &nadia.key,
+            json!({ "branch_id": branch, "title": "Pizza bianca", "main_photo": marcs }),
+        );
+    }
+    nobody_sees("an edit");
+    done(
+        "edit_recipe",
+        &lea.key,
+        json!({ "branch_id": recipe, "note": "Léa's own copy." }),
+    );
+    nobody_sees("a Kitchen-mate's Copy");
+    done(
+        "start_translation",
+        &nadia.key,
+        json!({ "branch_id": recipe, "language": "fr", "title": "Pizza", "main_photo": marcs }),
+    );
+    nobody_sees("a translation");
+    let cooking = a_cooking_begun(&app, &nadia.key, &recipe);
+    done(
+        "set_as_cooked",
+        &nadia.key,
+        json!({ "attempt_id": cooking, "as_cooked":
+            { "title": "Pizza", "main_photo": marcs, "note": "Hotter." } }),
+    );
+    nobody_sees("a cooking");
+    assert!(
+        answer(
+            &app,
+            &nadia.key,
+            "create_recipe",
+            json!({ "title": "Another", "main_photo": marcs })
+        )
+        .starts_with("400"),
+        "a recipe that withholds the picture lets another name it"
+    );
+
+    let shared = done(
+        "share_recipe",
+        &nadia.key,
+        json!({ "branch_id": recipe, "public_address": "https://kamosu.example" }),
+    );
+    let token = shared["url"].as_str().unwrap().rsplit('/').next().unwrap();
+    let (status, _, _) = app.get_bytes(&format!("/s/{token}/photo/{marcs}"), None);
+    assert_eq!(status, 404, "a Share Link hands out Marc's picture");
+    let read = done("read_shared_recipe", &nadia.key, json!({ "token": token }));
+    assert!(!read.to_string().contains(&marcs), "{read}");
+    let exported = done("export_bundle", &nadia.key, json!({ "branch_id": recipe }));
+    assert_eq!(exported["photographs"], json!(0), "{exported}");
+    assert_eq!(
+        exported["missing_photographs"],
+        json!([marcs]),
+        "{exported}"
+    );
+    let (_, _, again) = app.get_bytes(&format!("/api/bundles/{recipe}"), Some(&nadia.key));
+    let files = zip::ZipArchive::new(std::io::Cursor::new(again)).unwrap();
+    assert!(
+        !files
+            .file_names()
+            .any(|name| name.unwrap().ends_with(".webp")),
+        "a Bundle hands out Marc's picture"
+    );
+
+    // Uploaded by her and saved, the same picture is on the recipe.
+    assert_eq!(an_upload(&app, &nadia.key, 1), marcs);
+    assert!(
+        !opens(&lea.key, &marcs),
+        "an upload alone shows it to others"
+    );
+    // The same words: she put back the very picture the recipe names.
+    done(
+        "save_recipe_version",
+        &nadia.key,
+        json!({ "branch_id": own, "title": "Pizza bianca", "main_photo": marcs }),
+    );
+    assert!(
+        opens(&lea.key, &marcs),
+        "her Kitchen does not see what she put there"
+    );
+
+    // A late cooking of a Version it replaced opens nothing, the recipe gone.
+    let replaced = kamosu::fingerprint::fingerprint_content(&json!({
+        "title": "Pizza", "main_photo": folded,
+        "ingredients": [{ "kind": "ingredient", "text": "200 g flour" }],
+    }));
+    done("delete_recipe", &nadia.key, json!({ "branch_id": recipe }));
+    done(
+        "start_attempt",
+        &nadia.key,
+        json!({ "branch_id": recipe, "lineage_id": lineage, "version_id": replaced,
+                "attempt_id": "at_8570000000000001",
+                "started_at": "2026-12-01T18:00:00.000Z",
+                "finished_at": "2026-12-01T19:00:00.000Z" }),
+    );
+    assert!(!opens(&nadia.key, &folded), "a late cooking opens it");
+}
+
+/// Somebody joins a household's Kitchen.
+fn joins(app: &support::TestApp, host: &Household, guest: &Household) {
+    let (_, invite) = app.post_op(
+        "invite_to_kitchen",
+        Some(&host.key),
+        &json!({ "kitchen_id": host.kitchen }).to_string(),
+    );
+    let (status, joined) = app.post_op(
+        "accept_kitchen_invite",
+        Some(&guest.key),
+        &json!({ "secret": invite["result"]["secret"] }).to_string(),
+    );
+    assert_eq!(status, 200, "{joined}");
+}
+
+/// **What a recipe withholds is not opened round about.** Nadia's crafted file
+/// names Olga's picture and lands beside a recipe of Nadia's own. Neither
+/// keeping a cooking of her recipe on it, nor Marc, who cooks with both and
+/// does see the picture, mending a typo or translating it, shows it to her.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_withheld_picture_is_not_opened_by_a_cooking_or_by_somebody_who_sees_it() {
+    let app = support::spawn_app();
+    let olga = a_household(&app, "Olga");
+    let nadia = a_household(&app, "Nadia");
+    let marc = a_household(&app, "Marc");
+    joins(&app, &olga, &marc);
+    joins(&app, &nadia, &marc);
+    let olgas = an_upload(&app, &olga.key, 1);
+    let borscht = a_recipe(&app, &olga, "Borscht");
+    save_version(
+        &app,
+        &olga.key,
+        json!({ "branch_id": borscht, "title": "Borscht", "main_photo": olgas }),
+    );
+
+    let hers = a_recipe(&app, &nadia, "Soup");
+    let (_, _, bytes) = app.get_bytes(&format!("/api/bundles/{hers}"), Some(&nadia.key));
+    let crafted = a_bundle_rewritten(&bytes, |branch| {
+        branch["branch_id"] = json!("b_0000000000000002");
+        name_a_photo(&mut branch["versions"][0], &olgas);
+    });
+    let report = importing_bundle(&app, &nadia.key, &crafted);
+    let beside = report["arrived"][0]["branch_id"]
+        .as_str()
+        .unwrap_or_else(|| panic!("{report}"))
+        .to_string();
+    let seen_by = |who: &Household| {
+        picture_answer(&app, Some(&who.key), &format!("/api/photographs/{olgas}"))
+            == "200 — a picture"
+    };
+    assert!(seen_by(&marc), "Marc cooks with Olga");
+    assert!(!seen_by(&nadia));
+
+    let cooking = a_cooking_begun(&app, &nadia.key, &hers);
+    for (who, operation, input) in [
+        (
+            &nadia,
+            "set_as_cooked",
+            json!({ "attempt_id": cooking, "as_cooked": { "title": "Soup", "ingredients":
+                [{ "kind": "ingredient", "text": "250 g flour" }] } }),
+        ),
+        (
+            &nadia,
+            "promote_as_cooked",
+            json!({ "attempt_id": cooking, "branch_id": beside }),
+        ),
+        // The As Cooked has that recipe's picture now, and may be sent back.
+        (
+            &nadia,
+            "set_as_cooked",
+            json!({ "attempt_id": cooking, "as_cooked": { "title": "Soup", "main_photo": olgas,
+                    "note": "Thicker." } }),
+        ),
+        (
+            &marc,
+            "edit_recipe",
+            json!({ "branch_id": beside, "note": "A typo mended." }),
+        ),
+        (
+            &marc,
+            "start_translation",
+            json!({ "branch_id": beside, "language": "fr", "title": "Soupe",
+                    "main_photo": olgas }),
+        ),
+    ] {
+        let (status, answered) = app.post_op(operation, Some(&who.key), &input.to_string());
+        assert_eq!(status, 200, "{operation}: {answered}");
+        assert!(
+            !seen_by(&nadia),
+            "{operation} opened Olga's picture to Nadia"
+        );
+    }
+}
+
+/// **Two holdings of one recipe joined show what either showed.** Nadia and
+/// Léa each received Marc's recipe, Nadia's file short of its picture. Joined,
+/// the recipe has it. What only Léa's file named and did not bring stays
+/// withheld from both.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn joined_cookbooks_keep_what_a_recipe_shows_and_what_it_withholds() {
+    let app = support::spawn_app();
+    let marc = a_household(&app, "Marc");
+    let nadia = a_household(&app, "Nadia");
+    let lea = a_household(&app, "Léa");
+    let shown = an_upload(&app, &marc.key, 1);
+    let secret = an_upload(&app, &marc.key, 2);
+    let pizza = a_recipe(&app, &marc, "Pizza");
+    let (_, _, short) = app.get_bytes(&format!("/api/bundles/{pizza}"), Some(&marc.key));
+    let short = a_bundle_rewritten(&short, |branch| {
+        name_a_photo(&mut branch["versions"][0], &shown);
+    });
+    in_the_database(&app, "UPDATE branch_versions SET bundled = 0", &[]);
+    save_version(
+        &app,
+        &marc.key,
+        json!({ "branch_id": pizza, "title": "Pizza", "main_photo": shown,
+                "ingredients": [{ "kind": "ingredient", "text": "200 g flour" }] }),
+    );
+    let (_, _, whole) = app.get_bytes(&format!("/api/bundles/{pizza}"), Some(&marc.key));
+    let whole = a_bundle_rewritten(&whole, |branch| {
+        let mut replaced = json!({ "sequence": 1, "content": branch["versions"][0]["content"] });
+        name_a_photo(&mut replaced, &secret);
+        branch["folded_versions"] = json!([replaced]);
+    });
+    for (who, file) in [(&nadia, &short), (&lea, &whole)] {
+        let report = importing_bundle(&app, &who.key, file);
+        assert_eq!(report["unreadable"], json!([]), "{report}");
+    }
+    let opens = |who: &Household, hash: &str| {
+        picture_answer(&app, Some(&who.key), &format!("/api/photographs/{hash}"))
+            == "200 — a picture"
+    };
+    assert!(!opens(&nadia, &shown));
+    assert!(opens(&lea, &shown));
+
+    let (_, invite) = app.post_op("invite_to_cookbook", Some(&nadia.key), "{}");
+    let (status, joined) = app.post_op(
+        "accept_cookbook_invite",
+        Some(&lea.key),
+        &json!({ "secret": invite["result"]["secret"] }).to_string(),
+    );
+    assert_eq!(status, 200, "{joined}");
+    let (_, home) = app.post_op("search_recipes", Some(&nadia.key), r#"{"query":"Pizza"}"#);
+    let entries = home["result"]["recipes"]
+        .as_array()
+        .unwrap_or_else(|| panic!("{home}"));
+    assert_eq!(entries.len(), 1, "{home}");
+    let kept = entries[0]["branch_id"].as_str().unwrap().to_string();
+    assert!(opens(&nadia, &shown), "the picture Léa brought is lost");
+    let (status, saved) = app.post_op(
+        "edit_recipe",
+        Some(&nadia.key),
+        &json!({ "branch_id": kept, "main_photo": secret }).to_string(),
+    );
+    assert_eq!(status, 200, "{saved}");
+    for who in [&nadia, &lea] {
+        assert!(!opens(who, &secret), "joining opened what nobody brought");
+    }
+}
+
+/// **A picture replaced within the hour may still be sent back.** Léa writes
+/// Marc's Cookbook with him. He replaces a recipe's photo while she has it
+/// open, so no Version on its chain shows the old one. Her save, her
+/// translation and the cooking her phone held offline all still send it, and
+/// none is lost for it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_photo_replaced_under_an_open_editor_refuses_no_save() {
+    let app = support::spawn_app();
+    let marc = a_household(&app, "Marc");
+    let lea = a_household(&app, "Léa");
+    let (_, invite) = app.post_op("invite_to_cookbook", Some(&marc.key), "{}");
+    let (status, joined) = app.post_op(
+        "accept_cookbook_invite",
+        Some(&lea.key),
+        &json!({ "secret": invite["result"]["secret"] }).to_string(),
+    );
+    assert_eq!(status, 200, "{joined}");
+    let first = an_upload(&app, &marc.key, 1);
+    let second = an_upload(&app, &marc.key, 2);
+    let recipe = a_recipe(&app, &marc, "Tarte");
+    let naming =
+        |photo: &str| json!({ "branch_id": recipe, "title": "Tarte", "main_photo": photo });
+    save_version(&app, &marc.key, naming(&first));
+    let opened = read_recipe(&app, &lea.key, &recipe);
+    save_version(&app, &marc.key, naming(&second));
+    assert_eq!(
+        read_recipe(&app, &lea.key, &recipe)["versions"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1,
+        "his save replaced the Version she opened"
+    );
+
+    let (status, started) = app.post_op(
+        "start_attempt",
+        Some(&lea.key),
+        &json!({ "branch_id": recipe, "lineage_id": opened["lineage_id"],
+                 "version_id": opened["head_version_id"],
+                 "attempt_id": "at_8570000000000002",
+                 "started_at": "2026-12-01T18:00:00.000Z" })
+        .to_string(),
+    );
+    assert_eq!(status, 200, "{started}");
+    for (operation, input) in [
+        (
+            "set_as_cooked",
+            json!({ "attempt_id": "at_8570000000000002",
+                    "as_cooked": { "title": "Tarte", "main_photo": first, "note": "Less sugar." } }),
+        ),
+        (
+            "start_translation",
+            json!({ "branch_id": recipe, "language": "fr", "title": "Tarte",
+                    "main_photo": first }),
+        ),
+        (
+            "save_recipe_version",
+            json!({ "branch_id": recipe, "title": "Tarte fine", "main_photo": first,
+                    "base_version_id": opened["head_version_id"] }),
+        ),
+    ] {
+        let (status, saved) = app.post_op(operation, Some(&lea.key), &input.to_string());
+        assert_eq!(status, 200, "{operation}: {saved}");
+    }
+}
+
+/// **Naming a picture in something you save opens nothing you could not
+/// already see.** Nadia holds the id of Marc's picture. Every save naming it
+/// answers her what one naming a picture this instance never held does, and
+/// she still cannot read it. Léa cooks in Marc's Kitchen and sees it, so she
+/// may put it on a recipe of her own.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_save_names_only_a_picture_its_saver_may_see() {
+    let app = support::spawn_app();
+    let marc = a_household(&app, "Marc");
+    let nadia = a_household(&app, "Nadia");
+    let lea = a_household(&app, "Léa");
+    let (_, invite) = app.post_op(
+        "invite_to_kitchen",
+        Some(&marc.key),
+        &json!({ "kitchen_id": marc.kitchen }).to_string(),
+    );
+    let (status, joined) = app.post_op(
+        "accept_kitchen_invite",
+        Some(&lea.key),
+        &json!({ "secret": invite["result"]["secret"] }).to_string(),
+    );
+    assert_eq!(status, 200, "{joined}");
+
+    let marcs = an_upload(&app, &marc.key, 1);
+    let pizza = a_recipe(&app, &marc, "Pizza");
+    save_version(
+        &app,
+        &marc.key,
+        json!({ "branch_id": pizza, "title": "Pizza", "main_photo": marcs }),
+    );
+
+    let never = format!("p_{}", "0".repeat(64));
+    let recipe = a_recipe(&app, &nadia, "Mine");
+    let attempt = a_cooking_begun(&app, &nadia.key, &recipe);
+    for ((operation, naming_marcs), (_, naming_nothing)) in
+        every_save_naming(&recipe, &attempt, &marcs)
+            .into_iter()
+            .zip(every_save_naming(&recipe, &attempt, &never))
+    {
+        let refused = answer(&app, &nadia.key, operation, naming_marcs);
+        assert!(
+            refused.starts_with("400") && refused.contains("no such Photograph"),
+            "{operation}: {refused}"
+        );
+        assert_eq!(
+            refused,
+            answer(&app, &nadia.key, operation, naming_nothing),
+            "{operation} says whether the picture is here"
+        );
+    }
+    let (marcs_report, nothings_report) = (
+        an_import_naming(&app, &nadia.key, &marcs),
+        an_import_naming(&app, &nadia.key, &never),
+    );
+    assert_eq!(marcs_report["arrived"], json!([]), "{marcs_report}");
+    assert_eq!(marcs_report["unreadable"], nothings_report["unreadable"]);
+    assert!(
+        picture_answer(&app, Some(&nadia.key), &format!("/api/photographs/{marcs}"))
+            .starts_with("404"),
+        "Nadia reads Marc's picture"
+    );
+
+    // Whoever sees it may name it, and so may whoever uploaded it.
+    let hers = a_recipe(&app, &lea, "Hers");
+    let cooking = a_cooking_begun(&app, &lea.key, &hers);
+    for (operation, input) in every_save_naming(&hers, &cooking, &marcs) {
+        let (status, saved) = app.post_op(operation, Some(&lea.key), &input.to_string());
+        assert_eq!(status, 200, "{operation}: {saved}");
+    }
+    let own = an_upload(&app, &nadia.key, 2);
+    for (operation, input) in every_save_naming(&recipe, &attempt, &own) {
+        let (status, saved) = app.post_op(operation, Some(&nadia.key), &input.to_string());
+        assert_eq!(status, 200, "{operation}: {saved}");
+    }
+}
+
+/// **A cooking a phone sends late lands on a Version its Lineage held, and on
+/// no other.** Nadia holds the id of a Version of Marc's recipe. Pairing it
+/// with her own recipe, standing or deleted, answers as one that never
+/// existed and leaves nothing in her diary. Marc's own cooking still lands
+/// once his recipe is deleted, on what it held then, a Version an edit within
+/// the hour replaced included.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_late_cooking_lands_only_on_a_version_its_recipe_held() {
+    let app = support::spawn_app();
+    let marc = a_household(&app, "Marc");
+    let nadia = a_household(&app, "Nadia");
+    let secret = a_recipe(&app, &marc, "Grand-mère's secret");
+    let first = read_recipe(&app, &marc.key, &secret);
+    let replaced = first["head_version_id"].as_str().unwrap().to_string();
+    let marcs_lineage = first["lineage_id"].as_str().unwrap().to_string();
+    save_version(
+        &app,
+        &marc.key,
+        json!({ "branch_id": secret, "title": "Grand-mère's secret, again" }),
+    );
+    let held = read_recipe(&app, &marc.key, &secret)["head_version_id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    assert_ne!(held, replaced);
+
+    let hers = a_recipe(&app, &nadia, "Hers");
+    let nadias_lineage = read_recipe(&app, &nadia.key, &hers)["lineage_id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let deleted = a_recipe(&app, &nadia, "Gone");
+    let deleted_lineage = read_recipe(&app, &nadia.key, &deleted)["lineage_id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let delete = |key: &str, branch_id: &str| {
+        let (status, gone) = app.post_op(
+            "delete_recipe",
+            Some(key),
+            &json!({ "branch_id": branch_id }).to_string(),
+        );
+        assert_eq!(status, 200, "{gone}");
+    };
+    delete(&nadia.key, &deleted);
+
+    let sent = |branch: &str, lineage: &str, version: &str, number: u32| {
+        json!({
+            "branch_id": branch, "lineage_id": lineage, "version_id": version,
+            "attempt_id": format!("at_{number:016x}"),
+            "started_at": "2026-12-01T18:00:00.000Z",
+        })
+    };
+    let no_version = format!("v_{}", "0".repeat(64));
+    let nothing = answer(
+        &app,
+        &nadia.key,
+        "start_attempt",
+        sent("b_gone", &nadias_lineage, &no_version, 1),
+    );
+    assert!(nothing.starts_with("404"), "{nothing}");
+    // Léa works out the id of a Version from its words and a picture's id.
+    // The cooking lands, and shows her no picture.
+    let lea = a_household(&app, "Léa");
+    let marcs = an_upload(&app, &marc.key, 1);
+    let guessed = json!({ "title": "Tarte", "main_photo": marcs });
+    let (status, tarte) = app.post_op("create_recipe", Some(&marc.key), &guessed.to_string());
+    assert_eq!(status, 200, "{tarte}");
+    for (number, branch) in [
+        (5, "b_gone"),
+        (6, tarte["result"]["branch_id"].as_str().unwrap()),
+    ] {
+        let mut input = sent(
+            branch,
+            tarte["result"]["lineage_id"].as_str().unwrap(),
+            &kamosu::fingerprint::fingerprint_content(&guessed),
+            number,
+        );
+        input["finished_at"] = json!("2026-12-01T19:00:00.000Z");
+        let landed = answer(&app, &lea.key, "start_attempt", input);
+        assert!(landed.starts_with("200"), "{landed}");
+        assert!(
+            picture_answer(&app, Some(&lea.key), &format!("/api/photographs/{marcs}"))
+                .starts_with("404"),
+            "a late cooking opened Marc's picture"
+        );
+    }
+    let refused_to_nadia = |version: &str| {
+        for (branch, lineage) in [
+            ("b_gone", nadias_lineage.as_str()),
+            (deleted.as_str(), deleted_lineage.as_str()),
+            (secret.as_str(), nadias_lineage.as_str()),
+        ] {
+            assert_eq!(
+                answer(
+                    &app,
+                    &nadia.key,
+                    "start_attempt",
+                    sent(branch, lineage, version, 2)
+                ),
+                nothing,
+                "a Version of Marc's landed on {lineage} through {branch}"
+            );
+        }
+    };
+    refused_to_nadia(&held);
+    refused_to_nadia(&replaced);
+    delete(&marc.key, &secret);
+    refused_to_nadia(&held);
+    refused_to_nadia(&replaced);
+    let (_, diary) = app.post_op("list_attempts", Some(&nadia.key), "{}");
+    assert_eq!(diary["result"]["attempts"], json!([]), "{diary}");
+
+    for (number, version, title) in [
+        (3, &held, "Grand-mère's secret, again"),
+        (4, &replaced, "Grand-mère's secret"),
+    ] {
+        let mut input = sent(&secret, &marcs_lineage, version, number);
+        input["finished_at"] = json!("2026-12-01T19:00:00.000Z");
+        let (status, landed) = app.post_op("start_attempt", Some(&marc.key), &input.to_string());
+        assert_eq!(status, 200, "{landed}");
+        let attempt = landed["result"]["id"].clone();
+        let (status, finished) = app.post_op(
+            "finish_attempt",
+            Some(&marc.key),
+            &json!({ "attempt_id": attempt, "written_at": "2026-12-01T19:00:00.000Z" }).to_string(),
+        );
+        assert_eq!(status, 200, "{finished}");
+        let (_, diary) = app.post_op("list_attempts", Some(&marc.key), "{}");
+        let entry = diary["result"]["attempts"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|entry| entry["id"] == attempt)
+            .expect("in the diary")
+            .clone();
+        assert_eq!(entry["recipe"]["title"], json!(title), "{entry}");
+        assert_eq!(entry["recipe"]["branch_id"], Value::Null, "{entry}");
+    }
+}
+
+/// **An old Import Report stops following a recipe its reader lost sight of.**
+/// Léa writes Marc's Cookbook with him and has a recipe read again. Separated
+/// from it, her Report keeps the title it was written with, and no picture
+/// she cannot open. Marc's renaming and new picture never reach her.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_import_report_follows_a_recipe_only_while_its_reader_sees_it() {
+    let app = support::spawn_app();
+    app.core
+        .mint_runner_key(None, "the kitchen's Runner")
+        .expect("a Runner Key");
+    let cook = |name: &str| {
+        let person = app.core.create_person(name).expect("a Person");
+        let key = app
+            .core
+            .mint_access_key(&person, "browser", false)
+            .expect("an Access Key")
+            .secret;
+        (person, key)
+    };
+    let (_, marc) = cook("Marc");
+    let (lea_id, lea) = cook("Léa");
+    let (_, invite) = app.post_op("invite_to_cookbook", Some(&marc), "{}");
+    let (status, joined) = app.post_op(
+        "accept_cookbook_invite",
+        Some(&lea),
+        &json!({ "secret": invite["result"]["secret"] }).to_string(),
+    );
+    assert_eq!(status, 200, "{joined}");
+
+    let (status, made) = app.post_op(
+        "create_recipe",
+        Some(&marc),
+        &json!({ "title": "Soupe",
+                 "source": { "text": "a.example", "link": "https://a.example/soupe" } })
+        .to_string(),
+    );
+    assert_eq!(status, 200, "{made}");
+    let recipe = made["result"]["branch_id"].as_str().unwrap().to_string();
+    let (status, asked) = app.post_op(
+        "read_recipe_again",
+        Some(&lea),
+        &json!({ "branch_id": recipe }).to_string(),
+    );
+    assert_eq!(status, 200, "{asked}");
+    let job_id = asked["result"]["job_id"].as_str().unwrap().to_string();
+    let listed = |key: &str| {
+        let (status, job) = app.post_op(
+            "get_job",
+            Some(key),
+            &json!({ "job_id": job_id }).to_string(),
+        );
+        assert_eq!(status, 200, "{job}");
+        job["result"]["result"]["arrived"][0].clone()
+    };
+
+    // While she sees it, the Report reads as the recipe does now.
+    let first = an_upload(&app, &marc, 1);
+    save_version(
+        &app,
+        &marc,
+        json!({ "branch_id": recipe, "title": "Soupe au pistou", "main_photo": first,
+                "source": { "text": "a.example", "link": "https://a.example/soupe" } }),
+    );
+    let seen = listed(&lea);
+    assert_eq!(seen["title"], json!("Soupe au pistou"), "{seen}");
+    assert_eq!(seen["main_photo"], json!(first), "{seen}");
+
+    let (status, separated) = app.post_op(
+        "remove_cookbook_author",
+        Some(&marc),
+        &json!({ "person_id": lea_id }).to_string(),
+    );
+    assert_eq!(status, 200, "{separated}");
+    let second = an_upload(&app, &marc, 2);
+    save_version(
+        &app,
+        &marc,
+        json!({ "branch_id": recipe, "title": "For Marc alone", "main_photo": second }),
+    );
+    let unseen = listed(&lea);
+    assert_eq!(unseen["title"], json!("Soupe"), "{unseen}");
+    assert_eq!(unseen["main_photo"], Value::Null, "{unseen}");
+    // Marc, whose recipe it is, reads the same Report with it as it stands.
+    let his = listed(&marc);
+    assert_eq!(his["title"], json!("For Marc alone"), "{his}");
+    assert_eq!(his["main_photo"], json!(second), "{his}");
+    // A picture the Report was written with, and she can no longer open, is
+    // not named either.
+    in_the_database(
+        &app,
+        "UPDATE jobs SET result = json_set(result, '$.arrived[0].main_photo', ?1) WHERE id = ?2",
+        &[&second, &job_id],
+    );
+    let unseen = listed(&lea);
+    assert_eq!(unseen["main_photo"], Value::Null, "{unseen}");
 }
 
 // --- Every answer tells the browser what the page may do (#139) --------------

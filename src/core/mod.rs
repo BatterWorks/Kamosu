@@ -811,15 +811,40 @@ impl Core {
     ///
     /// An Import's result is its Report, and one that left a recipe for an
     /// agent is read with that agent's Job as it stands now (#262). Doing it
-    /// here is what gives every reader the same Report: `get_job` at both
-    /// Doors and the tasks extension.
+    /// here is what gives both Doors and the tasks extension the same Report.
+    ///
+    /// Read as the Person who asked sees it. `get_job` reads it through
+    /// [`Core::job_read_by`], since others may read it too.
     pub fn job(&self, job_id: &str) -> Result<Option<JobRecord>, OpError> {
-        let Some(mut record) = jobs::read(self, job_id)? else {
+        let record = jobs::read(self, job_id)?;
+        let asker = record.as_ref().and_then(|record| record.person_id.clone());
+        self.brought_up_to_date(record, asker.as_deref())
+    }
+
+    /// [`Core::job`] for `reader`, who may be a Co-author of the recipe the
+    /// Job is on rather than the one who asked: its Report follows a recipe
+    /// only while the one reading it sees that recipe (#857).
+    pub fn job_read_by(
+        &self,
+        job_id: &str,
+        reader: Option<&Caller>,
+    ) -> Result<Option<JobRecord>, OpError> {
+        let record = jobs::read(self, job_id)?;
+        self.brought_up_to_date(record, reader.map(|reader| reader.person_id.as_str()))
+    }
+
+    fn brought_up_to_date(
+        &self,
+        record: Option<JobRecord>,
+        reader: Option<&str>,
+    ) -> Result<Option<JobRecord>, OpError> {
+        let Some(mut record) = record else {
             return Ok(None);
         };
         if let Some(report) = record.result.as_mut() {
-            self.db()
-                .with_conn(|conn| imports::report_with_agent_jobs_as_they_stand(conn, report))?;
+            self.db().with_conn(|conn| {
+                imports::report_with_agent_jobs_as_they_stand(conn, report, reader)
+            })?;
         }
         Ok(Some(record))
     }

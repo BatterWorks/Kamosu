@@ -2,6 +2,12 @@
 
 use super::*;
 
+/// Every Version a Branch holds, as a SQL table of `branch_id` and
+/// `version_id`: its chain, and each Version a collapse replaced on it, which
+/// a phone or a tab opened before then may still name (#548).
+pub(super) const VERSIONS_HELD: &str = "(SELECT branch_id, version_id FROM branch_versions \
+      UNION ALL SELECT branch_id, version_id FROM folded_versions)";
+
 pub(super) fn is_sixteen_hex(hex: &str) -> bool {
     hex.len() == 16
         && hex

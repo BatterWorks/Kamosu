@@ -1366,6 +1366,9 @@ fn inflate(
 /// column no row can be without. A missing date is not damage; the Version
 /// takes the day it arrived.
 ///
+/// A picture is named by its Photograph's id or the Version naming it is
+/// damaged (#857): the id becomes a path on this machine.
+///
 /// Nothing else is checked. A field this writer does not know is not damage
 /// (ADR 0020), and the Hand is never verified (ADR 0015).
 pub fn damage(record: &Value) -> Option<String> {
@@ -1403,12 +1406,27 @@ pub fn damage(record: &Value) -> Option<String> {
                 "the words of Version {number} do not match the id they were saved under"
             ));
         }
+        if has_a_malformed_photo_link(&version["content"]) {
+            return Some(format!(
+                "Version {number} names a picture by something that is no picture's id"
+            ));
+        }
         if version["hand"]["id"].as_str().is_none_or(str::is_empty) {
             return Some(format!("Version {number} does not say who wrote it"));
         }
         previous = Some(id);
     }
     None
+}
+
+/// Whether a Version's content holds a photo link that is no Photograph's id.
+/// An empty one is no link, as a save reads it.
+pub fn has_a_malformed_photo_link(content: &Value) -> bool {
+    crate::photographs::photo_links(content).any(|photo| {
+        photo
+            .as_str()
+            .is_none_or(|id| !id.is_empty() && !crate::photographs::is_photograph_id(id))
+    })
 }
 
 #[cfg(test)]

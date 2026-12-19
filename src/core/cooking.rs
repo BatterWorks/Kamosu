@@ -150,6 +150,9 @@ impl Core {
                 };
                 if let Some(finished) = over_by {
                     let id = attempt_id.expect("an earlier start is read only with attempt_id");
+                    if !has_a_chain {
+                        withhold_from_late_cooking(conn, person_id, id, &pinned_version_id)?;
+                    }
                     conn.execute(
                         "INSERT INTO attempts (id, lineage_id, person_id, version_id, \
                                                created_at, last_action_at, finished_at, \
@@ -182,6 +185,9 @@ impl Core {
             let id = attempt_id
                 .map(str::to_string)
                 .unwrap_or_else(|| new_id("at"));
+            if !has_a_chain {
+                withhold_from_late_cooking(conn, person_id, &id, &pinned_version_id)?;
+            }
             conn.execute(
                 "INSERT INTO attempts (id, lineage_id, person_id, version_id, created_at, last_action_at, \
                                        branch_id, language) \
@@ -356,7 +362,7 @@ impl Core {
                 // nothing written since it was (#537).
                 if written_at.is_some() {
                     let moment = written_moment(conn, written_at)?;
-                    write_attempt_judgement(conn, attempt_id, &judgement, &moment)?;
+                    write_attempt_judgement(conn, person_id, attempt_id, &judgement, &moment)?;
                     // The finish a cooking written finished by its own held
                     // start was waiting for (#833): from here it is final.
                     conn.execute(
@@ -369,7 +375,7 @@ impl Core {
                 return Err(OpError::bad_request("this Attempt has already finished"));
             }
             let moment = written_moment(conn, written_at)?;
-            write_attempt_judgement(conn, attempt_id, &judgement, &moment)?;
+            write_attempt_judgement(conn, person_id, attempt_id, &judgement, &moment)?;
             // A finish held on the phone, older than a move the iPad has made
             // since (#833): the cook took the cooking up again there, so it
             // goes on. What the finish said lands, each by its own clock.
@@ -416,7 +422,7 @@ impl Core {
         self.db().with_conn(|conn| {
             let state = held_attempt_state(conn, attempt_id, person_id, written_at)?;
             let moment = written_moment(conn, written_at)?;
-            write_attempt_judgement(conn, attempt_id, &judgement, &moment)?;
+            write_attempt_judgement(conn, person_id, attempt_id, &judgement, &moment)?;
 
             // Correcting a note or a rating mid-cook is itself an action —
             // the resume window counts from it exactly as advancing a Step
@@ -646,14 +652,6 @@ impl Core {
         content: Option<&Value>,
         written_at: Option<&str>,
     ) -> Result<Value, OpError> {
-        // Parsed outside the connection: a malformed recipe is a bad request
-        // that touches nothing, and shape checking has no business holding the
-        // database lock.
-        let written = match content {
-            None | Some(Value::Null) => None,
-            Some(value) => Some(parse_recipe_content(value)?),
-        };
-
         self.db().with_conn(|conn| {
             let state = held_attempt_state(conn, attempt_id, person_id, written_at)?;
             // What the cook did last is what stands (#833): an As Cooked held
@@ -690,7 +688,7 @@ impl Core {
             // has since removed that whole class of mismatch, and the ids
             // would now answer identically. This stays as it is because it
             // costs one parse and does not lean on the invariant holding.
-            let cooked_content = conn
+            let stored = conn
                 .query_row(
                     "SELECT content FROM versions WHERE id = ?1",
                     params![state.version_id],
@@ -699,7 +697,56 @@ impl Core {
                 .optional()
                 .map_err(|e| OpError::internal(format!("cannot read the Version cooked: {e}")))?
                 .and_then(|stored| serde_json::from_str::<Value>(&stored).ok())
-                .and_then(|content| parse_recipe_content(&content).ok());
+                .unwrap_or(Value::Null);
+            // The pictures of what was cooked, and of the recipe it was cooked
+            // on while the cook still sees that: a phone that started offline
+            // sends the photo its own copy held, replaced since or not.
+            let cooked_on: Option<String> = conn
+                .query_row(
+                    &format!(
+                        "SELECT branches.id FROM attempts \
+                           JOIN branches ON branches.id = attempts.branch_id \
+                          WHERE attempts.id = ?1 AND {}",
+                        visible_to("branches", "?2")
+                    ),
+                    params![attempt_id, person_id],
+                    |row| row.get(0),
+                )
+                .optional()
+                .map_err(|e| OpError::internal(format!("cannot read the recipe cooked: {e}")))?;
+            // And of what was written down already, which keeping it on the
+            // recipe may have given that recipe's pictures.
+            let written_before: Value = conn
+                .query_row(
+                    "SELECT versions.content FROM attempts \
+                       JOIN versions ON versions.id = attempts.as_cooked_version_id \
+                      WHERE attempts.id = ?1",
+                    params![attempt_id],
+                    |row| row.get::<_, String>(0),
+                )
+                .optional()
+                .map_err(|e| OpError::internal(format!("cannot read the As Cooked: {e}")))?
+                .and_then(|content| serde_json::from_str(&content).ok())
+                .unwrap_or(Value::Null);
+            let held = |link: &str| match &cooked_on {
+                _ if content_shows_photograph(&stored, link)
+                    || content_shows_photograph(&written_before, link) =>
+                {
+                    Ok(true)
+                }
+                Some(branch_id) => branch_names_photo(conn, branch_id, link),
+                None => Ok(false),
+            };
+            let cooked_content =
+                parse_recipe_content(&without_stale_photo_links(&stored, held)?).ok();
+            let written = match content {
+                None | Some(Value::Null) => None,
+                Some(value) => {
+                    let content = parse_recipe_content(&without_stale_photo_links(value, held)?)?;
+                    ensure_may_name_photographs(conn, person_id, &content, held)?;
+                    Some(content)
+                }
+            };
             let cooked_from = cooked_content.as_ref().map(canonical_json);
 
             // The cooking screen sends a Step as its words alone (#832), so a
@@ -890,6 +937,10 @@ impl Core {
             // The pictures are the recipe's, not the cooking's (#832): the
             // head as it stands now gives them, and the words stay the cook's.
             let content = with_the_recipes_pictures(&as_cooked, &cooked_from, &head);
+            // An As Cooked from before ids were checked may hold a link on a
+            // Step the recipe no longer has (#857).
+            let content =
+                with_photo_links_where(&content, |link| Ok(photographs::is_photograph_id(link)))?;
             let completed = content != as_cooked;
             Ok((content, cooked_version_id, completed))
         })?;
@@ -923,6 +974,8 @@ impl Core {
         if completed && let Some(kept) = saved["version_id"].as_str() {
             let kept = (kept != cooked_version_id).then_some(kept);
             self.db().with_conn(|conn| {
+                let kept_on = saved["branch_id"].as_str().unwrap_or(branch_id);
+                withhold_from_cooking(conn, &caller.person_id, attempt_id, &content, kept_on)?;
                 conn.execute(
                     "UPDATE attempts SET as_cooked_version_id = ?2 WHERE id = ?1",
                     params![attempt_id, kept],
@@ -1048,8 +1101,10 @@ fn recipe_in_sight(
 /// recipe has since been deleted or gone out of its cook's sight (#537): on
 /// the Lineage and Version the phone named, which outlive every Branch that
 /// held them. A Branch still standing must be of that Lineage, so naming one
-/// cannot pin a cooking to another dish; a Version or Lineage that never
-/// existed answers as the Branch does.
+/// cannot pin a cooking to another dish. The Version must be one a Branch of
+/// that Lineage holds, or held when it was deleted (#857): the diary shows
+/// its title and its lines, so a Version's id alone would otherwise read
+/// another household's recipe. Anything else answers as the Branch does.
 fn cooked_where_the_recipe_was(
     conn: &Connection,
     branch_id: &str,
@@ -1067,20 +1122,22 @@ fn cooked_where_the_recipe_was(
     if standing.is_some_and(|standing| standing != lineage_id) {
         return Err(no_such_branch());
     }
-    let both: bool = conn
+    let held: bool = conn
         .query_row(
-            "SELECT EXISTS (SELECT 1 FROM lineages WHERE id = ?1) \
-                AND EXISTS (SELECT 1 FROM versions WHERE id = ?2)",
+            &format!(
+                "SELECT EXISTS (SELECT 1 FROM branches \
+                                  JOIN {VERSIONS_HELD} AS held ON held.branch_id = branches.id \
+                                 WHERE branches.lineage_id = ?1 AND held.version_id = ?2) \
+                     OR EXISTS (SELECT 1 FROM deleted_recipe_versions \
+                                 WHERE lineage_id = ?1 AND version_id = ?2)"
+            ),
             params![lineage_id, version_id],
             |row| row.get(0),
         )
         .map_err(|e| OpError::internal(format!("cannot read Version: {e}")))?;
-    if !both {
+    if !held {
         return Err(no_such_branch());
     }
-    // Whether the Version is of that Lineage is not a fact Kamosu can ask:
-    // a Version is its content (ADR 0004), and two dishes written alike hold
-    // the same one. The phone held the two together because it read them so.
     Ok((lineage_id.to_string(), version_id.to_string()))
 }
 
@@ -1372,13 +1429,16 @@ fn parse_rating(value: &Value) -> Result<Option<String>, OpError> {
 /// Photograph ids already uploaded, sent whole like the ticked Ingredients
 /// beside it rather than added one at a time.
 ///
-/// Each id must name a Photograph this instance actually holds. This is
-/// stricter than the loose pointer a Version's `main_photo` is (#45) on
-/// purpose: a Version's photo reference may arrive in a Bundle ahead of its
-/// bytes, whereas an Attempt is only ever written by somebody who just
-/// uploaded the picture through this same Door, so a name that resolves to
-/// nothing here is a mistake rather than a picture still in the post.
-fn parse_attempt_photographs(conn: &Connection, value: &Value) -> Result<Vec<String>, OpError> {
+/// Each id must name a Photograph this instance actually holds, which a
+/// Version's `main_photo` need not (#45): a recipe may arrive in a Bundle
+/// short of a picture, whereas an Attempt is only ever written by somebody
+/// who just uploaded the picture through this same Door. It must be one the
+/// cook may see as well (#857), and either refusal says the same.
+fn parse_attempt_photographs(
+    conn: &Connection,
+    person_id: &str,
+    value: &Value,
+) -> Result<Vec<String>, OpError> {
     let listed = value
         .as_array()
         .ok_or_else(|| OpError::bad_request("photographs must be an array of Photograph ids"))?;
@@ -1395,8 +1455,9 @@ fn parse_attempt_photographs(conn: &Connection, value: &Value) -> Result<Vec<Str
             )
             .map_err(|e| OpError::internal(format!("cannot read Photograph: {e}")))?;
         if known == 0 {
-            return Err(OpError::bad_request("no such Photograph"));
+            return Err(OpError::bad_request(photographs::NO_SUCH_PHOTOGRAPH));
         }
+        ensure_may_name_photograph(conn, person_id, id)?;
         // The same picture twice is one picture (ADR 0017), so attaching it
         // twice to one cooking is one attachment.
         if !photographs.iter().any(|held| held == id) {
@@ -1447,6 +1508,7 @@ impl Judgement<'_> {
 /// never knew of the picture this phone took, so it is no reason to lose it.
 fn write_attempt_judgement(
     conn: &Connection,
+    person_id: &str,
     attempt_id: &str,
     judgement: &Judgement<'_>,
     moment: &str,
@@ -1482,7 +1544,7 @@ fn write_attempt_judgement(
     if let Some(value) = photographs {
         let stored = match value {
             Value::Null => Vec::new(),
-            other => parse_attempt_photographs(conn, other)?,
+            other => parse_attempt_photographs(conn, person_id, other)?,
         };
         let stored = serde_json::to_string(&stored).expect("serialisable Photograph ids");
         conn.execute(
@@ -1495,7 +1557,7 @@ fn write_attempt_judgement(
     if let Some(value) = add_photographs {
         let adding = match value {
             Value::Null => Vec::new(),
-            other => parse_attempt_photographs(conn, other)?,
+            other => parse_attempt_photographs(conn, person_id, other)?,
         };
         let mut held = attempt_photographs(conn, attempt_id)?;
         for id in adding {

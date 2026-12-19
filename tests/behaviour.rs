@@ -39376,10 +39376,9 @@ async fn a_copys_bundle_carries_the_chain_it_forked_from_under_each_hand() {
 async fn a_bundle_short_of_a_photograph_names_what_is_missing() {
     let app = support::spawn_app();
     let (key, _kitchen, pizza, _lineage, _french, _dough, photos) = a_pizza_worth_sending(&app);
-    std::fs::remove_file(kamosu::photographs::photograph_path(
-        &app.core.data_dir(),
-        &photos[1],
-    ))
+    std::fs::remove_file(
+        kamosu::photographs::photograph_path(&app.core.data_dir(), &photos[1]).unwrap(),
+    )
     .expect("the step's picture is on disk");
 
     let (status, exported) = app.post_op(
@@ -40981,7 +40980,9 @@ async fn a_bundle_that_unpacks_past_the_cap_is_refused_whole_and_stores_nothing(
     );
     for hash in &photos {
         assert!(
-            !kamosu::photographs::photograph_path(&here.core.data_dir(), hash).exists(),
+            !kamosu::photographs::photograph_path(&here.core.data_dir(), hash)
+                .unwrap()
+                .exists(),
             "the pizza's real picture {hash} was not stored either"
         );
     }

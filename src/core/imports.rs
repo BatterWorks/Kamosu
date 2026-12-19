@@ -99,7 +99,7 @@ impl Core {
         let incoming = export.recipes.map(|recipe| match recipe {
             Ok(recipe) => {
                 let foreign_id = recipe.foreign_id.clone();
-                let arriving = self.arriving(recipe, &downloads);
+                let arriving = self.arriving(caller, recipe, &downloads);
                 if !arriving.components.is_empty() {
                     pointing.push_back((foreign_id.clone(), arriving.components));
                 }
@@ -148,14 +148,19 @@ impl Core {
     /// file holds only as an address downloaded first, and the lines that
     /// point at another recipe named so they are left unread, with what they
     /// point at.
-    fn arriving(&self, recipe: other_apps::Recipe, downloads: &Downloads) -> Arriving {
+    fn arriving(
+        &self,
+        caller: &Caller,
+        recipe: other_apps::Recipe,
+        downloads: &Downloads,
+    ) -> Arriving {
         let mut left_out = recipe.left_out;
         // A picture that cannot be remade never fails its recipe (#45): the
         // recipe lands without it, and the Report says so.
         let mut unreadable = 0;
         let mut stored = |bytes: &[u8]| {
             let stored = self
-                .store_photograph_in_turn(bytes)
+                .upload_photograph_in_turn(caller, bytes)
                 .ok()
                 .and_then(|stored| stored["photograph_id"].as_str().map(str::to_string));
             if stored.is_none() {
@@ -177,7 +182,7 @@ impl Core {
                     .photo_already_landed(downloads, &recipe.foreign_id, title)
                     .or_else(|| {
                         let bytes = downloads.fetch(&address)?;
-                        let stored = self.store_photograph_in_turn(&bytes).ok()?;
+                        let stored = self.upload_photograph_in_turn(caller, &bytes).ok()?;
                         stored["photograph_id"].as_str().map(str::to_string)
                     });
                 if stored.is_none() {
@@ -280,7 +285,7 @@ impl Core {
                     && !failed.contains(&component.foreign_id)
                     && let Some(copy) = component.copy
                 {
-                    let arriving = self.arriving(*copy, downloads);
+                    let arriving = self.arriving(caller, *copy, downloads);
                     let copy_id = component.foreign_id.clone();
                     let landed = self.land_one(
                         caller,
@@ -620,7 +625,10 @@ impl Core {
             })
             .ok()??;
         let content: Value = serde_json::from_str(&content).ok()?;
-        content["main_photo"].as_str().map(str::to_string)
+        content["main_photo"]
+            .as_str()
+            .filter(|photo| photographs::is_photograph_id(photo))
+            .map(str::to_string)
     }
 
     /// What this Person has brought in from outside, and what happened each
@@ -740,7 +748,7 @@ impl Core {
                 // written when the Import ended and the Job has moved since.
                 let mut report = row.result;
                 if let Some(report) = report.as_mut() {
-                    report_with_agent_jobs_as_they_stand(conn, report)?;
+                    report_with_agent_jobs_as_they_stand(conn, report, Some(person_id))?;
                 }
                 let mut summary =
                     arrival_summary(&row.job_id, &row.status, &row.created_at, report.as_ref());
@@ -1320,6 +1328,15 @@ impl Core {
 
         self.db().with_conn(|conn| {
             let existing = known_row(conn, import_id, foreign_id, &title)?;
+            ensure_may_name_photographs(
+                conn,
+                &caller.person_id,
+                &content,
+                |hash| match &existing {
+                    Some((_, branch_id, _)) => branch_names_photo(conn, branch_id, hash),
+                    None => Ok(false),
+                },
+            )?;
 
             let outcome = match existing {
                 None => {
@@ -2155,9 +2172,14 @@ fn arrival_agent_jobs(report: Option<&Value>) -> Vec<Value> {
 /// no recipe, since the agent creates one (#269). Once it has, the recipe is
 /// named and listed under `arrived` as it reads now. A recipe read again is
 /// its own Import too (#272), and its arrival is listed as it reads now.
+///
+/// `reader` is whose Report this is, and a recipe is read for it only while
+/// they see it (#857). One out of their sight since keeps the row as it was
+/// written, without a picture they can no longer open.
 pub(super) fn report_with_agent_jobs_as_they_stand(
     conn: &Connection,
     report: &mut Value,
+    reader: Option<&str>,
 ) -> Result<(), OpError> {
     let Some(named) = report.get("agent_jobs").and_then(Value::as_array) else {
         return Ok(());
@@ -2207,6 +2229,7 @@ pub(super) fn report_with_agent_jobs_as_they_stand(
             could_not_be_read.push((row["branch_id"].clone(), state.error));
         }
         if let Some(branch_id) = created
+            && reader_sees(conn, reader, &branch_id)?
             && let Some(arrival) = created_by_agent(conn, &state.job_id, &branch_id)?
             && let Some(arrived) = report["arrived"].as_array_mut()
         {
@@ -2226,8 +2249,14 @@ pub(super) fn report_with_agent_jobs_as_they_stand(
             else {
                 continue;
             };
-            if let Some(now) = arrival_as_it_reads(conn, branch_id, foreign_id, "read_again")? {
-                *row = now;
+            if reader_sees(conn, reader, branch_id)? {
+                if let Some(now) = arrival_as_it_reads(conn, branch_id, foreign_id, "read_again")? {
+                    *row = now;
+                }
+            } else if let Some(photo) = row["main_photo"].as_str()
+                && !photograph_seen_by(conn, reader.unwrap_or_default(), photo)?
+            {
+                row["main_photo"] = Value::Null;
             }
         }
     }
@@ -2258,6 +2287,19 @@ pub(super) fn report_with_agent_jobs_as_they_stand(
         }
     }
     Ok(())
+}
+
+/// Whether whoever an Import Report is read for sees this recipe now.
+fn reader_sees(conn: &Connection, reader: Option<&str>, branch_id: &str) -> Result<bool, OpError> {
+    conn.query_row(
+        &format!(
+            "SELECT EXISTS (SELECT 1 FROM branches WHERE id = ?1 AND {})",
+            visible_to("branches", "?2")
+        ),
+        params![branch_id, reader],
+        |row| row.get(0),
+    )
+    .map_err(|e| OpError::internal(format!("cannot read who sees a recipe: {e}")))
 }
 
 /// The Import Report of an agent's Job that creates its recipe, before it

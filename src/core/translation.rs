@@ -60,12 +60,17 @@ impl Core {
         // A blank name is no name, here where one may be left out.
         let given_branch_name = branch_name.map(str::trim).filter(|name| !name.is_empty());
         let language = supported_branch_language(required_text(language, "language")?)?.to_string();
-        let content = parse_recipe_content(input)?;
-        let (version_id, content_text) = stored_version(&content);
         let branch_id = new_id("b");
 
         let foods_created = self.db().with_conn(|conn| {
             let source_cookbook_id = ensure_sees_branch(conn, source_branch_id, &caller.person_id)?;
+            // The screen sends the source's pictures back with the new words.
+            let held = |link: &str| branch_names_photo(conn, source_branch_id, link);
+            let content = parse_recipe_content(&without_stale_photo_links(input, held)?)?;
+            ensure_may_name_photographs(conn, &caller.person_id, &content, held)?;
+            let put_there =
+                photographs_put_there(conn, &caller.person_id, &content, source_branch_id)?;
+            let (version_id, content_text) = stored_version(&content);
             let (lineage_id, source_language, source_head, source_name): (
                 String,
                 String,
@@ -168,6 +173,8 @@ impl Core {
                 ],
             )
             .map_err(|e| OpError::internal(format!("cannot record first Version: {e}")))?;
+            carry_withheld_photographs(conn, source_branch_id, &branch_id)?;
+            open_photographs(conn, &branch_id, put_there.iter().map(String::as_str))?;
             if source_cookbook_id == own_cookbook_id {
                 conn.execute(
                     "INSERT INTO branch_tags (branch_id, tag_id) \

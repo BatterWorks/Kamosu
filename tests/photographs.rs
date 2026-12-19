@@ -319,10 +319,10 @@ async fn a_photograph_arriving_already_made_is_stored_byte_for_byte_with_no_reen
 
     // Read off the disk rather than through the route: nothing names this
     // picture and nobody uploaded it, so the route answers nobody (#99).
-    let stored = std::fs::read(kamosu::photographs::photograph_path(
-        app.data_dir().expect("a data directory"),
-        &hash,
-    ))
+    let stored = std::fs::read(
+        kamosu::photographs::photograph_path(app.data_dir().expect("a data directory"), &hash)
+            .unwrap(),
+    )
     .expect("the stored bytes");
     assert_eq!(
         stored, bundle_bytes,
@@ -564,7 +564,8 @@ async fn a_picture_unreferenced_for_a_week_is_swept_with_its_display_copies() {
         &app.core.data_dir(),
         &photo_id,
         kamosu::photographs::DisplaySize::Card,
-    );
+    )
+    .unwrap();
     assert!(
         card.exists(),
         "the Display Copy must exist before the sweep"
@@ -592,7 +593,9 @@ async fn a_picture_unreferenced_for_a_week_is_swept_with_its_display_copies() {
         "a Display Copy is worth nothing without its Photograph and must go with it"
     );
     assert!(
-        !kamosu::photographs::photograph_path(&app.core.data_dir(), &photo_id).exists(),
+        !kamosu::photographs::photograph_path(&app.core.data_dir(), &photo_id)
+            .unwrap()
+            .exists(),
         "the Photograph's own bytes must go too"
     );
     let (status, _, _) = app.get_bytes(&format!("/api/photographs/{photo_id}"), Some(&key));
@@ -885,7 +888,7 @@ async fn a_picture_left_short_at_its_name_is_written_again_when_sent_again() {
     let (_, _, whole) = app.get_bytes(&format!("/api/photographs/{hash}"), Some(&key));
 
     // What a write cut short leaves: its first half, and no row.
-    let file = kamosu::photographs::photograph_path(app.data_dir().unwrap(), &hash);
+    let file = kamosu::photographs::photograph_path(app.data_dir().unwrap(), &hash).unwrap();
     std::fs::write(&file, &whole[..whole.len() / 2]).unwrap();
     app.core
         .db()

@@ -913,7 +913,8 @@ predates it.**
 - **Anything else** — `0`, `"metric"`, `false` — **re-fingerprints the entire
   library.** Every Version id changes, and every row naming one has to change
   with it: `branches`, `branch_versions`, `folded_versions`, `readings`,
-  `attempts`, `meaning_vectors`, `job_keys`. Migration 29 is the worked example and the only time
+  `attempts`, `meaning_vectors`, `job_keys`,
+  `deleted_recipe_versions`. Migration 29 is the worked example and the only time
   Kamosu has done it. Either give the field an empty default instead, or write
   that migration deliberately and say so in an ADR.
 

@@ -10,6 +10,7 @@ use std::sync::{Condvar, Mutex};
 
 use image::metadata::Orientation;
 use image::{DynamicImage, ImageDecoder, ImageFormat, ImageReader, Limits, imageops::FilterType};
+use serde_json::Value;
 use sha2::{Digest, Sha256};
 
 use crate::core::OpError;
@@ -142,13 +143,57 @@ pub fn cards_dir(data_dir: &Path) -> PathBuf {
     data_dir.join("cards")
 }
 
-pub fn photograph_path(data_dir: &Path, hash: &str) -> PathBuf {
-    photographs_dir(data_dir).join(format!("{hash}.webp"))
+/// Every photo link a Version's content holds: its Main Photo and its Steps'.
+pub fn photo_links(content: &Value) -> impl Iterator<Item = &Value> {
+    std::iter::once(&content["main_photo"])
+        .chain(
+            content["steps"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .map(|step| &step["photo"]),
+        )
+        .filter(|photo| !photo.is_null())
 }
 
-pub fn display_path(data_dir: &Path, hash: &str, size: DisplaySize) -> PathBuf {
-    display_dir(data_dir).join(format!("{hash}-{}.webp", size.as_str()))
+/// Where one Photograph's bytes are. Refused for anything that is not a
+/// Photograph's id, as a picture that is not here (#857): the id becomes part
+/// of a path, and one stored before ids were checked may climb out of the
+/// folder.
+pub fn photograph_path(data_dir: &Path, hash: &str) -> Result<PathBuf, OpError> {
+    if !is_photograph_id(hash) {
+        return Err(no_such_photograph());
+    }
+    Ok(photographs_dir(data_dir).join(format!("{hash}.webp")))
 }
+
+/// Where one Display Copy is, refused as [`photograph_path`] refuses.
+pub fn display_path(data_dir: &Path, hash: &str, size: DisplaySize) -> Result<PathBuf, OpError> {
+    if !is_photograph_id(hash) {
+        return Err(no_such_photograph());
+    }
+    Ok(display_dir(data_dir).join(format!("{hash}-{}.webp", size.as_str())))
+}
+
+/// Whether this is a Photograph's id as [`hash_bytes`] writes one: `p_` and
+/// the sixty-four lower-case hex digits of a digest (ADR 0017).
+pub fn is_photograph_id(id: &str) -> bool {
+    id.strip_prefix("p_").is_some_and(|digest| {
+        digest.len() == 64
+            && digest
+                .bytes()
+                .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
+    })
+}
+
+/// What a Photograph route answers about a hash this instance never held, and
+/// so, word for word, about one the caller may not see (#99, ADR 0040).
+pub(crate) fn no_such_photograph() -> OpError {
+    OpError::not_found(NO_SUCH_PHOTOGRAPH)
+}
+
+/// What every refusal of a picture says, whatever the reason (ADR 0040).
+pub(crate) const NO_SUCH_PHOTOGRAPH: &str = "no such Photograph";
 
 /// Write a file whole or not at all (#835): beside its name first, as a
 /// hidden `.part` file, flushed to the disk, then renamed into place. A rename
