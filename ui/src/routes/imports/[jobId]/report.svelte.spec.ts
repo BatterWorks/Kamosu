@@ -365,6 +365,26 @@ describe('the Import Report', () => {
 		expect(stayed.queryByText(/icon/i)).not.toBeInTheDocument();
 	});
 
+	it("says which lines kept the old app's word for a unit, and not that they stayed there", async () => {
+		const of = (id: string, title: string) => ({ foreign_id: id, branch_id: `b_${id}`, title });
+		open({
+			get_job: job({
+				result: report({
+					left_out: [
+						{ ...of('ribs', 'Beef Short Ribs'), what: 'unknown_units', count: 1 },
+						{ ...of('dan', 'Dan Dan Noodles'), what: 'unknown_units', count: 2 },
+					],
+				}),
+			}),
+		});
+		expect(
+			await screen.findByText(
+				"3 ingredient lines use a unit Kamosu doesn't know, kept in the old app's word: Beef Short Ribs, Dan Dan Noodles.",
+			),
+		).toBeInTheDocument();
+		expect(screen.queryByText(/Stayed in/)).not.toBeInTheDocument();
+	});
+
 	it('names every kind an app can leave behind, in the chosen order, the whole file apart', async () => {
 		const ribs = { foreign_id: 'p-ribs', branch_id: 'b_ribs', title: 'Beef Short Ribs' };
 		const dan = { foreign_id: 'p-dan', branch_id: 'b_dan', title: 'Dan Dan Noodles' };

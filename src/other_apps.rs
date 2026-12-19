@@ -495,6 +495,55 @@ pub fn numbered(ids: Vec<String>) -> Vec<String> {
         .collect()
 }
 
+/// `text` with each `<img>` tag `taken` answers for taken out, and what it
+/// answered for each, in order. A tag it answers nothing for stays.
+pub(crate) fn without_pictures<T>(
+    text: &str,
+    taken: impl Fn(&str) -> Option<T>,
+) -> (String, Vec<T>) {
+    let mut words = String::new();
+    let mut pictures = Vec::new();
+    let mut rest = text;
+    while let Some(open) = rest.find("<img") {
+        let Some(close) = rest[open..].find('>') else {
+            break;
+        };
+        let (before, from) = rest.split_at(open);
+        let (tag, after) = from.split_at(close + 1);
+        words.push_str(before);
+        match taken(tag) {
+            Some(picture) => pictures.push(picture),
+            None => words.push_str(tag),
+        }
+        rest = after;
+    }
+    words.push_str(rest);
+    (words.trim().to_string(), pictures)
+}
+
+/// A description with every picture taken out of it, where any words are left,
+/// and how many pictures there were.
+pub(crate) fn words_and_pictures(description: &str) -> (Option<String>, usize) {
+    let (words, pictures) = without_pictures(description, |_| Some(()));
+    (
+        Some(words).filter(|words| !words.is_empty()),
+        pictures.len(),
+    )
+}
+
+/// Count `more` extra photos with those `left_out` counts already.
+pub(crate) fn add_extra_photos(left_out: &mut Vec<LeftOut>, more: usize) {
+    let counted = left_out.iter_mut().find_map(|left| match left {
+        LeftOut::ExtraPhotos(count) => Some(count),
+        _ => None,
+    });
+    match counted {
+        Some(count) => *count += more,
+        None if more > 0 => left_out.push(LeftOut::ExtraPhotos(more)),
+        None => {}
+    }
+}
+
 /// A Source that is a web page alone: named by the page's site, and linking
 /// to it.
 pub fn source_of_link(link: &str) -> Value {
@@ -518,7 +567,8 @@ pub struct Unread {
 }
 
 /// Something a reader read on one recipe and chose not to bring in (#69,
-/// #412), named in the Report's `left_out`.
+/// #412), or brought in only as the app wrote it, named in the Report's
+/// `left_out`.
 pub enum LeftOut {
     /// The source site's favicon, not a photograph of the dish (ADR 0017).
     /// Its bytes ride into the Report, and only there; it is never stored.
@@ -542,6 +592,9 @@ pub enum LeftOut {
     /// Nutrition the app kept as free text, which Kamosu cannot be sure of a
     /// number in (#414).
     Nutrition,
+    /// Lines whose unit Kamosu has no word for, each kept on the line as the
+    /// app's own word (#854).
+    UnknownUnits(usize),
     /// Entries the app wrote on the recipe's timeline from its meal plan,
     /// which say it was planned, not that anyone cooked it (#418).
     MealPlanTimeline(usize),

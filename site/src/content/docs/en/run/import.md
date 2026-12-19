@@ -122,13 +122,17 @@ curl -s -X POST http://localhost:5266/api/op/search_recipes \
 ## Importing again
 
 Run the same import again, with the same file or a newer export from the same
-app. Kamosu knows each recipe by the old app's own id:
+app. Kamosu knows each recipe by the old app's own id, or by its name and web
+address where the app gives none:
 
 - a recipe it already brought, unchanged, is matched and left alone;
 - one changed in the old app since is *offered*, never written over: the
   import's report, in **Settings › Import history**, lists it waiting for a
   tap to keep the old app's version as the recipe's next version;
 - one new in the old app arrives as a new recipe.
+
+If you renamed a recipe in Tandoor, Recipya or CookCLI since the last import,
+it arrives as a new recipe. Delete the one you don't want.
 
 From a terminal, the first two show in `get_job`'s result as
 `"status":"unchanged"` under `arrived`, and under `offered`.

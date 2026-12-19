@@ -41060,6 +41060,7 @@ mod crouton {
                         { "order": 1, "ingredient": { "name": "chicken wings" }, "quantity": { "amount": 1, "quantityType": "KGS" } },
                         { "order": 2, "ingredient": { "name": "cloves minced garlic" }, "quantity": { "amount": 2, "secondaryAmount": 3, "quantityType": "ITEM" } },
                         { "order": 3, "ingredient": { "name": "salt" } },
+                        { "order": 4, "ingredient": { "name": "buttermilk" }, "quantity": { "amount": 2, "quantityType": "PINT" } },
                     ],
                     "steps": [
                         { "order": 0, "isSection": true, "step": "Noodles &amp; choi sum:" },
@@ -41191,7 +41192,7 @@ mod crouton {
         );
 
         // The favicon, the second photo and the nutrition text are left out
-        // and said so (#434).
+        // and said so (#434), and so is a unit Kamosu has no word for (#854).
         let left_out: Vec<(&str, u64)> = report["left_out"]
             .as_array()
             .unwrap()
@@ -41205,7 +41206,12 @@ mod crouton {
             .collect();
         assert_eq!(
             left_out,
-            vec![("site_icon", 1), ("extra_photos", 1), ("nutrition", 1)],
+            vec![
+                ("site_icon", 1),
+                ("extra_photos", 1),
+                ("nutrition", 1),
+                ("unknown_units", 1)
+            ],
             "{report}"
         );
 
@@ -41224,6 +41230,7 @@ mod crouton {
                 { "kind": "ingredient", "text": "1 kg chicken wings" },
                 { "kind": "ingredient", "text": "2-3 cloves minced garlic" },
                 { "kind": "ingredient", "text": "salt" },
+                { "kind": "ingredient", "text": "2 pint buttermilk" },
             ])
         );
         assert_eq!(content["steps"][0]["text"], json!("Noodles & choi sum:"));
@@ -42013,7 +42020,8 @@ mod crouton {
             [
                 &json!("chicken wings"),
                 &json!("minced garlic"),
-                &json!("salt")
+                &json!("salt"),
+                &json!("pint buttermilk")
             ]
         );
         assert_eq!(
@@ -55369,6 +55377,92 @@ mod recipe_files {
         assert_eq!(held["yield"], json!({ "amount": "8", "noun": "servings" }));
     }
 
+    /// CookCLI's zip with a second recipe from the Orange cake's page.
+    fn with_a_second_recipe_from_the_page() -> Vec<u8> {
+        use std::io::{Read, Write};
+        let mut original = zip::ZipArchive::new(std::io::Cursor::new(fixture(
+            "schema-org/cookcli-0.38.1.zip",
+        )))
+        .unwrap();
+        let mut zip = std::io::Cursor::new(Vec::new());
+        {
+            let mut writer = zip::ZipWriter::new(&mut zip);
+            let options = zip::write::SimpleFileOptions::default();
+            for index in 0..original.len() {
+                let mut entry = original.by_index(index).unwrap();
+                let name = entry.name().unwrap().into_owned();
+                let mut bytes = Vec::new();
+                entry.read_to_end(&mut bytes).unwrap();
+                writer.start_file(name.as_str(), options).unwrap();
+                writer.write_all(&bytes).unwrap();
+                if name.ends_with("Orange cake.json") {
+                    let mut second: Value = serde_json::from_slice(&bytes).unwrap();
+                    second["name"] = json!("Orange syrup");
+                    writer.start_file("Orange syrup.json", options).unwrap();
+                    writer.write_all(second.to_string().as_bytes()).unwrap();
+                }
+            }
+            writer.finish().unwrap();
+        }
+        zip.into_inner()
+    }
+
+    /// Two recipes of one page are told apart by their names whatever else
+    /// the file holds (#854), and a ledger from before, which holds the first
+    /// by its page alone, still matches it.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_second_recipe_from_one_page_leaves_the_first_matched() {
+        for from_before in [false, true] {
+            let app = spawn_app();
+            let (key, _) = operator_with_kitchen(&app);
+            let first = import(&app, &key, &fixture("schema-org/cookcli-0.38.1.zip"));
+            assert_eq!(statuses(&first), ["created"; 3]);
+            if from_before {
+                app.core
+                    .db()
+                    .with_conn(|conn| {
+                        let changed = conn
+                            .execute(
+                                "UPDATE import_ledger SET foreign_id = \
+                                 'https://example.com/orange-cake' \
+                                 WHERE foreign_id = 'https://example.com/orange-cake Orange cake'",
+                                [],
+                            )
+                            .unwrap();
+                        assert_eq!(changed, 1);
+                        Ok(())
+                    })
+                    .unwrap();
+            }
+            let file = with_a_second_recipe_from_the_page();
+            let again = import(&app, &key, &file);
+            let fates = |report: &Value| -> Vec<String> {
+                report["arrived"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|row| {
+                        let word = |field: &str| row[field].as_str().unwrap().to_string();
+                        format!("{} {}", word("title"), word("status"))
+                    })
+                    .collect()
+            };
+            assert_eq!(
+                fates(&again),
+                [
+                    "Lemonade unchanged",
+                    "Orange cake unchanged",
+                    "Orange syrup created",
+                    "Pâtes à la tomate unchanged",
+                ],
+                "{again}"
+            );
+            assert_eq!(again["offered"], json!([]), "{again}");
+            let third = import(&app, &key, &file);
+            assert_eq!(statuses(&third), ["unchanged"; 4], "{third}");
+        }
+    }
+
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn a_bar_assistant_cocktail_arrives_field_by_field() {
         let app = spawn_app();
@@ -55452,6 +55546,72 @@ mod recipe_files {
             not_downloaded(&report),
             [("Pâtes à la tomate".to_string(), gone)]
         );
+    }
+
+    /// A ledger from before #854 holds a recipe by its page alone. Renamed
+    /// here within the hour of its import, which folds the Version it arrived
+    /// as away, it is matched still, and keeps its photo with its site gone.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_ledger_of_bare_links_matches_a_renamed_recipe_and_its_photo() {
+        let app = support::spawn_app();
+        let (key, _) = operator_with_kitchen(&app);
+        kamosu::web_import::allow_loopback_fetches_for_tests();
+        let mut photo = Vec::new();
+        image::DynamicImage::ImageRgb8(image::RgbImage::from_fn(20, 20, |x, y| {
+            image::Rgb([x as u8, y as u8, 9])
+        }))
+        .write_to(
+            &mut std::io::Cursor::new(&mut photo),
+            image::ImageFormat::Png,
+        )
+        .unwrap();
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let pages = axum::Router::new().route(
+            "/photo.png",
+            axum::routing::get(move || async move {
+                ([(axum::http::header::CONTENT_TYPE, "image/png")], photo)
+            }),
+        );
+        tokio::spawn(async move { axum::serve(listener, pages).await.unwrap() });
+
+        let cake = |image: String| {
+            json!({
+                "@context": "https://schema.org", "@type": "Recipe", "name": "Orange cake",
+                "url": "https://example.com/orange-cake", "image": image,
+                "recipeIngredient": ["2 oranges"], "recipeInstructions": ["Bake."],
+            })
+            .to_string()
+            .into_bytes()
+        };
+        let first = import(&app, &key, &cake(format!("{base}/photo.png")));
+        let branch = first["arrived"][0]["branch_id"].clone();
+        assert_eq!(not_downloaded(&first), [], "{first}");
+        app.core
+            .db()
+            .with_conn(|conn| {
+                conn.execute(
+                    "UPDATE import_ledger SET foreign_id = 'https://example.com/orange-cake'",
+                    [],
+                )
+                .unwrap();
+                Ok(())
+            })
+            .unwrap();
+        let again = import(&app, &key, &cake(format!("{base}/gone.png")));
+        assert_eq!(statuses(&again), ["unchanged"], "{again}");
+        assert_eq!(not_downloaded(&again), [], "{again}");
+
+        let (status, renamed) = app.post_op(
+            "edit_recipe",
+            Some(&key),
+            &json!({ "branch_id": branch, "title": "Sunday cake" }).to_string(),
+        );
+        assert_eq!(status, 200, "{renamed}");
+        assert_eq!(renamed["result"]["collapsed"], json!(true), "{renamed}");
+        let third = import(&app, &key, &cake(format!("{base}/gone.png")));
+        assert_eq!(third["arrived"], json!([]), "{third}");
+        assert_eq!(third["offered"][0]["branch_id"], branch, "{third}");
     }
 
     /// A recipe a cook changed in the app before importing again is offered,

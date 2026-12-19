@@ -15,6 +15,9 @@
 //!   Crouton kept `{2, ITEM}` and a food named `cloves minced garlic` and threw
 //!   the written line away; Kamosu writes `2 cloves minced garlic` and that is
 //!   the line from then on (ADR 0025 declines the mark on purpose).
+//! - **A unit Kamosu has no word for keeps Crouton's own**, `2 pint milk`, and
+//!   the Report counts it (#854): one library used fifteen, and Crouton may
+//!   write others.
 //! - **`sourceImage` is dropped.** It is the source site's favicon, not a
 //!   photograph of the dish (ADR 0017); the Report says it was left out.
 //! - **`neutritionalInfo` is dropped.** It is unparsed scrape debris, and a
@@ -69,6 +72,9 @@ pub struct Crumb {
     /// Whether the recipe held `neutritionalInfo`, which is dropped and only
     /// counted on the Report.
     pub nutrition_dropped: bool,
+    /// How many lines keep Crouton's own word for a unit Kamosu has none for,
+    /// which the Report counts.
+    pub unknown_units: usize,
 }
 
 /// A readable Crouton export: one `.crumb`, or a zip of them. Entries are read
@@ -269,6 +275,9 @@ impl Export {
             if crumb.nutrition_dropped {
                 left_out.push(LeftOut::Nutrition);
             }
+            if crumb.unknown_units > 0 {
+                left_out.push(LeftOut::UnknownUnits(crumb.unknown_units));
+            }
             Ok(other_apps::Recipe {
                 foreign_id: crumb.foreign_id,
                 cookings: Vec::new(),
@@ -344,6 +353,7 @@ pub fn read_crumb(crumb: &Value) -> Result<Crumb, String> {
     let title = text(crumb, "name").unwrap_or_else(|| "Untitled recipe".to_string());
 
     let ingredients = ingredient_lines(crumb.get("ingredients"));
+    let unknown_units = unknown_units(crumb.get("ingredients"));
     let steps = step_list(crumb.get("steps"));
     let source = source(crumb);
     let note = text(crumb, "notes");
@@ -424,6 +434,7 @@ pub fn read_crumb(crumb: &Value) -> Result<Crumb, String> {
         site_icon,
         tags,
         nutrition_dropped: text(crumb, "neutritionalInfo").is_some(),
+        unknown_units,
     })
 }
 
@@ -505,14 +516,8 @@ fn ingredient_lines(list: Option<&Value>) -> Vec<Value> {
 /// debris included; an odd line is obvious at a glance and fixed when seen
 /// (ADR 0025), which is not true of one Kamosu quietly rewrote.
 pub fn rebuild_line(quantity: Option<&Value>, name: &str) -> String {
-    let amount = quantity
-        .and_then(|q| q.get("amount"))
-        .and_then(Value::as_f64)
-        .filter(|a| a.is_finite() && *a > 0.0);
-    let upper = quantity
-        .and_then(|q| q.get("secondaryAmount"))
-        .and_then(Value::as_f64)
-        .filter(|a| a.is_finite() && *a > 0.0);
+    let amount = quantity.and_then(|q| amount_in(q, "amount"));
+    let upper = quantity.and_then(|q| amount_in(q, "secondaryAmount"));
     let kind = quantity
         .and_then(|q| q.get("quantityType"))
         .and_then(Value::as_str);
@@ -529,8 +534,10 @@ pub fn rebuild_line(quantity: Option<&Value>, name: &str) -> String {
             _ => amount_text(amount, metric),
         });
         let many = upper.unwrap_or(amount) > 1.0;
-        if let Some(unit) = kind.and_then(|kind| unit_word(kind, many)) {
-            parts.push(unit.to_string());
+        match kind.map(|kind| (kind, unit_word(kind, many))) {
+            Some((_, Some(unit))) => parts.push(unit.to_string()),
+            Some((kind, None)) => parts.extend(unknown_unit(kind)),
+            None => {}
         }
     }
     if !name.is_empty() {
@@ -565,6 +572,39 @@ fn unit_word(kind: &str, many: bool) -> Option<&'static str> {
         ("PINCH", true) => "pinches",
         _ => return None,
     })
+}
+
+/// Crouton's own word for a unit [`unit_word`] has none for, as a line writes
+/// it: `PINT` as `pint`, `FLUID_OUNCE` as `fluid ounce`. `ITEM` and `SECTION`
+/// are no units.
+fn unknown_unit(kind: &str) -> Option<String> {
+    if matches!(kind, "ITEM" | "SECTION") || unit_word(kind, false).is_some() {
+        return None;
+    }
+    let words = kind.replace('_', " ").to_lowercase();
+    let words = words.split_whitespace().collect::<Vec<_>>().join(" ");
+    (!words.is_empty()).then_some(words)
+}
+
+/// How many lines keep Crouton's own word for a unit Kamosu does not know
+/// either: `fluid ounce` is one it reads.
+fn unknown_units(list: Option<&Value>) -> usize {
+    ordered(list)
+        .into_iter()
+        .filter_map(|row| row.get("quantity"))
+        .filter(|quantity| amount_in(quantity, "amount").is_some())
+        .filter_map(|quantity| quantity.get("quantityType")?.as_str())
+        .filter_map(unknown_unit)
+        .filter(|word| crate::units::recognise(word).is_none())
+        .count()
+}
+
+/// One of a quantity's two amounts, where it holds more than none.
+fn amount_in(quantity: &Value, field: &str) -> Option<f64> {
+    quantity
+        .get(field)
+        .and_then(Value::as_f64)
+        .filter(|amount| amount.is_finite() && *amount > 0.0)
 }
 
 /// A number as a cook writes it, by the rule `units.rs` writes one by: metric
@@ -642,6 +682,24 @@ mod tests {
             rebuild_line(None, "to taste Freshly ground black pepper"),
             "to taste Freshly ground black pepper"
         );
+    }
+
+    #[test]
+    fn a_unit_kamosu_has_no_word_for_keeps_croutons_and_is_counted() {
+        assert_eq!(rebuild_line(Some(&q(2.0, "PINT")), "milk"), "2 pint milk");
+        assert_eq!(
+            rebuild_line(Some(&q(0.5, "FLUID_OUNCE")), "rum"),
+            "½ fluid ounce rum"
+        );
+        let mut crumb = crumb();
+        crumb["ingredients"] = json!([
+            { "order": 0, "ingredient": { "name": "milk" }, "quantity": q(2.0, "PINT") },
+            { "order": 1, "ingredient": { "name": "eggs" }, "quantity": q(2.0, "ITEM") },
+            { "order": 4, "ingredient": { "name": "rum" }, "quantity": q(1.0, "FLUID_OUNCE") },
+            { "order": 2, "ingredient": { "name": "Sauce" }, "quantity": { "quantityType": "SECTION" } },
+            { "order": 3, "ingredient": { "name": "flour" }, "quantity": q(2.0, "CUP") },
+        ]);
+        assert_eq!(read_crumb(&crumb).unwrap().unknown_units, 1);
     }
 
     #[test]

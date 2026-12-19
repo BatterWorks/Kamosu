@@ -974,6 +974,7 @@
   "report_unreadable_none": "Tous les fichiers ont pu être lus.",
   "report_unreadable_pasted_text": "Votre texte",
   "report_unreadable_pdf": "Votre PDF",
+  "report_unknown_units": [{"declarations": ["input count", "input titles", "local countPlural = count: plural"], "selectors": ["countPlural"], "match": {"countPlural=one": "{count} ligne d’ingrédient utilise une unité que Kamosu ne connaît pas et garde le mot de l’ancienne app : {titles}.", "countPlural=other": "{count} lignes d’ingrédients utilisent une unité que Kamosu ne connaît pas et gardent le mot de l’ancienne app : {titles}."}}],
   "report_unreadable_photos": "{title} est arrivée sans sa photo, qui n'a pas pu être lue.",
   "report_unreadable_picture": "Votre image",
   "report_unreadable_unnamed": "Une recette",

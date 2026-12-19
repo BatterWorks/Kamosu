@@ -40,9 +40,10 @@
 //!   bare minutes, its waiting time the total less the working time.
 //! - **The recipe is known by the app's own id**: RecipeSage's, or the number
 //!   of the recipe's file in Nextcloud. Where it has none, it is known by its
-//!   link, and by its name where it has neither, so a recipe with neither that
-//!   was renamed between two imports arrives twice. Two recipes of one file
-//!   known by the same, two from one page, are told apart by their names.
+//!   link and its name together, since one page can hold two recipes, and by
+//!   its name alone where it has no link. What else the file holds changes
+//!   neither (#854). One renamed between two imports arrives twice, which a
+//!   cook sees and deletes.
 //! - **Each recipe is read twice from a zip**, once for what it is known by
 //!   and once as it lands, so a zip of thousands holds one at a time.
 
@@ -440,10 +441,10 @@ fn export(
     }
 }
 
-/// What each recipe is known by. Two recipes of one file known by the same,
-/// such as two from one page, are told apart by their names, and numbered
-/// where their names are the same too, never as any other recipe of the file
-/// is already known.
+/// What each recipe is known by. Two recipes of one file known by the same id
+/// of the app's are told apart by their names. Two known by the same name too
+/// are numbered in the file's order, since nothing else tells them apart,
+/// never as any other recipe of the file is already known.
 fn unique_ids(found: &[Found]) -> Vec<String> {
     let base: Vec<String> = found
         .iter()
@@ -463,14 +464,19 @@ fn unique_ids(found: &[Found]) -> Vec<String> {
         .iter()
         .zip(&base)
         .map(|(found, id)| match &found.title {
-            Some(name) if times[id.as_str()] > 1 && name != id => format!("{id} {name}"),
+            // A link's id holds the name already.
+            Some(name)
+                if times[id.as_str()] > 1 && name != id && !id.ends_with(&format!(" {name}")) =>
+            {
+                format!("{id} {name}")
+            }
             _ => id.clone(),
         })
         .collect();
     other_apps::numbered(told)
 }
 
-/// The app's own id for a recipe, its link, or its name.
+/// The app's own id for a recipe, its link and its name, or its name.
 fn own_id(app: App, node: &Value) -> String {
     let id = match app {
         App::RecipeSage => text(node, "identifier"),
@@ -483,9 +489,27 @@ fn own_id(app: App, node: &Value) -> String {
         },
         _ => None,
     };
-    id.or_else(|| link_of(node))
-        .or_else(|| text(node, "name"))
-        .unwrap_or_default()
+    let name = text(node, "name");
+    id.or_else(|| match (link_of(node), &name) {
+        (Some(link), Some(name)) => Some(format!("{link} {name}")),
+        (link, _) => link,
+    })
+    .or(name)
+    .unwrap_or_default()
+}
+
+/// The link in `foreign_id`, where that is a link followed by `title`: what a
+/// recipe with no id of its app's was known by until #854, and so what the
+/// ledger may still hold for it. A numbered one, `… Lemonade (2)`, is a second
+/// recipe of that name, which a bare link never was.
+pub(crate) fn link_before_names<'a>(foreign_id: &'a str, title: &str) -> Option<&'a str> {
+    if !is_web_address(foreign_id) {
+        return None;
+    }
+    foreign_id.match_indices(' ').find_map(|(at, _)| {
+        let (link, name) = foreign_id.split_at(at);
+        (decode_entities(name).trim() == title).then_some(link)
+    })
 }
 
 /// Whether `link` is an address on the web.
@@ -528,6 +552,8 @@ pub(crate) fn recipe(
         }
         Some(other_apps::Photo::Bytes(first))
     };
+    let (description, in_text) = description(node, app);
+    other_apps::add_extra_photos(&mut left_out, in_text);
     if unreadable > 0 {
         left_out.push(LeftOut::UnreadablePhotos(unreadable));
     }
@@ -545,7 +571,7 @@ pub(crate) fn recipe(
     other_apps::Recipe {
         foreign_id,
         cookings: Vec::new(),
-        candidate: content(node, app, &parsed, link),
+        candidate: content(node, app, &parsed, link, description),
         tags: tags(node),
         photo,
         step_photos: Vec::new(),
@@ -933,12 +959,30 @@ pub(crate) fn spoken(minutes: i64, words: &Words) -> String {
     parts.join(" ")
 }
 
+/// A text field with its HTML entities undone.
+fn decoded(node: &Value, field: &str) -> Option<String> {
+    text(node, field)
+        .map(|text| decode_entities(&text).trim().to_string())
+        .filter(|text| !text.is_empty())
+}
+
+/// The description, and how many pictures were taken out of it: Tandoor's may
+/// hold an `<img>` tag, as its own export's does (#854).
+fn description(node: &Value, app: App) -> (Option<String>, usize) {
+    let written = decoded(node, "description");
+    match written {
+        Some(written) if app == App::Tandoor => other_apps::words_and_pictures(&written),
+        written => (written, 0),
+    }
+}
+
 /// The recipe content.
 fn content(
     node: &Value,
     app: App,
     parsed: &crate::web_import::RecipeText,
     link: Option<String>,
+    description: Option<String>,
 ) -> Value {
     let mut ingredients = Vec::new();
     for line in &parsed.ingredients {
@@ -960,13 +1004,7 @@ fn content(
         }
     }
     let steps = crate::web_import::step_rows(&parsed.steps);
-    let decoded = |field: &str| {
-        text(node, field)
-            .map(|text| decode_entities(&text).trim().to_string())
-            .filter(|text| !text.is_empty())
-    };
-    let title = decoded("name").unwrap_or_else(|| "Untitled recipe".to_string());
-    let description = decoded("description");
+    let title = decoded(node, "name").unwrap_or_else(|| "Untitled recipe".to_string());
 
     // The recipe's own Language words what is added to it, so it is read from
     // what the cook wrote first, none of those words in it.
@@ -1667,6 +1705,89 @@ mod tests {
                 "https://example.com/orange-cake Orange drizzle cake",
             ]
         );
+
+        // And so each is known in a file without the others (#854).
+        let ids = |bytes: Vec<u8>| -> Vec<String> {
+            export_of(bytes)
+                .recipes
+                .map(|recipe| recipe.ok().unwrap().foreign_id)
+                .collect()
+        };
+        let alone = ids(fixture("schema-org/cookcli-0.38.1.zip"));
+        assert_eq!(
+            alone,
+            [
+                "Lemonade",
+                "https://example.com/orange-cake Orange cake",
+                "Pâtes à la tomate",
+            ]
+        );
+
+        // A second of one name from one page is numbered, and the first is
+        // known as it was alone.
+        let mut files = entries(fixture("schema-org/cookcli-0.38.1.zip"));
+        let cake = files
+            .iter()
+            .find(|(name, _)| name == "Orange cake.json")
+            .unwrap()
+            .1
+            .clone();
+        files.push(("Orange cake again.json".to_string(), cake));
+        assert_eq!(
+            ids(zip_of(&files)),
+            [
+                "Lemonade",
+                "https://example.com/orange-cake Orange cake",
+                "Pâtes à la tomate",
+                "https://example.com/orange-cake Orange cake (2)",
+            ]
+        );
+        assert_eq!(
+            link_before_names("https://example.com/my cake Orange cake", "Orange cake"),
+            Some("https://example.com/my cake")
+        );
+        assert_eq!(
+            link_before_names("https://example.com/cake Orange cake (2)", "Orange cake"),
+            None
+        );
+    }
+
+    #[test]
+    fn a_picture_in_tandoors_description_is_taken_out_and_counted() {
+        let (_, recipes) = recipes("tandoor/v2-schema-org.json");
+        let boulettes = named(&recipes, "Boulettes de Courgettes au Four");
+        let note = boulettes.candidate["note"].as_str().unwrap_or("");
+        assert!(!note.contains('<'), "{note}");
+        assert!(
+            boulettes
+                .left_out
+                .iter()
+                .any(|left| matches!(left, LeftOut::ExtraPhotos(1)))
+        );
+    }
+
+    #[test]
+    fn a_time_read_only_in_part_is_in_the_note_too() {
+        let mut files = entries(fixture("schema-org/cookcli-0.38.1.zip"));
+        let (_, cake) = files
+            .iter_mut()
+            .find(|(name, _)| name == "Orange cake.json")
+            .unwrap();
+        let mut edited: Value = serde_json::from_slice(cake).unwrap();
+        edited["prepTime"] = json!("10-13 minutes");
+        edited["cookTime"] = json!("10 min + 1 h chilling");
+        *cake = edited.to_string().into_bytes();
+        let recipes: Vec<_> = export_of(zip_of(&files)).recipes.collect();
+        let cake = named(&recipes, "Orange cake");
+        assert_eq!(cake.candidate["prep_time_minutes"], 10);
+        assert_eq!(cake.candidate["cook_time_minutes"], 10);
+        let note = paragraphs(cake);
+        for line in [
+            "Prep time: 10-13 minutes",
+            "Cook time: 10 min + 1 h chilling",
+        ] {
+            assert!(note.iter().any(|said| said == line), "{note:?}");
+        }
     }
 
     #[test]

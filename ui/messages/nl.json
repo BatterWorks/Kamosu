@@ -974,6 +974,7 @@
   "report_unreadable_none": "Elk bestand kon worden gelezen.",
   "report_unreadable_pasted_text": "Je tekst",
   "report_unreadable_pdf": "Je PDF",
+  "report_unknown_units": [{"declarations": ["input count", "input titles", "local countPlural = count: plural"], "selectors": ["countPlural"], "match": {"countPlural=one": "{count} ingrediëntregel gebruikt een eenheid die Kamosu niet kent en houdt het woord van de oude app: {titles}.", "countPlural=other": "{count} ingrediëntregels gebruiken een eenheid die Kamosu niet kent en houden het woord van de oude app: {titles}."}}],
   "report_unreadable_photos": "{title} kwam binnen zonder foto, want die kon niet worden gelezen.",
   "report_unreadable_picture": "Je afbeelding",
   "report_unreadable_unnamed": "Een recept",

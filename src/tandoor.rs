@@ -27,6 +27,8 @@
 //!   other figures go into the Note as one line (#434). A figure of zero is
 //!   one nobody filled in, which is what Tandoor stores for an empty field.
 //! - **The description becomes the Note, keywords Tags, servings the Yield.**
+//!   A picture in the description, an `<img>` tag a recipe moved from Mealie
+//!   carries, is taken out of it and counted with the extra photos (#854).
 //!
 //! Every real file has one shape: the fields below. Tandoor 1 wrote no
 //! `source_url`; Tandoor 2.0 added it, and 2.6 left out two display settings
@@ -325,6 +327,8 @@ fn read_recipe(recipe: &Value, foreign_id: String, picture: Picture) -> other_ap
         }
     };
 
+    other_apps::add_extra_photos(&mut left_out, description(recipe).1);
+
     other_apps::Recipe {
         foreign_id,
         cookings: Vec::new(),
@@ -335,6 +339,11 @@ fn read_recipe(recipe: &Value, foreign_id: String, picture: Picture) -> other_ap
         components: Vec::new(),
         left_out,
     }
+}
+
+/// The description with every picture taken out of it, and how many there were.
+fn description(recipe: &Value) -> (Option<String>, usize) {
+    other_apps::words_and_pictures(recipe["description"].as_str().unwrap_or_default())
 }
 
 /// The words a recipe's Language puts around what Tandoor kept.
@@ -412,7 +421,7 @@ fn as_written(recipe: &Value) -> Value {
         .collect();
     json!({
         "title": text(recipe, "name"),
-        "note": text(recipe, "description"),
+        "note": description(recipe).0,
         "ingredients": lines,
         "steps": instructions,
     })
@@ -538,7 +547,7 @@ fn rebuild_line(line: &Value) -> String {
 /// The Note: the description, then the nutrition the Nutrition field does not
 /// hold, each a paragraph.
 fn note(recipe: &Value, words: &Words) -> Value {
-    let mut paragraphs: Vec<String> = text(recipe, "description").into_iter().collect();
+    let mut paragraphs: Vec<String> = description(recipe).0.into_iter().collect();
     let nutrition = &recipe["nutrition"];
     let figures: Vec<String> = [
         ("carbohydrates", words.carbohydrates),
@@ -730,7 +739,9 @@ mod tests {
                 with_photo,
                 "{name}"
             );
-            assert!(recipes.iter().all(|recipe| recipe.left_out.is_empty()));
+            // The one recipe with a picture in its description aside.
+            assert!(recipes.iter().all(|recipe| recipe.left_out.is_empty()
+                || recipe.candidate["title"] == "Boulettes de Courgettes au Four"));
         }
     }
 
@@ -873,6 +884,23 @@ mod tests {
                 .unwrap()
                 .is_empty()
         );
+    }
+
+    #[test]
+    fn a_picture_in_the_description_is_taken_out_and_counted() {
+        let recipes = read_all(fixture("v2-export.zip"));
+        let boulettes = titled(&recipes, "Boulettes de Courgettes au Four");
+        assert_eq!(boulettes.candidate["note"], Value::Null);
+        assert!(matches!(boulettes.left_out[..], [LeftOut::ExtraPhotos(1)]));
+
+        // The words around one stay.
+        let recipes = read_all(fixture_with("v2-export.zip", "102489", |recipe| {
+            let picture = recipe["description"].as_str().unwrap().to_string();
+            recipe["description"] = json!(format!("Au four. {picture}{picture}"));
+        }));
+        let boulettes = titled(&recipes, "Boulettes de Courgettes au Four");
+        assert_eq!(boulettes.candidate["note"], json!("Au four."));
+        assert!(matches!(boulettes.left_out[..], [LeftOut::ExtraPhotos(2)]));
     }
 
     #[test]

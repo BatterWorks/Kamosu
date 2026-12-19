@@ -56,6 +56,9 @@
 - A web page in an older text encoding keeps its accents and degree signs, which came in as `�`. [#853]
 - A link that ends on another site's cookie question or login page keeps the link you gave, for you and for the AI agent. Before, the recipe pointed at the login page and the link was lost. [#853]
 - A recipe from a web page keeps its times: prep and cook times written in words, and the total time in the Note when they don't add up to it. Before, a page that gave only a total time landed with none. A time such as `1h30m`, in a recipe file or Paprika's export too, is an hour and a half, where the 30 was dropped, and a range such as *30 to 40 minutes* is whole in the Note. [#853]
+- Importing from another app keeps more of what you typed. Mealie's servings beside a yield, a yield such as *8 to 10 servings*, and a time such as *10-13 minutes* are whole in the Note where their field can't hold them, and *Serves 4* makes 4 servings. A Crouton unit Kamosu doesn't know keeps its word, *2 pint milk*, and the import's report counts it. A picture in a Tandoor description is counted there too, where its code stood in the Note. Before, these were dropped or read wrong. Importing the same file again offers the fuller recipe. [#854]
+- A Mealie backup in which only one household has recipes brings that household's meal plan alone. Before, another household's meals landed in your plan. [#854]
+- Importing again from CookCLI, Recipya or Tandoor's *Recipe Sage* file after adding a second recipe from the same web page matches the first one. Before, the first arrived a second time. A recipe renamed in the other app between two imports now arrives as a new one. [#854]
 
 [#830]: https://github.com/BatterWorks/Kamosu/issues/830
 [#832]: https://github.com/BatterWorks/Kamosu/issues/832
@@ -77,6 +80,7 @@
 [#850]: https://github.com/BatterWorks/Kamosu/issues/850
 [#851]: https://github.com/BatterWorks/Kamosu/issues/851
 [#853]: https://github.com/BatterWorks/Kamosu/issues/853
+[#854]: https://github.com/BatterWorks/Kamosu/issues/854
 [#881]: https://github.com/BatterWorks/Kamosu/pull/881
 [#883]: https://github.com/BatterWorks/Kamosu/issues/883
 

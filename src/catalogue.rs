@@ -2694,7 +2694,8 @@ pub static OPERATIONS: LazyLock<Vec<Operation>> = LazyLock::new(|| {
                       Job. Kamosu looks inside the file, works out which app \
                       made it, and lands every recipe in your own Cookbook \
                       through the same ledger `import` uses, keyed by that \
-                      app's own id, so running it again matches instead of \
+                      app's own id, or by a recipe's name and link where the \
+                      app gives none, so running it again matches instead of \
                       doubling. The apps it reads: Mealie (its recipe export \
                       zip, or an administrator's backup zip, which brings each \
                       recipe's \"I Made This\" history as finished Attempts of \
@@ -7946,6 +7947,7 @@ fn import_report_schema() -> Value {
             "left_out": {
                 "type": "array",
                 "description": "What the importer read and deliberately did not bring in, \
+                                 or brought in only as the app wrote it, \
                                  recipe by recipe: `site_icon` is a source site's favicon, \
                                  which is not a photograph of the dish (ADR 0017); \
                                  `extra_photos` are pictures past the first, since a recipe \
@@ -7959,6 +7961,8 @@ fn import_report_schema() -> Value {
                                  address failed, was one Kamosu does not fetch, or came \
                                  after the import's time for downloads ran out; \
                                  `nutrition` is nutrition the app kept as free text; \
+                                 `unknown_units` are lines whose unit Kamosu has no word \
+                                 for, each kept on its line as the app's own word; \
                                  `meal_plan_timeline` are entries the app wrote on the \
                                  recipe's timeline from its meal plan, which say it was \
                                  planned rather than cooked.",
@@ -7972,7 +7976,8 @@ fn import_report_schema() -> Value {
                             "enum": [
                                 "site_icon", "extra_photos", "unreadable_photos",
                                 "attached_files", "ratings", "favourites", "comments",
-                                "photos_not_downloaded", "nutrition", "meal_plan_timeline"
+                                "photos_not_downloaded", "nutrition", "unknown_units",
+                                "meal_plan_timeline"
                             ],
                         },
                         "count": { "type": "integer" },

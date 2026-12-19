@@ -375,12 +375,7 @@ fn minutes(recipe: &Value, field: &str) -> Option<i64> {
 /// and `4 servings` are all four servings, worded in the recipe's Language.
 fn recipe_yield(written: &str, language: Option<&str>) -> Option<Value> {
     let read = written_figures::recipe_yield(written)?;
-    let noun = read.noun.filter(|noun| {
-        !matches!(
-            noun.to_lowercase().as_str(),
-            "serving" | "servings" | "people" | "persons"
-        )
-    });
+    let noun = read.noun.filter(|noun| !written_figures::is_servings(noun));
     let noun = noun.unwrap_or_else(|| crate::schema_org::words(language).servings.to_string());
     Some(json!({ "amount": read.amount, "noun": noun }))
 }

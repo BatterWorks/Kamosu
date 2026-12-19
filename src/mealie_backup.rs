@@ -836,7 +836,10 @@ impl Library {
 
     /// The recipes of the household the cook chose, or of the only one that
     /// has any. Where several have recipes and none is chosen, or one the
-    /// backup does not hold, they are asked which.
+    /// backup does not hold, they are asked which. The meal plan and the
+    /// shopping lists are that household's too, and not another's that holds
+    /// no recipe (#854): one whose household the backup does not say comes
+    /// along where there was nothing to choose.
     fn chosen(&self, household: Option<&str>) -> Result<Chosen, Refusal> {
         let home_of = |recipe: &RecipeRow| {
             self.homes
@@ -852,12 +855,17 @@ impl Library {
                     .any(|recipe| home_of(recipe).as_ref() == Some(home))
             })
             .collect();
-        let every = |of: &[Option<String>]| of.len();
         if homes.len() <= 1 {
+            let only = homes.first().map(|(home, ..)| home);
+            let theirs = |owner: &Option<String>| {
+                only.is_none() || owner.is_none() || owner.as_ref() == only
+            };
             return Ok(Chosen {
                 recipes: (0..self.recipes.len()).collect(),
-                meal_plans: (0..self.meal_plans.len()).collect(),
-                shopping_lists: every(&self.shopping_lists),
+                meal_plans: (0..self.meal_plans.len())
+                    .filter(|&at| theirs(&self.meal_plans[at].0))
+                    .collect(),
+                shopping_lists: self.shopping_lists.iter().filter(|of| theirs(of)).count(),
             });
         }
         let Some((home, ..)) = homes
@@ -1818,6 +1826,72 @@ mod tests {
         assert_eq!(names, ["Family (Home)", "Family (Weekend)"]);
         let (recipes, _) = read_all(&handed.in_household(Some("Family (Weekend)")));
         assert_eq!(recipes.len(), 1);
+    }
+
+    #[test]
+    fn a_household_with_no_recipes_keeps_its_meal_plan_to_itself() {
+        // The Cabin's one recipe is gone, and its meal plan is not: nothing
+        // is asked, and the Family's plan comes alone (#854).
+        let handed = changed(|database| {
+            let family = database["group_meal_plans"][0]["household_id"].clone();
+            let cabin = database["households"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|household| household["name"] == "Cabin")
+                .unwrap()["id"]
+                .clone();
+            assert_ne!(family, cabin);
+            database["recipes"]
+                .as_array_mut()
+                .unwrap()
+                .retain(|recipe| recipe["name"] != "Lemon drizzle cake");
+            let mut theirs = database["group_meal_plans"][0].clone();
+            theirs["id"] = json!(90);
+            theirs["household_id"] = cabin.clone();
+            let mut nobodys = theirs.clone();
+            nobodys["id"] = json!(91);
+            for owner in ["household_id", "user_id", "group_id"] {
+                nobodys[owner] = Value::Null;
+            }
+            database["group_meal_plans"]
+                .as_array_mut()
+                .unwrap()
+                .extend([theirs, nobodys]);
+            database["shopping_lists"] = json!([{ "id": 1, "household_id": cabin }]);
+        });
+        let export = MealieBackup.read(&handed).ok().flatten().expect("read");
+        let ids: Vec<&str> = export
+            .planned
+            .iter()
+            .map(|entry| entry.foreign_id.split('/').nth(1).unwrap_or_default())
+            .collect();
+        assert_eq!(ids, ["1", "91"]);
+        assert!(export.left_out.is_empty());
+        assert_eq!(export.total, 3);
+    }
+
+    #[test]
+    fn a_backup_s_yield_and_times_are_whole_in_the_field_or_the_note() {
+        let handed = changed(|database| {
+            let dough = database["recipes"]
+                .as_array_mut()
+                .unwrap()
+                .iter_mut()
+                .find(|recipe| recipe["name"] == "Pizza dough")
+                .unwrap();
+            dough["recipe_servings"] = json!(4);
+            dough["prep_time"] = json!("10-13 minutes");
+        });
+        let (recipes, _) = read_all(&handed.in_household(Some("Family")));
+        let dough = &titled(&recipes, "Pizza dough").candidate;
+        assert_eq!(dough["yield"], json!({ "amount": "2", "noun": "balls" }));
+        assert_eq!(dough["prep_time_minutes"], json!(10));
+        let note = dough["note"].as_str().unwrap();
+        assert!(
+            note.ends_with("Prep time: 10-13 minutes\n\nServings: 4"),
+            "{note}"
+        );
     }
 
     #[test]
