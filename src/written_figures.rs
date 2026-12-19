@@ -1,12 +1,21 @@
 //! The figures a source writes as text, read the same way by every importer
 //! that meets one (#853): what a recipe makes, its calories, and whether a
-//! time says more than its minutes. A web page, a recipe file and Paprika's
-//! export all write `Serves 4 to 6`, and one reading of it lives here.
+//! time says more than its minutes. A web page, a recipe file, and Paprika's
+//! and Mealie's exports all write `Serves 4 to 6`, and one reading of it lives here.
 //!
 //! What a reading cannot hold whole is the caller's to keep in the Note.
 
 use crate::units::{self, is_fraction_glyph};
 use crate::words::{self, Words};
+
+/// Whether a Yield's noun says servings and no more, as Paprika's and Mealie's
+/// text does in English, so the recipe's Language words it.
+pub(crate) fn is_servings(noun: &str) -> bool {
+    matches!(
+        noun.to_lowercase().as_str(),
+        "serving" | "servings" | "people" | "persons"
+    )
+}
 
 /// Every set of words there is. A figure is read before the recipe's Language
 /// is asked, and each word looked up here sits against a number, where no

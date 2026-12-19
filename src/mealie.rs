@@ -25,11 +25,14 @@
 //!   and every other file an attached one, both counted on the Report.
 //! - **Tools become an "Equipment:" line in the Note**, after the description
 //!   and Mealie's own notes. Categories and tags both become Tags.
-//! - **A time is Mealie's free text**, read the way a Step's timer is
-//!   ([`crate::units::step_duration`]): a range at its lower end. One that
-//!   names no duration Kamosu reads, such as `1 day` or `15 Minuten`, goes
-//!   into the Note as written, and so does the total time, which no field
-//!   holds (#434).
+//! - **A time is Mealie's free text**, read as every importer reads one
+//!   ([`crate::written_figures::time`]): a range at its lower end. One the
+//!   minutes do not hold whole, `10-13 Minutes`, goes into the Note as written
+//!   too (#854), and so do one that names no duration Kamosu reads, such as
+//!   `1 day` or `15 Minuten`, and the total time, which no field holds (#434).
+//! - **The Yield is what Mealie says the recipe makes**, then its servings,
+//!   then what its text says. What that Yield does not hold, the servings
+//!   beside `2 balls` or the upper end of a range, goes into the Note (#854).
 //! - **Calories land in the Nutrition field**, per serving as Mealie counts
 //!   them, where they are a number. Every other figure, and calories that are
 //!   not a number, go into the Note on one line, each named as schema.org
@@ -48,6 +51,7 @@ use std::collections::HashSet;
 use serde_json::{Value, json};
 
 use crate::other_apps::{self, Budget, Component, Handed, LeftOut, Reader, Refusal, StepPhoto};
+use crate::written_figures;
 
 /// Mealie among the readers of another app's export.
 pub struct Mealie;
@@ -293,13 +297,7 @@ fn read_folder(
         })
         .collect();
     if !made_this.is_empty() {
-        match recipe.left_out.iter_mut().find_map(|left| match left {
-            LeftOut::ExtraPhotos(count) => Some(count),
-            _ => None,
-        }) {
-            Some(count) => *count += made_this.len(),
-            None => recipe.left_out.push(LeftOut::ExtraPhotos(made_this.len())),
-        }
+        other_apps::add_extra_photos(&mut recipe.left_out, made_this.len());
     }
     Ok(recipe)
 }
@@ -468,8 +466,9 @@ fn read_recipe(recipe: &Value, shape: Shape) -> Result<ReadRecipe, String> {
         "ingredients": ingredients,
         "steps": steps,
     });
-    candidate["yield"] = recipe_yield(recipe, language);
-    candidate["note"] = note(recipe, language, &candidate);
+    let (makes, unheld) = recipe_yield(recipe, language);
+    candidate["yield"] = makes;
+    candidate["note"] = note(recipe, language, &candidate, &unheld);
 
     let mut tags: Vec<String> = Vec::new();
     for tag in items(recipe, "recipe_category").chain(items(recipe, "tags")) {
@@ -667,25 +666,7 @@ fn subscript(c: char) -> Option<u32> {
 /// taken out, and the asset files those pictures show, in order. Mealie
 /// writes one as `<img src=".../api/media/recipes/<id>/assets/<file>" …/>`.
 fn without_asset_pictures(text: &str) -> (String, Vec<String>) {
-    let mut words = String::new();
-    let mut pictures = Vec::new();
-    let mut rest = text;
-    while let Some(open) = rest.find("<img") {
-        let Some(close) = rest[open..].find('>') else {
-            break;
-        };
-        let tag = &rest[open..open + close + 1];
-        let Some(file_name) = asset_of(tag) else {
-            words.push_str(&rest[..open + close + 1]);
-            rest = &rest[open + close + 1..];
-            continue;
-        };
-        words.push_str(&rest[..open]);
-        pictures.push(file_name);
-        rest = &rest[open + close + 1..];
-    }
-    words.push_str(rest);
-    (words.trim().to_string(), pictures)
+    other_apps::without_pictures(text, asset_of)
 }
 
 /// The asset file an `<img>` tag shows, where it shows one of the recipe's.
@@ -725,59 +706,93 @@ fn minutes(recipe: &Value, field: &str, language: &str) -> Option<i64> {
     // Seconds past the longest time a recipe holds are passed over for the
     // written time (#553).
     let longest = crate::web_import::MAX_RECIPE_MINUTES as f64 * 60.0;
-    let seconds = match recipe[format!("{field}_seconds")]
+    let minutes = match recipe[format!("{field}_seconds")]
         .as_f64()
         .filter(|seconds| *seconds > 0.0 && *seconds <= longest)
     {
-        Some(seconds) => seconds,
-        None => crate::units::step_duration(&text(recipe, field)?, language)? as f64,
+        Some(seconds) => seconds / 60.0,
+        None => written_figures::time(&text(recipe, field)?, language)?.minutes,
     };
-    crate::web_import::recipe_minutes(seconds / 60.0)
+    crate::web_import::recipe_minutes(minutes)
 }
 
-/// The Yield: what the recipe makes where Mealie says (`2 balls`), and its
-/// servings otherwise. Before Mealie 1 it was one piece of text, `4
-/// serving(s)`.
-fn recipe_yield(recipe: &Value, language: Option<&str>) -> Value {
-    let servings = || match language {
-        Some("fr") => "portions",
-        Some("es") => "raciones",
-        Some("nl") => "porties",
-        _ => "servings",
-    };
+/// Whether `landed`, the minutes a time field took, say all that `written`
+/// does: not where it is a range, or says another time than the one that
+/// landed.
+fn holds_whole(landed: &Value, written: &str, language: &str) -> bool {
+    let read = written_figures::time(written, language).filter(|read| read.whole);
+    read.and_then(|read| crate::web_import::recipe_minutes(read.minutes))
+        .is_some_and(|minutes| landed.as_i64() == Some(minutes))
+}
+
+/// The Yield: what the recipe makes where Mealie counts it (`2 balls`), its
+/// servings otherwise, and what its text says where Mealie holds no number,
+/// as before Mealie 1: `4 serving(s)`. The text is read as Paprika's servings
+/// are, `Serves 4` and `8 to 10 servings` among them. What the Yield does not
+/// hold comes beside it, for the Note (#854).
+fn recipe_yield(recipe: &Value, language: Option<&str>) -> (Value, Vec<String>) {
+    let servings = crate::schema_org::words(language).servings;
     let positive = |field: &str| recipe[field].as_f64().filter(|amount| *amount > 0.0);
-    let noun = text(recipe, "recipe_yield");
+    let made = |amount: String, noun: &str| json!({ "amount": amount, "noun": noun });
+    // `servings`, `people` and none at all are servings.
+    let noun_of = |noun: Option<&str>| {
+        noun.filter(|noun| !written_figures::is_servings(noun))
+            .unwrap_or(servings)
+            .to_string()
+    };
+    let text = text(recipe, "recipe_yield").map(|text| text.replace("(s)", "s"));
+    let read = |written: &str| {
+        let read = written_figures::recipe_yield(written)?;
+        let amount = match read.amount.parse::<f64>() {
+            Ok(amount) => crate::units::as_decimal(amount),
+            Err(_) => read.amount,
+        };
+        Some((amount, noun_of(read.noun.as_deref()), read.is_range))
+    };
+
     if let Some(quantity) = positive("recipe_yield_quantity") {
-        let noun = noun.unwrap_or_else(|| servings().to_string());
-        return json!({ "amount": crate::units::as_decimal(quantity), "noun": noun });
+        let amount = crate::units::as_decimal(quantity);
+        // Mealie splits `8 to 10 servings` after its first number.
+        let range = text
+            .as_deref()
+            .map(|text| format!("{amount} {text}"))
+            .and_then(|whole| Some((read(&whole).filter(|(.., is_range)| *is_range)?, whole)));
+        let (noun, range) = match range {
+            Some(((_, noun, _), whole)) => (noun, Some(whole)),
+            None => (noun_of(text.as_deref()), None),
+        };
+        let served = positive("recipe_servings")
+            .map(crate::units::as_decimal)
+            .filter(|served| noun != servings || *served != amount);
+        let unheld = [range, served].into_iter().flatten().collect();
+        return (made(amount, &noun), unheld);
     }
-    if let Some(amount) = positive("recipe_servings") {
-        return json!({ "amount": crate::units::as_decimal(amount), "noun": servings() });
+    if let Some(amount) = positive("recipe_servings").map(crate::units::as_decimal) {
+        let held = |text: &String| {
+            read(text).is_some_and(|(said, noun, is_range)| {
+                !is_range && said == amount && noun == servings
+            })
+        };
+        let unheld = text.into_iter().filter(|text| !held(text)).collect();
+        return (made(amount, servings), unheld);
     }
-    // `4 serving(s)`: the number, and the rest as its noun.
-    let Some(written) = noun else {
-        return Value::Null;
-    };
-    let digits = written
-        .find(|c: char| !(c.is_ascii_digit() || c == '.'))
-        .unwrap_or(written.len());
-    let Ok(amount) = written[..digits].parse::<f64>() else {
-        return Value::Null;
-    };
-    let rest = written[digits..].replace("(s)", "s");
-    let rest = rest.trim();
-    let noun = match rest.to_lowercase().as_str() {
-        "" | "serving" | "servings" => servings().to_string(),
-        _ => rest.to_string(),
-    };
-    json!({ "amount": crate::units::as_decimal(amount), "noun": noun })
+    match text.as_deref().and_then(read) {
+        // `0 servings` is a box nobody filled in.
+        Some((amount, ..)) if amount.parse() == Ok(0.0) => (Value::Null, Vec::new()),
+        Some((amount, noun, is_range)) => (
+            made(amount, &noun),
+            text.into_iter().filter(|_| is_range).collect(),
+        ),
+        None => (Value::Null, text.into_iter().collect()),
+    }
 }
 
 /// The Note: the description, Mealie's own notes, the Equipment line from
 /// its tools, and then each thing a cook typed that no field of `candidate`
-/// took (#434): the total time, a prep or cook time Kamosu could not read, and
-/// the nutrition beyond the calories. Each is a paragraph.
-fn note(recipe: &Value, language: Option<&str>, candidate: &Value) -> Value {
+/// took whole (#434, #854): the total time, a prep or cook time its field does
+/// not hold all of, `unheld` of what the recipe makes, and the nutrition
+/// beyond the calories. Each is a paragraph.
+fn note(recipe: &Value, language: Option<&str>, candidate: &Value, unheld: &[String]) -> Value {
     let mut paragraphs = Vec::new();
     if let Some(description) = recipe["description"].as_str() {
         let (words, _) = without_asset_pictures(description);
@@ -817,16 +832,25 @@ fn note(recipe: &Value, language: Option<&str>, candidate: &Value) -> Value {
     if let Some(total) = total {
         paragraphs.push(format!("{} {total}", words.total));
     }
-    if candidate["prep_time_minutes"].is_null()
-        && let Some(prep) = typed_time(recipe, "prep_time")
-    {
-        paragraphs.push(format!("{} {prep}", words.prep));
+    // Mealie's screens show the perform time, and some recipes keep a cook
+    // time beside it.
+    let time_in = language.unwrap_or(crate::language::UNKNOWN);
+    for (field, landed, lead) in [
+        ("prep_time", "prep_time_minutes", words.prep),
+        ("perform_time", "cook_time_minutes", words.cook),
+        ("cook_time", "cook_time_minutes", words.cook),
+    ] {
+        if let Some(written) = typed_time(recipe, field)
+            && !holds_whole(&candidate[landed], &written, time_in)
+        {
+            let line = format!("{lead} {written}");
+            if !paragraphs.contains(&line) {
+                paragraphs.push(line);
+            }
+        }
     }
-    if candidate["cook_time_minutes"].is_null()
-        && let Some(cook) =
-            typed_time(recipe, "perform_time").or_else(|| typed_time(recipe, "cook_time"))
-    {
-        paragraphs.push(format!("{} {cook}", words.cook));
+    for unheld in unheld {
+        paragraphs.push(format!("{} {unheld}", words.servings_label));
     }
     if let Some(line) = nutrition_line(recipe, candidate, &words) {
         paragraphs.push(line);
@@ -1099,7 +1123,11 @@ mod tests {
         assert!(recipes.iter().all(Result::is_ok));
         let boulettes = titled(&recipes, "Boulettes de Courgettes au Four");
         // A picture in the description is taken out of it, and counted.
-        assert_eq!(boulettes.candidate["note"], Value::Null);
+        // Its cook time is a range, which the Note keeps whole.
+        assert_eq!(
+            boulettes.candidate["note"],
+            json!("Temps de cuisson : 20 à 25 min")
+        );
         assert_eq!(left_out(boulettes), ["extra photos 1", "rating"]);
         assert_eq!(boulettes.candidate["cook_time_minutes"], json!(20));
         assert_eq!(
@@ -1212,17 +1240,173 @@ mod tests {
             pizza.candidate["note"]
                 .as_str()
                 .unwrap()
-                .ends_with("Prep time: 1 Day")
+                .ends_with("Prep time: 1 Day\n\nCook time: 10-15 Minutes")
         );
         assert_eq!(pizza.tags, ["babish"]);
         let cookies = titled(&recipes, "Levain Chocolate Chip Cookies");
         assert_eq!(cookies.tags, ["Dessert", "Cookies"]);
+        assert_eq!(cookies.candidate["cook_time_minutes"], json!(10));
+        assert_eq!(led_by(&cookies.candidate, "Cook time:"), ["10-13 Minutes"]);
         assert!(
             recipes
                 .iter()
                 .flatten()
                 .all(|recipe| recipe.photo.is_some())
         );
+    }
+
+    /// The export made with Mealie 3, its recipe in the folder `slug` changed
+    /// by `change` as Mealie would have written it had the cook done so.
+    fn v3_export_with(slug: &str, change: impl Fn(&mut Value)) -> Handed {
+        use std::io::{Read, Write};
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/mealie/v3-export.zip");
+        let mut original = zip::ZipArchive::new(std::fs::File::open(path).unwrap()).unwrap();
+        let mut zip = std::io::Cursor::new(Vec::new());
+        {
+            let mut writer = zip::ZipWriter::new(&mut zip);
+            for index in 0..original.len() {
+                let mut entry = original.by_index(index).unwrap();
+                let name = entry.name().unwrap().into_owned();
+                let mut bytes = Vec::new();
+                entry.read_to_end(&mut bytes).unwrap();
+                if name.ends_with(&format!("/{slug}.json")) {
+                    let mut recipe: Value = serde_json::from_slice(&bytes).unwrap();
+                    change(&mut recipe);
+                    bytes = recipe.to_string().into_bytes();
+                }
+                writer
+                    .start_file(name, zip::write::SimpleFileOptions::default())
+                    .unwrap();
+                writer.write_all(&bytes).unwrap();
+            }
+            writer.finish().unwrap();
+        }
+        Handed::bytes(zip.into_inner())
+    }
+
+    /// The dough's content, with its fields as `fields` has them.
+    fn dough_with(fields: Value) -> Value {
+        let handed = v3_export_with("pizza-dough", |recipe| {
+            for (field, value) in fields.as_object().unwrap() {
+                recipe[field] = value.clone();
+            }
+        });
+        let Ok(Some(export)) = Mealie.read(&handed) else {
+            panic!("the export was not read");
+        };
+        let recipes: Vec<_> = export.recipes.collect();
+        titled(&recipes, "Pizza dough").candidate.clone()
+    }
+
+    /// The paragraphs of a Note that open with `lead`.
+    fn led_by(candidate: &Value, lead: &str) -> Vec<String> {
+        let note = candidate["note"].as_str().unwrap_or("");
+        note.split("\n\n")
+            .filter_map(|paragraph| paragraph.strip_prefix(lead))
+            .map(|said| said.trim().to_string())
+            .collect()
+    }
+
+    #[test]
+    fn every_servings_and_yield_lands_in_the_yield_or_the_note() {
+        // The quantity, the servings and the text; then the Yield and what
+        // the Note says of it (#854).
+        for (quantity, servings, written, amount, noun, noted) in [
+            (2.0, 0.0, "balls", "2", "balls", None),
+            (2.0, 4.0, "balls", "2", "balls", Some("4")),
+            (4.0, 4.0, "", "4", "servings", None),
+            (4.0, 4.0, "servings", "4", "servings", None),
+            (
+                8.0,
+                0.0,
+                "to 10 servings",
+                "8",
+                "servings",
+                Some("8 to 10 servings"),
+            ),
+            (2.0, 0.0, "1/2 cup portions", "2", "1/2 cup portions", None),
+            (0.0, 4.0, "", "4", "servings", None),
+            (0.0, 4.0, "Serves 4", "4", "servings", None),
+            (0.0, 4.0, "2 loaves", "4", "servings", Some("2 loaves")),
+            (
+                0.0,
+                4.0,
+                "one big loaf",
+                "4",
+                "servings",
+                Some("one big loaf"),
+            ),
+            (
+                0.0,
+                8.0,
+                "8 to 10 servings",
+                "8",
+                "servings",
+                Some("8 to 10 servings"),
+            ),
+            (0.0, 0.0, "Serves 6", "6", "servings", None),
+            (0.0, 4.0, "Serves 4 people", "4", "servings", None),
+            (0.0, 0.0, "4 serving(s)", "4", "servings", None),
+            (
+                0.0,
+                0.0,
+                "8 to 10 servings",
+                "8",
+                "servings",
+                Some("8 to 10 servings"),
+            ),
+            (0.0, 0.0, "About 20 rolls", "20", "rolls", None),
+        ] {
+            let dough = dough_with(json!({
+                "recipe_yield_quantity": quantity, "recipe_servings": servings,
+                "recipe_yield": written,
+            }));
+            let told = format!("{quantity} {servings} {written:?}");
+            assert_eq!(
+                dough["yield"],
+                json!({ "amount": amount, "noun": noun }),
+                "{told}"
+            );
+            let noted: Vec<&str> = noted.into_iter().collect();
+            assert_eq!(led_by(&dough, "Servings:"), noted, "{told}");
+        }
+        let pot = dough_with(json!({ "recipe_yield_quantity": 0, "recipe_yield": "A big pot" }));
+        assert_eq!(pot["yield"], Value::Null);
+        assert_eq!(led_by(&pot, "Servings:"), ["A big pot"]);
+        let none = dough_with(json!({ "recipe_yield_quantity": 0, "recipe_yield": "0 servings" }));
+        assert_eq!(none["yield"], Value::Null);
+        assert!(led_by(&none, "Servings:").is_empty());
+    }
+
+    #[test]
+    fn a_time_its_field_holds_only_in_part_is_in_the_note_too() {
+        for (written, minutes, noted) in [
+            ("45 minutes", json!(45), false),
+            ("10-13 Minutes", json!(10), true),
+            ("20 à 25 min", json!(20), true),
+            ("10 min + 1 h chilling", json!(10), true),
+            ("1 day 2 hours", Value::Null, true),
+            ("20 seconds", Value::Null, true),
+        ] {
+            let dough = dough_with(json!({ "prep_time": written, "perform_time": written }));
+            for (field, lead) in [
+                ("prep_time_minutes", "Prep time:"),
+                ("cook_time_minutes", "Cook time:"),
+            ] {
+                assert_eq!(dough[field], minutes, "{written}");
+                let expected: &[&str] = if noted { &[written] } else { &[] };
+                assert_eq!(led_by(&dough, lead), expected, "{written}");
+            }
+        }
+        // Mealie's seconds hold the one number, and its text the range.
+        let dough = dough_with(json!({ "prep_time": "10-13 minutes", "prep_time_seconds": 600 }));
+        assert_eq!(dough["prep_time_minutes"], json!(10));
+        assert_eq!(led_by(&dough, "Prep time:"), ["10-13 minutes"]);
+        // A cook time beside the perform time, which is the one that lands.
+        let dough = dough_with(json!({ "perform_time": "20 minutes", "cook_time": "1 hour" }));
+        assert_eq!(dough["cook_time_minutes"], json!(20));
+        assert_eq!(led_by(&dough, "Cook time:"), ["1 hour"]);
     }
 
     #[test]
@@ -1328,14 +1512,20 @@ mod tests {
     fn a_total_time_held_in_seconds_alone_is_said_in_words() {
         let candidate = json!({ "prep_time_minutes": null, "cook_time_minutes": null });
         assert_eq!(
-            note(&json!({ "total_time_seconds": 5400 }), None, &candidate),
+            note(
+                &json!({ "total_time_seconds": 5400 }),
+                None,
+                &candidate,
+                &[]
+            ),
             json!("Total time: 1 hour 30 minutes")
         );
         assert_eq!(
             note(
                 &json!({ "total_time": "1 day", "total_time_seconds": 60 }),
                 None,
-                &candidate
+                &candidate,
+                &[]
             ),
             json!("Total time: 1 day")
         );

@@ -226,6 +226,12 @@
 		(report?.left_out ?? []).filter((row) => row.what === 'unreadable_photos'),
 	);
 
+	// Lines whose unit came in as the old app's own word (#854): they arrived,
+	// so they are said here and not under what stayed in the app.
+	const unknownUnits = $derived(
+		(report?.left_out ?? []).filter((row) => row.what === 'unknown_units'),
+	);
+
 	// --- What stayed in the app (#412), option 2 of 23 October 2026 ----------
 	//
 	// A section of its own after Arrived, one row per kind with its count, a
@@ -984,6 +990,14 @@
 					{m.report_unreadable_photos({ title: broken.title })}
 				</p>
 			{/each}
+			{#if unknownUnits.length}
+				<p class="mt-2 text-read text-ink-2">
+					{m.report_unknown_units({
+						count: unknownUnits.reduce((sum, row) => sum + row.count, 0),
+						titles: unknownUnits.map((row) => row.title).join(', '),
+					})}
+				</p>
+			{/if}
 
 			{#if arrived.length}
 				<details class="mt-3">

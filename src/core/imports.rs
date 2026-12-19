@@ -172,8 +172,9 @@ impl Core {
             // and nothing is downloaded again: a site gone since would
             // otherwise offer a change the cook never made.
             Some(other_apps::Photo::Address(address)) => {
+                let title = recipe.candidate["title"].as_str().unwrap_or_default();
                 let stored = self
-                    .photo_already_landed(downloads, &recipe.foreign_id)
+                    .photo_already_landed(downloads, &recipe.foreign_id, title)
                     .or_else(|| {
                         let bytes = downloads.fetch(&address)?;
                         let stored = self.store_photograph_in_turn(&bytes).ok()?;
@@ -585,22 +586,37 @@ impl Core {
 
     /// The Main Photo the recipe an earlier import from the same app landed
     /// as `foreign_id` holds now, where the ledger knows it and it holds one.
-    fn photo_already_landed(&self, downloads: &Downloads, foreign_id: &str) -> Option<String> {
+    fn photo_already_landed(
+        &self,
+        downloads: &Downloads,
+        foreign_id: &str,
+        title: &str,
+    ) -> Option<String> {
         let content: String = self
             .db()
             .with_conn(|conn| {
+                let failed = |e| OpError::internal(format!("cannot read Import ledger: {e}"));
+                let import_id: Option<String> = conn
+                    .query_row(
+                        "SELECT id FROM imports WHERE cookbook_id = ?1 AND source_kind = ?2",
+                        params![downloads.cookbook_id, downloads.app],
+                        |row| row.get(0),
+                    )
+                    .optional()
+                    .map_err(failed)?;
+                let Some(import_id) = import_id else {
+                    return Ok(None);
+                };
+                let Some((_, _, head)) = known_row(conn, &import_id, foreign_id, title)? else {
+                    return Ok(None);
+                };
                 conn.query_row(
-                    "SELECT versions.content FROM imports \
-                       JOIN import_ledger ON import_ledger.import_id = imports.id \
-                       JOIN branches ON branches.id = import_ledger.branch_id \
-                       JOIN versions ON versions.id = branches.head_version_id \
-                      WHERE imports.cookbook_id = ?1 AND imports.source_kind = ?2 \
-                        AND import_ledger.foreign_id = ?3",
-                    params![downloads.cookbook_id, downloads.app, foreign_id],
+                    "SELECT content FROM versions WHERE id = ?1",
+                    params![head],
                     |row| row.get(0),
                 )
                 .optional()
-                .map_err(|e| OpError::internal(format!("cannot read Import ledger: {e}")))
+                .map_err(failed)
             })
             .ok()??;
         let content: Value = serde_json::from_str(&content).ok()?;
@@ -1299,10 +1315,7 @@ impl Core {
         let (version_id, content_text) = stored_version(&content);
 
         self.db().with_conn(|conn| {
-            let existing = match ledger_row(conn, import_id, foreign_id)? {
-                None => mealie_row_by_bare_number(conn, import_id, foreign_id, &title)?,
-                found => found,
-            };
+            let existing = known_row(conn, import_id, foreign_id, &title)?;
 
             let outcome = match existing {
                 None => {
@@ -1444,6 +1457,7 @@ impl LeftOut {
             LeftOut::Comments(count) => ("comments", *count),
             LeftOut::PhotoNotDownloaded(_) => ("photos_not_downloaded", 1),
             LeftOut::Nutrition => ("nutrition", 1),
+            LeftOut::UnknownUnits(count) => ("unknown_units", *count),
             LeftOut::MealPlanTimeline(count) => ("meal_plan_timeline", *count),
         };
         let mut row = json!({
@@ -1613,18 +1627,37 @@ fn ledger_row(
     .map_err(|e| OpError::internal(format!("cannot read Import ledger: {e}")))
 }
 
-/// A recipe from before Mealie 1 that the ledger still holds by its bare
-/// number, as every import did before #540: the same recipe where some
-/// Version of the recipe it landed as bears the title arriving, so a cook's
-/// own renaming since keeps the match, and none otherwise, so recipe 3 of
-/// another instance lands as a recipe of its own. The row stays as written.
-fn mealie_row_by_bare_number(
+/// The ledger's row for a recipe arriving as `foreign_id` and `title`, under
+/// that id or the one an import before knew it by.
+fn known_row(
     conn: &Connection,
     import_id: &str,
     foreign_id: &str,
     title: &str,
 ) -> Result<Option<(String, String, String)>, OpError> {
-    let Some(number) = crate::mealie::number_before_v1(foreign_id) else {
+    match ledger_row(conn, import_id, foreign_id)? {
+        None => row_by_earlier_id(conn, import_id, foreign_id, title),
+        found => Ok(found),
+    }
+}
+
+/// A recipe the ledger still holds by an id that named less: one from before
+/// Mealie 1 by its bare number, as every import did before #540, or one of a
+/// recipe file by its link alone, as before #854. It is the same recipe where
+/// some Version of the recipe it landed as bears the title arriving, one
+/// folded into a later save within the hour included, so a cook's own
+/// renaming since keeps the match, and none otherwise, so recipe 3
+/// of another instance, or the second recipe of one page, lands as a recipe
+/// of its own. The row stays as written.
+fn row_by_earlier_id(
+    conn: &Connection,
+    import_id: &str,
+    foreign_id: &str,
+    title: &str,
+) -> Result<Option<(String, String, String)>, OpError> {
+    let number = crate::mealie::number_before_v1(foreign_id);
+    let Some(earlier) = number.or_else(|| crate::schema_org::link_before_names(foreign_id, title))
+    else {
         return Ok(None);
     };
     conn.query_row(
@@ -1633,12 +1666,15 @@ fn mealie_row_by_bare_number(
            JOIN imports ON imports.id = import_ledger.import_id \
            JOIN branches ON branches.id = import_ledger.branch_id \
           WHERE import_ledger.import_id = ?1 AND import_ledger.foreign_id = ?2 \
-            AND imports.source_kind = 'mealie' \
-            AND EXISTS (SELECT 1 FROM branch_versions \
-                          JOIN versions ON versions.id = branch_versions.version_id \
-                         WHERE branch_versions.branch_id = import_ledger.branch_id \
+            AND (imports.source_kind = 'mealie') = ?4 \
+            AND EXISTS (SELECT 1 FROM versions \
+                         WHERE versions.id IN ( \
+                               SELECT version_id FROM branch_versions \
+                                WHERE branch_id = import_ledger.branch_id \
+                                UNION SELECT version_id FROM folded_versions \
+                                WHERE branch_id = import_ledger.branch_id) \
                            AND json_extract(versions.content, '$.title') = ?3)",
-        params![import_id, number, title],
+        params![import_id, earlier, title, number.is_some()],
         |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
     )
     .optional()
