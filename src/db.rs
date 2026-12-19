@@ -2638,6 +2638,17 @@ pub const MIGRATIONS: &[Migration] = &[
         "#,
         ..Migration::SQL_ONLY
     },
+    Migration {
+        version: 84,
+        description: "the words a phone shared around a link (#856)",
+        sql: r#"
+        -- What an app wrote around the link it shared, often the recipe's
+        -- name, for the agent that reads the link. Null where there was
+        -- nothing but the link, and on every Job from before this.
+        ALTER TABLE agent_jobs ADD COLUMN shared_words TEXT;
+        "#,
+        ..Migration::SQL_ONLY
+    },
 ];
 
 /// Migration 41's Rust half: a correction carried forward by a later save.

@@ -370,6 +370,7 @@ impl Core {
                 "job_id": work.job_id,
                 "branch_id": work.branch_id,
                 "link": work.link,
+                "shared_words": work.shared_words,
                 "job_key": work.job_key,
                 "house_notes": house_notes,
                 "held_until": work.held_until,

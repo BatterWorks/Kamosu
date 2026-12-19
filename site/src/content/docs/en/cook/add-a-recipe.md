@@ -156,6 +156,9 @@ put it there.
 
 From then on, tap **Share** in any app and choose **Add to Kamosu**.
 
+A recipe another cook shared with you from Kamosu arrives whole, with its
+History, whichever you chose for the agent.
+
 ## Next
 
 Your recipe is in. [Cook a recipe](/en/cook/cook-a-recipe/) is the page after

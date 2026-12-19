@@ -63,6 +63,8 @@
 - A change you make to a recipe while the AI agent reads it again is kept: the agent stops, and the Import Report says why. Before, the agent's first save replaced your change, which was left only in the recipe's History. [#855]
 - A recipe the AI agent left empty no longer counts as done, so you can send its link again. Before, the Import Report said the agent wrote it, and the link did nothing. [#855]
 - When the AI agent reads a recipe again and finds nothing to change, the Import Report and the recipe say it already matched its source. Before, the Report said the agent wrote it. [#855]
+- A link shared from a phone with words around it, such as *Pasta alla Norma https://…*, is added as that link: Kamosu reads its page, says when the recipe is already on your shelf, and passes the words on when the AI agent reads it. An agent of your own beside the Runner gets them as `shared_words` in its Job. Before, it was refused on a Kamosu with no agent, and added again at each share on one with an agent. [#856]
+- A recipe another cook shared from Kamosu arrives whole, with its History, on a phone set to send everything to the agent. Where their Kamosu doesn't answer, nothing is added and you are told, so you can share it again. Before, the agent read it as a web page and made a new recipe with no History. [#856]
 
 [#830]: https://github.com/BatterWorks/Kamosu/issues/830
 [#832]: https://github.com/BatterWorks/Kamosu/issues/832
@@ -86,6 +88,7 @@
 [#853]: https://github.com/BatterWorks/Kamosu/issues/853
 [#854]: https://github.com/BatterWorks/Kamosu/issues/854
 [#855]: https://github.com/BatterWorks/Kamosu/issues/855
+[#856]: https://github.com/BatterWorks/Kamosu/issues/856
 [#881]: https://github.com/BatterWorks/Kamosu/pull/881
 [#883]: https://github.com/BatterWorks/Kamosu/issues/883
 

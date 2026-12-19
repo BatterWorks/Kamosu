@@ -506,6 +506,9 @@ fn guarded_client(acl: &Acl) -> Result<reqwest::Client, OpError> {
 /// phone is waiting for its answer, and a lookup that runs out changes
 /// nothing but what the link is compared by.
 const SHORT_LINK_TIME: Duration = Duration::from_secs(3);
+/// How long asking whether an address is a Share Link may take, for the same
+/// reason (#856).
+const SHARE_LINK_TIME: Duration = Duration::from_secs(5);
 
 /// Where a short link to a video leads (#497): TikTok's `vm.tiktok.com/<code>/`
 /// or Instagram's `/share/reel/<token>/`, which name no post until they are
@@ -900,6 +903,9 @@ pub enum SharedRecipe {
     Refused(String),
     /// Not a Share Link after all: read the address as a web page.
     NotAShareLink,
+    /// The host did not answer, or answered with a fault of its own, so it has
+    /// not said which of these it is.
+    NoAnswer(OpError),
 }
 
 /// Ask a Share Link's `/bundle` for its recipe file, under the same guard as
@@ -908,13 +914,14 @@ pub enum SharedRecipe {
 /// A zip that opens as a Bundle is the recipe. A refusal that carries
 /// Kamosu's own mark (`share_page::SHARE_PAGE_MARK`) is a link that hands over
 /// nothing, and its sentence is kept so the reader is told what the page
-/// says. A stranger's 404, some other download, or a host that does not
-/// answer at all is `NotAShareLink`, and the address is read as the web page
-/// it may well be. A zip that began arriving and could not be read whole is
-/// an error: falling through would land the title-only recipe this exists
-/// to prevent.
+/// says. A stranger's 404 or some other download is `NotAShareLink`, and the
+/// address is read as the web page it may well be. A host that did not answer,
+/// or answered with a fault of its own (a 5xx, as a proxy gives for a Kamosu
+/// that is down), is `NoAnswer` (#856). A zip that began arriving and could not
+/// be read whole is an error: falling through would land the title-only recipe
+/// this exists to prevent.
 pub fn fetch_shared_recipe(bundle_url: &str) -> Result<SharedRecipe, OpError> {
-    let Ok(answered) = guarded_answer(
+    let answered = match guarded_answer(
         bundle_url,
         "that recipe file",
         Duration::from_secs(BUNDLE_TIMEOUT_SECS),
@@ -925,8 +932,9 @@ pub fn fetch_shared_recipe(bundle_url: &str) -> Result<SharedRecipe, OpError> {
                 MAX_HTML_BYTES
             })
         },
-    ) else {
-        return Ok(SharedRecipe::NotAShareLink);
+    ) {
+        Ok(answered) => answered,
+        Err(e) => return Ok(SharedRecipe::NoAnswer(e)),
     };
     if answered.status.is_success() {
         return match answered.body {
@@ -945,11 +953,16 @@ pub fn fetch_shared_recipe(bundle_url: &str) -> Result<SharedRecipe, OpError> {
             Err(_) => Ok(SharedRecipe::NotAShareLink),
         };
     }
-    let Ok(body) = answered.body else {
-        return Ok(SharedRecipe::NotAShareLink);
-    };
+    let body = answered.body.unwrap_or_default();
     let page = String::from_utf8_lossy(&body);
     if !page.contains(crate::share_page::SHARE_PAGE_MARK) {
+        if answered.status.is_server_error() {
+            return Ok(SharedRecipe::NoAnswer(OpError::bad_request(format!(
+                "that address answered with {}, so Kamosu cannot tell whether it is a shared \
+                 recipe. Try again in a while",
+                answered.status
+            ))));
+        }
         return Ok(SharedRecipe::NotAShareLink);
     }
     // The refusal page is one heading and one sentence (`share_page::plain_page`);
@@ -964,6 +977,37 @@ pub fn fetch_shared_recipe(bundle_url: &str) -> Result<SharedRecipe, OpError> {
     Ok(SharedRecipe::Refused(said.unwrap_or_else(|| {
         format!("that Share Link answered with {}", answered.status)
     })))
+}
+
+/// Whether an address shaped like a Share Link is surely another site's page,
+/// asked while a phone waits for its answer (#856). The recipe file is not
+/// fetched: how the address answers for one is enough. One that did not answer
+/// in time, or answered with a fault of its own, is not surely anything.
+pub fn is_another_sites_page(link: &ShareLink) -> bool {
+    let on_workers = tokio::runtime::Handle::try_current()
+        .is_ok_and(|at| at.runtime_flavor() == tokio::runtime::RuntimeFlavor::MultiThread);
+    if !on_workers {
+        return false;
+    }
+    crate::slow_work::off_the_request_workers(|| {
+        let Ok(answered) = guarded_answer(
+            &link.bundle_url,
+            "that recipe file",
+            SHARE_LINK_TIME,
+            |status| (!status.is_success()).then_some(MAX_HTML_BYTES),
+        ) else {
+            return false;
+        };
+        if answered.status.is_success() {
+            return !answered
+                .content_type
+                .is_some_and(|sent| sent.starts_with("application/zip"));
+        }
+        let says_kamosu = answered.body.is_ok_and(|body| {
+            String::from_utf8_lossy(&body).contains(crate::share_page::SHARE_PAGE_MARK)
+        });
+        !answered.status.is_server_error() && !says_kamosu
+    })
 }
 
 /// Who shared the recipe on a Share Link's page, as the page names it for

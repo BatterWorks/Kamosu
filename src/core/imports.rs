@@ -1206,6 +1206,7 @@ impl Core {
     /// their Hand. Kamosu never fetches the link itself, so no bare recipe
     /// lands from the page's title. The same link sent again here is not
     /// matched, and makes a Job of its own: `add_this` asks first.
+    /// `shared_words` is what a phone shared around it (#856).
     ///
     /// The answer is the Job's id. Its result is an Import Report from the
     /// moment it is asked for, under the source a link imported is listed
@@ -1214,6 +1215,7 @@ impl Core {
         &self,
         caller: &Caller,
         link: &str,
+        shared_words: Option<&str>,
         into: Option<&str>,
     ) -> Result<Value, OpError> {
         self.ensure_has_runner()?;
@@ -1227,7 +1229,8 @@ impl Core {
                 .then_some(cookbook_id.as_str());
             // No Runner is handed a Job whose Report is not written yet.
             let tx = conn.unchecked_transaction().map_err(failed)?;
-            let job_id = jobs::wait_for_agent_on_link_alone(&tx, caller, link, elsewhere)?;
+            let job_id =
+                jobs::wait_for_agent_on_link_alone(&tx, caller, link, shared_words, elsewhere)?;
             jobs::set_result(
                 &tx,
                 &job_id,
@@ -1254,6 +1257,7 @@ impl Core {
         caller: &Caller,
         mut report: Value,
         link: &str,
+        shared_words: Option<&str>,
     ) -> Result<Value, OpError> {
         let branch_of = |rows: &str| report[rows][0]["branch_id"].as_str().map(str::to_string);
         let job = self.db().with_conn(|conn| {
@@ -1264,7 +1268,7 @@ impl Core {
                     Some(completed) if jobs::standing_agent_job(conn, &branch_id)?.is_none() => {
                         completed
                     }
-                    _ => jobs::wait_for_agent(conn, caller, &branch_id, link)?,
+                    _ => jobs::wait_for_agent(conn, caller, &branch_id, link, shared_words)?,
                 };
                 return Ok(Some((job_id, branch_id)));
             }

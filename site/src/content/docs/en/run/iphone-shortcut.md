@@ -34,7 +34,8 @@ one piece of Kamosu a release cannot update.
   by commas, as `{ "upload_ids": "…,…", "shortcut_version": 1 }`: a
   Shortcut builds flat fields more reliably than a list. Kamosu
   decides what they are: one PDF, one or more photos of one recipe, or text,
-  which a Shortcut turns into a file of plain text.
+  which a Shortcut turns into a file of plain text. Text that is one link with
+  a few words around it, as some apps share one, is added as that link.
 
 Every request carries the header `Authorization: Bearer <key>`.
 

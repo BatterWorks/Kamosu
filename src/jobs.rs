@@ -586,16 +586,26 @@ pub fn recipe_of_agent_job(conn: &Connection, job_id: &str) -> Result<Option<Str
 /// Where a Job already stands on the recipe, that Job is the answer and no
 /// second is made. Taking the connection is what makes that hold: the looking
 /// and the writing are one turn at the database.
+///
+/// `shared_words` is what a phone shared around the link (#856).
 pub fn wait_for_agent(
     conn: &Connection,
     caller: &Caller,
     branch_id: &str,
     link: &str,
+    shared_words: Option<&str>,
 ) -> Result<String, OpError> {
     if let Some(job_id) = standing_agent_job(conn, branch_id)? {
         return Ok(job_id);
     }
-    insert_on_link(conn, caller, branch_id, link, &json!({}))
+    insert_on_link(
+        conn,
+        caller,
+        Some(branch_id),
+        link,
+        shared_words,
+        &json!({}),
+    )
 }
 
 /// The `source_kind` of a recipe a Co-author asked to have read again
@@ -616,8 +626,9 @@ pub fn wait_for_agent_to_read_again(
     insert_on_link(
         conn,
         caller,
-        branch_id,
+        Some(branch_id),
         link,
+        None,
         &json!({ "source_kind": READ_AGAIN }),
     )
 }
@@ -797,17 +808,45 @@ pub fn job_on_an_original(
 /// landed bare is that Import's, and names no source of its own.
 pub const ITS_OWN_IMPORT: &str = "json_extract(jobs.input, '$.source_kind') IS NOT NULL";
 
+/// The words `caller` last shared around `link`, for a Job on it that comes
+/// with none: one sent again after it failed, or a recipe read again (#856).
+fn words_shared_before(
+    conn: &Connection,
+    caller: &Caller,
+    link: &str,
+) -> Result<Option<String>, OpError> {
+    conn.query_row(
+        "SELECT agent_jobs.shared_words
+           FROM agent_jobs JOIN jobs ON jobs.id = agent_jobs.job_id
+          WHERE jobs.person_id = ?1 AND agent_jobs.shared_words IS NOT NULL
+            AND link_identity(agent_jobs.link) = link_identity(?2)
+          ORDER BY jobs.created_at DESC, jobs.rowid DESC
+          LIMIT 1",
+        params![caller.person_id, link],
+        |row| row.get(0),
+    )
+    .optional()
+    .map_err(|e| OpError::internal(format!("cannot read the link's words: {e}")))
+}
+
+/// A Job on a link, with the words a phone shared around it, now or before.
 fn insert_on_link(
     conn: &Connection,
     caller: &Caller,
-    branch_id: &str,
+    branch_id: Option<&str>,
     link: &str,
+    shared_words: Option<&str>,
     input: &Value,
 ) -> Result<String, OpError> {
+    let words = match shared_words {
+        Some(words) => Some(words.to_string()),
+        None => words_shared_before(conn, caller, link)?,
+    };
     let job_id = insert(conn, AGENT_OPERATION, Some(caller), input)?;
     conn.execute(
-        "INSERT INTO agent_jobs (job_id, branch_id, link) VALUES (?1, ?2, ?3)",
-        params![job_id, branch_id, without_tracking(link)],
+        "INSERT INTO agent_jobs (job_id, branch_id, link, shared_words)
+         VALUES (?1, ?2, ?3, ?4)",
+        params![job_id, branch_id, without_tracking(link), words],
     )
     .map_err(|e| OpError::internal(format!("cannot record the agent's Job: {e}")))?;
     Ok(job_id)
@@ -889,24 +928,20 @@ pub fn wait_for_agent_on_original(
 /// Runner with no recipe, as one reading an Original does, whose agent
 /// creates the recipe. It is its own Import, under the source a link
 /// imported is listed under. `cookbook_id` is a Cookbook an Operator named
-/// for its recipe, other than their own (#302).
+/// for its recipe, other than their own (#302). `shared_words` is what a
+/// phone shared around the link (#856).
 pub fn wait_for_agent_on_link_alone(
     conn: &Connection,
     caller: &Caller,
     link: &str,
+    shared_words: Option<&str>,
     cookbook_id: Option<&str>,
 ) -> Result<String, OpError> {
     let mut input = json!({ "source_kind": LINK_SOURCE });
     if let Some(cookbook_id) = cookbook_id {
         input["cookbook_id"] = json!(cookbook_id);
     }
-    let job_id = insert(conn, AGENT_OPERATION, Some(caller), &input)?;
-    conn.execute(
-        "INSERT INTO agent_jobs (job_id, link) VALUES (?1, ?2)",
-        params![job_id, without_tracking(link)],
-    )
-    .map_err(|e| OpError::internal(format!("cannot record the agent's Job: {e}")))?;
-    Ok(job_id)
+    insert_on_link(conn, caller, None, link, shared_words, &input)
 }
 
 /// The `source_kind` a link brought in is listed under, read by Kamosu or
@@ -1311,6 +1346,8 @@ pub struct AgentWork {
     pub job_id: String,
     pub branch_id: Option<String>,
     pub link: Option<String>,
+    /// What a phone shared around the link, where it shared words (#856).
+    pub shared_words: Option<String>,
     pub original: Option<OriginalKind>,
     /// How many files the Original is, in order.
     pub original_pages: usize,
@@ -1320,9 +1357,17 @@ pub struct AgentWork {
     pub held_until: String,
 }
 
-/// A Job a Runner may be handed, as read: its id, its recipe, its link and
-/// the kind of its Original.
-type WaitingJob = (String, Option<String>, Option<String>, Option<String>, i64);
+/// A Job a Runner may be handed, as read: its id, its recipe, its link, the
+/// kind of its Original and how many files that is, and the words shared
+/// around its link.
+type WaitingJob = (
+    String,
+    Option<String>,
+    Option<String>,
+    Option<String>,
+    i64,
+    Option<String>,
+);
 
 /// Hand the Runner holding `runner_key_id` a Job to do (ADR 0048, #262).
 ///
@@ -1352,7 +1397,7 @@ pub fn take_for_runner(
     let found: Option<WaitingJob> = conn
         .query_row(
             "SELECT jobs.id, agent_jobs.branch_id, agent_jobs.link, agent_jobs.original,
-                    agent_jobs.original_pages
+                    agent_jobs.original_pages, agent_jobs.shared_words
                FROM agent_jobs
                JOIN jobs ON jobs.id = agent_jobs.job_id
                JOIN people ON people.id = jobs.person_id
@@ -1368,12 +1413,13 @@ pub fn take_for_runner(
                     row.get(2)?,
                     row.get(3)?,
                     row.get(4)?,
+                    row.get(5)?,
                 ))
             },
         )
         .optional()
         .map_err(failed)?;
-    let Some((job_id, branch_id, link, original, original_pages)) = found else {
+    let Some((job_id, branch_id, link, original, original_pages, shared_words)) = found else {
         return Ok(None);
     };
     let job_key = generate_secret();
@@ -1412,6 +1458,7 @@ pub fn take_for_runner(
         job_id,
         branch_id,
         link,
+        shared_words,
         original: original.as_deref().and_then(OriginalKind::named),
         original_pages: original_pages as usize,
         job_key,

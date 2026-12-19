@@ -16727,7 +16727,13 @@ mod web_link_importer {
         app.core
             .db()
             .with_conn(|conn| {
-                kamosu::jobs::wait_for_agent(conn, &caller, branch_id, "https://a.example/soupe")
+                kamosu::jobs::wait_for_agent(
+                    conn,
+                    &caller,
+                    branch_id,
+                    "https://a.example/soupe",
+                    None,
+                )
             })
             .expect("a waiting Job")
     }
@@ -56189,6 +56195,27 @@ mod sharing_from_a_phone {
                 axum::routing::get(|| async { axum::http::StatusCode::FORBIDDEN }),
             )
             .route(
+                "/s/{name}/bundle",
+                axum::routing::get(
+                    |axum::extract::Path(name): axum::extract::Path<String>| async move {
+                        match name.as_str() {
+                            "down" | "page" => axum::http::StatusCode::BAD_GATEWAY,
+                            _ => axum::http::StatusCode::NOT_FOUND,
+                        }
+                    },
+                ),
+            )
+            .route(
+                "/s/down",
+                axum::routing::get(|| async { axum::http::StatusCode::BAD_GATEWAY }),
+            )
+            .route(
+                "/s/page",
+                axum::routing::get(|| async {
+                    axum::response::Html(a_page_with_recipe_data("Summer pie"))
+                }),
+            )
+            .route(
                 "/moved",
                 axum::routing::get(|| async { axum::response::Redirect::permanent("/pages/tart") }),
             )
@@ -56871,6 +56898,236 @@ mod sharing_from_a_phone {
             json!({ "link": format!("{story}/pages/story") }),
         );
         assert_eq!(said["outcome"], json!("sent"), "{said}");
+    }
+
+    /// A link shared with words around it is the link, with every check a link
+    /// gets, and its words go to the agent beside it (#856): where the agent
+    /// reads everything, where it reads only what Kamosu cannot, and again
+    /// where the same link is sent a second time without them.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn a_link_shared_with_words_is_that_link_and_the_agent_hears_the_words() {
+        let app = support::spawn_app();
+        let (session, _) = a_cook(&app);
+        let base = serve(&[
+            ("tart", a_page_with_recipe_data("Lemon tart")),
+            ("story", "<html><body><p>Our trip.</p></body></html>".into()),
+            ("other", "<html><body><p>Our trip.</p></body></html>".into()),
+        ]);
+        let tart = format!("{base}/pages/tart");
+        let (plain, _) = add_only_key(&app, &session, false);
+
+        // With no agent at all, Kamosu reads the page, and reads it once.
+        let added = add(
+            &app,
+            &plain,
+            json!({ "text": format!("Lemon tart {tart}") }),
+        );
+        assert_eq!(added["outcome"], json!("added"), "{added}");
+        assert_eq!(added["title"], json!("Lemon tart"));
+        let again = add(
+            &app,
+            &plain,
+            json!({ "text": format!("Look at this ({tart}).") }),
+        );
+        assert_eq!(again["outcome"], json!("already"), "{again}");
+        assert_eq!(again["branch_id"], added["branch_id"]);
+        // An address Kamosu will not read leaves the text as text.
+        let home = add(
+            &app,
+            &plain,
+            json!({ "text": "Tart http://192.0.2.10.invalid:99999/tart" }),
+        );
+        assert_eq!(home["outcome"], json!("not_added"), "{home}");
+
+        let runner = a_runner(&app);
+        ask_for_work(&app, &runner);
+        let report = |work: &Value, outcome: Value| {
+            let mut input = outcome;
+            input["job_id"] = work["job_id"].clone();
+            let (status, said) = app.post_op("report_on_job", Some(&runner), &input.to_string());
+            assert_eq!(status, 200, "{said}");
+        };
+        let unreadable = json!({ "outcome": "could_not_be_read", "reason": "No recipe there." });
+
+        // Only what Kamosu cannot read: the page goes on with the words.
+        let story = format!("{base}/pages/story");
+        let sent = add(
+            &app,
+            &plain,
+            json!({ "text": format!("The second tart\n{story}") }),
+        );
+        assert_eq!(sent["outcome"], json!("sent"), "{sent}");
+        let work = ask_for_work(&app, &runner);
+        assert_eq!(work["link"], json!(story), "{work}");
+        assert_eq!(work["shared_words"], json!("The second tart"), "{work}");
+        report(&work, unreadable.clone());
+
+        // Everything to the agent: one Job however often it is tapped.
+        let (everything, _) = add_only_key(&app, &session, true);
+        let other = format!("{base}/pages/other");
+        let text = json!({ "text": format!("Plum tart {other}") });
+        let sent = add(&app, &everything, text.clone());
+        assert_eq!(sent["outcome"], json!("sent"), "{sent}");
+        let twice = add(&app, &everything, text);
+        assert_eq!(twice["outcome"], json!("already"), "{twice}");
+        assert_eq!(twice["job_id"], sent["job_id"]);
+        let work = ask_for_work(&app, &runner);
+        assert_eq!(work["link"], json!(other), "{work}");
+        assert_eq!(work["original"], Value::Null, "{work}");
+        assert_eq!(work["shared_words"], json!("Plum tart"), "{work}");
+        report(&work, unreadable.clone());
+
+        // Sent again from its failure, as Settings does: the words stay.
+        let resent = add(&app, &everything, json!({ "link": other }));
+        assert_eq!(resent["outcome"], json!("sent"), "{resent}");
+        let work = ask_for_work(&app, &runner);
+        assert_eq!(work["shared_words"], json!("Plum tart"), "{work}");
+        report(&work, unreadable.clone());
+
+        // A link alone carries none, and two links are text for the agent.
+        add(
+            &app,
+            &everything,
+            json!({ "link": format!("{other}?page=2") }),
+        );
+        let work = ask_for_work(&app, &runner);
+        assert_eq!(work["shared_words"], Value::Null, "{work}");
+        report(&work, unreadable);
+        add(
+            &app,
+            &everything,
+            json!({ "text": format!("Two tarts {tart} {other}") }),
+        );
+        let work = ask_for_work(&app, &runner);
+        assert_eq!(work["original"]["kind"], json!("pasted_text"), "{work}");
+    }
+
+    /// A Share Link from a phone is received as its Bundle, History and all,
+    /// where everything goes to the agent too, and with words around it
+    /// (#856). An address that is only shaped like one is still the agent's.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn a_share_link_from_a_phone_is_its_bundle_whatever_the_agent_choice_is() {
+        let app = support::spawn_app();
+        let (session, _) = a_cook(&app);
+        let (_mum, mums, _) = person_with_kitchen(&app, "Lucía");
+        let (status, made) = app.post_op(
+            "create_recipe",
+            Some(&mums),
+            &json!({ "title": "Lemon tart", "ingredients": [
+                { "kind": "ingredient", "text": "4 eggs" }] })
+            .to_string(),
+        );
+        assert_eq!(status, 200, "{made}");
+        let branch_id = made["result"]["branch_id"].clone();
+        let (status, named) = app.post_op(
+            "rename_version",
+            Some(&mums),
+            &json!({ "branch_id": branch_id, "sequence": 1, "name": "Mum's own" }).to_string(),
+        );
+        assert_eq!(status, 200, "{named}");
+        // A home instance's own address, which Kamosu would never fetch.
+        let (status, set) = app.post_op(
+            "set_public_address",
+            Some(&session),
+            &json!({ "public_address": "http://192.168.1.10:5266" }).to_string(),
+        );
+        assert_eq!(status, 200, "{set}");
+        let (status, shared) = app.post_op(
+            "share_recipe",
+            Some(&mums),
+            &json!({ "branch_id": branch_id }).to_string(),
+        );
+        assert_eq!(status, 200, "{shared}");
+        let link = shared["result"]["url"].as_str().expect("a url").to_string();
+
+        let runner = a_runner(&app);
+        ask_for_work(&app, &runner);
+        let (everything, _) = add_only_key(&app, &session, true);
+        let added = add(
+            &app,
+            &everything,
+            json!({ "text": format!("Mum's tart {link}") }),
+        );
+        assert_eq!(added["outcome"], json!("added"), "{added}");
+        assert_eq!(added["title"], json!("Lemon tart"), "{added}");
+        assert_eq!(ask_for_work(&app, &runner), Value::Null, "no agent's Job");
+        let (_, held) = app.post_op(
+            "get_recipe",
+            Some(&session),
+            &json!({ "branch_id": added["branch_id"] }).to_string(),
+        );
+        assert_eq!(
+            held["result"]["versions"][0]["name"],
+            json!("Mum's own"),
+            "{held}"
+        );
+
+        let recipes = recipes_held(&app);
+        let (plain, _) = add_only_key(&app, &session, false);
+        for key in [&everything, &plain] {
+            let again = add(&app, key, json!({ "link": link }));
+            assert_eq!(again["outcome"], json!("already"), "{again}");
+        }
+        assert_eq!(recipes_held(&app), recipes);
+
+        // Another Kamosu's, over the network, once it answers: while it is
+        // down nothing lands, nothing goes to the agent, and it can be shared
+        // again.
+        let closed = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let nobody = closed.local_addr().unwrap();
+        drop(closed);
+        let fault = format!("{}/s/down", serve(&[]));
+        for down in [format!("http://{nobody}/s/tart-abc"), fault] {
+            for _ in 0..2 {
+                let said = add(&app, &everything, json!({ "link": down }));
+                assert_eq!(said["outcome"], json!("not_added"), "{said}");
+            }
+        }
+        assert_eq!(recipes_held(&app), recipes);
+        assert_eq!(ask_for_work(&app, &runner), Value::Null);
+        let there = support::spawn_app();
+        let (_, theirs, _) = person_with_kitchen(&there, "Camille");
+        let (_, made) = there.post_op(
+            "create_recipe",
+            Some(&theirs),
+            &json!({ "title": "Plum cake" }).to_string(),
+        );
+        let (token, _) = super::share(
+            &there,
+            &theirs,
+            made["result"]["branch_id"].as_str().unwrap(),
+        );
+        let far = add(
+            &app,
+            &everything,
+            json!({ "text": format!("Cake http://{}/s/{token}", there.addr) }),
+        );
+        assert_eq!(far["outcome"], json!("added"), "{far}");
+        assert_eq!(far["title"], json!("Plum cake"), "{far}");
+        assert_eq!(ask_for_work(&app, &runner), Value::Null);
+        let recipes = recipes_held(&app);
+
+        // Another site's page at such an address is still read where only
+        // the recipe file's address is broken.
+        let page = format!("{}/s/page", serve(&[]));
+        let read = add(&app, &plain, json!({ "link": page }));
+        assert_eq!(read["outcome"], json!("added"), "{read}");
+        assert_eq!(read["title"], json!("Summer pie"), "{read}");
+        let recipes = recipes + 1;
+
+        // One with none is the agent's, and nothing lands first.
+        let stranger = format!("{}/s/summer-tart", serve(&[]));
+        let sent = add(
+            &app,
+            &everything,
+            json!({ "text": format!("Summer tart {stranger}") }),
+        );
+        assert_eq!(sent["outcome"], json!("sent"), "{sent}");
+        let work = ask_for_work(&app, &runner);
+        assert_eq!(work["link"], json!(stranger), "{work}");
+        assert_eq!(work["shared_words"], json!("Summer tart"), "{work}");
+        assert_eq!(work["branch_id"], Value::Null, "{work}");
+        assert_eq!(recipes_held(&app), recipes);
     }
 
     /// One reel shared twice carries two codes (#464), which Instagram does
