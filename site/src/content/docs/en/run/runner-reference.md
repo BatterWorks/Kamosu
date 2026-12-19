@@ -890,8 +890,9 @@ do asks every ten seconds.
 
 - **"Kamosu refused this Runner for its version"**: the Runner and Kamosu are
   of different versions. Take the program from the image of Kamosu's version.
-- **"Kamosu does not know this Runner Key"**: the key was revoked, or was made
-  on another Kamosu. Make a new one.
+- **"Kamosu does not know this Runner Key"**: the key was revoked, was made
+  on another Kamosu, or ended because its maker stood down as an Operator or
+  had their account disabled or deleted. Make a new one.
 - **"Kamosu at … is out of reach"**: the Runner cannot open the address. It
   keeps asking, waiting longer each time, up to every two minutes. Check the
   address from the Runner's machine, with `curl` or a browser.

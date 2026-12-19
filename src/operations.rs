@@ -2325,8 +2325,7 @@ pub fn share_recipe(core: &Core, invocation: &Invocation, input: Value) -> Resul
         .and_then(Value::as_str)
         .ok_or_else(|| OpError::bad_request("share_recipe takes { branch_id, public_address? }"))?;
     let address = input.get("public_address").and_then(Value::as_str);
-    let caller = caller_of(invocation)?;
-    core.share_recipe(&caller.person_id, branch_id, address)
+    core.share_recipe(caller_of(invocation)?, branch_id, address)
 }
 
 pub fn end_share_link(

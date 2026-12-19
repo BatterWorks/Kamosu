@@ -466,6 +466,18 @@ fn expect_reply(
     })
 }
 
+/// Give the instance a public address, where it has none, as an Operator
+/// would have before anybody shares a recipe: a cook's own share sets none
+/// (#858).
+#[allow(dead_code)]
+pub fn give_an_address(app: &TestApp) {
+    if app.core.public_address().is_none() {
+        app.core
+            .keep_public_address_given_at_start("https://kamosu.example")
+            .expect("a public address");
+    }
+}
+
 /// Poll `get_job` through the web Door until the Job reaches an end state, and
 /// answer the record. Every suite that drives a Job needs this, so it lives
 /// here rather than once per test binary.

@@ -232,7 +232,7 @@ impl Core {
                 name,
             })),
         );
-        crate::jobs::cancel_those_of_ended_add_only_keys(self, person_id);
+        crate::jobs::cancel_those_of_ended_keys(self, person_id);
         Ok(())
     }
 
@@ -670,7 +670,7 @@ impl Core {
                     "ended_access_keys": ended_access_keys,
                 })),
         );
-        crate::jobs::cancel_those_of_ended_add_only_keys(self, &caller.person_id);
+        crate::jobs::cancel_those_of_ended_keys(self, &caller.person_id);
         Ok(json!({ "ended_sessions": ended_sessions, "ended_access_keys": ended_access_keys }))
     }
 
@@ -723,26 +723,24 @@ impl Core {
     }
 
     pub fn mint_invite(&self, is_operator: bool) -> Result<String, OpError> {
-        Ok(self.mint_invite_into(is_operator, None)?.1)
+        Ok(self.mint_invite_into(is_operator, None, None)?.1)
     }
 
     /// An Invite with the id its revoking takes (#648), as `mint_invite` the
     /// Operation answers it. It can bring its newcomer into a Kitchen too
     /// (#469): one of the Operator's own, since one they are not in is not
-    /// theirs to fill.
+    /// theirs to fill. So `person_id`, who mints it, is kept beside it, and it
+    /// fills the Kitchen only while they are still in it (#858).
     pub fn mint_invite_with_id(
         &self,
         person_id: &str,
         kitchen_id: Option<&str>,
         is_operator: bool,
     ) -> Result<(String, String), OpError> {
-        match kitchen_id {
-            Some(kitchen_id) => {
-                self.ensure_own_kitchen(person_id, kitchen_id)?;
-                self.mint_invite_into(is_operator, Some(kitchen_id))
-            }
-            None => self.mint_invite_into(is_operator, None),
+        if let Some(kitchen_id) = kitchen_id {
+            self.ensure_own_kitchen(person_id, kitchen_id)?;
         }
+        self.mint_invite_into(is_operator, kitchen_id, Some(person_id))
     }
 
     fn ensure_own_kitchen(&self, person_id: &str, kitchen_id: &str) -> Result<(), OpError> {
@@ -760,11 +758,12 @@ impl Core {
         &self,
         is_operator: bool,
         kitchen_id: Option<&str>,
+        minted_by: Option<&str>,
     ) -> Result<(String, String), OpError> {
         let secret = generate_secret();
         let id = account_link_id();
         self.db().with_conn(|conn| {
-            conn.execute("INSERT INTO account_links (id, secret_hash, kind, is_operator, kitchen_id) VALUES (?1, ?2, 'invite', ?3, ?4)", params![id, hash_secret(&secret), is_operator as i64, kitchen_id])
+            conn.execute("INSERT INTO account_links (id, secret_hash, kind, is_operator, kitchen_id, minted_by) VALUES (?1, ?2, 'invite', ?3, ?4, ?5)", params![id, hash_secret(&secret), is_operator as i64, kitchen_id, minted_by])
                 .map_err(|e| OpError::internal(format!("cannot mint Invite: {e}")))?;
             Ok(())
         })?;
@@ -802,14 +801,16 @@ impl Core {
         let (operator, cookbook_id) = self.db().with_conn(|conn| {
             conn.execute_batch("BEGIN IMMEDIATE").map_err(|e| OpError::internal(e.to_string()))?;
             let result = (|| -> Result<(bool, String), OpError> {
-                let found: Option<(i64, Option<String>)> = conn.query_row("SELECT is_operator, kitchen_id FROM account_links WHERE secret_hash=?1 AND kind='invite' AND spent=0 AND revoked=0", params![hash_secret(secret)], |r| Ok((r.get(0)?, r.get(1)?))).optional().map_err(|e| OpError::internal(e.to_string()))?;
-                let (role, kitchen_id) = found.ok_or_else(|| OpError::unauthorized("this Invite has already been spent or revoked"))?;
+                let found: Option<(i64, Option<String>, Option<String>)> = conn.query_row("SELECT is_operator, kitchen_id, minted_by FROM account_links WHERE secret_hash=?1 AND kind='invite' AND spent=0 AND revoked=0", params![hash_secret(secret)], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).optional().map_err(|e| OpError::internal(e.to_string()))?;
+                let (role, kitchen_id, minted_by) = found.ok_or_else(|| OpError::unauthorized("this Invite has already been spent or revoked"))?;
                 conn.execute("UPDATE account_links SET spent=1 WHERE secret_hash=?1", params![hash_secret(secret)]).map_err(|e| OpError::internal(e.to_string()))?;
                 conn.execute("INSERT INTO people (id,name,password_hash,is_operator) VALUES (?1,?2,?3,?4)", params![person_id,name,password_hash,role]).map_err(|e| refusal_for_a_taken_name(e, name, "cannot create this Person"))?;
                 let cookbook_id = insert_person_cookbook(conn, &person_id)?;
-                // The Kitchen the Invite names, where it still stands (#469).
+                // The Kitchen the Invite names (#469), while whoever made the
+                // Invite still cooks in it and their account is open (#858).
+                // An Invite from before its maker was kept joins none.
                 if let Some(kitchen_id) = kitchen_id {
-                    conn.execute("INSERT OR IGNORE INTO kitchen_members (kitchen_id, person_id) SELECT ?1, ?2 WHERE EXISTS (SELECT 1 FROM kitchens WHERE id = ?1)", params![kitchen_id, person_id]).map_err(|e| OpError::internal(format!("cannot join the Invite's Kitchen: {e}")))?;
+                    conn.execute("INSERT OR IGNORE INTO kitchen_members (kitchen_id, person_id) SELECT kitchen_id, ?2 FROM kitchen_members JOIN people ON people.id = person_id WHERE kitchen_id = ?1 AND person_id = ?3 AND disabled = 0 AND deleted = 0", params![kitchen_id, person_id, minted_by]).map_err(|e| OpError::internal(format!("cannot join the Invite's Kitchen: {e}")))?;
                 }
                 conn.execute("INSERT INTO sessions (id,secret_hash,person_id,name) VALUES (?1,?2,?3,?4)", params![session.id,hash_secret(&session.secret),person_id,session_name]).map_err(|e| OpError::internal(e.to_string()))?;
                 Ok((role != 0, cookbook_id))
@@ -976,7 +977,7 @@ impl Core {
                 let ended_sessions = conn.execute("UPDATE sessions SET revoked=1 WHERE person_id=?1 AND revoked=0",params![person_id]).map_err(|e| OpError::internal(e.to_string()))?;
                 let ended_access_keys = conn.execute("UPDATE access_keys SET revoked=1 WHERE person_id=?1 AND revoked=0",params![person_id]).map_err(|e| OpError::internal(e.to_string()))?;
                 // Nor through a Runner Key minted with it (#378).
-                let ended_runner_keys = Core::end_runner_keys_of_recovered(conn, &person_id)?;
+                let ended_runner_keys = Core::end_runner_keys_of(conn, &person_id)?;
                 // Nor with a passkey added by whoever held it, which ending
                 // a Session does not reach (ADR 0051, #535). The Person adds
                 // their own again once signed in.
@@ -989,7 +990,7 @@ impl Core {
         })?;
         self.note_signed_in(&person_id, session_name, "recovery_link", Some(&ended));
         self.note_runner_keys_recovery_ended(&person_id, session_name, &ended.runner_keys);
-        crate::jobs::cancel_those_of_ended_add_only_keys(self, &person_id);
+        crate::jobs::cancel_those_of_ended_keys(self, &person_id);
         Ok(
             json!({"session_id":session.id,"person_id":person_id,"_session_secret":session.secret,"ended_sessions":ended.sessions,"ended_access_keys":ended.access_keys,"ended_runner_keys":ended.runner_keys.len(),"ended_passkeys":ended.passkeys}),
         )
@@ -1045,6 +1046,7 @@ impl Core {
     ) -> Result<Value, OpError> {
         let name = required_text(name, "name")?;
         let mut changed = None;
+        let mut ended_runner_keys = Vec::new();
         let answer = self.db().with_conn(|conn| {
             conn.execute_batch("BEGIN IMMEDIATE")
                 .map_err(|e| OpError::internal(e.to_string()))?;
@@ -1062,6 +1064,11 @@ impl Core {
                     .map_err(|e| OpError::internal(format!("cannot read who administers: {e}")))?;
                 if was != is_operator {
                     changed = Some(person_id.clone());
+                }
+                // Only an Operator may hold a Runner Key, so theirs end with
+                // their place (#858). Asked while they still are one.
+                if !is_operator {
+                    ended_runner_keys = Core::end_runner_keys_of(conn, &person_id)?;
                 }
                 conn.execute(
                     "UPDATE people SET is_operator = ?1 WHERE id = ?2",
@@ -1107,6 +1114,7 @@ impl Core {
                 .about(&person_id),
             );
         }
+        self.note_runner_keys_ended(by, &ended_runner_keys);
         Ok(answer)
     }
 
@@ -1115,9 +1123,9 @@ impl Core {
     /// Operator's record keeps that it happened (#371).
     pub fn end_account(&self, by: &Caller, name: &str, deleted: bool) -> Result<(), OpError> {
         let name = required_text(name, "name")?;
-        let person_id = self.db().with_conn(|conn| {
+        let (person_id, ended_runner_keys) = self.db().with_conn(|conn| {
             conn.execute_batch("BEGIN IMMEDIATE").map_err(|e| OpError::internal(e.to_string()))?;
-            let result = (|| -> Result<String, OpError> {
+            let result = (|| -> Result<(String, Vec<String>), OpError> {
                 // #101: a deleted namesake may share this Name, so the Person
                 // is found once and every write below is keyed on their id.
                 let person_id = undeleted_person_named(conn, name)?;
@@ -1147,6 +1155,9 @@ impl Core {
                 // account is disabled, it would open it again once enabled,
                 // to whoever held it (#805).
                 end_recovery_links_of(conn, &person_id)?;
+                // And the Runner Keys and Kitchen Invites they made (#858).
+                let ended_runner_keys = Core::end_runner_keys_of(conn, &person_id)?;
+                end_kitchen_invites_of(conn, &person_id, None)?;
                 // A deleted account's passkeys are forgotten; a disabled one
                 // keeps them, and they sign in again once it is enabled (#370).
                 if deleted {
@@ -1160,10 +1171,10 @@ impl Core {
                     let cookbook_id = cookbook_of_person(conn, &person_id)?;
                     settle_joins_of(conn, &cookbook_id)?;
                 }
-                Ok(person_id)
+                Ok((person_id, ended_runner_keys))
             })();
             match result {
-                Ok(person_id) => conn.execute_batch("COMMIT").map(|()| person_id).map_err(|e| OpError::internal(e.to_string())),
+                Ok(ended) => conn.execute_batch("COMMIT").map(|()| ended).map_err(|e| OpError::internal(e.to_string())),
                 Err(error) => { let _ = conn.execute_batch("ROLLBACK"); Err(error) }
             }
         })?;
@@ -1179,16 +1190,17 @@ impl Core {
             .naming(self.named_credential(by))
             .about(&person_id),
         );
+        self.note_runner_keys_ended(by, &ended_runner_keys);
         // A disabled account may be enabled again, and its keys' Jobs would
         // then wait for a Runner again. A deleted one's ended above.
-        crate::jobs::cancel_those_of_ended_add_only_keys(self, &person_id);
+        crate::jobs::cancel_those_of_ended_keys(self, &person_id);
         Ok(())
     }
 
     /// Enable a disabled account again (#805). Its password and the passkeys
-    /// the disable kept sign in once more; the Sessions, Access Keys and
-    /// Calendar Link it ended stay ended. An account already enabled is left
-    /// as it is, and nothing is noted.
+    /// the disable kept sign in once more; the Sessions, Access Keys, Runner
+    /// Keys, Kitchen Invites and Calendar Link it ended stay ended. An account
+    /// already enabled is left as it is, and nothing is noted.
     pub fn enable_account(&self, by: &Caller, name: &str) -> Result<(), OpError> {
         let name = required_text(name, "name")?;
         let enabled = self.db().with_conn(|conn| {

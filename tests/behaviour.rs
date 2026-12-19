@@ -17707,16 +17707,65 @@ mod web_link_importer {
         assert_eq!(versions[0], bare[0]);
     }
 
+    /// A key that ends while its link's page is read asks for no agent, and
+    /// what landed is still reported (#858).
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn a_key_ended_while_its_link_is_read_asks_for_no_agent() {
+        kamosu::web_import::allow_loopback_fetches_for_tests();
+        let app = support::spawn_app();
+        cook_and_runner(&app);
+        let person = app.core.create_person("Camille").expect("person");
+        let key = app
+            .core
+            .mint_access_key(&person, "importer", false)
+            .unwrap();
+        let (core, key_id) = (app.core.clone(), key.id.clone());
+        let router = axum::Router::new().route(
+            "/recipe",
+            axum::routing::get(move || async move {
+                let _ = core.revoke_access_key(&person, &key_id);
+                axum::response::Html(NO_RECIPE_DATA)
+            }),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move { axum::serve(listener, router).await });
+
+        let (status, asked) = app.post_op(
+            "import_web_link",
+            Some(&key.secret),
+            &json!({ "url": format!("http://{addr}/recipe") }).to_string(),
+        );
+        assert_eq!(status, 200, "{asked}");
+        let job_id = asked["result"]["job_id"].as_str().unwrap();
+        // Her key reads nothing now, so the record is read where it is kept.
+        let read = || {
+            kamosu::jobs::read(&app.core, job_id)
+                .unwrap()
+                .expect("her Job")
+        };
+        for _ in 0..200 {
+            if !matches!(
+                read().status,
+                kamosu::jobs::JobStatus::Queued | kamosu::jobs::JobStatus::Running
+            ) {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+        let ended = read();
+        assert_eq!(ended.status, kamosu::jobs::JobStatus::Completed);
+        let report = ended.result.expect("an Import Report");
+        assert_eq!(report["arrived"].as_array().unwrap().len(), 1, "{report}");
+        assert_eq!(report.get("agent_jobs"), None, "{report}");
+    }
+
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn a_waiting_job_whose_asker_was_disabled_is_handed_to_nobody() {
         let app = support::spawn_app();
         let (operator, _) = super::operator_signed_in(&app);
-        let person = app.core.create_person("Camille").expect("person");
-        let camille = app
-            .core
-            .mint_access_key(&person, "importer", false)
-            .unwrap()
-            .secret;
+        // Asked for with her Session: a key's Jobs end with the key (#858).
+        let camille = super::invited(&app, &operator, "Camille");
         let (stephane, runner) = cook_and_runner(&app);
         let (_, camilles_job, _) = a_job_waiting(&app, &camille);
         let (_, stephanes_job, _) = a_job_waiting(&app, &stephane);
@@ -28858,10 +28907,11 @@ async fn home_files_a_lineage_once_under_the_reading_language() {
 
 /// Share a recipe and answer (branch_id, token, url).
 fn share(app: &support::TestApp, key: &str, branch_id: &str) -> (String, String) {
+    support::give_an_address(app);
     let (status, shared) = app.post_op(
         "share_recipe",
         Some(key),
-        &json!({ "branch_id": branch_id, "public_address": "https://kamosu.example" }).to_string(),
+        &json!({ "branch_id": branch_id }).to_string(),
     );
     assert_eq!(status, 200, "{shared}");
     let url = shared["result"]["url"]
@@ -29595,10 +29645,11 @@ async fn only_the_kitchen_holding_a_recipe_may_share_it() {
 
     // Neither refusal says the recipe is here: the Kitchen was worked out from
     // the Branch id, so a non-member gets the plain not-found (ADR 0040).
+    support::give_an_address(&app);
     let (status, refused) = app.post_op(
         "share_recipe",
         Some(&their_key),
-        &json!({ "branch_id": branch_id, "public_address": "https://kamosu.example" }).to_string(),
+        &json!({ "branch_id": branch_id }).to_string(),
     );
     assert_eq!(status, 404, "{refused}");
     let (status, refused) = app.post_op(
@@ -45301,10 +45352,11 @@ async fn a_deleted_recipes_share_link_stops_resolving() {
     let (_person, key, _) = person_with_kitchen(&app, "Stéphane");
     let branch_id = shelve(&app, &key, "Soba with walnut miso");
 
+    support::give_an_address(&app);
     let (status, shared) = app.post_op(
         "share_recipe",
         Some(&key),
-        &json!({ "branch_id": branch_id, "public_address": "https://kamosu.example" }).to_string(),
+        &json!({ "branch_id": branch_id }).to_string(),
     );
     assert_eq!(status, 200, "{shared}");
     let url = shared["result"]["url"]
@@ -45854,10 +45906,11 @@ async fn a_cookbook_is_seen_live_in_every_kitchen_its_co_authors_cook_in_and_now
     assert!(shelf_titles(&app, &nadia).is_empty());
 
     // Except through its Share Link, which anybody holding it may read.
+    support::give_an_address(&app);
     let (status, shared) = app.post_op(
         "share_recipe",
         Some(&helene),
-        &json!({ "branch_id": gratin, "public_address": "https://kamosu.example" }).to_string(),
+        &json!({ "branch_id": gratin }).to_string(),
     );
     assert_eq!(status, 200, "a reader may share what they see: {shared}");
     let token = shared["result"]["url"]
@@ -46663,10 +46716,11 @@ async fn leaving_and_joining_again_twice_adds_nothing() {
     assert_eq!(status, 200, "{saved}");
     // Hers is shared, so the link goes with her each time (screen choice 2).
     let hers = saved["result"]["branch_id"].as_str().unwrap().to_string();
+    support::give_an_address(&app);
     let (status, shared) = app.post_op(
         "share_recipe",
         Some(&camille),
-        &json!({ "branch_id": hers, "public_address": "https://kamosu.example" }).to_string(),
+        &json!({ "branch_id": hers }).to_string(),
     );
     assert_eq!(status, 200, "{shared}");
     let lineage: String = scalar(
@@ -46919,10 +46973,11 @@ async fn separating_leaves_each_co_author_a_branch_of_every_recipe() {
         );
         assert_eq!(status, 200, "{saved}");
     }
+    support::give_an_address(&app);
     let (status, shared) = app.post_op(
         "share_recipe",
         Some(&camille),
-        &json!({ "branch_id": hers, "public_address": "https://kamosu.example" }).to_string(),
+        &json!({ "branch_id": hers }).to_string(),
     );
     assert_eq!(status, 200, "{shared}");
     let versions_before: i64 = scalar(&app, "SELECT COUNT(*) FROM versions");

@@ -42,7 +42,8 @@ as **Invite someone to Family**. Kamosu shows an invite link.
 
 Tap **Copy the link** and send it to them however you like. The link works
 once. Until it is opened, it waits under *Invites not opened yet*, where
-**Cancel…** stops it working.
+**Cancel…** stops it working. It also stops if you leave the Kitchen or are
+removed from it.
 
 ## Join a Kitchen
 

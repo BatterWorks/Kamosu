@@ -165,10 +165,11 @@ handshake speaks an older revision, and Kamosu refuses it.
 | Read-only Access Key | The same, with **Read-only** ticked | Reads what you can read, and changes nothing |
 | Operator key | The same, an Operator choosing **You, and an Operator too** | Everything an Operator does too, such as the House Notes every agent reads, or a Backup. Give one only to an agent that looks after the instance |
 | Add-only key | **Settings › Save from your phone** | Adds recipes, for the iPhone Shortcut, and nothing else |
-| Runner Key | **Settings › Runner and House Notes** | Lets a Runner ask for work, and reaches no recipe. It still belongs to whoever made it: a recovery of their password ends it. See [Set up a Runner](/en/run/runner/) |
+| Runner Key | **Settings › Runner and House Notes** | Lets a Runner ask for work, and reaches no recipe. It still belongs to whoever made it: it ends when their password is recovered, when they stand down as an Operator, and when their account is disabled or deleted. See [Set up a Runner](/en/run/runner/) |
 
 Keys never expire on their own. **Settings › Keys** lists each with when it
-was last used, and **End** stops one at once. A recovery link, once used,
+was last used, and **End** stops one at once, and cancels what it had asked
+Kamosu's AI agent to read that was not finished. A recovery link, once used,
 ends every key its account held, its Runner Keys too, and cancels what its
 phone's Shortcut was still sending. Make each key again and give it to the
 agent, the Runner or the Shortcut that held the old one, as

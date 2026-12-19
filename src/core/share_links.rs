@@ -3,6 +3,10 @@
 
 use super::*;
 
+/// Why a Share Link is refused to somebody who is no Operator while the
+/// instance has no public address to build it on (#858).
+pub const ASK_AN_OPERATOR: &str = "ask_an_operator";
+
 impl Core {
     // ── Share Links (#65, ADR 0026, ADR 0018) ─────────────────────────────
     //
@@ -21,33 +25,44 @@ impl Core {
     ///
     /// `address` is the instance's public address, offered here because the
     /// first Share Link is the first moment Kamosu has any reason to know it
-    /// (#65). It is stored once and then ignored on every later call.
+    /// (#65). It is stored once and then ignored on every later call. Only an
+    /// Operator's is stored, and the store is noted, as `set_public_address`'s
+    /// is (#858): recovery links, Invites and passkeys are built on it too.
+    /// Asked of the Credential, so an Operator's ordinary Access Key sets
+    /// none (#369).
     pub fn share_recipe(
         &self,
-        person_id: &str,
+        caller: &Caller,
         branch_id: &str,
         address: Option<&str>,
     ) -> Result<Value, OpError> {
-        let shared = self.share_recipe_storing(person_id, branch_id, address);
-        if address.is_some() {
+        let mut stored = None;
+        let shared = self.share_recipe_storing(caller, branch_id, address, &mut stored);
+        // Whatever became of the link, an address stored is stored.
+        if let Some(address) = stored {
             self.forget_public_address();
+            self.note_public_address_changed(caller, &address);
         }
         shared
     }
 
+    /// [`Core::share_recipe`], saying in `stored` the address it stored.
     fn share_recipe_storing(
         &self,
-        person_id: &str,
+        caller: &Caller,
         branch_id: &str,
         address: Option<&str>,
+        stored: &mut Option<String>,
     ) -> Result<Value, OpError> {
+        let person_id = caller.person_id.as_str();
         self.db().with_conn(|conn| {
             ensure_sees_branch(conn, branch_id, person_id)?;
 
-            if let Some(offered) = address {
+            if let Some(offered) = address.filter(|_| caller.is_operator) {
                 let offered = normalise_public_address(offered)?;
                 if stored_public_address(conn)?.is_none() {
                     store_public_address(conn, &offered)?;
+                    *stored = Some(offered);
                 }
             }
 
@@ -62,6 +77,14 @@ impl Core {
             // change of address — it cannot, and `set_public_address` says why
             // (#103).
             if stored_public_address(conn)?.is_none() {
+                if !caller.is_operator {
+                    return Err(OpError::refused_because(
+                        ASK_AN_OPERATOR,
+                        "this instance has no public address yet, and a Share Link needs one to \
+                         be an address somebody can open. Only an Operator sets it: ask one to, \
+                         under Settings › Public address or with `set_public_address`.",
+                    ));
+                }
                 return Err(OpError::bad_request(
                     "this instance has no public address yet, and a Share Link needs one to be \
                      an address somebody can open. Send it with this Operation as \
@@ -240,19 +263,25 @@ impl Core {
         });
         self.forget_public_address();
         if stored.is_ok() {
-            self.note(
-                Event::instance("public_address_changed", Some(by))
-                    .naming(self.named_credential(by))
-                    .saying(json!({ "address": address })),
-            );
+            self.note_public_address_changed(by, &address);
         }
         stored
+    }
+
+    /// Note a new public address in every Operator's Security Record (#371).
+    fn note_public_address_changed(&self, by: &Caller, address: &str) {
+        self.note(
+            Event::instance("public_address_changed", Some(by))
+                .naming(self.named_credential(by))
+                .saying(json!({ "address": address })),
+        );
     }
 
     /// Store the address a Demo is given at every start (#468), which a
     /// Demo's refusals keep out of `set_public_address`'s reach. No event
     /// goes in the Security Record: the operator set it, not a person here.
-    pub(crate) fn keep_public_address_given_at_start(&self, address: &str) -> Result<(), OpError> {
+    /// Public so that a test can start from an instance that has one.
+    pub fn keep_public_address_given_at_start(&self, address: &str) -> Result<(), OpError> {
         let address = normalise_public_address(address)?;
         let stored = self
             .db()

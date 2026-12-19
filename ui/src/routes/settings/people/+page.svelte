@@ -151,10 +151,23 @@
 			copied = undefined;
 		}, loadLinks);
 
-	const setOperator = (who: string, is_operator: boolean) =>
+	const makeOperator = (who: string) =>
 		acting.act(async () => {
-			await kamosu.setOperator({ name: who, is_operator });
+			await kamosu.setOperator({ name: who, is_operator: true });
 		}, loadAccounts);
+
+	// Asked first: it ends the Runner Keys they made, which raising them again
+	// brings none of back (#858).
+	const standDown = (who: string) =>
+		acting.act(
+			async () => {
+				await kamosu.setOperator({ name: who, is_operator: false });
+			},
+			async () => {
+				await loadAccounts();
+				close();
+			},
+		);
 
 	// Enabling loses nothing, so it asks nothing first (#805).
 	const enableAccount = (who: string) =>
@@ -165,7 +178,9 @@
 	// ── Ending an account ─────────────────────────────────────────────────────
 
 	let asking = $state<
-		{ kind: 'delete' | 'disable'; who: string } | { kind: 'revoke'; link: Link } | undefined
+		| { kind: 'delete' | 'disable' | 'standDown'; who: string }
+		| { kind: 'revoke'; link: Link }
+		| undefined
 	>(undefined);
 
 	function close() {
@@ -392,7 +407,10 @@
 								<button
 									type="button"
 									disabled={acting.working}
-									onclick={() => setOperator(account.name, !account.is_operator)}
+									onclick={() =>
+										account.is_operator
+											? (asking = { kind: 'standDown', who: account.name })
+											: makeOperator(account.name)}
 									class="second-button"
 								>
 									{account.is_operator ? m.operator_stand_down() : m.operator_make_operator()}
@@ -472,6 +490,17 @@
 		busy={acting.working}
 		failed={acting.said}
 		run={() => endAccount(who, true)}
+		cancel={close}
+	/>
+{:else if asking?.kind === 'standDown'}
+	{@const who = asking.who}
+	<Confirm
+		title={m.operator_stand_down_title({ who })}
+		consequence={m.operator_stand_down_consequence({ who })}
+		act={m.operator_stand_down()}
+		busy={acting.working}
+		failed={acting.said}
+		run={() => standDown(who)}
 		cancel={close}
 	/>
 {:else if asking}

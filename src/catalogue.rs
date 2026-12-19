@@ -461,13 +461,16 @@ pub static OPERATIONS: LazyLock<Vec<Operation>> = LazyLock::new(|| {
             add_only_key: false,
             in_demo: InDemo::Refused,
             job_lane: JobLane::ByCaller,
-            input_schema: json!({ "type": "object", "properties": { "is_operator": { "type": "boolean", "default": false }, "kitchen_id": { "type": "string", "description": "One of your own Kitchens, which the newcomer joins with their account. Omit for none." } }, "additionalProperties": false }),
+            input_schema: json!({ "type": "object", "properties": { "is_operator": { "type": "boolean", "default": false }, "kitchen_id": { "type": "string", "description": "One of your own Kitchens, which the newcomer joins with their account if you are still in it then. Omit for none." } }, "additionalProperties": false }),
             output_schema: json!({ "type": "object", "properties": { "id": { "type": "string", "description": "The Invite's id, which revoke_account_link takes." }, "link": { "type": "string", "description": "The link's path." }, "url": public_url_schema() }, "required": ["id", "link", "url"], "additionalProperties": false }),
             handler: crate::operations::mint_invite,
         },
         Operation {
             name: "disable_account",
-            summary: "Disable an account so it can no longer obtain a Credential.",
+            summary: "Disable an account so it can no longer obtain a Credential. \
+                      Its Sessions, Access Keys, Runner Keys, Calendar Link and \
+                      unopened Kitchen Invites end, and stay ended if it is \
+                      enabled again.",
             permission: Permission::Operator,
             kind: Kind::Immediate,
             write: true,
@@ -483,8 +486,9 @@ pub static OPERATIONS: LazyLock<Vec<Operation>> = LazyLock::new(|| {
         Operation {
             name: "enable_account",
             summary: "Enable a disabled account again. Its password and \
-                      passkeys sign in once more; the Sessions, Access Keys \
-                      and Calendar Link the disable ended stay ended.",
+                      passkeys sign in once more; the Sessions, Access Keys, \
+                      Runner Keys, Calendar Link and Kitchen Invites the \
+                      disable ended stay ended.",
             permission: Permission::Operator,
             kind: Kind::Immediate,
             write: true,
@@ -603,7 +607,9 @@ pub static OPERATIONS: LazyLock<Vec<Operation>> = LazyLock::new(|| {
             summary: "Make a Person an Operator, or stop them being one. The \
                       last Operator cannot be demoted (ADR 0007): an instance \
                       with nobody to administer it can never get one back, so \
-                      the refusal is the point rather than a nicety.",
+                      the refusal is the point rather than a nicety. Standing \
+                      one down ends the Runner Keys they minted, and those \
+                      minted before Kamosu kept who mints them.",
             permission: Permission::Operator,
             kind: Kind::Immediate,
             write: true,
@@ -1389,7 +1395,8 @@ pub static OPERATIONS: LazyLock<Vec<Operation>> = LazyLock::new(|| {
         },
         Operation {
             name: "revoke_access_key",
-            summary: "End one of your Access Keys.",
+            summary: "End one of your Access Keys. An agent's Job it asked for \
+                      that still waits or is being worked is cancelled.",
             permission: Permission::Person,
             kind: Kind::Immediate,
             write: true,
@@ -1632,7 +1639,8 @@ pub static OPERATIONS: LazyLock<Vec<Operation>> = LazyLock::new(|| {
         Operation {
             name: "invite_to_kitchen",
             summary: "Mint a one-use Invite for another Person to this \
-                      Kitchen. It lets them join it. Any member may.",
+                      Kitchen. It lets them join it. Any member may. It ends \
+                      unopened when you leave the Kitchen.",
             permission: Permission::Person,
             kind: Kind::Immediate,
             write: true,
@@ -3805,7 +3813,9 @@ pub static OPERATIONS: LazyLock<Vec<Operation>> = LazyLock::new(|| {
                       already shared answers the link it already has rather \
                       than minting a second one, with its `url` again. The \
                       instance's public address is asked for at the first \
-                      Share Link and stored once; a link is kept as a token \
+                      Share Link and stored once, from an Operator alone: \
+                      while none is set, anyone else is refused with reason \
+                      `ask_an_operator`. A link is kept as a token \
                       rather than a URL, so `url` is always built against the \
                       address stored now.",
             permission: Permission::Person,
@@ -3824,7 +3834,8 @@ pub static OPERATIONS: LazyLock<Vec<Operation>> = LazyLock::new(|| {
                         "type": "string",
                         "description": "Where this instance is reachable from outside, \
                                          e.g. https://kamosu.example.com — asked at the \
-                                         first Share Link and stored once. Ignored where \
+                                         first Share Link and stored once, and only an \
+                                         Operator's is stored. Ignored where \
                                          an address is already stored; `set_public_address` \
                                          is how one is changed.",
                     },

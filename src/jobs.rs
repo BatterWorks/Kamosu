@@ -486,20 +486,20 @@ fn insert(
         ),
         None => (None, false, false, None),
     };
-    // A Job asks for another as the key that asked for it. Once an Add-only
-    // key has ended, its Jobs are cancelled, and one still running asks for
-    // no more (#539).
+    // A Job asks for another as the key that asked for it. Once a key has
+    // ended, the agent's Jobs it asked for are cancelled, and one of Kamosu's
+    // own still running asks for no more (#539, #858).
     if let Some(key_id) = access_key_id {
-        let ended_add_only = conn
+        let ended = conn
             .query_row(
-                "SELECT 1 FROM access_keys WHERE id = ?1 AND add_only = 1 AND revoked = 1",
+                "SELECT 1 FROM access_keys WHERE id = ?1 AND revoked = 1",
                 params![key_id],
                 |_| Ok(()),
             )
             .optional()
             .map_err(|e| OpError::internal(format!("cannot read the asking key: {e}")))?
             .is_some();
-        if ended_add_only {
+        if ended {
             return Err(OpError::credential_names_nobody());
         }
     }
@@ -1924,12 +1924,14 @@ pub fn cancel(core: &crate::core::Core, job_id: &str) -> Result<bool, OpError> {
     })
 }
 
-/// Cancel every Job an Add-only key of this Person started that still
-/// waits or is held, once that key has ended (#539, ADR 0055). An Add-only
-/// key lives on a phone, where it can be taken, so whoever took it spends
-/// nothing more on the agent once it is revoked, whether one key was revoked
-/// or every key ended with a new password or a recovery. Asked after each of
-/// those, and again harmlessly: a Job cancelled already is not found.
+/// Cancel the agent's Jobs an Access Key of this Person asked for that still
+/// wait or are held, once that key has ended (#858), so whoever took the key
+/// spends nothing more on the agent and writes nothing more through a Job
+/// Key. Of an Add-only key, which lives on a phone where it can be taken,
+/// every Job that still waits, Kamosu's own included (#539, ADR 0055). It is
+/// the same whether one key was revoked or every key ended with a new
+/// password, a recovery or the account. Asked after each of those, and again
+/// harmlessly: a Job cancelled already is not found.
 ///
 /// A Job Kamosu does itself that a worker already carries runs to its end,
 /// as every cancel leaves it, but asks for no new Job (`insert`).
@@ -1937,19 +1939,20 @@ pub fn cancel(core: &crate::core::Core, job_id: &str) -> Result<bool, OpError> {
 /// Asked once the keys have ended and that change is saved, so a fault here
 /// is logged and never turns the change into a failure its asker would try
 /// again.
-pub fn cancel_those_of_ended_add_only_keys(core: &crate::core::Core, person_id: &str) {
-    if let Err(error) = cancel_add_only_jobs(core, person_id) {
-        tracing::warn!("cannot cancel the Jobs of an ended Add-only key: {error}");
+pub fn cancel_those_of_ended_keys(core: &crate::core::Core, person_id: &str) {
+    if let Err(error) = cancel_jobs_of_ended_keys(core, person_id) {
+        tracing::warn!("cannot cancel the Jobs of an ended Access Key: {error}");
     }
 }
 
-fn cancel_add_only_jobs(core: &crate::core::Core, person_id: &str) -> Result<(), OpError> {
+fn cancel_jobs_of_ended_keys(core: &crate::core::Core, person_id: &str) -> Result<(), OpError> {
     let failed = |e| OpError::internal(format!("cannot read an ended key's Jobs: {e}"));
     let standing: Vec<String> = core.db().with_conn(|conn| {
         conn.prepare(
             "SELECT jobs.id FROM jobs JOIN access_keys ON access_keys.id = jobs.access_key_id
-              WHERE access_keys.person_id = ?1 AND access_keys.add_only = 1
-                AND access_keys.revoked = 1 AND jobs.status IN ('queued', 'running')",
+              WHERE access_keys.person_id = ?1 AND access_keys.revoked = 1
+                AND jobs.status IN ('queued', 'running')
+                AND (access_keys.add_only = 1 OR jobs.id IN (SELECT job_id FROM agent_jobs))",
         )
         .map_err(failed)?
         .query_map(params![person_id], |row| row.get(0))

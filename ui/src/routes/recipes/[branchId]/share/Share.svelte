@@ -30,6 +30,11 @@
 	which only a Demo can hold, has none either, and the screen says the
 	address is not set (#468).
 
+	THE ADDRESS IS AN OPERATOR'S TO GIVE (#858), since recovery links and
+	invites are built on it too. On an instance with none, an Operator is asked
+	for it here at the first link; anyone else is told whom to ask, in the
+	place of the form.
+
 	THE RECIPE AS A PDF (#771, option A): the Sheet that Print sets (ADR
 	0023), at the recipe's own amount, sent through the phone's share menu
 	from a section of its own under the link, above ending it and the recipe
@@ -45,6 +50,7 @@
 	import { m } from '#lib/paraglide/messages.js';
 	import { useKamosu } from '#lib/kamosu.js';
 	import { OperationError } from '#lib/api/client.js';
+	import { asksWhetherAdministering } from '#lib/operator/administering.js';
 	import Screen from '#lib/shell/Screen.svelte';
 	import Section from '#lib/shell/Section.svelte';
 	import SheetFrame from '#lib/SheetFrame.svelte';
@@ -102,6 +108,8 @@
 	 */
 	let file = $state<ExportBundleOutput | undefined>(undefined);
 	let address = $state('');
+	/** An instance with no address, and a person who may not give it one (#858). */
+	let asksAnOperator = $state(false);
 	let working = $state(false);
 	let failed = $state<string | undefined>(undefined);
 	/** The panel that says what goes, open before the link is made (#648). */
@@ -133,7 +141,17 @@
 		void (async () => {
 			try {
 				const read = await kamosu.getShareLink({ branch_id: branchId });
-				if (current) link = read;
+				// Asked before the form is drawn, so a field this person may not
+				// fill never shows. Where Kamosu cannot say, the field stays
+				// and the Core answers.
+				const mayNot =
+					!read.shared &&
+					!read.public_address &&
+					(await asksWhetherAdministering(kamosu)).may === false;
+				if (current) {
+					asksAnOperator = mayNot;
+					link = read;
+				}
 
 				const recipe = await kamosu.getRecipe({ branch_id: branchId });
 				if (!current) return;
@@ -425,36 +443,40 @@
 			</button>
 		</Section>
 	{:else if link}
-		<p class="mt-6 text-body text-ink">{m.share_lead()}</p>
+		{#if asksAnOperator}
+			<p class="mt-6 text-body text-ink">{m.share_ask_an_operator()}</p>
+		{:else}
+			<p class="mt-6 text-body text-ink">{m.share_lead()}</p>
 
-		<!-- A form, so Enter in the address opens the panel (#203). `novalidate`
-		     keeps an address the Core would refuse a matter for the Core, whose
-		     sentence says what is wrong with it. -->
-		<form
-			novalidate
-			onsubmit={(event) => {
-				event.preventDefault();
-				askToMake();
-			}}
-		>
-			{#if !knowsAddress}
-				<!-- Asked once, at the first Share Link, and kept in the database,
-				     never an environment variable (#65). -->
-				<label class="mt-6 block text-body font-semibold text-ink" for="public-address">
-					{m.share_address_question()}
-				</label>
-				<input
-					id="public-address"
-					type="url"
-					bind:value={address}
-					placeholder="https://kamosu.example.com"
-					class="mt-2 w-full rounded-sm border border-rule bg-card p-3 text-body"
-				/>
-				<p class="mt-2 text-read text-ink-2">{m.share_address_once()}</p>
-			{/if}
+			<!-- A form, so Enter in the address opens the panel (#203). `novalidate`
+			     keeps an address the Core would refuse a matter for the Core, whose
+			     sentence says what is wrong with it. -->
+			<form
+				novalidate
+				onsubmit={(event) => {
+					event.preventDefault();
+					askToMake();
+				}}
+			>
+				{#if !knowsAddress}
+					<!-- Asked once, at the first Share Link, and kept in the database,
+					     never an environment variable (#65). -->
+					<label class="mt-6 block text-body font-semibold text-ink" for="public-address">
+						{m.share_address_question()}
+					</label>
+					<input
+						id="public-address"
+						type="url"
+						bind:value={address}
+						placeholder="https://kamosu.example.com"
+						class="mt-2 w-full rounded-sm border border-rule bg-card p-3 text-body"
+					/>
+					<p class="mt-2 text-read text-ink-2">{m.share_address_once()}</p>
+				{/if}
 
-			<button type="submit" class="mt-6 main-button w-full">{m.share_link_make()}</button>
-		</form>
+				<button type="submit" class="mt-6 main-button w-full">{m.share_link_make()}</button>
+			</form>
+		{/if}
 
 		{@render pdfSection()}
 	{/if}

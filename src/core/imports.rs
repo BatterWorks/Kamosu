@@ -1276,7 +1276,13 @@ impl Core {
                     Some(completed) if jobs::standing_agent_job(conn, &branch_id)?.is_none() => {
                         completed
                     }
-                    _ => jobs::wait_for_agent(conn, caller, &branch_id, link, shared_words)?,
+                    _ => match jobs::wait_for_agent(conn, caller, &branch_id, link, shared_words) {
+                        // The key this was asked with ended while the page
+                        // was read (#858). What landed is reported as it is,
+                        // and no agent is asked.
+                        Err(refused) if refused.credential_names_nobody => return Ok(None),
+                        asked => asked?,
+                    },
                 };
                 return Ok(Some((job_id, branch_id)));
             }

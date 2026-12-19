@@ -28,8 +28,8 @@ impl Core {
     /// Mint a Runner Key. It belongs to the instance and to no Person: that
     /// an Operator asked is the Catalogue's declaration, checked in
     /// `execute`. `by` is who did, for the Security Record (#371) and for a
-    /// recovery of their account to end it (#378), and nobody for plumbing
-    /// that mints one directly.
+    /// recovery of their account (#378), its end, or their standing down
+    /// (#858) to end it, and nobody for plumbing that mints one directly.
     pub fn mint_runner_key(
         &self,
         by: Option<&Caller>,
@@ -111,12 +111,14 @@ impl Core {
         Ok(())
     }
 
-    /// The Runner Keys a recovery link ends with the old password (#378):
-    /// every live one `person_id` minted, and when they are an Operator,
-    /// every live one minted before Kamosu wrote down who mints them. Each
-    /// is revoked as by hand, inside the recovery's own transaction, and
-    /// answered by name for the Security Record.
-    pub(super) fn end_runner_keys_of_recovered(
+    /// End the Runner Keys of a Person whose password was recovered (#378),
+    /// whose account was disabled or deleted, or who stands down as an
+    /// Operator (#858): every live one they minted, and when they are still
+    /// an Operator as this is asked, every live one minted before Kamosu
+    /// wrote down who mints them, which may be theirs. Each is revoked as by
+    /// hand, inside the caller's own transaction, and answered by name for
+    /// the Security Record.
+    pub(super) fn end_runner_keys_of(
         conn: &Connection,
         person_id: &str,
     ) -> Result<Vec<String>, OpError> {
@@ -160,6 +162,14 @@ impl Core {
                 .saying(json!({ "runner_key": name }));
             event.by_id = Some(person_id.to_string());
             self.note(event);
+        }
+    }
+
+    /// Note the Runner Keys that ended with their maker's account or place
+    /// as an Operator (#858), each as revoked by whoever did that.
+    pub(super) fn note_runner_keys_ended(&self, by: &Caller, names: &[String]) {
+        for name in names {
+            self.note_runner_key("runner_key_revoked", Some(by), name);
         }
     }
 
