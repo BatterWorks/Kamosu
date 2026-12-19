@@ -285,27 +285,41 @@ impl Core {
 
             // A Job leaves at most one new Version (ADR 0048, #265), so once
             // it has saved, its next save has that Version to fold into or
-            // is refused. Somebody else's save since would be written over by
-            // a whole-recipe save. A Copy or a Translation holding the Job's
+            // is refused. Somebody else's save since, or since the Job was
+            // handed over where it has saved nothing yet, would be written
+            // over by a whole-recipe save. A Copy or a Translation holding the Job's
             // Version closes it as it does anybody's, and appending instead
             // would be a second Version. Either way the Job fails with the
             // reason and keeps what it saved. Asked before anything is
             // written, and of a save that changes nothing too, so that a Job
             // is told the same thing whatever it sent.
             if let Some(job_id) = &caller.job_id {
-                let refused = if head_is_callers_to_shape {
-                    if version_has_left(conn, &lineage_id, branch_id, &head_version_id)? {
-                        Some(crate::jobs::HELD_ELSEWHERE)
-                    } else {
-                        // Every cooking counts here: a Job promotes nothing,
-                        // and asking without the save's own Version tells it
-                        // the same thing whatever it sent.
-                        head_was_cooked(conn, &lineage_id, &head_version_id, None)?
-                            .then_some(crate::jobs::COOKED_WHILE_IT_WORKED)
-                    }
+                let refused = if !head_is_callers_to_shape
+                    && job_has_saved_onto(conn, job_id, branch_id)?
+                {
+                    Some(crate::jobs::CHANGED_WHILE_IT_WORKED)
+                } else if !was_handed_what_stands(
+                    conn,
+                    caller,
+                    branch_id,
+                    &Head {
+                        version_id: &head_version_id,
+                        parent_id: head_parent_id.as_deref(),
+                        sequence: head_sequence,
+                        is_the_jobs: head_is_callers_to_shape,
+                    },
+                )? {
+                    Some(crate::jobs::CHANGED_BEFORE_IT_SAVED)
+                } else if !head_is_callers_to_shape {
+                    None
+                } else if version_has_left(conn, &lineage_id, branch_id, &head_version_id)? {
+                    Some(crate::jobs::HELD_ELSEWHERE)
                 } else {
-                    job_has_saved_onto(conn, job_id, branch_id)?
-                        .then_some(crate::jobs::CHANGED_WHILE_IT_WORKED)
+                    // Every cooking counts here: a Job promotes nothing,
+                    // and asking without the save's own Version tells it
+                    // the same thing whatever it sent.
+                    head_was_cooked(conn, &lineage_id, &head_version_id, None)?
+                        .then_some(crate::jobs::COOKED_WHILE_IT_WORKED)
                 };
                 if let Some(reason) = refused {
                     crate::jobs::end_where_a_write_was_refused(conn, job_id, reason)?;
@@ -3432,6 +3446,50 @@ fn job_has_saved_onto(conn: &Connection, job_id: &str, branch_id: &str) -> Resul
         |row| row.get(0),
     )
     .map_err(|e| OpError::internal(format!("cannot look for the Job's Version: {e}")))
+}
+
+/// A Branch's newest Version, as a Job's save finds it.
+struct Head<'a> {
+    version_id: &'a str,
+    parent_id: Option<&'a str>,
+    sequence: i64,
+    /// The Job saving is the one that wrote it.
+    is_the_jobs: bool,
+}
+
+/// Whether the agent saving was handed the recipe as everybody but its Job
+/// last left it (#855). If not, somebody saved it while the agent worked, and
+/// its save would write over a change it never read.
+///
+/// Two agents can be on one Job, the first from a hold that lapsed. So where
+/// the head is the Job's own Version, the question is about the Version under
+/// it, and an agent handed the Job's Version itself read everything, however
+/// often that has been folded since.
+fn was_handed_what_stands(
+    conn: &Connection,
+    caller: &Caller,
+    branch_id: &str,
+    head: &Head<'_>,
+) -> Result<bool, OpError> {
+    let Some(handed) = caller.job_handed_version_id.as_deref() else {
+        return Ok(true);
+    };
+    if handed == head.version_id {
+        return Ok(true);
+    }
+    if !head.is_the_jobs {
+        return Ok(false);
+    }
+    if head.parent_id == Some(handed) {
+        return Ok(true);
+    }
+    conn.query_row(
+        "SELECT EXISTS (SELECT 1 FROM folded_versions \
+                         WHERE branch_id = ?1 AND version_id = ?2 AND sequence = ?3)",
+        params![branch_id, handed, head.sequence],
+        |row| row.get(0),
+    )
+    .map_err(|e| OpError::internal(format!("cannot read the folded Versions: {e}")))
 }
 
 /// Whether a Branch's head Version is still the one being shaped: the one a

@@ -40,7 +40,7 @@ The survey behind this is in [`docs/research/ai-recipe-import-in-other-apps.md`]
 
 - **Any recipe with something to read again can be sent to the agent,** whichever way it arrived. That something is its Source's link or its Original. _(Amended by [#850](https://github.com/BatterWorks/Kamosu/issues/850): **a Translation is not sent.** Its Source is its original's, so the agent would write the original's Language over it. The original is read again instead.)_
 - **Only a Co-author of the Cookbook that holds the recipe may ask.** A fresh Import lands in the asker's own Cookbook, as every Import does. Nobody holding only a Share Link can cause a Job for a Runner ([ADR 0032](./0032-a-stranger-may-cause-work-never-work-that-scales-with-them.md)).
-- **A Job leaves at most one new Version.** The agent's saves within a Job shape that one Version. It never folds into a Version that was there before the Job, and a person's later save never folds into it.
+- **A Job leaves at most one new Version.** The agent's saves within a Job shape that one Version. It never folds into a Version that was there before the Job, and a person's later save never folds into it. _(Amended by [#855](https://github.com/BatterWorks/Kamosu/issues/855): **a person's save made after the Runner took the Job stops it**, before the agent's first save as well as between two of them. The next save is refused and the Job fails, rather than write over a change the agent never read. **A Job that saved nothing onto its recipe did not complete.** A recipe that has ingredients or steps may need nothing, and the agent then says in its report that it already matched its source.)_
 
 ### Originals
 

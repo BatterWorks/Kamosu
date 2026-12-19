@@ -6,6 +6,7 @@
 
 - The data folder now holds up to five Backups, each about the size of the library, where it held three: a second monthly, so one always reaches back a month, and the one you take by hand. Check the disk has room for two more. [#837]
 - An Operator presses *Read every line again* on the Operator page once, so an ingredient line already saved in one of the ways of writing an amount Kamosu now reads takes today's reading, and one with a second measure, `1 lb 8 oz ground beef`, names its food without it. A Reading somebody set by hand is left alone. [#839] [#840]
+- An agent of your own beside the Runner says `already_matched` in its report when it finds nothing to change in a recipe. Without it, Kamosu refuses a read that saved nothing as completed. The published agent already does. [#855]
 
 ### Added
 
@@ -59,6 +60,9 @@
 - Importing from another app keeps more of what you typed. Mealie's servings beside a yield, a yield such as *8 to 10 servings*, and a time such as *10-13 minutes* are whole in the Note where their field can't hold them, and *Serves 4* makes 4 servings. A Crouton unit Kamosu doesn't know keeps its word, *2 pint milk*, and the import's report counts it. A picture in a Tandoor description is counted there too, where its code stood in the Note. Before, these were dropped or read wrong. Importing the same file again offers the fuller recipe. [#854]
 - A Mealie backup in which only one household has recipes brings that household's meal plan alone. Before, another household's meals landed in your plan. [#854]
 - Importing again from CookCLI, Recipya or Tandoor's *Recipe Sage* file after adding a second recipe from the same web page matches the first one. Before, the first arrived a second time. A recipe renamed in the other app between two imports now arrives as a new one. [#854]
+- A change you make to a recipe while the AI agent reads it again is kept: the agent stops, and the Import Report says why. Before, the agent's first save replaced your change, which was left only in the recipe's History. [#855]
+- A recipe the AI agent left empty no longer counts as done, so you can send its link again. Before, the Import Report said the agent wrote it, and the link did nothing. [#855]
+- When the AI agent reads a recipe again and finds nothing to change, the Import Report and the recipe say it already matched its source. Before, the Report said the agent wrote it. [#855]
 
 [#830]: https://github.com/BatterWorks/Kamosu/issues/830
 [#832]: https://github.com/BatterWorks/Kamosu/issues/832
@@ -81,6 +85,7 @@
 [#851]: https://github.com/BatterWorks/Kamosu/issues/851
 [#853]: https://github.com/BatterWorks/Kamosu/issues/853
 [#854]: https://github.com/BatterWorks/Kamosu/issues/854
+[#855]: https://github.com/BatterWorks/Kamosu/issues/855
 [#881]: https://github.com/BatterWorks/Kamosu/pull/881
 [#883]: https://github.com/BatterWorks/Kamosu/issues/883
 

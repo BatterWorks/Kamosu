@@ -4679,6 +4679,36 @@ describe('reading the recipe again (#279)', () => {
 			{ timeout: 5000 },
 		);
 		expect(link).toHaveAttribute('href', '/imports/j_again');
+		expect(link.closest('p')).toHaveTextContent(/The version before is in its History\./);
+	});
+
+	it('says nothing changed where the recipe read again already matched its source', async () => {
+		const { kamosu } = renderRecipe(
+			forked({
+				...ON_THE_SIDE,
+				get_recipe_job: { job: { id: 'j_again', status: 'running', yours: true } },
+				get_job: { ...WAITING, status: 'running' },
+				runner_status: HEARD,
+			}),
+		);
+		await screen.findByText(m.agent_updating());
+		kamosu.answer('get_recipe_job', { job: null });
+		kamosu.answer('get_job', {
+			...WAITING,
+			status: 'completed',
+			result: {
+				...WAITING.result,
+				agent_jobs: [{ job_id: 'j_again', agent_report: { already_matched: true } }],
+			},
+		});
+
+		const link = await screen.findByRole(
+			'link',
+			{ name: m.read_again_done_link() },
+			{ timeout: 5000 },
+		);
+		expect(link.closest('p')).toHaveTextContent(/It already matched its source\./);
+		expect(link.closest('p')).not.toHaveTextContent(/History/);
 	});
 });
 

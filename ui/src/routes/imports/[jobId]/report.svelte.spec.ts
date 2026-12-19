@@ -1012,6 +1012,34 @@ describe("the Import Report of an agent's work", () => {
 		expect(screen.getByText('as it was')).toBeInTheDocument();
 	});
 
+	it('says a recipe read again already matched its source, and shows what the agent noted', async () => {
+		open({
+			get_job: job({
+				operation: 'read_by_agent',
+				result: agentReport(
+					{
+						source_kind: 'read_again',
+						arrived: [arrived('tart', TART, { status: 'read_again', main_photo: null })],
+					},
+					{
+						made_by_agent: undefined,
+						agent_report: { already_matched: true, unsure: ['The oven may be a fan oven.'] },
+					},
+				),
+			}),
+		});
+
+		expect(
+			await screen.findByText(
+				`Kamosu's AI agent checked ${TART} against its source, and it already matched.`,
+			),
+		).toBeInTheDocument();
+		expect(screen.getByText('already matched its source')).toBeInTheDocument();
+		expect(screen.getByText(new RegExp(`^${TART} is as it was\\.`))).toBeInTheDocument();
+		expect(screen.queryByText(/written by Kamosu's AI agent/i)).not.toBeInTheDocument();
+		expect(screen.getByText('The oven may be a fan oven.')).toBeInTheDocument();
+	});
+
 	it('says a link brought in again was written by an agent earlier', async () => {
 		open({
 			get_job: job({
