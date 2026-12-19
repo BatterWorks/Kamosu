@@ -33,6 +33,7 @@ impl Core {
 
         let foods_created = self.db().with_conn(|conn| {
             let cookbook_id = lands_in(conn, caller, into)?;
+            ensure_may_name_photographs(conn, &caller.person_id, &content, |_| Ok(false))?;
             let hand_id = cookbook_hand(conn, &cookbook_id)?;
             let language = language_for_new_branch(conn, &caller.person_id, language, &content)?;
 
@@ -99,11 +100,10 @@ impl Core {
         translates_version_id: Option<&str>,
         base_version_id: Option<&str>,
     ) -> Result<Value, OpError> {
-        let content = parse_recipe_content(input)?;
         self.save_onto_branch(
             caller,
             branch_id,
-            NewContent::Whole(&content),
+            NewContent::Whole(input),
             name,
             change_note,
             translates_version_id,
@@ -156,7 +156,7 @@ impl Core {
         self.db().with_conn(|conn| {
             // Before anything else reads the Branch, the identical-content
             // shortcut below included: it answers with the head's Version id.
-            ensure_reaches_branch(conn, branch_id, caller)?;
+            let cookbook_id = ensure_reaches_branch(conn, branch_id, caller)?;
             let (lineage_id, language, language_guessed): (String, String, bool) = conn
                 .query_row(
                     "SELECT lineage_id, language, language_guessed FROM branches WHERE id = ?1",
@@ -215,10 +215,17 @@ impl Core {
             // lock, so no save can land between the read and the write.
             let content = match content {
                 NewContent::Whole(content) => content.clone(),
-                NewContent::Fields(changes) => {
-                    parse_recipe_content(&merged_onto_head(&head_content, changes))?
-                }
+                NewContent::Fields(changes) => merged_onto_head(&head_content, changes),
             };
+            let content =
+                parse_recipe_content(&without_stale_photo_links(&content, |link| {
+                    branch_names_photo(conn, branch_id, link)
+                })?)?;
+            ensure_may_name_photographs(conn, &caller.person_id, &content, |hash| {
+                branch_names_photo(conn, branch_id, hash)
+            })?;
+            let put_there = photographs_put_there(conn, &caller.person_id, &content, branch_id)?;
+            let put_there = || put_there.iter().map(String::as_str);
             let (version_id, content_text) = stored_version(&content);
 
             // What this save renders of its source: the Version named here, or
@@ -377,6 +384,11 @@ impl Core {
                          change note to describe",
                     ));
                 }
+                // A picture the recipe arrived without, uploaded and put back:
+                // the same words, and now it has it (#857).
+                if writes_in(conn, &cookbook_id, &caller.person_id)? {
+                    open_photographs(conn, branch_id, put_there())?;
+                }
                 if noted || names_new_source {
                     conn.execute(
                         "UPDATE branch_versions SET name = COALESCE(?1, name), \
@@ -468,6 +480,7 @@ impl Core {
                     &language,
                     &version_id,
                 )?;
+                open_photographs(conn, &new_branch_id, put_there())?;
                 // The Copy's new Version takes the corrections the head had
                 // on what the save kept, as its own (#849).
                 carry_forward_corrections(
@@ -624,6 +637,7 @@ impl Core {
             )
             .map_err(|e| OpError::internal(format!("cannot move Branch head: {e}")))?;
             follow_written_yield(conn, branch_id, &version_id)?;
+            open_photographs(conn, branch_id, put_there())?;
 
             Ok(json!({
                 "branch_id": branch_id,
@@ -2393,6 +2407,7 @@ fn held_from(
     let content: Value = serde_json::from_str(&content)
         .map(content_as_declared)
         .map_err(|e| OpError::internal(format!("cannot read a Component's content: {e}")))?;
+    let content = without_withheld_photographs(conn, &branch_id, &content)?;
     Ok(Some(Held {
         branch_id,
         version_id,
@@ -2526,8 +2541,8 @@ fn whole_word_at(haystack: &str, start: usize, needle: &str) -> bool {
 /// (decided on issue #42).
 pub const COLLAPSE_WINDOW_SECONDS: i64 = 3600;
 
-/// How a save says the recipe's new content: whole, already parsed, or as
-/// only the fields that change (#164).
+/// How a save says the recipe's new content, as it was sent: whole, or as only
+/// the fields that change (#164). `save_onto_branch` parses either.
 enum NewContent<'a> {
     Whole(&'a Value),
     Fields(&'a Value),
@@ -2599,15 +2614,10 @@ pub(super) fn parse_recipe_content(input: &Value) -> Result<Value, OpError> {
         Some(Value::String(text)) => json!(text),
         Some(_) => return Err(OpError::bad_request("note must be a string or null")),
     };
-    // The Main Photo is carried only as a reference to a Photograph already
-    // uploaded (#45, ADR 0017) — the same loose, unvalidated pointer a Step's
-    // photo already is, and part of the fingerprint below for the same reason.
-    let main_photo = match input.get("main_photo") {
-        None | Some(Value::Null) => None,
-        Some(Value::String(photo)) if !photo.is_empty() => Some(photo.as_str()),
-        Some(Value::String(_)) => None,
-        Some(_) => return Err(OpError::bad_request("main_photo must be a string or null")),
-    };
+    // The Main Photo is carried only as the id of a Photograph already
+    // uploaded (#45, ADR 0017), as a Step's photo is, and is part of the
+    // fingerprint below for the same reason.
+    let main_photo = parse_photo(input.get("main_photo"), "main_photo")?;
     let source = match input.get("source") {
         None | Some(Value::Null) => Value::Null,
         Some(value) => parse_source(value)?,
@@ -2631,6 +2641,23 @@ pub(super) fn parse_recipe_content(input: &Value) -> Result<Value, OpError> {
         "ingredients": ingredients,
         "steps": steps,
     }))
+}
+
+/// A photo link: a Photograph's id, or nothing (#857). Whether the saver may
+/// see that Photograph is asked where the content is saved
+/// (`ensure_may_name_photographs`), since it takes the database.
+fn parse_photo<'a>(value: Option<&'a Value>, field: &str) -> Result<Option<&'a str>, OpError> {
+    match value {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::String(photo)) if photo.is_empty() => Ok(None),
+        Some(Value::String(photo)) if photographs::is_photograph_id(photo) => Ok(Some(photo)),
+        Some(Value::String(_)) => Err(OpError::bad_request(format!(
+            "{field} must be the id upload_photograph answered, p_ and sixty-four hex digits"
+        ))),
+        Some(_) => Err(OpError::bad_request(format!(
+            "{field} must be a string or null"
+        ))),
+    }
 }
 
 /// Nutrition, all of it v1 has: one figure and what that figure counts
@@ -2799,9 +2826,8 @@ fn parse_line_list(value: Option<&Value>, field: &str, line_kind: &str) -> Resul
 /// The Step list: the same flat Section-and-entry shape as the Ingredient
 /// list, where a Step carries text and an optional photo — no timer or
 /// temperature field to fill in (GLOSSARY.md, "Step"). The photo is carried
-/// only as a reference to a Photograph already uploaded through
-/// `upload_photograph`, unvalidated here the way any other pointer in this
-/// codebase is (ADR 0017).
+/// only as the id of a Photograph already uploaded through
+/// `upload_photograph` (ADR 0017).
 fn parse_step_list(value: Option<&Value>) -> Result<Value, OpError> {
     let items = match value {
         None => return Ok(json!([])),
@@ -2827,12 +2853,7 @@ fn parse_step_list(value: Option<&Value>) -> Result<Value, OpError> {
             .and_then(Value::as_str)
             .ok_or_else(|| OpError::bad_request("each step entry needs text"))?;
         required_text(text, "text")?;
-        let photo = match object.get("photo") {
-            None | Some(Value::Null) => None,
-            Some(Value::String(photo)) if !photo.is_empty() => Some(photo.as_str()),
-            Some(Value::String(_)) => None,
-            Some(_) => return Err(OpError::bad_request("step photo must be a string or null")),
-        };
+        let photo = parse_photo(object.get("photo"), "step photo")?;
         parsed.push(json!({ "kind": kind, "text": text, "photo": photo }));
     }
     Ok(Value::Array(parsed))
@@ -3835,7 +3856,7 @@ mod tests {
             { "kind": "step", "text": "Cook the glaze.", "photo": null },
         ] });
         let after = json!({ "steps": [
-            { "kind": "step", "text": "Fry the chicken.", "photo": "p_1" },
+            { "kind": "step", "text": "Fry the chicken.", "photo": format!("p_{}", "1".repeat(64)) },
             { "kind": "step", "text": "Cook the glaze well.", "photo": null },
         ] });
         assert_eq!(super::kept_steps(&before, &after), [Some(0), None]);

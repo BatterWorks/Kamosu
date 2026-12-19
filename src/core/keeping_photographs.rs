@@ -43,8 +43,9 @@ impl Core {
     /// Store a Photograph exactly as it arrived, with no remaking (ADR 0017):
     /// one already made and travelling in a Bundle is stored byte-for-byte, so
     /// that two instances receiving the same Bundle cannot re-encode their way
-    /// into disagreeing about what its bytes are. `import_bundle` calls this
-    /// for every Photograph whose bytes hash to the name it arrived under.
+    /// into disagreeing about what its bytes are. `import_bundle` stores
+    /// every Photograph whose bytes hash to the name it arrived under this way,
+    /// through [`Core::upload_photograph_verbatim`].
     pub fn store_photograph_verbatim(&self, bytes: &[u8]) -> Result<Value, OpError> {
         // Kept as it arrived, but not taken on trust: a Bundle is a file a
         // stranger wrote, and the picture inside it is checked by its header
@@ -75,7 +76,7 @@ impl Core {
     /// a Backup taken mid-write, would otherwise be kept for good, however
     /// often the picture is sent again.
     pub(super) fn record_photograph(&self, hash: &str, bytes: &[u8]) -> Result<(), OpError> {
-        let path = photographs::photograph_path(&self.data_dir(), hash);
+        let path = photographs::photograph_path(&self.data_dir(), hash)?;
         self.db().with_conn(|conn| {
             if !photographs::file_holds(&path, hash) {
                 std::fs::create_dir_all(photographs::photographs_dir(&self.data_dir())).map_err(
@@ -90,7 +91,7 @@ impl Core {
                         &self.data_dir(),
                         hash,
                         size,
-                    ));
+                    )?);
                 }
             }
             // A picture recorded again starts its week afresh: its old mark
@@ -111,12 +112,42 @@ impl Core {
     /// already here, so uploading still tells the caller nothing.
     pub fn upload_photograph(&self, caller: &Caller, bytes: &[u8]) -> Result<Value, OpError> {
         let stored = self.store_photograph(bytes)?;
+        self.remember_upload(caller, stored)
+    }
+
+    /// [`Core::upload_photograph`] for a picture an import brings in, waiting
+    /// its turn (#538). Whoever imports it handed its bytes over, so it is
+    /// theirs to name in the recipe that lands (#857).
+    pub fn upload_photograph_in_turn(
+        &self,
+        caller: &Caller,
+        bytes: &[u8],
+    ) -> Result<Value, OpError> {
+        let stored = self.store_photograph_in_turn(bytes)?;
+        self.remember_upload(caller, stored)
+    }
+
+    /// [`Core::upload_photograph`] for a picture a Bundle carries, stored as it
+    /// arrived.
+    pub(super) fn upload_photograph_verbatim(
+        &self,
+        caller: &Caller,
+        bytes: &[u8],
+    ) -> Result<Value, OpError> {
+        let stored = self.store_photograph_verbatim(bytes)?;
+        self.remember_upload(caller, stored)
+    }
+
+    /// Remember a picture just stored as this Person's upload, and when they
+    /// last made it: one made again is put somewhere again (#857).
+    fn remember_upload(&self, caller: &Caller, stored: Value) -> Result<Value, OpError> {
         let hash = stored["photograph_id"]
             .as_str()
             .ok_or_else(|| OpError::internal("a stored Photograph came back with no id"))?;
         self.db().with_conn(|conn| {
             conn.execute(
-                "INSERT OR IGNORE INTO photograph_uploads (hash, person_id) VALUES (?1, ?2)",
+                "INSERT INTO photograph_uploads (hash, person_id) VALUES (?1, ?2)
+                 ON CONFLICT (hash, person_id) DO UPDATE SET uploaded_at = excluded.uploaded_at",
                 params![hash, caller.person_id],
             )
             .map_err(|e| OpError::internal(format!("cannot record the upload: {e}")))?;
@@ -144,8 +175,8 @@ impl Core {
     /// for the paths that have already decided: a Share Link that carries the
     /// picture, a Sheet or Bundle of a recipe the caller may read.
     pub(super) fn photograph_bytes(&self, hash: &str) -> Result<Vec<u8>, OpError> {
-        std::fs::read(photographs::photograph_path(&self.data_dir(), hash))
-            .map_err(|_| no_such_photograph())
+        std::fs::read(photographs::photograph_path(&self.data_dir(), hash)?)
+            .map_err(|_| photographs::no_such_photograph())
     }
 
     /// Refuse, as if the picture were not here at all, unless this caller can
@@ -162,8 +193,13 @@ impl Core {
     ///   Attempt counts for its own pictures only; the Version it pins is the
     ///   cook's own business, while their own Attempts count whole, since the
     ///   Diary shows them after the recipe has gone.
-    /// - **an upload** of it by the caller. This is what lets the writing
-    ///   screen show a picture before the save names it.
+    /// - **an upload** of it by the caller, or an import of theirs that
+    ///   brought it. This is what lets the writing screen show a picture
+    ///   before the save names it, and the save name it (#857).
+    ///
+    /// A Branch that arrived in a Bundle short of a picture withholds it: its
+    /// Versions name the picture, and neither they nor a cooking of them
+    /// count as the first two do (#857).
     ///
     /// The uploader keeps it for good, not only while it is attached to
     /// nothing. Limiting it that way makes an oracle of its own: upload a picture, and whether you can
@@ -189,7 +225,7 @@ impl Core {
         if seen {
             Ok(())
         } else {
-            Err(no_such_photograph())
+            Err(photographs::no_such_photograph())
         }
     }
 
@@ -447,9 +483,9 @@ impl Core {
                         &self.data_dir(),
                         hash,
                         size,
-                    ));
+                    )?);
                 }
-                let _ = std::fs::remove_file(photographs::photograph_path(&self.data_dir(), hash));
+                let _ = std::fs::remove_file(photographs::photograph_path(&self.data_dir(), hash)?);
             }
             Ok(())
         })
@@ -478,7 +514,7 @@ impl Core {
         hash: &str,
         size: photographs::DisplaySize,
     ) -> Result<Vec<u8>, OpError> {
-        let path = photographs::display_path(&self.data_dir(), hash, size);
+        let path = photographs::display_path(&self.data_dir(), hash, size)?;
         if let Ok(cached) = std::fs::read(&path) {
             return Ok(cached);
         }
@@ -601,12 +637,6 @@ pub(super) fn throw_away_derived_pictures_once(db: &Db) -> Result<(), OpError> {
     })
 }
 
-/// What a Photograph route answers about a hash this instance never held, and
-/// so, word for word, about one the caller may not see (#99, ADR 0040).
-fn no_such_photograph() -> OpError {
-    OpError::not_found("no such Photograph")
-}
-
 /// Whether this Person can already see this Photograph somewhere — the rule
 /// [`Core::may_see_photograph`] explains.
 ///
@@ -641,7 +671,9 @@ pub(crate) fn photograph_seen_by(
                JOIN branches ON branches.id = branch_versions.branch_id
               WHERE branches.cookbook_id IN
                         (SELECT cookbook_id FROM visible_cookbooks WHERE person_id = ?2)
-                AND instr(versions.content, ?1) > 0",
+                AND instr(versions.content, ?1) > 0
+                AND NOT EXISTS (SELECT 1 FROM photographs_withheld AS withheld
+                                 WHERE withheld.holder_id = branches.id AND withheld.hash = ?1)",
         )
         .map_err(failed)?;
     let contents = statement
@@ -655,10 +687,15 @@ pub(crate) fn photograph_seen_by(
 
     // An Attempt: this Person's own, whole — its pictures and the Versions it
     // pins — or one of their company's on a recipe they may see, for the
-    // pictures it holds itself (#131, question 1).
+    // pictures it holds itself (#131, question 1). The Versions do not count
+    // where the Branch cooked, or the cooking itself, withholds the picture.
     let mut statement = conn
         .prepare_cached(
-            &"SELECT attempts.person_id = ?2, attempts.photographs,
+            &"SELECT attempts.person_id = ?2 AND NOT EXISTS (
+                        SELECT 1 FROM photographs_withheld AS withheld
+                         WHERE withheld.hash = ?1
+                           AND withheld.holder_id IN (attempts.branch_id, attempts.id)),
+                    attempts.photographs,
                     pinned.content, as_cooked.content
                FROM attempts
                JOIN versions AS pinned ON pinned.id = attempts.version_id
@@ -687,12 +724,12 @@ pub(crate) fn photograph_seen_by(
         })
         .map_err(failed)?;
     for attempt in attempts {
-        let (own, held, pinned, as_cooked) = attempt.map_err(failed)?;
+        let (versions_count, held, pinned, as_cooked) = attempt.map_err(failed)?;
         let held: Vec<String> = serde_json::from_str(&held).unwrap_or_default();
         if held.iter().any(|photograph| photograph == hash) {
             return Ok(true);
         }
-        if !own {
+        if !versions_count {
             continue;
         }
         if std::iter::once(pinned)
@@ -721,17 +758,297 @@ fn stored_content_shows(stored: &str, hash: &str) -> bool {
     }
 }
 
+/// Refuse content naming a picture its saver may not see (#857): a save that
+/// took one would open it to them, since a picture on a recipe or a cooking
+/// of yours is one you see. `held` says which pictures the recipe being
+/// changed holds already. Those may be named again whoever is asking: a tab
+/// opened before somebody else replaced the photo sends the old one back, and
+/// an Operator sees the recipe only for that one call.
+///
+/// Every picture refused says the same, held here or not (ADR 0040).
+pub(super) fn ensure_may_name_photographs(
+    conn: &Connection,
+    person_id: &str,
+    content: &Value,
+    held: impl Fn(&str) -> Result<bool, OpError>,
+) -> Result<(), OpError> {
+    for hash in photographs::photo_links(content).filter_map(Value::as_str) {
+        if !held(hash)? {
+            ensure_may_name_photograph(conn, person_id, hash)?;
+        }
+    }
+    Ok(())
+}
+
+/// [`ensure_may_name_photographs`] for one picture. A bad request and not an
+/// absence: on a cooking, an absence would say the cooking is gone, and a
+/// phone sending one it held offline would start it again.
+pub(super) fn ensure_may_name_photograph(
+    conn: &Connection,
+    person_id: &str,
+    hash: &str,
+) -> Result<(), OpError> {
+    if photograph_seen_by(conn, person_id, hash)? {
+        Ok(())
+    } else {
+        Err(OpError::bad_request(photographs::NO_SUCH_PHOTOGRAPH))
+    }
+}
+
+/// Whether any Version this Branch holds names this photo link, a Version a
+/// collapse replaced included ([`VERSIONS_HELD`]).
+pub(super) fn branch_names_photo(
+    conn: &Connection,
+    branch_id: &str,
+    link: &str,
+) -> Result<bool, OpError> {
+    let failed = |e: rusqlite::Error| OpError::internal(format!("cannot read a Thread: {e}"));
+    let mut statement = conn
+        .prepare_cached(&format!(
+            "SELECT versions.content FROM {VERSIONS_HELD} AS held
+               JOIN versions ON versions.id = held.version_id
+              WHERE held.branch_id = ?1 AND instr(versions.content, ?2) > 0"
+        ))
+        .map_err(failed)?;
+    // Looked for as it is stored, quotes and escapes included.
+    let contents = statement
+        .query_map(params![branch_id, json!(link).to_string()], |row| {
+            row.get::<_, String>(0)
+        })
+        .map_err(failed)?;
+    for content in contents {
+        if stored_content_shows(&content.map_err(failed)?, link) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+/// `content` with each photo link `keep` turns down taken out.
+pub(super) fn with_photo_links_where(
+    content: &Value,
+    mut keep: impl FnMut(&str) -> Result<bool, OpError>,
+) -> Result<Value, OpError> {
+    let mut content = content.clone();
+    let mut check = |photo: Option<&mut Value>| -> Result<(), OpError> {
+        if let Some(photo) = photo
+            && let Some(link) = photo.as_str()
+            && !keep(link)?
+        {
+            *photo = Value::Null;
+        }
+        Ok(())
+    };
+    check(content.get_mut("main_photo"))?;
+    for step in content
+        .get_mut("steps")
+        .and_then(Value::as_array_mut)
+        .into_iter()
+        .flatten()
+    {
+        check(step.get_mut("photo"))?;
+    }
+    Ok(content)
+}
+
+/// `content` without each photo link that names no Photograph and that the
+/// recipe being changed holds already (#857). One saved before ids were
+/// checked shows no picture, so the next save drops it, where refusing it
+/// would leave a recipe nobody could change.
+pub(super) fn without_stale_photo_links(
+    content: &Value,
+    held: impl Fn(&str) -> Result<bool, OpError>,
+) -> Result<Value, OpError> {
+    with_photo_links_where(content, |link| {
+        Ok(photographs::is_photograph_id(link) || !held(link)?)
+    })
+}
+
+// --- Pictures a Bundle names and did not carry (#857) ------------------------
+//
+// A Bundle may name a picture it does not carry: its sender lost the file, or
+// somebody wrote the id in by hand. The Branch goes on naming it, since taking
+// the name out would change what its Versions are (ADR 0004), and *withholds*
+// it: the picture is seen through that Branch by nobody. Every Branch grown
+// from it withholds it too, and so does a cooking that came to show it.
+//
+// It opens where somebody puts the picture there themselves: they uploaded it
+// since, and saved. Seeing it some other way is not enough, or a cook mending
+// a typo in a recipe somebody sent them would open their own picture to
+// everybody who sees that recipe.
+
+/// Withhold these pictures on a Branch or a cooking.
+pub(super) fn withhold_photographs<'a>(
+    conn: &Connection,
+    holder_id: &str,
+    hashes: impl IntoIterator<Item = &'a str>,
+) -> Result<(), OpError> {
+    for hash in hashes {
+        conn.execute(
+            "INSERT OR IGNORE INTO photographs_withheld (holder_id, hash) VALUES (?1, ?2)",
+            params![holder_id, hash],
+        )
+        .map_err(|e| OpError::internal(format!("cannot withhold a Photograph: {e}")))?;
+    }
+    Ok(())
+}
+
+/// Stop withholding these pictures on a Branch.
+pub(super) fn open_photographs<'a>(
+    conn: &Connection,
+    branch_id: &str,
+    hashes: impl IntoIterator<Item = &'a str>,
+) -> Result<(), OpError> {
+    for hash in hashes {
+        conn.execute(
+            "DELETE FROM photographs_withheld WHERE holder_id = ?1 AND hash = ?2",
+            params![branch_id, hash],
+        )
+        .map_err(|e| OpError::internal(format!("cannot open a Photograph: {e}")))?;
+    }
+    Ok(())
+}
+
+/// What one Branch withholds, a Branch grown from it withholds too.
+pub(super) fn carry_withheld_photographs(
+    conn: &Connection,
+    from: &str,
+    onto: &str,
+) -> Result<(), OpError> {
+    conn.execute(
+        "INSERT OR IGNORE INTO photographs_withheld (holder_id, hash, since) \
+         SELECT ?2, hash, since FROM photographs_withheld WHERE holder_id = ?1",
+        params![from, onto],
+    )
+    .map_err(|e| OpError::internal(format!("cannot withhold a Photograph: {e}")))?;
+    Ok(())
+}
+
+/// Before `drop` is folded into `keep` (#131): the kept Branch shows a picture
+/// either of them showed, and withholds one that only the other named.
+pub(super) fn fold_withheld_photographs(
+    conn: &Connection,
+    drop: &str,
+    keep: &str,
+) -> Result<(), OpError> {
+    let on = |holder_id: &str| -> Result<Vec<String>, OpError> {
+        conn.prepare_cached("SELECT hash FROM photographs_withheld WHERE holder_id = ?1")
+            .and_then(|mut statement| {
+                statement
+                    .query_map(params![holder_id], |row| row.get(0))?
+                    .collect()
+            })
+            .map_err(|e| OpError::internal(format!("cannot read what a recipe withholds: {e}")))
+    };
+    let (on_drop, on_keep) = (on(drop)?, on(keep)?);
+    for hash in &on_keep {
+        if !on_drop.contains(hash) && branch_names_photo(conn, drop, hash)? {
+            open_photographs(conn, keep, [hash.as_str()])?;
+        }
+    }
+    for hash in &on_drop {
+        if !branch_names_photo(conn, keep, hash)? {
+            withhold_photographs(conn, keep, [hash.as_str()])?;
+        }
+    }
+    Ok(())
+}
+
+/// The pictures this save puts on a Branch that withholds them: ones the
+/// saver uploaded since, or that nothing on it named before. Asked before the
+/// save is written, which names them all.
+pub(super) fn photographs_put_there(
+    conn: &Connection,
+    person_id: &str,
+    content: &Value,
+    branch_id: &str,
+) -> Result<Vec<String>, OpError> {
+    let mut put_there = Vec::new();
+    for hash in photographs::photo_links(content).filter_map(Value::as_str) {
+        if !is_withheld(conn, branch_id, hash)? {
+            continue;
+        }
+        let uploaded_since: bool = conn
+            .query_row(
+                "SELECT EXISTS (SELECT 1 FROM photographs_withheld AS withheld
+                                  JOIN photograph_uploads AS uploads ON uploads.hash = withheld.hash
+                                 WHERE withheld.holder_id = ?1 AND withheld.hash = ?2
+                                   AND uploads.person_id = ?3
+                                   AND uploads.uploaded_at >= withheld.since)",
+                params![branch_id, hash, person_id],
+                |row| row.get(0),
+            )
+            .map_err(|e| OpError::internal(format!("cannot read an upload: {e}")))?;
+        if uploaded_since || !branch_names_photo(conn, branch_id, hash)? {
+            put_there.push(hash.to_string());
+        }
+    }
+    Ok(put_there)
+}
+
+/// Keep a cooking from opening what the recipe it was kept on withholds: its
+/// As Cooked takes that recipe's pictures, and the cooking may have been of
+/// another Branch, which withholds nothing. Asked before the cooking shows
+/// them, so a picture its cook sees already stays.
+pub(super) fn withhold_from_cooking(
+    conn: &Connection,
+    person_id: &str,
+    attempt_id: &str,
+    content: &Value,
+    branch_id: &str,
+) -> Result<(), OpError> {
+    for hash in photographs::photo_links(content).filter_map(Value::as_str) {
+        if is_withheld(conn, branch_id, hash)? && !photograph_seen_by(conn, person_id, hash)? {
+            withhold_photographs(conn, attempt_id, [hash])?;
+        }
+    }
+    Ok(())
+}
+
+/// The same for a cooking that lands on a recipe out of its cook's sight, or
+/// deleted (#537). The cooking keeps its place in the diary. The recipe's
+/// pictures do not come with it unless the cook sees them already: a Version's
+/// id can be worked out from its words and a picture's id, so landing on one
+/// is no proof of having seen it. Asked before the cooking is written.
+pub(super) fn withhold_from_late_cooking(
+    conn: &Connection,
+    person_id: &str,
+    attempt_id: &str,
+    version_id: &str,
+) -> Result<(), OpError> {
+    let content = version_content(conn, version_id)?;
+    for hash in photographs::photo_links(&content).filter_map(Value::as_str) {
+        if !photograph_seen_by(conn, person_id, hash)? {
+            withhold_photographs(conn, attempt_id, [hash])?;
+        }
+    }
+    Ok(())
+}
+
+/// Whether this Branch names a picture without showing it.
+pub(super) fn is_withheld(conn: &Connection, branch_id: &str, hash: &str) -> Result<bool, OpError> {
+    conn.query_row(
+        "SELECT EXISTS (SELECT 1 FROM photographs_withheld WHERE holder_id = ?1 AND hash = ?2)",
+        params![branch_id, hash],
+        |row| row.get(0),
+    )
+    .map_err(|e| OpError::internal(format!("cannot read what a recipe withholds: {e}")))
+}
+
+/// A Branch's content as a page that asks nobody who they are may draw it, a
+/// Share Link's or a Sheet's: without the pictures it withholds.
+pub(super) fn without_withheld_photographs(
+    conn: &Connection,
+    branch_id: &str,
+    content: &Value,
+) -> Result<Value, OpError> {
+    with_photo_links_where(content, |hash| Ok(!is_withheld(conn, branch_id, hash)?))
+}
+
 /// Whether a Version's content shows this Photograph, read off the content
 /// alone.
 pub(super) fn content_shows_photograph(content: &Value, hash: &str) -> bool {
-    if content["main_photo"].as_str() == Some(hash) {
-        return true;
-    }
-    content["steps"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .any(|step| step["photo"].as_str() == Some(hash))
+    photographs::photo_links(content).any(|link| link.as_str() == Some(hash))
 }
 
 #[cfg(test)]
@@ -762,7 +1079,7 @@ mod tests {
         let (_dir, core) = a_kamosu();
         let bytes = b"a picture nothing has shown for a week";
         let hash = photographs::hash_bytes(bytes);
-        let file = photographs::photograph_path(&core.data_dir(), &hash);
+        let file = photographs::photograph_path(&core.data_dir(), &hash).unwrap();
         core.record_photograph(&hash, bytes).unwrap();
 
         // The sweep has forgotten the row and released the lock.
@@ -789,7 +1106,7 @@ mod tests {
         let (_dir, core) = a_kamosu();
         let bytes = b"a picture last shown long ago";
         let hash = photographs::hash_bytes(bytes);
-        let file = photographs::photograph_path(&core.data_dir(), &hash);
+        let file = photographs::photograph_path(&core.data_dir(), &hash).unwrap();
         core.record_photograph(&hash, bytes).unwrap();
         core.db()
             .with_conn(|conn| {
@@ -815,7 +1132,7 @@ mod tests {
         let (_dir, core) = a_kamosu();
         let bytes = b"a picture swept a moment ago";
         let hash = photographs::hash_bytes(bytes);
-        let file = photographs::photograph_path(&core.data_dir(), &hash);
+        let file = photographs::photograph_path(&core.data_dir(), &hash).unwrap();
         core.record_photograph(&hash, bytes).unwrap();
 
         forget_the_row(&core, &hash);

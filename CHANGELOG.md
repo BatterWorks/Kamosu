@@ -65,6 +65,10 @@
 - When the AI agent reads a recipe again and finds nothing to change, the Import Report and the recipe say it already matched its source. Before, the Report said the agent wrote it. [#855]
 - A link shared from a phone with words around it, such as *Pasta alla Norma https://…*, is added as that link: Kamosu reads its page, says when the recipe is already on your shelf, and passes the words on when the AI agent reads it. An agent of your own beside the Runner gets them as `shared_words` in its Job. Before, it was refused on a Kamosu with no agent, and added again at each share on one with an agent. [#856]
 - A recipe another cook shared from Kamosu arrives whole, with its History, on a phone set to send everything to the agent. Where their Kamosu doesn't answer, nothing is added and you are told, so you can share it again. Before, the agent read it as a web page and made a new recipe with no History. [#856]
+- A recipe or a cooking can name only a picture you may see, or one you uploaded. Before, a signed-in cook could save a photo link that opened a `.webp` file elsewhere on the server, or another household's picture whose id they had. A photo link that never named a picture goes the next time its recipe is saved. [#857]
+- A recipe file that names a picture it does not carry shows no picture there until you upload it. Before, it could open another household's picture on the same Kamosu. [#857]
+- A cooking sent late by a phone lands only on a version its recipe held. Before, the id of a version of somebody else's recipe was enough to read it in your diary. A cooking still waiting on a phone for a recipe deleted before this upgrade no longer lands. [#857]
+- An old Import Report no longer shows the new title and photo of a recipe you can no longer see. [#857]
 
 [#830]: https://github.com/BatterWorks/Kamosu/issues/830
 [#832]: https://github.com/BatterWorks/Kamosu/issues/832
@@ -89,6 +93,7 @@
 [#854]: https://github.com/BatterWorks/Kamosu/issues/854
 [#855]: https://github.com/BatterWorks/Kamosu/issues/855
 [#856]: https://github.com/BatterWorks/Kamosu/issues/856
+[#857]: https://github.com/BatterWorks/Kamosu/issues/857
 [#881]: https://github.com/BatterWorks/Kamosu/pull/881
 [#883]: https://github.com/BatterWorks/Kamosu/issues/883
 

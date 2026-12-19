@@ -165,8 +165,10 @@ impl Core {
             return Err(OpError::not_found("no such Share Link"));
         }
         let recipe = &shared["recipe"];
-        let version_id = recipe["version_id"].as_str().unwrap_or_default();
-        let cached = photographs::cards_dir(&self.data_dir()).join(format!("{version_id}.png"));
+        // The Version's own id, or another where the page leaves out a picture
+        // the Branch withholds (#857), so the two never share a card.
+        let drawn_from = crate::fingerprint::fingerprint_content(&recipe["content"]);
+        let cached = photographs::cards_dir(&self.data_dir()).join(format!("{drawn_from}.png"));
         if let Ok(bytes) = std::fs::read(&cached) {
             return Ok(bytes);
         }
@@ -743,6 +745,7 @@ fn shared_version(
     let content: Value = serde_json::from_str(&content)
         .map(content_as_declared)
         .map_err(|e| OpError::internal(format!("a Version's content is unreadable: {e}")))?;
+    let content = without_withheld_photographs(conn, branch_id, &content)?;
 
     let line_count = content["ingredients"].as_array().map(Vec::len).unwrap_or(0);
     let written_in = version_language_on_branch(conn, branch_id, version_id)?;

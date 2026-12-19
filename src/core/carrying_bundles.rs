@@ -45,9 +45,9 @@ impl Core {
     /// answer a kept Bundle is keyed on.
     fn split_photographs(&self, hashes: Vec<String>) -> (Vec<String>, Vec<String>) {
         let data_dir = self.data_dir();
-        hashes
-            .into_iter()
-            .partition(|hash| photographs::photograph_path(&data_dir, hash).is_file())
+        hashes.into_iter().partition(|hash| {
+            photographs::photograph_path(&data_dir, hash).is_ok_and(|path| path.is_file())
+        })
     }
 
     /// What `export_bundle` answers: the Bundle described, and where to fetch
@@ -56,7 +56,8 @@ impl Core {
     /// every Photograph; the bytes are built once, when they are fetched.
     pub fn export_bundle(&self, person_id: &str, branch_id: &str) -> Result<Value, OpError> {
         let (contents, hashes) = self.gather_bundle(person_id, branch_id)?;
-        let (present, missing) = self.split_photographs(hashes);
+        let (present, mut missing) = self.split_photographs(hashes);
+        missing.extend(contents.missing_photographs.iter().cloned());
         let described = |subject: bool| -> Vec<Value> {
             let mut seen = HashSet::new();
             contents
@@ -138,7 +139,8 @@ impl Core {
         })?;
 
         let data_dir = self.data_dir();
-        let (present, missing) = self.split_photographs(hashes);
+        let (present, mut missing) = self.split_photographs(hashes);
+        missing.append(&mut contents.missing_photographs);
         bundles::prune(&data_dir);
         let key = bundles::key_of(&contents, &present, &missing);
         let file_name = bundles::file_name(&contents);
@@ -241,6 +243,7 @@ impl Core {
                             caller,
                             &cookbook_id,
                             content,
+                            &HashSet::new(),
                             None,
                             |named| {
                                 format!(
@@ -272,6 +275,7 @@ impl Core {
         // Stored exactly as they arrived, since a Photograph from another
         // instance is already made (ADR 0017), and one at a time, so only
         // one picture's bytes are held at once.
+        let mut brought: HashSet<String> = HashSet::new();
         for photograph in carried {
             match photograph {
                 bundles::CarriedPhotograph::Sound { hash, name } => {
@@ -298,7 +302,8 @@ impl Core {
                             ),
                         })),
                         Ok(()) => {
-                            self.store_photograph_verbatim(&bytes)?;
+                            self.upload_photograph_verbatim(caller, &bytes)?;
+                            brought.insert(hash);
                         }
                     }
                 }
@@ -373,6 +378,26 @@ impl Core {
                 let transaction = conn
                     .unchecked_transaction()
                     .map_err(|e| OpError::internal(format!("cannot begin: {e}")))?;
+                // What this Branch names and the Bundle did not bring, unless a
+                // Branch already here names it: that one shows it or not as it
+                // did. Asked before the Branch is placed (#857).
+                let mut not_brought: HashSet<&str> = HashSet::new();
+                let already_here = branch_travelling_as(conn, &cookbook_id, record)?;
+                for hash in ["versions", "folded_versions"]
+                    .iter()
+                    .filter_map(|held| record[held].as_array())
+                    .flatten()
+                    .flat_map(|version| photographs::photo_links(&version["content"]))
+                    .filter_map(Value::as_str)
+                {
+                    let named_already = match &already_here {
+                        Some(branch_id) => branch_names_photo(conn, branch_id, hash)?,
+                        None => false,
+                    };
+                    if !brought.contains(hash) && !named_already {
+                        not_brought.insert(hash);
+                    }
+                }
                 let fate = match bundles::damage(record) {
                     None => place_carried_branch(
                         conn,
@@ -392,6 +417,7 @@ impl Core {
                                 caller,
                                 &cookbook_id,
                                 content,
+                                &brought,
                                 language,
                                 |named| {
                                     format!(
@@ -410,6 +436,8 @@ impl Core {
                 };
                 if let Fate::Placed { branch_id, .. } = &fate {
                     keep_carried_folds(conn, branch_id, record)?;
+                    withhold_photographs(conn, branch_id, not_brought)?;
+                    open_photographs(conn, branch_id, brought.iter().map(String::as_str))?;
                 }
                 if !matches!(fate, Fate::Refused(_)) {
                     transaction
@@ -633,6 +661,24 @@ enum Verdict {
     Refused(String),
 }
 
+/// The Branch `cookbook_id` holds already under the id this record travels as.
+fn branch_travelling_as(
+    conn: &Connection,
+    cookbook_id: &str,
+    record: &Value,
+) -> Result<Option<String>, OpError> {
+    conn.query_row(
+        "SELECT id FROM branches WHERE COALESCE(travelling_id, id) = ?1 AND cookbook_id = ?2",
+        params![
+            record["branch_id"].as_str().unwrap_or_default(),
+            cookbook_id
+        ],
+        |row| row.get(0),
+    )
+    .optional()
+    .map_err(|e| OpError::internal(format!("cannot read Branch: {e}")))
+}
+
 /// Decide what receiving `record` into `cookbook_id` would do.
 ///
 /// Scoped to the Cookbook receiving it. A Cookbook next door holding the same
@@ -830,29 +876,30 @@ fn bundle_contents(
     }
 
     let mut hashes: Vec<String> = Vec::new();
+    let mut withheld: Vec<String> = Vec::new();
     for branch in &carried {
         for version in branch.record["versions"].as_array().into_iter().flatten() {
-            let content = &version["content"];
-            let shown = std::iter::once(&content["main_photo"]).chain(
-                content["steps"]
-                    .as_array()
-                    .into_iter()
-                    .flatten()
-                    .map(|step| &step["photo"]),
-            );
-            for hash in shown.filter_map(Value::as_str) {
-                if !hashes.iter().any(|held| held == hash) {
-                    hashes.push(hash.to_string());
+            for hash in photographs::photo_links(&version["content"]).filter_map(Value::as_str) {
+                let found = if is_withheld(conn, &branch.local_id, hash)? {
+                    &mut withheld
+                } else {
+                    &mut hashes
+                };
+                if !found.iter().any(|held| held == hash) {
+                    found.push(hash.to_string());
                 }
             }
         }
     }
-    // The Photographs themselves are read by the caller, off the lock.
+    withheld.retain(|hash| !hashes.contains(hash));
+    // The Photographs themselves are read by the caller, off the lock. One
+    // that a Branch withholds is missing from this Bundle as it was from the
+    // one the Branch arrived in (#857).
     let contents = bundles::Contents {
         subjects: vec![lineage_id],
         branches: carried,
         photographs: Vec::new(),
-        missing_photographs: Vec::new(),
+        missing_photographs: withheld,
     };
     Ok((contents, hashes))
 }
@@ -898,13 +945,16 @@ fn folded_versions_rendered(
 
 /// Keep the folded Versions a Bundle carried, on the Branch just placed, so
 /// the Translations after it have them to point at (#850). One whose content
-/// is not what its id says, or whose place the chain does not have, is passed
-/// over: it costs a Translation's count and nothing else.
+/// is not what its id says, that names a picture by no Photograph's id, or
+/// whose place the chain does not have, is passed over: it costs a
+/// Translation's count and nothing else.
 fn keep_carried_folds(conn: &Connection, branch_id: &str, record: &Value) -> Result<(), OpError> {
     let failed = |e| OpError::internal(format!("cannot keep a folded Version: {e}"));
     for folded in record["folded_versions"].as_array().into_iter().flatten() {
         let (id, text) = stored_version(&folded["content"]);
-        if folded["version_id"].as_str() != Some(id.as_str()) {
+        if folded["version_id"].as_str() != Some(id.as_str())
+            || bundles::has_a_malformed_photo_link(&folded["content"])
+        {
             continue;
         }
         conn.execute(
@@ -1802,6 +1852,7 @@ fn keep_words_as_new_recipe(
     caller: &Caller,
     cookbook_id: &str,
     words: &Value,
+    brought: &HashSet<String>,
     language: Option<&str>,
     said: impl FnOnce(&str) -> String,
 ) -> Result<Fate, OpError> {
@@ -1815,7 +1866,10 @@ fn keep_words_as_new_recipe(
     } else {
         format!("«{title}»")
     };
-    let Ok(content) = parse_recipe_content(words) else {
+    // Only the pictures the Bundle brought: these words are written anew, so
+    // nothing holds them to a name that shows nothing (#857).
+    let words = with_photo_links_where(words, |hash| Ok(brought.contains(hash)))?;
+    let Ok(content) = parse_recipe_content(&words) else {
         return Ok(Fate::Refused(format!(
             "{named} arrived damaged, and its words could not be read either, \
              so nothing of it was kept"

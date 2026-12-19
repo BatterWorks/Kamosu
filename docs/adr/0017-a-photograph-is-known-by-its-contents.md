@@ -49,6 +49,7 @@ Measured directly from the first Operator's 86-recipe Crouton export ([#5](https
 
 - **Replacing a photograph mints a Version**, and the history says so. Accepted as honest: the picture is part of what you would hand someone.
 - **A Backup taken from Kamosu does not return the bytes that left the phone.** It returns the remade Photograph. Stated here so it is not discovered later.
+- **An id is not a key.** Anybody holding a picture's id can write it into a recipe, so a save takes only the id of a picture its saver may see or uploaded, and anything that is no `p_` and digest is refused before it can become part of a path ([#857](https://github.com/BatterWorks/Kamosu/issues/857)).
 - **The data directory is not browsable.** Photographs sit under names that are their own contents. Anyone wanting readable files runs a **Backup**, a v1 Operation at both doors ([#7](https://github.com/BatterWorks/Kamosu/issues/7)).
 - **Display Copy sizes and format are free to change in v2**, over the library that already exists, without touching a recipe — they are computed-on-top under [ADR 0009](./0009-the-v1-cut-line-is-drawn-at-shape-not-at-features.md). The **Photograph's** own form is stored shape and is not.
 - **31% of real recipes have no photograph**, and ADR 0011 does not say what leads a recipe page when there is none. Handed to [#29](https://github.com/BatterWorks/Kamosu/issues/29) as a requirement.

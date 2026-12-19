@@ -2649,6 +2649,38 @@ pub const MIGRATIONS: &[Migration] = &[
         "#,
         ..Migration::SQL_ONLY
     },
+    Migration {
+        version: 85,
+        description: "what a deleted recipe held, and the pictures a recipe withholds (#857)",
+        sql: r#"
+        -- A cooking a phone held offline names the Lineage and Version it was
+        -- cooked from, and lands there even when the recipe is gone (#537).
+        -- Nothing else says the two belong together once the Branch and its
+        -- chain are deleted, so each delete keeps it here, a Version a
+        -- collapse replaced included. Starts empty: a recipe deleted before
+        -- this left no record of what it held. A migration that gives
+        -- Versions new ids moves this with them.
+        CREATE TABLE deleted_recipe_versions (
+            lineage_id TEXT NOT NULL,
+            version_id TEXT NOT NULL,
+            PRIMARY KEY (lineage_id, version_id)
+        );
+
+        -- A picture a Branch's Versions name and the Branch shows to nobody:
+        -- it arrived in a Bundle that did not carry the picture. Taking the
+        -- name out would change what the Versions are (ADR 0004). The holder
+        -- is that Branch, or a cooking that came to name the picture through
+        -- one. Kept after the Branch is deleted, for the cookings of it.
+        -- `since` tells an upload made to mend it from one made before.
+        CREATE TABLE photographs_withheld (
+            holder_id TEXT NOT NULL,
+            hash      TEXT NOT NULL,
+            since     TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+            PRIMARY KEY (holder_id, hash)
+        );
+        "#,
+        ..Migration::SQL_ONLY
+    },
 ];
 
 /// Migration 41's Rust half: a correction carried forward by a later save.

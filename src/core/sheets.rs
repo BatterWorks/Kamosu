@@ -292,6 +292,7 @@ fn gather_sheet(
     let content: Value = serde_json::from_str(&content)
         .map(content_as_declared)
         .map_err(|e| OpError::internal(format!("a Version's content is unreadable: {e}")))?;
+    let content = without_withheld_photographs(conn, branch_id, &content)?;
     let (version_name, written_at, hand_id): (Option<String>, String, String) = conn
         .query_row(
             "SELECT name, created_at, hand_id FROM branch_versions \

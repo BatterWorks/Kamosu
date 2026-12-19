@@ -502,7 +502,9 @@ pub fn get_job(core: &Core, invocation: &Invocation, input: Value) -> Result<Val
         .and_then(Value::as_str)
         .ok_or_else(|| OpError::bad_request("get_job takes { job_id }"))?;
 
-    let record = core.job(job_id)?.ok_or_else(|| jobs::no_such_job(job_id))?;
+    let record = core
+        .job_read_by(job_id, invocation.caller())?
+        .ok_or_else(|| jobs::no_such_job(job_id))?;
     core.ensure_reads_job(&record, &invocation.caller().cloned(), || {
         jobs::no_such_job(job_id)
     })?;
@@ -1744,7 +1746,7 @@ pub fn import_web_link(
             progress.report(0, None, "fetching the photo".to_string());
         }
         let bytes = crate::web_import::fetch_photo(image_url).ok()?;
-        let stored = core.store_photograph_in_turn(&bytes).ok()?;
+        let stored = core.upload_photograph_in_turn(caller, &bytes).ok()?;
         stored
             .get("photograph_id")
             .and_then(Value::as_str)

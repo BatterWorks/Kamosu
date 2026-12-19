@@ -691,9 +691,10 @@ mod tests {
         let (_dir, core) = a_kamosu();
         let bytes = b"a picture a visitor adds at four in the morning";
         let hash = photographs::hash_bytes(bytes);
-        let file = photographs::photograph_path(&core.data_dir(), &hash);
+        let file = photographs::photograph_path(&core.data_dir(), &hash).unwrap();
         let display =
-            photographs::display_path(&core.data_dir(), &hash, photographs::DisplaySize::Card);
+            photographs::display_path(&core.data_dir(), &hash, photographs::DisplaySize::Card)
+                .unwrap();
         std::fs::create_dir_all(photographs::photographs_dir(&core.data_dir())).unwrap();
         std::fs::create_dir_all(photographs::display_dir(&core.data_dir())).unwrap();
         std::fs::write(&file, bytes).unwrap();
