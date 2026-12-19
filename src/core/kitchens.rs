@@ -415,10 +415,29 @@ fn leaving(
                 params![kitchen_id, target_person_id],
             )
             .map_err(|e| OpError::internal(format!("cannot remove Kitchen member: {e}")))?;
-            Ok(())
+            end_kitchen_invites_of(conn, target_person_id, Some(kitchen_id))
         },
         |_| true,
     )
+}
+
+/// End the Kitchen Invites a Person minted that nobody has opened (#858):
+/// those into `kitchen_id` when they leave it, or every one when their
+/// account ends. Otherwise whoever held the link, the one removed among them,
+/// could still walk in.
+pub(super) fn end_kitchen_invites_of(
+    conn: &Connection,
+    person_id: &str,
+    kitchen_id: Option<&str>,
+) -> Result<(), OpError> {
+    conn.execute(
+        "UPDATE kitchen_invites SET ended_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') \
+          WHERE created_by = ?1 AND (?2 IS NULL OR kitchen_id = ?2) \
+            AND used_at IS NULL AND ended_at IS NULL",
+        params![person_id, kitchen_id],
+    )
+    .map_err(|e| OpError::internal(format!("cannot end their Kitchen Invites: {e}")))?;
+    Ok(())
 }
 
 /// One Kitchen, as the Person asking sees it: their own Nickname (never

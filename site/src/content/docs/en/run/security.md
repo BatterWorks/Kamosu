@@ -131,12 +131,12 @@ Every Operator's record:
 
 | Event | When |
 | --- | --- |
-| `house_notes_changed`, `public_address_changed` | |
+| `house_notes_changed`, `public_address_changed` | The address is noted whether it was set in Settings or with an Operator's first Share Link. |
 | `operator_raised`, `operator_stood_down` | `subject` is the Person. A Person who joins through an Operator Invite is noted as raised, with no `person`. |
 | `account_disabled`, `account_enabled`, `account_deleted` | `subject` is the Person. Enabling an account already enabled notes nothing. |
 | `operator_key_minted` | Recorded beside its Person's `access_key_minted`, which is the one line written. The row names the Session that minted it. |
 | `sign_in_crowd` | Sign-ins refused because too many passwords were waiting to be checked at once: most likely a crowd of guesses at made-up names. One row while it lasts, ended by an hour with none. A line is written when it starts, then once a minute with the count so far while refusals keep coming, the last within a minute of the final refusal. A restart loses the refusals of its last minute. |
-| `runner_key_minted`, `runner_key_revoked` | A Runner Key a recovery link ended is `runner_key_revoked` by the recovered Person, through the Session the link opened (#378). |
+| `runner_key_minted`, `runner_key_revoked` | A Runner Key a recovery link ended is `runner_key_revoked` by the recovered Person, through the Session the link opened (#378). One that ended because its maker stood down, or their account was disabled or deleted, is `runner_key_revoked` by whoever did that (#858). One ended by the upgrade that brought this in has no `person`, and no line. |
 | `backup_fetched` | A Backup's archive was downloaded. It holds every password hash on the instance. |
 | `backups_resumed` | An Operator said a restore was settled, so the Backups carry on and the newer ones go as fresh ones replace them. See [Backups and where the data lives](/en/run/backups/#after-restoring). |
 | `invite_revoked` | An Invite that makes an account was revoked before it was used. It says whether it would have made an Operator. |

@@ -733,6 +733,24 @@ describe("This instance's pages", () => {
 		expect(within(you).getByRole('button', { name: 'Stand down' })).toBeInTheDocument();
 	});
 
+	it('says what standing an Operator down ends, and asks first (#858)', async () => {
+		const { kamosu } = renderScreen(People, {
+			...quiet,
+			set_operator: { name: 'Stéphane', is_operator: false },
+		});
+		const asked = () => kamosu.calls.filter((call) => call.operation === 'set_operator');
+
+		const you = await openPerson('Stéphane');
+		await fireEvent.click(within(you).getByRole('button', { name: 'Stand down' }));
+		const sheet = await screen.findByRole('dialog', { name: 'Stand Stéphane down?' });
+		expect(sheet).toHaveTextContent(/Runner Keys they made end at once/);
+		expect(asked()).toHaveLength(0);
+
+		await fireEvent.click(within(sheet).getByRole('button', { name: 'Stand down' }));
+		expect(asked().map((call) => call.input)).toEqual([{ name: 'Stéphane', is_operator: false }]);
+		await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+	});
+
 	it('mints an Invite that carries whether they arrive as an Operator', async () => {
 		const { kamosu } = renderScreen(People, {
 			...quiet,

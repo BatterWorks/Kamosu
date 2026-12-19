@@ -135,7 +135,8 @@ on each machine you check from.
 ## 4. Tell Kamosu its address
 
 Kamosu builds every link it gives out, an invite, a Share Link, a recovery
-link, on its *public address*, and passkeys work only there. Set it once.
+link, on its *public address*, and passkeys work only there. Only an Operator
+sets it, and until one has, nobody else can make a Share Link. Set it once.
 
 Open Kamosu at its new `https://` address, sign in, and go to
 **Settings › Public address**. Type the address, such as

@@ -86,7 +86,7 @@ export type MintInviteOutput = {
 	url: string | null;
 };
 
-/** Disable an account so it can no longer obtain a Credential. */
+/** Disable an account so it can no longer obtain a Credential. Its Sessions, Access Keys, Runner Keys, Calendar Link and unopened Kitchen Invites end, and stay ended if it is enabled again. */
 export type DisableAccountInput = {
 	name: string;
 };
@@ -95,7 +95,7 @@ export type DisableAccountOutput = {
 	disabled: boolean;
 };
 
-/** Enable a disabled account again. Its password and passkeys sign in once more; the Sessions, Access Keys and Calendar Link the disable ended stay ended. */
+/** Enable a disabled account again. Its password and passkeys sign in once more; the Sessions, Access Keys, Runner Keys, Calendar Link and Kitchen Invites the disable ended stay ended. */
 export type EnableAccountInput = {
 	name: string;
 };
@@ -145,7 +145,7 @@ export type RevokeAccountLinkOutput = {
 	revoked: boolean;
 };
 
-/** Make a Person an Operator, or stop them being one. The last Operator cannot be demoted (ADR 0007): an instance with nobody to administer it can never get one back, so the refusal is the point rather than a nicety. */
+/** Make a Person an Operator, or stop them being one. The last Operator cannot be demoted (ADR 0007): an instance with nobody to administer it can never get one back, so the refusal is the point rather than a nicety. Standing one down ends the Runner Keys they minted, and those minted before Kamosu kept who mints them. */
 export type SetOperatorInput = {
 	is_operator: boolean;
 	name: string;
@@ -466,7 +466,7 @@ export type SetKeyAgentChoiceOutput = {
 	everything_to_agent: boolean;
 };
 
-/** End one of your Access Keys. */
+/** End one of your Access Keys. An agent's Job it asked for that still waits or is being worked is cancelled. */
 export type RevokeAccessKeyInput = {
 	access_key_id: string;
 };
@@ -657,7 +657,7 @@ export type SetKitchenNicknameOutput = {
 	nickname: string | null;
 };
 
-/** Mint a one-use Invite for another Person to this Kitchen. It lets them join it. Any member may. */
+/** Mint a one-use Invite for another Person to this Kitchen. It lets them join it. Any member may. It ends unopened when you leave the Kitchen. */
 export type InviteToKitchenInput = {
 	kitchen_id: string;
 };
@@ -3470,7 +3470,7 @@ export type GetThreadOutput = {
 	}[];
 };
 
-/** Turn a Recipe's Share Link on, and answer the link. One permanent address per Recipe, named after it as it is called now, never expiring, freely passed on. Asking twice for a Recipe already shared answers the link it already has rather than minting a second one, with its `url` again. The instance's public address is asked for at the first Share Link and stored once; a link is kept as a token rather than a URL, so `url` is always built against the address stored now. */
+/** Turn a Recipe's Share Link on, and answer the link. One permanent address per Recipe, named after it as it is called now, never expiring, freely passed on. Asking twice for a Recipe already shared answers the link it already has rather than minting a second one, with its `url` again. The instance's public address is asked for at the first Share Link and stored once, from an Operator alone: while none is set, anyone else is refused with reason `ask_an_operator`. A link is kept as a token rather than a URL, so `url` is always built against the address stored now. */
 export type ShareRecipeInput = {
 	branch_id: string;
 	public_address?: string;
@@ -8004,7 +8004,7 @@ export const CATALOGUE = [
 					"type": "boolean"
 				},
 				"kitchen_id": {
-					"description": "One of your own Kitchens, which the newcomer joins with their account. Omit for none.",
+					"description": "One of your own Kitchens, which the newcomer joins with their account if you are still in it then. Omit for none.",
 					"type": "string"
 				}
 			},
@@ -8039,7 +8039,7 @@ export const CATALOGUE = [
 	},
 	{
 		"name": "disable_account",
-		"summary": "Disable an account so it can no longer obtain a Credential.",
+		"summary": "Disable an account so it can no longer obtain a Credential. Its Sessions, Access Keys, Runner Keys, Calendar Link and unopened Kitchen Invites end, and stay ended if it is enabled again.",
 		"permission": "operator",
 		"kind": "immediate",
 		"input_schema": {
@@ -8069,7 +8069,7 @@ export const CATALOGUE = [
 	},
 	{
 		"name": "enable_account",
-		"summary": "Enable a disabled account again. Its password and passkeys sign in once more; the Sessions, Access Keys and Calendar Link the disable ended stay ended.",
+		"summary": "Enable a disabled account again. Its password and passkeys sign in once more; the Sessions, Access Keys, Runner Keys, Calendar Link and Kitchen Invites the disable ended stay ended.",
 		"permission": "operator",
 		"kind": "immediate",
 		"input_schema": {
@@ -8257,7 +8257,7 @@ export const CATALOGUE = [
 	},
 	{
 		"name": "set_operator",
-		"summary": "Make a Person an Operator, or stop them being one. The last Operator cannot be demoted (ADR 0007): an instance with nobody to administer it can never get one back, so the refusal is the point rather than a nicety.",
+		"summary": "Make a Person an Operator, or stop them being one. The last Operator cannot be demoted (ADR 0007): an instance with nobody to administer it can never get one back, so the refusal is the point rather than a nicety. Standing one down ends the Runner Keys they minted, and those minted before Kamosu kept who mints them.",
 		"permission": "operator",
 		"kind": "immediate",
 		"input_schema": {
@@ -9615,7 +9615,7 @@ export const CATALOGUE = [
 	},
 	{
 		"name": "revoke_access_key",
-		"summary": "End one of your Access Keys.",
+		"summary": "End one of your Access Keys. An agent's Job it asked for that still waits or is being worked is cancelled.",
 		"permission": "person",
 		"kind": "immediate",
 		"input_schema": {
@@ -10435,7 +10435,7 @@ export const CATALOGUE = [
 	},
 	{
 		"name": "invite_to_kitchen",
-		"summary": "Mint a one-use Invite for another Person to this Kitchen. It lets them join it. Any member may.",
+		"summary": "Mint a one-use Invite for another Person to this Kitchen. It lets them join it. Any member may. It ends unopened when you leave the Kitchen.",
 		"permission": "person",
 		"kind": "immediate",
 		"input_schema": {
@@ -24902,7 +24902,7 @@ export const CATALOGUE = [
 	},
 	{
 		"name": "share_recipe",
-		"summary": "Turn a Recipe's Share Link on, and answer the link. One permanent address per Recipe, named after it as it is called now, never expiring, freely passed on. Asking twice for a Recipe already shared answers the link it already has rather than minting a second one, with its `url` again. The instance's public address is asked for at the first Share Link and stored once; a link is kept as a token rather than a URL, so `url` is always built against the address stored now.",
+		"summary": "Turn a Recipe's Share Link on, and answer the link. One permanent address per Recipe, named after it as it is called now, never expiring, freely passed on. Asking twice for a Recipe already shared answers the link it already has rather than minting a second one, with its `url` again. The instance's public address is asked for at the first Share Link and stored once, from an Operator alone: while none is set, anyone else is refused with reason `ask_an_operator`. A link is kept as a token rather than a URL, so `url` is always built against the address stored now.",
 		"permission": "person",
 		"kind": "immediate",
 		"input_schema": {
@@ -24912,7 +24912,7 @@ export const CATALOGUE = [
 					"type": "string"
 				},
 				"public_address": {
-					"description": "Where this instance is reachable from outside, e.g. https://kamosu.example.com — asked at the first Share Link and stored once. Ignored where an address is already stored; `set_public_address` is how one is changed.",
+					"description": "Where this instance is reachable from outside, e.g. https://kamosu.example.com — asked at the first Share Link and stored once, and only an Operator's is stored. Ignored where an address is already stored; `set_public_address` is how one is changed.",
 					"type": "string"
 				}
 			},
@@ -41821,9 +41821,9 @@ export interface KamosuClient {
 	listAccounts(input?: ListAccountsInput): Promise<Answer<'list_accounts'>>;
 	/** Mint a one-use Invite link for a new Person. */
 	mintInvite(input: MintInviteInput): Promise<Answer<'mint_invite'>>;
-	/** Disable an account so it can no longer obtain a Credential. */
+	/** Disable an account so it can no longer obtain a Credential. Its Sessions, Access Keys, Runner Keys, Calendar Link and unopened Kitchen Invites end, and stay ended if it is enabled again. */
 	disableAccount(input: DisableAccountInput): Promise<Answer<'disable_account'>>;
-	/** Enable a disabled account again. Its password and passkeys sign in once more; the Sessions, Access Keys and Calendar Link the disable ended stay ended. */
+	/** Enable a disabled account again. Its password and passkeys sign in once more; the Sessions, Access Keys, Runner Keys, Calendar Link and Kitchen Invites the disable ended stay ended. */
 	enableAccount(input: EnableAccountInput): Promise<Answer<'enable_account'>>;
 	/** Delete an account while preserving its Hand in history. The Person's name is freed for somebody new to sign in with; what they wrote keeps their Hand and the name they had. Disabling an account keeps the name. */
 	deleteAccount(input: DeleteAccountInput): Promise<Answer<'delete_account'>>;
@@ -41833,7 +41833,7 @@ export interface KamosuClient {
 	listAccountLinks(input?: ListAccountLinksInput): Promise<Answer<'list_account_links'>>;
 	/** Revoke a live Invite or recovery link. Name it by the id list_account_links gives it. Nobody can spend it after. */
 	revokeAccountLink(input: RevokeAccountLinkInput): Promise<Answer<'revoke_account_link'>>;
-	/** Make a Person an Operator, or stop them being one. The last Operator cannot be demoted (ADR 0007): an instance with nobody to administer it can never get one back, so the refusal is the point rather than a nicety. */
+	/** Make a Person an Operator, or stop them being one. The last Operator cannot be demoted (ADR 0007): an instance with nobody to administer it can never get one back, so the refusal is the point rather than a nicety. Standing one down ends the Runner Keys they minted, and those minted before Kamosu kept who mints them. */
 	setOperator(input: SetOperatorInput): Promise<Answer<'set_operator'>>;
 	/** Take away Photographs nothing has pointed at for a week. Their Display Copies go with them. Runs daily on its own; this asks for it now. */
 	sweepPhotographs(input?: SweepPhotographsInput): Promise<Answer<'sweep_photographs'>>;
@@ -41881,7 +41881,7 @@ export interface KamosuClient {
 	setAgentChoice(input: SetAgentChoiceInput): Promise<Answer<'set_agent_choice'>>;
 	/** Set where what one of your Add-only keys adds goes. To the agent every time, or only what Kamosu cannot read on its own, changed without the phone that holds it. */
 	setKeyAgentChoice(input: SetKeyAgentChoiceInput): Promise<Answer<'set_key_agent_choice'>>;
-	/** End one of your Access Keys. */
+	/** End one of your Access Keys. An agent's Job it asked for that still waits or is being worked is cancelled. */
 	revokeAccessKey(input: RevokeAccessKeyInput): Promise<Answer<'revoke_access_key'>>;
 	/** Read your own Security Record, newest first. It holds each time you signed in and how, wrong passwords at your name counted as one row per run, passkeys added and removed, your password changed, Access Keys minted and ended, and Sessions ended. Each row names the Session or key it is about, never an address. Kept for `kept_for_days` days. What to look for: a sign-in on a device you do not know, wrong passwords you did not type, or a key you did not mint. End that Session or key and change your password. */
 	listSecurityRecord(input?: ListSecurityRecordInput): Promise<Answer<'list_security_record'>>;
@@ -41905,7 +41905,7 @@ export interface KamosuClient {
 	renameKitchen(input: RenameKitchenInput): Promise<Answer<'rename_kitchen'>>;
 	/** Set this member's own private Nickname for a Kitchen. Nobody else sees it. An absent or empty Nickname clears it. */
 	setKitchenNickname(input: SetKitchenNicknameInput): Promise<Answer<'set_kitchen_nickname'>>;
-	/** Mint a one-use Invite for another Person to this Kitchen. It lets them join it. Any member may. */
+	/** Mint a one-use Invite for another Person to this Kitchen. It lets them join it. Any member may. It ends unopened when you leave the Kitchen. */
 	inviteToKitchen(input: InviteToKitchenInput): Promise<Answer<'invite_to_kitchen'>>;
 	/** Open a Kitchen Invite: join the Kitchen it names. Spent on use. */
 	acceptKitchenInvite(input: AcceptKitchenInviteInput): Promise<Answer<'accept_kitchen_invite'>>;
@@ -42023,7 +42023,7 @@ export interface KamosuClient {
 	getRecipe(input: GetRecipeInput): Promise<Answer<'get_recipe'>>;
 	/** Read the Thread: every Branch of one Lineage you may see. It holds every Version of every Branch of the Lineage this Person can see, oldest first per Branch, with every Attempt hanging off it. An Attempt's eaten_version_id is the Version its rating is about: the As Cooked once that was kept as a Version, otherwise the Version it started from. Its person_name is who cooked, and mine says whether that is you. branch_id is only the entry point: any Branch of the Lineage answers the same Thread, and title is what the recipe is called on that Branch. */
 	getThread(input: GetThreadInput): Promise<Answer<'get_thread'>>;
-	/** Turn a Recipe's Share Link on, and answer the link. One permanent address per Recipe, named after it as it is called now, never expiring, freely passed on. Asking twice for a Recipe already shared answers the link it already has rather than minting a second one, with its `url` again. The instance's public address is asked for at the first Share Link and stored once; a link is kept as a token rather than a URL, so `url` is always built against the address stored now. */
+	/** Turn a Recipe's Share Link on, and answer the link. One permanent address per Recipe, named after it as it is called now, never expiring, freely passed on. Asking twice for a Recipe already shared answers the link it already has rather than minting a second one, with its `url` again. The instance's public address is asked for at the first Share Link and stored once, from an Operator alone: while none is set, anyone else is refused with reason `ask_an_operator`. A link is kept as a token rather than a URL, so `url` is always built against the address stored now. */
 	shareRecipe(input: ShareRecipeInput): Promise<Answer<'share_recipe'>>;
 	/** End a Recipe's Share Link. Permanent: the link stops working and turning sharing back on mints a new one, so a withdrawn link stays dead. It reaches no copy already sent, and Kamosu says so rather than letting that be discovered. Answers `shared: false` and no `url`. */
 	endShareLink(input: EndShareLinkInput): Promise<Answer<'end_share_link'>>;

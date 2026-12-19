@@ -23,6 +23,9 @@ Open the recipe and tap **Share**, beside **Plan** and **Shopping list**.
 
 ![Share this recipe on a phone: Make a link anyone can open, even without Kamosu, Make a link, Send it as a PDF with Open the PDF, and Move it to another Kamosu with Save the file](../pictures/share-a-recipe/share.png)
 
+If it says the link needs a public address, ask whoever runs your Kamosu to
+set one, under **Settings › Public address**.
+
 Kamosu says what anyone with the link will see: the recipe with its photos,
 and every earlier version, with its notes and who wrote them. It never shows
 your cooking diary. Tap **Make the link**.
@@ -62,6 +65,10 @@ Open the recipe, then **Share**. Under **Stop sharing**, tap
 Anyone you sent it to can no longer open it. A copy someone already saved
 stays with them. If you make a link again later, it has a new address, so the
 old one stays dead.
+
+A recipe has one link, whoever in your Kitchen made it. It goes on working if
+that person leaves the Kitchen, and **Share** says who made it, so anyone who
+sees the recipe can end it.
 
 ## Move it to another Kamosu
 

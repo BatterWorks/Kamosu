@@ -474,10 +474,11 @@ fn a_shared_recipe(app: &support::TestApp, key: &str) -> (String, String) {
         .expect("a Branch")
         .to_string();
 
+    support::give_an_address(app);
     let (status, shared) = app.post_op(
         "share_recipe",
         Some(key),
-        &json!({ "branch_id": branch_id, "public_address": "https://kamosu.example" }).to_string(),
+        &json!({ "branch_id": branch_id }).to_string(),
     );
     assert_eq!(status, 200, "{shared}");
     let token = shared["result"]["url"]
@@ -1482,6 +1483,7 @@ fn answer(
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_refusal_never_says_whether_another_household_here_holds_the_thing() {
     let app = support::spawn_app();
+    support::give_an_address(&app);
     let marc = a_household(&app, "Marc");
     let nadia = a_household(&app, "Nadia");
 
@@ -1618,10 +1620,7 @@ async fn a_refusal_never_says_whether_another_household_here_holds_the_thing() {
             "set_related_recipe",
             json!({ "related_branch_id": her_other_recipe, "related": true }),
         ),
-        (
-            "share_recipe",
-            json!({ "public_address": "https://kamosu.example" }),
-        ),
+        ("share_recipe", json!({})),
         ("end_share_link", json!({})),
         ("get_share_link", json!({})),
         ("export_bundle", json!({})),
@@ -2037,14 +2036,12 @@ async fn a_kitchen_mate_may_see_and_cook_a_recipe_and_change_none_of_it() {
 
     // What seeing allows still answers: reading, cooking, sharing, shopping
     // and translating, the last of them, and a save, into her own Cookbook.
+    support::give_an_address(&app);
     let allowed: Vec<(&str, serde_json::Value)> = vec![
         ("get_recipe", json!({ "branch_id": his_recipe })),
         ("get_thread", json!({ "branch_id": his_recipe })),
         ("start_attempt", json!({ "branch_id": his_recipe })),
-        (
-            "share_recipe",
-            json!({ "branch_id": his_recipe, "public_address": "https://kamosu.example" }),
-        ),
+        ("share_recipe", json!({ "branch_id": his_recipe })),
         ("add_to_shopping_list", json!({ "branch_id": his_recipe })),
         ("export_bundle", json!({ "branch_id": his_recipe })),
         (
@@ -2626,10 +2623,11 @@ async fn a_photograph_is_seen_only_by_whoever_can_already_see_it() {
     // --- The Share Link is its own route with its own check, untouched: a
     // stranger with a live link reads the shared recipe's picture, and an
     // ended link refuses.
+    support::give_an_address(&app);
     let (status, shared) = app.post_op(
         "share_recipe",
         Some(&marc.key),
-        &json!({ "branch_id": recipe, "public_address": "https://kamosu.example" }).to_string(),
+        &json!({ "branch_id": recipe }).to_string(),
     );
     assert_eq!(status, 200, "{shared}");
     let token = shared["result"]["url"]
@@ -2874,10 +2872,11 @@ async fn a_photo_link_reaches_no_file_but_a_photograph() {
             "a Bundle carried a file that is no Photograph"
         );
     }
+    support::give_an_address(&app);
     let (status, shared) = app.post_op(
         "share_recipe",
         Some(&lucia.key),
-        &json!({ "branch_id": recipe, "public_address": "https://kamosu.example" }).to_string(),
+        &json!({ "branch_id": recipe }).to_string(),
     );
     assert_eq!(status, 200, "{shared}");
     let token = shared["result"]["url"]
@@ -3145,11 +3144,8 @@ async fn a_bundle_short_of_a_picture_opens_no_one_elses() {
         "a recipe that withholds the picture lets another name it"
     );
 
-    let shared = done(
-        "share_recipe",
-        &nadia.key,
-        json!({ "branch_id": recipe, "public_address": "https://kamosu.example" }),
-    );
+    support::give_an_address(&app);
+    let shared = done("share_recipe", &nadia.key, json!({ "branch_id": recipe }));
     let token = shared["url"].as_str().unwrap().rsplit('/').next().unwrap();
     let (status, _, _) = app.get_bytes(&format!("/s/{token}/photo/{marcs}"), None);
     assert_eq!(status, 404, "a Share Link hands out Marc's picture");
@@ -4509,4 +4505,433 @@ async fn slow_strangers_hold_up_only_other_strangers() {
 
     let let_go = read_raw(holding);
     assert_eq!(let_go.status, 408, "{}", let_go.body);
+}
+
+// --- What somebody made ends with their place here (#858) --------------------
+
+/// Somebody invited by the Operator and signed in at the web door: their
+/// Session's Secret. `kitchen_id` is one the Invite brings them into.
+fn joined_by_invite(
+    app: &support::TestApp,
+    operator: &str,
+    name: &str,
+    kitchen_id: Option<&str>,
+) -> String {
+    let input = match kitchen_id {
+        Some(kitchen_id) => json!({ "kitchen_id": kitchen_id }),
+        None => json!({}),
+    };
+    let invite = done(app, operator, "mint_invite", input);
+    redeemed(app, &invite, name)
+}
+
+/// The Session an Invite's newcomer signs in with.
+fn redeemed(app: &support::TestApp, invite: &Value, name: &str) -> String {
+    let joined = app.post_auth_response(
+        "/auth/invite",
+        &json!({
+            "link": invite["link"],
+            "name": name,
+            "password": "a password only its person knows",
+            "session_name": "their browser",
+        })
+        .to_string(),
+    );
+    assert_eq!(joined.status, 200, "{}", joined.text());
+    support::session_cookie_secret(&joined)
+}
+
+/// What an Operation answers, which has to be done.
+fn done(app: &support::TestApp, secret: &str, operation: &str, input: Value) -> Value {
+    let (status, answered) = app.post_op(operation, Some(secret), &input.to_string());
+    assert_eq!(status, 200, "{operation}: {answered}");
+    answered["result"].clone()
+}
+
+/// The Operator's Session, which some Operations ask for.
+fn operators_session(app: &support::TestApp) -> String {
+    operator(app);
+    let signed_in = app.post_auth_response(
+        "/auth/login",
+        &login_as_the_operator("a password only its person knows"),
+    );
+    assert_eq!(signed_in.status, 200, "{}", signed_in.text());
+    support::session_cookie_secret(&signed_in)
+}
+
+/// How many Kitchens a Person cooks in.
+fn kitchens_of(app: &support::TestApp, secret: &str) -> usize {
+    done(app, secret, "list_kitchens", json!({}))["kitchens"]
+        .as_array()
+        .expect("their Kitchens")
+        .len()
+}
+
+/// The rows of the Operators' Security Record for one event, newest first.
+fn recorded(app: &support::TestApp, operator: &str, event: &str) -> Vec<Value> {
+    done(app, operator, "list_instance_security_record", json!({}))["events"]
+        .as_array()
+        .expect("the record")
+        .iter()
+        .filter(|row| row["event"] == event)
+        .cloned()
+        .collect()
+}
+
+/// **Only an Operator gives the instance its address**, whichever Operation
+/// carries it: recovery links, Invites and passkeys are built on it. A cook's
+/// is refused and stored nowhere, an Operator's ordinary Access Key's too.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn only_an_operator_gives_the_instance_its_address_by_sharing() {
+    let app = support::spawn_app();
+    let session = operators_session(&app);
+    let mum = joined_by_invite(&app, &session, "Mum", None);
+    let ordinary = done(
+        &app,
+        &session,
+        "mint_access_key",
+        json!({ "name": "an agent" }),
+    );
+    let ordinary = ordinary["secret"].as_str().expect("a Secret").to_string();
+    let recipe_of = |secret: &str| {
+        done(&app, secret, "create_recipe", json!({ "title": "Tarte" }))["branch_id"].clone()
+    };
+    let (hers, his) = (recipe_of(&mum), recipe_of(&session));
+
+    for (secret, branch_id) in [(&mum, &hers), (&ordinary, &his)] {
+        for input in [
+            json!({ "branch_id": branch_id, "public_address": "https://elsewhere.example" }),
+            json!({ "branch_id": branch_id, "public_address": "no address at all" }),
+            json!({ "branch_id": branch_id }),
+        ] {
+            let (status, refused) = app.post_op("share_recipe", Some(secret), &input.to_string());
+            assert_eq!(status, 400, "{refused}");
+            assert_eq!(refused["error"]["reason"], json!("ask_an_operator"));
+        }
+    }
+    let address =
+        || done(&app, &session, "get_public_address", json!({}))["public_address"].clone();
+    assert_eq!(address(), Value::Null);
+    assert!(recorded(&app, &session, "public_address_changed").is_empty());
+
+    done(
+        &app,
+        &session,
+        "share_recipe",
+        json!({ "branch_id": his, "public_address": "https://kamosu.example" }),
+    );
+    assert_eq!(address(), json!("https://kamosu.example"));
+    let rows = recorded(&app, &session, "public_address_changed");
+    assert_eq!(rows.len(), 1, "{rows:?}");
+    assert_eq!(rows[0]["by"], json!("Stéphane"));
+    assert_eq!(
+        rows[0]["detail"]["address"],
+        json!("https://kamosu.example")
+    );
+
+    // Once there is one, anybody shares, and an address they send is ignored.
+    let shared = done(
+        &app,
+        &mum,
+        "share_recipe",
+        json!({ "branch_id": hers, "public_address": "https://elsewhere.example" }),
+    );
+    assert!(
+        shared["url"]
+            .as_str()
+            .is_some_and(|url| url.starts_with("https://kamosu.example/s/")),
+        "{shared}"
+    );
+    assert_eq!(address(), json!("https://kamosu.example"));
+    assert_eq!(recorded(&app, &session, "public_address_changed").len(), 1);
+}
+
+/// **A Kitchen Invite ends with its maker's place in the Kitchen**, removed,
+/// gone of their own accord, disabled or deleted. Theirs into another Kitchen
+/// and everybody else's stay.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_kitchen_invite_ends_when_its_maker_leaves() {
+    for how in ["removed", "left", "disabled", "deleted"] {
+        let app = support::spawn_app();
+        let session = operators_session(&app);
+        let family = done(
+            &app,
+            &session,
+            "create_kitchen",
+            json!({ "name": "Family" }),
+        )["id"]
+            .as_str()
+            .expect("a Kitchen")
+            .to_string();
+        let mum = joined_by_invite(&app, &session, "Mum", Some(&family));
+        let newcomer = joined_by_invite(&app, &session, "Nadia", None);
+        let friends =
+            done(&app, &mum, "create_kitchen", json!({ "name": "Friends" }))["id"].clone();
+        let invite = |secret: &str, kitchen: &Value| {
+            done(
+                &app,
+                secret,
+                "invite_to_kitchen",
+                json!({ "kitchen_id": kitchen }),
+            )["secret"]
+                .clone()
+        };
+        let hers = invite(&mum, &json!(family));
+        let elsewhere = invite(&mum, &friends);
+        let his = invite(&session, &json!(family));
+
+        let mum_id = done(&app, &mum, "get_person", json!({}))["person_id"].clone();
+        let leaves = json!({ "kitchen_id": family, "person_id": mum_id });
+        match how {
+            "removed" => {
+                // Looking at what leaving would cost ends nothing.
+                done(&app, &session, "preview_leaving_kitchen", leaves.clone());
+                let read = json!({ "secret": hers });
+                done(&app, &newcomer, "read_kitchen_invite", read);
+                done(&app, &session, "remove_kitchen_member", leaves)
+            }
+            "left" => done(&app, &mum, "remove_kitchen_member", leaves),
+            "disabled" => done(&app, &session, "disable_account", json!({ "name": "Mum" })),
+            _ => done(&app, &session, "delete_account", json!({ "name": "Mum" })),
+        };
+
+        let opens = |who: &str, secret: &Value| {
+            let input = json!({ "secret": secret }).to_string();
+            app.post_op("accept_kitchen_invite", Some(who), &input).0
+        };
+        if matches!(how, "removed" | "left") {
+            assert_eq!(opens(&mum, &hers), 401, "{how}: she walks back in");
+            assert_eq!(opens(&newcomer, &elsewhere), 200, "{how}");
+        } else {
+            assert_eq!(opens(&newcomer, &elsewhere), 401, "{how}");
+        }
+        assert_eq!(opens(&newcomer, &hers), 401, "{how}");
+        assert_eq!(opens(&newcomer, &his), 200, "{how}");
+    }
+}
+
+/// **An Invite that makes an account fills a Kitchen only while its maker
+/// cooks there.** The account is made all the same.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_account_invite_joins_a_kitchen_only_while_its_maker_is_in_it() {
+    let app = support::spawn_app();
+    let session = operators_session(&app);
+    let marie = joined_by_invite(&app, &session, "Marie", None);
+    let raise = json!({ "name": "Marie", "is_operator": true });
+    done(&app, &session, "set_operator", raise);
+    let marie_id = done(&app, &marie, "get_person", json!({}))["person_id"].clone();
+
+    let family = done(&app, &marie, "create_kitchen", json!({ "name": "Family" }))["id"].clone();
+    let into_family = || done(&app, &marie, "mint_invite", json!({ "kitchen_id": family }));
+    let while_there = into_family();
+    let (after_leaving, after_disabling) = (into_family(), into_family());
+    let after_deleting = into_family();
+
+    let tom = redeemed(&app, &while_there, "Tom");
+    assert_eq!(kitchens_of(&app, &tom), 1);
+
+    let leaves = json!({ "kitchen_id": family, "person_id": marie_id });
+    done(&app, &marie, "remove_kitchen_member", leaves);
+    assert_eq!(kitchens_of(&app, &redeemed(&app, &after_leaving, "Léa")), 0);
+
+    // In it again, and then her account is closed to her.
+    let back = done(
+        &app,
+        &tom,
+        "invite_to_kitchen",
+        json!({ "kitchen_id": family }),
+    );
+    done(
+        &app,
+        &marie,
+        "accept_kitchen_invite",
+        json!({ "secret": back["secret"] }),
+    );
+    done(
+        &app,
+        &session,
+        "disable_account",
+        json!({ "name": "Marie" }),
+    );
+    assert_eq!(
+        kitchens_of(&app, &redeemed(&app, &after_disabling, "Olga")),
+        0
+    );
+    done(&app, &session, "delete_account", json!({ "name": "Marie" }));
+    assert_eq!(
+        kitchens_of(&app, &redeemed(&app, &after_deleting, "Inès")),
+        0
+    );
+}
+
+/// **A Runner Key ends with its maker's place**, stood down, disabled or
+/// deleted, and every Operator's record names it. The Job it held waits
+/// again, and another Operator's key works on.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_runner_key_ends_when_its_maker_does() {
+    for (operation, input) in [
+        (
+            "set_operator",
+            json!({ "name": "Marie", "is_operator": false }),
+        ),
+        ("disable_account", json!({ "name": "Marie" })),
+        ("delete_account", json!({ "name": "Marie" })),
+    ] {
+        let app = support::spawn_app();
+        let session = operators_session(&app);
+        let marie = joined_by_invite(&app, &session, "Marie", None);
+        let raise = json!({ "name": "Marie", "is_operator": true });
+        done(&app, &session, "set_operator", raise);
+        let key = |secret: &str, name: &str| {
+            done(&app, secret, "mint_runner_key", json!({ "name": name }))["secret"]
+                .as_str()
+                .expect("a Secret")
+                .to_string()
+        };
+        let hers = key(&marie, "Marie's Runner");
+        let his = key(&session, "the kitchen's Runner");
+        // From before Kamosu kept who makes one, so it may be hers (#378).
+        let unrecorded = app
+            .core
+            .mint_runner_key(None, "from before")
+            .expect("a Runner Key")
+            .secret;
+        let job = done(
+            &app,
+            &session,
+            "import_by_agent",
+            json!({ "text": "Fig tart\n4 figs" }),
+        )["job_id"]
+            .clone();
+        let asks = |secret: &str| {
+            let version = json!({ "runner_version": env!("CARGO_PKG_VERSION"), "ask": "one" });
+            app.post_op("ask_for_work", Some(secret), &version.to_string())
+        };
+        let (status, work) = asks(&hers);
+        assert_eq!(status, 200, "{work}");
+        assert_eq!(work["result"]["job"]["job_id"], job, "{work}");
+
+        done(&app, &session, operation, input);
+
+        assert_eq!(asks(&hers).0, 401, "{operation}");
+        assert_eq!(asks(&unrecorded).0, 401, "{operation}");
+        let (status, work) = asks(&his);
+        assert_eq!(status, 200, "{work}");
+        assert_eq!(work["result"]["job"]["job_id"], job, "{operation}: {work}");
+        let rows = recorded(&app, &session, "runner_key_revoked");
+        let mut names: Vec<&str> = rows
+            .iter()
+            .filter_map(|row| row["detail"]["runner_key"].as_str())
+            .collect();
+        names.sort_unstable();
+        assert_eq!(names, ["Marie's Runner", "from before"], "{operation}");
+        assert!(
+            rows.iter().all(|row| row["by"] == "Stéphane"),
+            "{operation}: {rows:?}"
+        );
+    }
+}
+
+/// **A Share Link outlives its maker's place in the Kitchen, on purpose**
+/// (ADR 0026, as amended by #858): the recipe has one link whoever made it,
+/// and whoever writes the recipe reads who made it and ends it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_share_link_stays_when_its_maker_goes_and_the_writer_ends_it() {
+    let app = support::spawn_app();
+    let session = operators_session(&app);
+    let family = done(
+        &app,
+        &session,
+        "create_kitchen",
+        json!({ "name": "Family" }),
+    )["id"]
+        .clone();
+    let mum = joined_by_invite(&app, &session, "Mum", family.as_str());
+    let mum_id = done(&app, &mum, "get_person", json!({}))["person_id"].clone();
+    let recipe = done(&app, &session, "create_recipe", json!({ "title": "Tarte" }));
+    let named = json!({ "branch_id": recipe["branch_id"] });
+    done(
+        &app,
+        &session,
+        "set_public_address",
+        json!({ "public_address": "https://kamosu.example" }),
+    );
+    let link = done(&app, &mum, "share_recipe", named.clone())["url"].clone();
+    // He shares it too, and is handed the link she made.
+    assert_eq!(
+        done(&app, &session, "share_recipe", named.clone())["url"],
+        link
+    );
+    let path = link
+        .as_str()
+        .and_then(|url| url.strip_prefix("https://kamosu.example"))
+        .expect("a link")
+        .to_string();
+
+    done(
+        &app,
+        &session,
+        "remove_kitchen_member",
+        json!({ "kitchen_id": family, "person_id": mum_id }),
+    );
+    assert_eq!(app.get(&format!("{path}/bundle")).0, 200);
+    let seen = done(&app, &session, "get_share_link", named.clone());
+    assert_eq!(seen["shared_by"], json!("Mum"), "{seen}");
+    // She no longer sees the recipe, so its link is nothing of hers.
+    let (status, _) = app.post_op("get_share_link", Some(&mum), &named.to_string());
+    assert_eq!(status, 404);
+    done(&app, &session, "end_share_link", named);
+    assert_eq!(app.get(&format!("{path}/bundle")).0, 404);
+}
+
+/// **An Access Key takes the agent's Jobs it asked for with it**, waiting or
+/// held, and nobody else's. The agent holding one writes nothing more.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn revoking_an_access_key_cancels_the_agents_jobs_it_asked_for() {
+    let app = support::spawn_app();
+    let session = operators_session(&app);
+    let runner = done(
+        &app,
+        &session,
+        "mint_runner_key",
+        json!({ "name": "a Runner" }),
+    );
+    let key = done(
+        &app,
+        &session,
+        "mint_access_key",
+        json!({ "name": "agent" }),
+    );
+    let asked_with = |secret: &str, text: &str| {
+        done(&app, secret, "import_by_agent", json!({ "text": text }))["job_id"].clone()
+    };
+    let keys = key["secret"].as_str().expect("a Secret");
+    let held = asked_with(keys, "Lemon tart\n200 g flour");
+    let work = done(
+        &app,
+        runner["secret"].as_str().expect("a Secret"),
+        "ask_for_work",
+        json!({ "runner_version": env!("CARGO_PKG_VERSION"), "ask": "one" }),
+    );
+    assert_eq!(work["job"]["job_id"], held, "{work}");
+    let waiting = asked_with(keys, "Plum cake\n3 eggs");
+    let the_cooks = asked_with(&session, "Fig tart\n4 figs");
+
+    done(
+        &app,
+        &session,
+        "revoke_access_key",
+        json!({ "access_key_id": key["id"] }),
+    );
+    let state =
+        |job: &Value| done(&app, &session, "get_job", json!({ "job_id": job }))["status"].clone();
+    assert_eq!(state(&held), json!("cancelled"));
+    assert_eq!(state(&waiting), json!("cancelled"));
+    assert_eq!(state(&the_cooks), json!("queued"));
+    let (status, refused) = app.post_op(
+        "create_recipe",
+        work["job"]["job_key"].as_str(),
+        &json!({ "title": "Lemon tart" }).to_string(),
+    );
+    assert_eq!(status, 401, "{refused}");
 }

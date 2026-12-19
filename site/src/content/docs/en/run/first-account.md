@@ -140,11 +140,17 @@ Each person under **Everyone** in **Settings › People** opens to these:
 | To do this | Press | What happens |
 | --- | --- | --- |
 | Make them an Operator | **Make an Operator** | They run this Kamosu with you |
-| Stop them being one | **Stand down** | They are a cook again |
+| Stop them being one | **Stand down** | They are a cook again, and every Runner Key they made ends |
 | Send a new password link | **Recovery link**, on an account that is not disabled | A link, good once, where they choose a new password. Copy it and send it. Enable a disabled account first |
-| Stop them signing in | **Disable** | Their devices and keys stop at once, and the account stays, marked *disabled* |
-| Let them sign in again | **Enable**, on a disabled account | Their password and passkeys work again, and an Operator is one again. The devices, keys, calendar link and recovery link the disable stopped stay stopped |
+| Stop them signing in | **Disable** | Their devices and keys stop at once, the Runner Keys they made and the Kitchen invites they sent among them, and the account stays, marked *disabled* |
+| Let them sign in again | **Enable**, on a disabled account | Their password and passkeys work again, and an Operator is one again. The devices, keys, Runner Keys, calendar link, recovery link and Kitchen invites the disable stopped stay stopped |
 | Close the account | **Delete** | The same, for good. Their name stays on every version they wrote |
+
+> [!NOTE]
+> Standing down, disabling or deleting an Operator also ends every Runner Key
+> made before Kamosu noted who makes them, since it may be theirs. If the
+> Runner stops, make it a new key, as the first step under *Afterwards* below
+> says.
 
 A recovery link, once used, signs that person out of every device, ends
 their keys and removes their passkeys. Kamosu does this because whoever held

@@ -7,6 +7,8 @@
 - The data folder now holds up to five Backups, each about the size of the library, where it held three: a second monthly, so one always reaches back a month, and the one you take by hand. Check the disk has room for two more. [#837]
 - An Operator presses *Read every line again* on the Operator page once, so an ingredient line already saved in one of the ways of writing an amount Kamosu now reads takes today's reading, and one with a second measure, `1 lb 8 oz ground beef`, names its food without it. A Reading somebody set by hand is left alone. [#839] [#840]
 - An agent of your own beside the Runner says `already_matched` in its report when it finds nothing to change in a recipe. Without it, Kamosu refuses a read that saved nothing as completed. The published agent already does. [#855]
+- Runner Keys made by somebody who is no longer an Operator, or whose account is disabled or deleted, end with the upgrade. If your Runner stops, an Operator makes it a new key under **Settings › Runner and House Notes**. [#858]
+- An invite for a new person made before the upgrade still makes their account, but no longer brings them into a Kitchen: invite them to it once they are in. [#858]
 
 ### Added
 
@@ -69,6 +71,10 @@
 - A recipe file that names a picture it does not carry shows no picture there until you upload it. Before, it could open another household's picture on the same Kamosu. [#857]
 - A cooking sent late by a phone lands only on a version its recipe held. Before, the id of a version of somebody else's recipe was enough to read it in your diary. A cooking still waiting on a phone for a recipe deleted before this upgrade no longer lands. [#857]
 - An old Import Report no longer shows the new title and photo of a recipe you can no longer see. [#857]
+- Only an Operator sets the address Kamosu builds its links on. Before, on an instance with none, the first person to share a recipe set it to anything, for recovery links and invites too, and the security record said nothing. Anyone else is now told to ask an Operator, and an address set while sharing is in the record. [#858]
+- A Kitchen invite stops working when whoever made it leaves the Kitchen, is removed, or has their account disabled or deleted. Before, somebody removed could come back with an invite of their own. An invite for a new person brings them into a Kitchen only while its maker is still in it. [#858]
+- Standing an Operator down, or disabling or deleting their account, ends the Runner Keys they made, each named in the security record, and **Stand down** now says so and asks first. Before, such a key went on taking everyone's waiting recipes, photos and PDFs. [#858]
+- Ending any key cancels what it had asked the AI agent to read and was not finished. Before, only a phone's Add-only key did. [#858]
 
 [#830]: https://github.com/BatterWorks/Kamosu/issues/830
 [#832]: https://github.com/BatterWorks/Kamosu/issues/832
@@ -94,6 +100,7 @@
 [#855]: https://github.com/BatterWorks/Kamosu/issues/855
 [#856]: https://github.com/BatterWorks/Kamosu/issues/856
 [#857]: https://github.com/BatterWorks/Kamosu/issues/857
+[#858]: https://github.com/BatterWorks/Kamosu/issues/858
 [#881]: https://github.com/BatterWorks/Kamosu/pull/881
 [#883]: https://github.com/BatterWorks/Kamosu/issues/883
 

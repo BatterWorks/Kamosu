@@ -2681,6 +2681,57 @@ pub const MIGRATIONS: &[Migration] = &[
         "#,
         ..Migration::SQL_ONLY
     },
+    Migration {
+        version: 86,
+        description: "what a Person made ends with their place here (#858)",
+        sql: r#"
+        -- Whoever made an Invite, so one that names a Kitchen fills it only
+        -- while they still cook there. Null on every Invite made before
+        -- this, which brings its newcomer into no Kitchen.
+        ALTER TABLE account_links ADD COLUMN minted_by TEXT REFERENCES people(id);
+
+        -- What outlived its maker before this release ends here, as it would
+        -- have then: an unopened Kitchen Invite of somebody who left the
+        -- Kitchen or whose account ended,
+        UPDATE kitchen_invites SET ended_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
+         WHERE used_at IS NULL AND ended_at IS NULL
+           AND NOT EXISTS (SELECT 1 FROM kitchen_members JOIN people ON people.id = person_id
+                            WHERE kitchen_members.kitchen_id = kitchen_invites.kitchen_id
+                              AND person_id = kitchen_invites.created_by
+                              AND disabled = 0 AND deleted = 0);
+
+        -- a Runner Key of somebody who is no Operator now, each in every
+        -- Operator's Security Record, the Job it held waiting again with no
+        -- try counted and its Job Keys gone, as revoking one by hand does,
+        INSERT INTO security_record (event, for_operators, detail, first_at, at)
+        SELECT 'runner_key_revoked', 1, json_object('runner_key', runner_keys.name),
+               strftime('%Y-%m-%dT%H:%M:%fZ','now'), strftime('%Y-%m-%dT%H:%M:%fZ','now')
+          FROM runner_keys JOIN people ON people.id = runner_keys.minted_by
+         WHERE revoked = 0 AND (is_operator = 0 OR disabled = 1 OR deleted = 1);
+        UPDATE runner_keys SET revoked = 1
+         WHERE revoked = 0
+           AND minted_by IN (SELECT id FROM people
+                              WHERE is_operator = 0 OR disabled = 1 OR deleted = 1);
+        UPDATE jobs SET status = 'queued', updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
+         WHERE status = 'running'
+           AND id IN (SELECT job_id FROM agent_jobs JOIN runner_keys ON runner_keys.id = held_by
+                       WHERE revoked = 1);
+        UPDATE agent_jobs SET held_by = NULL, held_until = NULL
+         WHERE held_by IN (SELECT id FROM runner_keys WHERE revoked = 1)
+           AND job_id IN (SELECT id FROM jobs WHERE status = 'queued');
+        DELETE FROM job_keys
+         WHERE runner_key_id IN (SELECT id FROM runner_keys WHERE revoked = 1);
+
+        -- and an agent's Job a key asked for that has been revoked since.
+        UPDATE jobs SET status = 'cancelled', updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
+         WHERE status IN ('queued', 'running')
+           AND id IN (SELECT job_id FROM agent_jobs)
+           AND access_key_id IN (SELECT id FROM access_keys WHERE revoked = 1);
+        UPDATE agent_jobs SET held_until = NULL
+         WHERE job_id IN (SELECT id FROM jobs WHERE status = 'cancelled');
+        "#,
+        ..Migration::SQL_ONLY
+    },
 ];
 
 /// Migration 41's Rust half: a correction carried forward by a later save.
@@ -3054,6 +3105,94 @@ mod tests {
                 ("ak_3".to_string(), false),
             ]
         );
+    }
+
+    /// **Migration 86 ends what had outlived its maker** (#858): a Kitchen
+    /// Invite of somebody gone from the Kitchen or disabled, and a Runner Key
+    /// of somebody who is no Operator, named in the Security Record, the Job
+    /// it held waiting again and its Job Keys gone. One of a maker still in
+    /// place stays, as does a key nobody wrote the maker of. An agent's Job
+    /// of a revoked Access Key is cancelled.
+    #[test]
+    fn migration_86_ends_what_outlived_its_maker() {
+        let dir = tempfile::tempdir().unwrap();
+        let before_86 = MIGRATIONS
+            .iter()
+            .position(|m| m.version == 86)
+            .expect("migration 86");
+        {
+            let old = Db::open_with_migrations(dir.path(), &MIGRATIONS[..before_86]).unwrap();
+            old.with_conn(|conn| {
+                conn.execute_batch(
+                    r#"
+                    INSERT INTO people (id, name, is_operator, disabled) VALUES
+                      ('p_here', 'Stéphane', 1, 0), ('p_gone', 'Marie', 0, 0),
+                      ('p_off', 'Camille', 1, 1);
+                    INSERT INTO kitchens (id, name, hand_id) VALUES ('k', 'Family', 'k');
+                    INSERT INTO kitchen_members (kitchen_id, person_id) VALUES
+                      ('k', 'p_here'), ('k', 'p_off');
+                    INSERT INTO kitchen_invites (id, secret_hash, kitchen_id, created_by) VALUES
+                      ('ki_gone', 'h1', 'k', 'p_gone'), ('ki_here', 'h2', 'k', 'p_here'),
+                      ('ki_off', 'h3', 'k', 'p_off');
+                    INSERT INTO runner_keys (id, secret_hash, name, minted_by) VALUES
+                      ('rk_gone', 'h1', 'Marie''s', 'p_gone'), ('rk_here', 'h2', 'his', 'p_here'),
+                      ('rk_off', 'h3', 'Camille''s', 'p_off'), ('rk_old', 'h4', 'old', NULL);
+                    INSERT INTO access_keys (id, secret_hash, person_id, name, read_only, revoked)
+                    VALUES ('ak_off', 'h5', 'p_here', 'ended', 0, 1);
+                    INSERT INTO jobs (id, person_id, operation, input, status, access_key_id) VALUES
+                      ('j_gone', 'p_here', 'read_by_agent', '{}', 'running', NULL),
+                      ('j_here', 'p_here', 'read_by_agent', '{}', 'running', NULL),
+                      ('j_key', 'p_here', 'read_by_agent', '{}', 'queued', 'ak_off');
+                    INSERT INTO agent_jobs (job_id, link, held_by, held_until) VALUES
+                      ('j_gone', 'a', 'rk_gone', 'later'), ('j_here', 'b', 'rk_here', 'later'),
+                      ('j_key', 'c', NULL, NULL);
+                    INSERT INTO job_keys (secret_hash, job_id, runner_key_id, ask) VALUES
+                      ('s1', 'j_gone', 'rk_gone', 'a'), ('s2', 'j_here', 'rk_here', 'b');
+                    "#,
+                )
+                .map_err(|e| OpError::internal(e.to_string()))
+            })
+            .unwrap();
+        }
+        let db = Db::open(dir.path()).unwrap();
+        let read = |sql: &str| -> Vec<String> {
+            db.with_conn(|conn| {
+                let mut statement = conn.prepare(sql).unwrap();
+                Ok(statement
+                    .query_map([], |row| row.get(0))
+                    .unwrap()
+                    .collect::<Result<_, _>>()
+                    .unwrap())
+            })
+            .unwrap()
+        };
+        assert_eq!(
+            read("SELECT id FROM kitchen_invites WHERE ended_at IS NULL"),
+            ["ki_here"]
+        );
+        assert_eq!(
+            read("SELECT id FROM runner_keys WHERE revoked = 0 ORDER BY id"),
+            ["rk_here", "rk_old"]
+        );
+        assert_eq!(
+            read(
+                "SELECT json_extract(detail, '$.runner_key') FROM security_record \
+                  WHERE event = 'runner_key_revoked' AND for_operators = 1 ORDER BY 1"
+            ),
+            ["Camille's", "Marie's"]
+        );
+        assert_eq!(
+            read(
+                "SELECT id || ' ' || status || ' ' || COALESCE(held_by, 'nobody') || ' ' || tries \
+                   FROM jobs JOIN agent_jobs ON job_id = id ORDER BY id"
+            ),
+            [
+                "j_gone queued nobody 0",
+                "j_here running rk_here 0",
+                "j_key cancelled nobody 0"
+            ]
+        );
+        assert_eq!(read("SELECT job_id FROM job_keys"), ["j_here"]);
     }
 
     /// **Migration 65 names a linked video by its post** (#464), in the

@@ -88,7 +88,12 @@ function renderShare(
 	/** The phone it is on, and how it fetches the file to share (#156). */
 	on: Pick<ComponentProps<typeof ShareTestHarness>, 'device' | 'files'> = {},
 ) {
-	const kamosu = standIn({ get_recipe: RECIPE, export_bundle: FILE, ...answers });
+	const kamosu = standIn({
+		get_recipe: RECIPE,
+		export_bundle: FILE,
+		get_person: { person_id: 'p_1', name: 'Stéphane', is_operator: true },
+		...answers,
+	});
 	const { rerender } = render(ShareTestHarness, {
 		props: { client: kamosu.client, branchId: 'b_1', ...on },
 	});
@@ -218,6 +223,29 @@ describe('the share screen', () => {
 		expect(await screen.findByText('https://kamosu.example/s/abc')).toBeInTheDocument();
 		expect(screen.queryByRole('dialog')).toBeNull();
 		expect(screen.getByText(/Made by Stéphane/)).toBeInTheDocument();
+	});
+
+	it('tells a cook who is no Operator whom to ask, where no address is set (#858)', async () => {
+		renderShare({
+			get_share_link: NOT_SHARED,
+			get_person: { person_id: 'p_2', name: 'Camille', is_operator: false },
+		});
+
+		expect(await screen.findByText(/Ask whoever runs it to set one/)).toBeInTheDocument();
+		expect(screen.queryByLabelText(/address people use/i)).toBeNull();
+		expect(screen.queryByRole('button', { name: 'Make a link…' })).toBeNull();
+		// The PDF and the recipe file need no address.
+		expect(screen.getByRole('button', { name: /PDF/ })).toBeInTheDocument();
+		expect(await screen.findByRole('button', { name: /Save the file/ })).toBeInTheDocument();
+	});
+
+	it('lets a cook who is no Operator make a link once an address is set', async () => {
+		renderShare({
+			get_share_link: { ...NOT_SHARED, public_address: 'https://kamosu.example' },
+			get_person: { person_id: 'p_2', name: 'Camille', is_operator: false },
+		});
+
+		expect(await screen.findByRole('button', { name: 'Make a link…' })).toBeInTheDocument();
 	});
 
 	it('does not ask for the address again once the instance knows it', async () => {
