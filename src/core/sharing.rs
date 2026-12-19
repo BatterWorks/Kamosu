@@ -31,6 +31,10 @@ pub const OLDEST_SHORTCUT_SERVED: u64 = 1;
 /// that it was sent (ADR 0055).
 pub const LINK_WAIT: Duration = Duration::from_secs(10);
 
+/// The most characters around a link in shared text that are still a few words
+/// about it: a page's title and an app's own line fit, a recipe does not.
+pub const MOST_SHARED_WORDS: usize = 200;
+
 /// How long a Runner may go unheard before the agent is not answering: the
 /// agent tracker's rule (`LATELY_MS` in `ui/src/lib/agent/agent.ts`).
 const AGENT_LATELY: Duration = Duration::from_secs(5 * 60);
@@ -116,12 +120,14 @@ impl Answer {
 }
 
 impl Core {
-    /// Add what a phone shared (ADR 0055). Text that is only a link is that
-    /// link. A link goes to Kamosu's own reader, unless the Credential in
-    /// hand sends everything to the agent, and the answer waits for its page
-    /// to be read, [`LINK_WAIT`] at most. Text, pictures and a PDF go to the
-    /// agent and are answered at once. Every answer carries the words the
-    /// phone shows, in the asker's Reading Language.
+    /// Add what a phone shared (ADR 0055). Text that is one link, alone or
+    /// with a few words around it, is that link ([`link_and_words`]). A link
+    /// goes to Kamosu's own reader, unless the Credential in hand sends
+    /// everything to the agent, and the answer waits for its page to be read,
+    /// [`LINK_WAIT`] at most. A Share Link is received as its Bundle either
+    /// way. Other text, pictures and a PDF go to the agent and are answered at
+    /// once. Every answer carries the words the phone shows, in the asker's
+    /// Reading Language.
     pub fn add_this(
         &self,
         caller: &Caller,
@@ -164,10 +170,14 @@ impl Core {
 
     fn add_shared(&self, caller: &Caller, shared: Shared) -> Result<Answer, OpError> {
         match shared {
-            Shared::Link(link) => self.add_link(caller, link.trim()),
-            Shared::Text(text) => match only_a_link(&text) {
-                Some(link) => self.add_link(caller, link),
-                None => self.to_the_agent(caller, Handed::Text(text)),
+            Shared::Link(link) => self.add_link(caller, link.trim(), None),
+            Shared::Text(text) => match link_and_words(&text) {
+                // An address Kamosu will not read is refused where it is all
+                // there is. With words around it, it is text as any other.
+                Some((link, words)) if words.is_none() || self.may_be_added(&link) => {
+                    self.add_link(caller, &link, words.as_deref())
+                }
+                _ => self.to_the_agent(caller, Handed::Text(text)),
             },
             Shared::Files(mut files) => {
                 // Text sent as a file is text: a Shortcut sends whatever is not
@@ -216,10 +226,30 @@ impl Core {
         self.sent_to_agent().job(answered["job_id"].as_str())
     }
 
-    fn add_link(&self, caller: &Caller, link: &str) -> Result<Answer, OpError> {
-        if link.len() > crate::operations::LONGEST_LINK
-            || !crate::web_import::is_readable_link(link)
-        {
+    /// Whether a link is one to add: an address Kamosu would fetch, or a
+    /// Share Link made here, which is answered with no fetch and so may name
+    /// an address on the home network.
+    fn may_be_added(&self, link: &str) -> bool {
+        link.len() <= crate::operations::LONGEST_LINK
+            && (crate::web_import::is_readable_link(link)
+                || crate::web_import::share_link(link)
+                    .is_some_and(|shared| self.is_shared_here(&shared)))
+    }
+
+    /// Whether this instance made a Share Link, ended or not.
+    fn is_shared_here(&self, link: &crate::web_import::ShareLink) -> bool {
+        self.read_shared_recipe(&link.token, None).is_ok()
+    }
+
+    /// `words` is what was shared around the link, for the agent where it is
+    /// the one to read it (#856).
+    fn add_link(
+        &self,
+        caller: &Caller,
+        link: &str,
+        words: Option<&str>,
+    ) -> Result<Answer, OpError> {
+        if !self.may_be_added(link) {
             return Err(OpError::bad_request(format!(
                 "that is not a web address Kamosu can read: an http:// or https:// link of at \
                  most {} bytes, to no address on the local network",
@@ -239,8 +269,16 @@ impl Core {
             return Ok(Answer::new(Outcome::Already, Said::BeingAdded).job(Some(&job_id)));
         }
         let has_runner = self.has_runner()?;
-        if has_runner && self.everything_to_agent(caller)? {
-            let answered = self.import_link_by_agent(caller, link, None)?;
+        let to_agent = has_runner && self.everything_to_agent(caller)?;
+        // A Share Link is received as its Bundle whatever the choice: read as
+        // a page, it would lose its History (#169, #856). So an address shaped
+        // like one is the agent's only where it is surely another site's page.
+        if to_agent
+            && crate::web_import::share_link(link).is_none_or(|shared| {
+                !self.is_shared_here(&shared) && crate::web_import::is_another_sites_page(&shared)
+            })
+        {
+            let answered = self.import_link_by_agent(caller, link, words, None)?;
             return Ok(self.handed_to_agent(&answered));
         }
         // Kamosu's own reader, as `import_web_link` is asked from the browser,
@@ -250,12 +288,11 @@ impl Core {
             asker: Asker::Person(caller.clone()),
             job: None,
         };
-        let asked = self.ask_job(
-            "import_web_link",
-            JobLane::AlwaysSingle,
-            &invocation,
-            json!({ "url": link, "refuse_unread": true }),
-        )?;
+        let mut input = json!({ "url": link, "refuse_unread": true });
+        if let Some(words) = words {
+            input["shared_words"] = json!(words);
+        }
+        let asked = self.ask_job("import_web_link", JobLane::AlwaysSingle, &invocation, input)?;
         let job_id = asked["job_id"]
             .as_str()
             .ok_or_else(|| OpError::internal("a Job came back with no id"))?
@@ -455,14 +492,119 @@ fn has_ended(job: &JobRecord) -> bool {
     )
 }
 
-/// Text that is a link and nothing else, as an app that shares links as text
-/// sends one.
-fn only_a_link(text: &str) -> Option<&str> {
+/// Shared text read as one link and the few words around it, as an app that
+/// shares a link as text sends one (#856). Nothing where it is text to read.
+///
+/// These are a link with words:
+///
+/// - a link alone, kept to the letter;
+/// - one `http://` or `https://` link with words before it, after it or both,
+///   on one line or several: `Pasta alla Norma https://…`. Punctuation and
+///   markup that touch the link are not the link's: `(https://…/tart).`,
+///   `[Tart](https://…/tart)`;
+/// - the same link written twice, as a title's and an app's own line each do.
+///
+/// These are not:
+///
+/// - text with no link, or with two different ones;
+/// - text with more than [`MOST_SHARED_WORDS`] characters around its link;
+/// - text with two amounts or more around it, each opening a line or following
+///   a comma or a colon: `200 g flour, 2 eggs` is a short recipe and where it came from.
+///   A list that writes no amounts reads as words.
+fn link_and_words(text: &str) -> Option<(String, Option<String>)> {
     let text = text.trim();
-    let link = !text.is_empty()
-        && !text.contains(char::is_whitespace)
-        && (text.starts_with("https://") || text.starts_with("http://"));
-    link.then_some(text)
+    if !text.contains(char::is_whitespace) && link_starts_in(text) == Some(0) {
+        return Some((text.to_string(), None));
+    }
+    // Too long to be a link written twice and its words, before any of it is
+    // read: a paste can be megabytes.
+    if text.len() > 2 * crate::operations::LONGEST_LINK + 8 * MOST_SHARED_WORDS {
+        return None;
+    }
+    let mut link: Option<&str> = None;
+    let mut around = String::new();
+    let mut rest = text;
+    while let Some(start) = link_starts_in(rest) {
+        around.push_str(&rest[..start]);
+        let found = link_that_opens(&rest[start..]);
+        rest = &rest[start + found.len()..];
+        let identity = crate::video_link::link_identity;
+        match link {
+            Some(known) if identity(known) != identity(found) => return None,
+            Some(_) => {}
+            None => link = Some(found),
+        }
+    }
+    let link = link?;
+    around.push_str(rest);
+    let words = around
+        .lines()
+        .map(|line| {
+            line.split_whitespace()
+                // What is left of a bracket or a quote around the link.
+                .filter(|word| !word.chars().all(|c| "()[]{}<>\"'“”«».,".contains(c)))
+                .collect::<Vec<_>>()
+                .join(" ")
+        })
+        .filter(|line| !line.is_empty())
+        .collect::<Vec<_>>()
+        .join("\n");
+    if words.chars().count() > MOST_SHARED_WORDS || lists_amounts(&words) {
+        return None;
+    }
+    let words = words.contains(char::is_alphanumeric).then_some(words);
+    Some((link.to_string(), words))
+}
+
+/// Whether a few words hold a list of ingredients, on lines or in a sentence.
+fn lists_amounts(words: &str) -> bool {
+    let listed = words.replace(", ", "\n").replace(": ", "\n");
+    crate::pasting::read_paste(&listed).has_ingredient_lines()
+}
+
+fn link_starts_in(text: &str) -> Option<usize> {
+    [text.find("https://"), text.find("http://")]
+        .into_iter()
+        .flatten()
+        .min()
+}
+
+/// The link `text` opens with, as far as it goes: to a space, or to what no
+/// address holds, a quote or an angle bracket, Markdown's `](`, or the
+/// punctuation of a Language that writes no space after it.
+fn link_that_opens(text: &str) -> &str {
+    let ends = |c: char| c.is_whitespace() || "\"<>`“”«»，。、；！？【】「」《》".contains(c);
+    let end = [text.find(ends), text.find("](")]
+        .into_iter()
+        .flatten()
+        .min()
+        .unwrap_or(text.len());
+    without_the_sentences_punctuation(&text[..end])
+}
+
+/// A link as it stands in a sentence, less the full stop or bracket the
+/// sentence around it. A bracket the link itself opened stays:
+/// `https://…/Tart_(food)`.
+fn without_the_sentences_punctuation(link: &str) -> &str {
+    let mut link = link;
+    while let Some(last) = link.chars().last() {
+        let opened_by = match last {
+            ')' => Some('('),
+            '）' => Some('（'),
+            ']' => Some('['),
+            '}' => Some('{'),
+            _ => None,
+        };
+        let closes_the_sentence = match opened_by {
+            Some(open) => link.matches(last).count() > link.matches(open).count(),
+            None => ".,;:!?'…’".contains(last),
+        };
+        if !closes_the_sentence {
+            break;
+        }
+        link = &link[..link.len() - last.len_utf8()];
+    }
+    link
 }
 
 /// What `add_this` says, in one Language.
@@ -605,14 +747,86 @@ mod tests {
     use super::*;
 
     #[test]
-    fn text_that_is_only_a_link_is_that_link() {
-        assert_eq!(
-            only_a_link("  https://example.com/tart \n"),
-            Some("https://example.com/tart")
-        );
-        assert_eq!(only_a_link("see https://example.com/tart"), None);
-        assert_eq!(only_a_link("Lemon tart\n200 g flour"), None);
-        assert_eq!(only_a_link("ftp://example.com"), None);
+    fn text_that_is_one_link_and_a_few_words_is_that_link() {
+        let tart = "https://example.com/tart";
+        for (text, link, words) in [
+            // A link alone, kept to the letter.
+            ("  https://example.com/tart \n", tart, None),
+            (
+                "https://example.com/tart.",
+                "https://example.com/tart.",
+                None,
+            ),
+            // Words before it, after it, on lines of their own.
+            ("see https://example.com/tart", tart, Some("see")),
+            (
+                "Lemon tart\n\nhttps://example.com/tart\n\nShared from Tarts",
+                tart,
+                Some("Lemon tart\nShared from Tarts"),
+            ),
+            (
+                "Lemon tart:https://example.com/tart",
+                tart,
+                Some("Lemon tart:"),
+            ),
+            // The sentence's punctuation is not the link's.
+            ("Look (https://example.com/tart).", tart, Some("Look")),
+            ("[Tart](https://example.com/tart)", tart, Some("[Tart]()")),
+            (
+                "Tart [https://example.com/tart](https://example.com/tart)",
+                tart,
+                Some("Tart"),
+            ),
+            (
+                "<a href=\"https://example.com/tart\">Tart</a>",
+                tart,
+                Some("<a href=\"\">Tart</a>"),
+            ),
+            (
+                "红烧肉 https://example.com/tart，复制",
+                tart,
+                Some("红烧肉 ，复制"),
+            ),
+            ("“https://example.com/tart” !", tart, None),
+            (
+                "Tart https://example.com/Tart_(food)",
+                "https://example.com/Tart_(food)",
+                Some("Tart"),
+            ),
+            // The same link twice is one.
+            ("塔（https://example.com/tart）", tart, Some("塔（）")),
+            (
+                "https://example.com/塔（甜） Tart",
+                "https://example.com/塔（甜）",
+                Some("Tart"),
+            ),
+            (
+                "Tart https://example.com/tart https://example.com/tart",
+                tart,
+                Some("Tart"),
+            ),
+        ] {
+            assert_eq!(
+                link_and_words(text),
+                Some((link.to_string(), words.map(str::to_string))),
+                "{text}"
+            );
+        }
+
+        let endless = format!("Tart {tart}{}", ")".repeat(5_000_000));
+        let long = format!("{} {tart}", "word ".repeat(50));
+        for text in [
+            "Lemon tart\n200 g flour",
+            "ftp://example.com",
+            "",
+            "Two tarts https://example.com/tart https://example.com/other",
+            "Pancakes\n200 g flour\n2 eggs\n300 ml milk\nhttps://example.com/tart",
+            "Pancakes: 200 g flour, 2 eggs, 300 ml milk. https://example.com/tart",
+            long.as_str(),
+            endless.as_str(),
+        ] {
+            assert_eq!(link_and_words(text), None, "{text}");
+        }
     }
 
     /// Every Language says every answer, and says the title it is given.

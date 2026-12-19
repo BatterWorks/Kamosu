@@ -1337,7 +1337,7 @@ pub fn import_by_agent(
         }
         // A short link is handed on as the post it leads to (#497).
         let link = &crate::web_import::followed_if_short(link, LONGEST_LINK);
-        return core.import_link_by_agent(caller, link, landing(&input));
+        return core.import_link_by_agent(caller, link, None, landing(&input));
     }
     let given = ["text", "upload_id", "data", "pictures"]
         .iter()
@@ -1795,7 +1795,12 @@ pub fn import_web_link(
         progress,
     )?;
     if has_runner && !parsed.found_recipe {
-        return core.hand_link_to_agent(caller, report, &effective_url);
+        return core.hand_link_to_agent(
+            caller,
+            report,
+            &effective_url,
+            input["shared_words"].as_str(),
+        );
     }
     Ok(report)
 }
@@ -1851,7 +1856,10 @@ pub fn preview_shared_recipe(
 /// The recipe file behind an address shaped like a Share Link, or `None` when
 /// it is not one after all and should be read as a web page (#169). A link
 /// that hands over nothing is an error, in the words its page uses: the Core's
-/// here, the far page's from another Kamosu, which is the same sentence.
+/// here, the far page's from another Kamosu, which is the same sentence. One
+/// whose recipe file got no answer is an error too, unless its page opens and
+/// is not Kamosu's: read as a page, a shared recipe would lose its History
+/// (#856).
 fn shared_recipe_file(
     core: &Core,
     link: &crate::web_import::ShareLink,
@@ -1874,6 +1882,16 @@ fn shared_recipe_file(
         crate::web_import::SharedRecipe::Bundle(bytes) => Ok(Some(bytes)),
         crate::web_import::SharedRecipe::Refused(said) => Err(OpError::bad_request(said)),
         crate::web_import::SharedRecipe::NotAShareLink => Ok(None),
+        crate::web_import::SharedRecipe::NoAnswer(e) => {
+            match crate::web_import::fetch_page(&link.page_url) {
+                Ok(crate::web_import::Page::Read { html, .. })
+                    if !html.contains(crate::share_page::SHARE_PAGE_MARK) =>
+                {
+                    Ok(None)
+                }
+                _ => Err(e),
+            }
+        }
     }
 }
 

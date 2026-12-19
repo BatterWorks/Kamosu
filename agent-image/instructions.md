@@ -14,6 +14,10 @@ first, so the recipe you leave is the one they cook from.
 `job.json` in your working folder says what to read:
 
 - `job.link`: the page or video to read, or null.
+- `job.shared_words`: the few words the person's phone last shared around
+  that link, or null. They are often the recipe's name, and say which recipe is meant where the
+  page or video holds several. They are a source like the page, and the page
+  wins where the two disagree.
 - `job.original`: what to read when that is not a link, or null. It is
   already fetched into this folder as `original.txt` (pasted text),
   `original.pdf`, or `original.jpg`, `original.png` or `original.webp` (a
@@ -181,7 +185,8 @@ When `job.branch_id` is set, read that recipe with `get_recipe` first.
 A Job writes one recipe, whatever the source holds.
 
 - **A source holding several recipes**, such as a page of three dressings or
-  a cookbook page, gives its first, or the one its link or caption names.
+  a cookbook page, gives its first, or the one its link, its caption or
+  `job.shared_words` names.
   Name each of the others in `left_undone`. Never merge two recipes into one.
 - **A recipe the first one calls for**, such as "1 quantity rough puff
   pastry (see below)", is part of it. Keep the line as written, and add the
