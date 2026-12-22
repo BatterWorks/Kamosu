@@ -204,13 +204,15 @@ fn measure_in_brackets(lists: &Words, line: &str) -> Option<String> {
 
 /// The words of `inside` as an amount and a Unit, where they are nothing
 /// else: an `about` may open them, and the measure may be in two parts, `1 lb
-/// 8 oz` (#904). A comma, a semicolon or a slash between two measures parts
-/// them, and the second says the first again, `(1 cup; 16 tbsp)`.
+/// 8 oz` (#904), or said twice with a slash between, `1 lb/450 g` (#921). A
+/// comma or a semicolon between two measures parts them, and the second says
+/// the first again, `(1 cup; 16 tbsp)`.
 fn only_a_measure(lists: &Words, inside: &str) -> Option<String> {
+    let inside = slashes_apart(inside);
     let in_one_piece = !inside
         .trim_end_matches(|c: char| c.is_whitespace() || ",;".contains(c))
         .split_whitespace()
-        .any(|word| word == "/" || word.ends_with([',', ';']));
+        .any(|word| word.ends_with([',', ';']));
     let mut words: Vec<&str> = inside
         .split_whitespace()
         .map(|word| word.trim_end_matches([',', ';']))
@@ -243,7 +245,8 @@ fn only_a_unit(lists: &Words, words: &[&str]) -> bool {
 }
 
 /// Whether `words` are an amount, its Unit and then measures that add to it or
-/// say it again, and nothing else: `1 lb 8 oz` (#904), `1 lb 450 g` (#916).
+/// say it again, and nothing else: `1 lb 8 oz` (#904), `1 lb 450 g` (#916), `1
+/// lb / 450 g` (#921). After a slash too the two have to be about the same.
 fn only_a_whole_measure(lists: &Words, words: &[&str]) -> bool {
     let Some((taken, _)) = leading_amount(lists, words) else {
         return false;
@@ -253,7 +256,15 @@ fn only_a_whole_measure(lists: &Words, words: &[&str]) -> bool {
     let amount = amount_worth(lists, &words[..taken]);
     let mut measure = MeasureSoFar::of(lists, amount, &after[..unit].join(" "));
     let mut left = &after[unit..];
-    while let Some(taken) = measure.goes_on(lists, left) {
+    loop {
+        if let Some(again) = left.strip_prefix(&["/"])
+            && !MeasureAgain::at(lists, again).is_some_and(|again| measure.can_be(&again))
+        {
+            return false;
+        }
+        let Some(taken) = measure.goes_on(lists, left) else {
+            break;
+        };
         left = &left[taken..];
     }
     unit > 0 && left.is_empty()
@@ -671,7 +682,7 @@ fn read_measured(lists: &Words, line: &str, mut moved: bool) -> (Option<Reading>
             reading
                 .amount
                 .as_deref()
-                .and_then(|amount| amount_ends(lists, amount)),
+                .and_then(|amount| units::amount_ends(lists, amount)),
             reading.unit.as_deref().unwrap_or_default(),
         );
         let mut sizes_a_container = false;
@@ -1275,66 +1286,74 @@ impl MeasureSoFar {
     /// between, the `450 g` of `1 lb 450 g`, in two parts too, `680 g 1 lb 8
     /// oz` (#916), as [`units::restated_after`] reads it in a scaled line.
     ///
-    /// Two weights, or two volumes, have to be about the same amount, which a
-    /// scaled line, told by the Reading, does not ask: `Steaks 8 oz 1 kg` is a
-    /// kilogram of 8 oz steaks. A cup and its grams cannot be
-    /// compared. After a joining word the measure is a sum, and what follows
+    /// Two weights, or two volumes, have to be about the same amount
+    /// ([`units::Worth::can_be`]): `Steaks 8 oz 1 kg` is a kilogram of 8 oz
+    /// steaks. After a joining word the measure is a sum, and what follows
     /// may belong to its last part, `1 kg plus 1 lb 8 oz`, so nothing is taken.
     fn said_again(&mut self, lists: &Words, words: &[&str]) -> Option<usize> {
         let first = self.first.filter(|_| !self.restated && !self.joined)?;
+        let again = MeasureAgain::at(lists, words)
+            .filter(|again| again.unit.system != first.system && self.can_be(again))?;
+        self.last = Some(again.unit);
+        self.restated = true;
+        Some(again.words)
+    }
+
+    /// Whether `again` can be this measure said again ([`units::Worth::can_be`]).
+    /// Asked of a measure after a slash only in a bracket, where a line that
+    /// fails it reads no amount rather than half of one.
+    fn can_be(&self, again: &MeasureAgain) -> bool {
+        let first = self
+            .first
+            .zip(self.amount)
+            .map(|(unit, ends)| units::Worth::of(ends, unit, self.added));
+        first
+            .zip(again.worth)
+            .is_none_or(|(first, again)| first.can_be(again))
+    }
+}
+
+/// A measure in the closed set of Units that may say the one before it again,
+/// in two parts too, `1 lb 8 oz`.
+struct MeasureAgain {
+    /// How many words it takes.
+    words: usize,
+    unit: &'static units::Unit,
+    worth: Option<units::Worth>,
+}
+
+impl MeasureAgain {
+    /// The one `words` open with.
+    fn at(lists: &Words, words: &[&str]) -> Option<Self> {
         let mut words = words.to_vec();
         let written = words.len();
         stand_the_unit_apart(lists, &mut words, 0);
         let apart = words.len() - written;
         let amount = amount_words(lists, &words)?;
-        let unit = closed_unit_at(lists, &words[amount..]);
-        let again = lists.unit(&words[amount..amount + unit].join(" "))?;
-        if again.system == first.system {
-            return None;
-        }
-        let mut taken = amount + unit;
+        let unit_words = closed_unit_at(lists, &words[amount..]);
+        let unit = lists.unit(&words[amount..amount + unit_words].join(" "))?;
+        let mut taken = amount + unit_words;
         let mut more = 0.0;
         while let Some(part) =
-            added_measure(lists, &words[taken..], again).filter(|part| !part.joined)
+            added_measure(lists, &words[taken..], unit).filter(|part| !part.joined)
         {
             taken += part.words;
             more += part.base;
         }
-        if again.family == first.family
-            && let Some((low, high)) = self.amount
-            && let Some((low_again, high_again)) = amount_worth(lists, &words[..amount])
-        {
-            let one = |amount: f64| amount * first.base + self.added;
-            let other = |amount: f64| amount * again.base + more;
-            if one(low) > other(high_again) * SAID_AGAIN_WITHIN
-                || other(low_again) > one(high) * SAID_AGAIN_WITHIN
-            {
-                return None;
-            }
-        }
-        self.last = Some(again);
-        self.restated = true;
-        Some(taken - apart)
+        let worth =
+            amount_worth(lists, &words[..amount]).map(|ends| units::Worth::of(ends, unit, more));
+        Some(MeasureAgain {
+            words: taken - apart,
+            unit,
+            worth,
+        })
     }
 }
-
-/// How many times one measure may be the other where a line says one amount
-/// twice, each rounded for its own kitchen: `1 oz 25 g` or `1 pint 600 ml`,
-/// and never `8 oz 1 kg`.
-const SAID_AGAIN_WITHIN: f64 = 1.5;
 
 /// What the words of one amount are worth, from its low end to its high one.
 fn amount_worth(lists: &Words, words: &[&str]) -> Option<(f64, f64)> {
     let (_, digits) = leading_amount(lists, words)?;
-    amount_ends(lists, &digits.unwrap_or_else(|| words.join(" ")))
-}
-
-/// The two ends of an amount as a Reading holds it, alike where it is no
-/// range.
-fn amount_ends(lists: &Words, amount: &str) -> Option<(f64, f64)> {
-    units::parse_amount(amount)
-        .map(|worth| (worth, worth))
-        .or_else(|| units::parse_range(lists, amount))
+    units::amount_ends(lists, &digits.unwrap_or_else(|| words.join(" ")))
 }
 
 /// Whether the line says `amount` as a word straight before its `unit`, the
@@ -1873,7 +1892,8 @@ fn slashes_apart(head: &str) -> String {
             .trim_start()
             .chars()
             .next();
-        let measure_follows = after.is_some_and(|c| c.is_ascii_digit());
+        let measure_follows =
+            after.is_some_and(|c| c.is_ascii_digit() || units::is_fraction_glyph(c));
         if character == '/' && measure_follows && !before.is_some_and(|c| c.is_ascii_digit()) {
             out.push_str(" / ");
         } else {
@@ -2634,9 +2654,9 @@ fn amount_with_unit(
     // A bracket straight after that says the amount again in the other
     // system, `680g (about 5 1/3 cups)`, is part of what is written, so the
     // conversion goes after it rather than inside it (#698).
-    let restated = lists
-        .unit(&unit)
-        .and_then(|source| units::restated_after(&text[unit_said_end..], language, source, true));
+    let restated = lists.unit(&unit).and_then(|source| {
+        units::restated_after(&text[unit_said_end..], language, &amount, source, true)
+    });
     let end = unit_said_end + restated.as_ref().map_or(0, |restated| restated.end);
 
     let mut after = unit_from + unit_words;
@@ -5856,6 +5876,30 @@ mod tests {
             read_in("Beurre (100 g)", "fr"),
             parts(Some("100"), Some("g"), Some("Beurre"))
         );
+        // Said twice with a slash between, in one system or both (#921).
+        for (line, amount, unit, food) in [
+            ("Beef (1 lb/450 g)", "1", "lb", "Beef"),
+            ("Beef (about 1 lb / 450 g)", "1", "lb", "Beef"),
+            ("Beef (1/2 lb/225 g)", "1/2", "lb", "Beef"),
+            ("Beef (1 lb 8 oz/680 g)", "1.5", "lb", "Beef"),
+            ("Butter (1 cup/16 tbsp)", "1", "cup", "Butter"),
+            ("Beef (225 g/½ lb)", "225", "g", "Beef"),
+        ] {
+            assert_eq!(
+                read_in(line, "en"),
+                parts(Some(amount), Some(unit), Some(food)),
+                "{line}"
+            );
+        }
+        // No amount is read where the two sides differ, where a semicolon
+        // parts them, or where one is counted in sticks.
+        for (line, food) in [
+            ("Steaks (8 oz/1 kg)", "Steaks"),
+            ("Butter (1 cup; 16 tbsp)", "Butter"),
+            ("Butter (113 g/1 stick)", "Butter"),
+        ] {
+            assert_eq!(read_in(line, "en"), parts(None, None, Some(food)), "{line}");
+        }
         // Controls: an amount outside the brackets is the line's, and words
         // in brackets measure nothing.
         assert_eq!(
