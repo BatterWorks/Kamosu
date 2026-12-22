@@ -93,6 +93,8 @@ const SENTENCE_ENDS: &[char] = &['.', ';', '!', '?', '\n'];
 /// and the clause and sentence it sits in.
 struct Word {
     text: String,
+    /// The amount written from this word on, `1 1/2` on its first `1`.
+    figure: Option<f64>,
     not_going_in: bool,
     clause: usize,
     sentence: usize,
@@ -115,30 +117,73 @@ fn split_words(lists: &Words, text: &str, breaks: &[char]) -> Vec<(String, usize
 /// letter, a digit or an accent typed as its own character, each with the
 /// number of `breaks` that came before it.
 fn written_words(lists: &Words, text: &str, breaks: &[char]) -> Vec<(String, usize)> {
+    placed_words(lists, text, breaks)
+        .into_iter()
+        .map(|(place, part)| (text[place].to_string(), part))
+        .collect()
+}
+
+/// [`written_words`], each word as the bytes of `text` it stands at.
+fn placed_words(lists: &Words, text: &str, breaks: &[char]) -> Vec<(Range<usize>, usize)> {
     use unicode_normalization::char::is_combining_mark;
-    let mut words: Vec<(String, usize)> = Vec::new();
+    let mut words: Vec<(Range<usize>, usize)> = Vec::new();
     let mut part = 0;
-    let mut current = String::new();
-    let mut close = |current: &mut String, part: usize| {
-        let word = std::mem::take(current);
-        if !folded_word(lists, &word).is_empty() {
-            words.push((word, part));
+    let mut start: Option<usize> = None;
+    let mut close = |start: &mut Option<usize>, end: usize, part: usize| {
+        if let Some(start) = start.take()
+            && !folded_word(lists, &text[start..end]).is_empty()
+        {
+            words.push((start..end, part));
         }
     };
-    for c in text.chars() {
+    for (at, c) in text.char_indices() {
         // Dutch writes a plural with an apostrophe, *paprika's*, one word.
         let in_a_word = lists.is_dutch() && matches!(c, '\'' | '\u{2019}');
         if c.is_alphanumeric() || is_combining_mark(c) || in_a_word {
-            current.push(c);
+            start.get_or_insert(at);
             continue;
         }
-        close(&mut current, part);
+        close(&mut start, at, part);
         if breaks.contains(&c) {
             part += 1;
         }
     }
-    close(&mut current, part);
+    close(&mut start, text.len(), part);
     words
+}
+
+/// The amount each word of a Step begins, a mixed number or a decimal read
+/// whole: `1 1/2` is one and a half on its first `1`, and nothing on the
+/// words after it. A range is no amount.
+fn figures_of(lists: &Words, text: &str) -> Vec<Option<f64>> {
+    let places: Vec<Range<usize>> = placed_words(lists, text, &[])
+        .into_iter()
+        .map(|(place, _)| place)
+        .collect();
+    let numeric = |at: usize| {
+        places
+            .get(at)
+            .is_some_and(|place| text[place.clone()].starts_with(char::is_numeric))
+    };
+    let mut figures = vec![None; places.len()];
+    let mut at = 0;
+    while at < places.len() {
+        let mut last = at;
+        while numeric(last)
+            && numeric(last + 1)
+            && text[places[last].end..places[last + 1].start]
+                .chars()
+                .count()
+                == 1
+        {
+            last += 1;
+        }
+        if numeric(at) {
+            figures[at] = units::parse_amount(&text[places[at].start..places[last].end]);
+        }
+        at = last + 1;
+    }
+    figures
 }
 
 /// One word folded for comparison: case and accents gone, as a search folds
@@ -167,6 +212,7 @@ fn words_of(lists: &Words, text: &str) -> Vec<Word> {
     // Each word, and the clause it sits in.
     let words = split_words(lists, text, CLAUSE_ENDS);
     let sentences = split_words(lists, text, SENTENCE_ENDS);
+    let figures = figures_of(lists, text);
 
     let mut marked = Vec::with_capacity(words.len());
     let mut until_in: Option<usize> = None;
@@ -210,6 +256,7 @@ fn words_of(lists: &Words, text: &str) -> Vec<Word> {
         }
         marked.push(Word {
             text: text.clone(),
+            figure: figures[at],
             not_going_in: until_in.is_some(),
             clause: *clause,
             sentence: sentences[at].1,
@@ -295,6 +342,10 @@ struct Line {
     /// The amount and Unit the line's Reading holds, which a Step writing
     /// the same picks it by among lines of one Food (#841).
     measure: Option<(String, String)>,
+    /// The amount the line's Reading holds, whatever its Unit.
+    amount: Option<String>,
+    /// Every folded word of the line as written, `1 pinch of salt`.
+    written: Vec<String>,
 }
 
 /// An amount a Step writes, and the folded words of what it measures: the
@@ -303,6 +354,17 @@ struct StepMeasure {
     amount: String,
     unit: String,
     food: Vec<String>,
+}
+
+impl StepMeasure {
+    /// Whether it is an amount of the food `named` in the Step.
+    fn measures(&self, lists: &Words, named: &[Word]) -> bool {
+        self.food.windows(named.len()).any(|run| {
+            run.iter()
+                .zip(named)
+                .all(|(word, named)| same_word(lists, word, &named.text))
+        })
+    }
 }
 
 /// A run of a name's words that may stand for the line: whether it is the
@@ -723,12 +785,80 @@ fn dutch_mentions(lists: &Words, line: &Line, step: &[Word]) -> Vec<Mention> {
     found
 }
 
-/// **Which Ingredient Lines each Step uses**: one slot per row of `steps`,
-/// `None` on a row that is not a Step, and otherwise the lines' indices in
-/// order. `ingredients` is the list as written, whose section rows say which
-/// section each line sits in, and `readings` is one slot per row of it, a
-/// Reading or null. `language` is the Branch's, which says where a name's
-/// main word sits, and `title` is the recipe's, whose words name the dish.
+/// What one Step's words say of the Ingredient Lines it uses.
+pub struct StepRead {
+    /// The lines it uses, in order.
+    pub lines: Vec<usize>,
+    /// Those it takes only a part of: *half the sugar*, *2 tbsp of the oil*.
+    in_part: Vec<usize>,
+    /// Those it takes what is left of: *the remaining sugar*.
+    the_rest: Vec<usize>,
+}
+
+/// **Of the lines each Step uses, those it uses the rest of** (#845): an
+/// earlier Step took a part, or this one says *the remaining sugar* of a line
+/// an earlier Step used, or the line itself says it is *divided*. Once a Step
+/// takes all that was left, none is. A line with no amount has no whole to
+/// take twice, so every use after its first is one more. `uses` is what each
+/// Step uses once a person's corrections stand (ADR 0054).
+pub fn rests(
+    read: &[Option<StepRead>],
+    uses: &[Option<Vec<usize>>],
+    ingredients: &[Value],
+    readings: &[Value],
+    language: Option<&str>,
+) -> Vec<Vec<usize>> {
+    let language = language.unwrap_or(UNKNOWN);
+    let lists = words::of(language);
+    let written = |line: usize| {
+        ingredients
+            .get(line)
+            .and_then(|row| row["text"].as_str())
+            .unwrap_or_default()
+    };
+    let no_amount = |line: usize| {
+        readings
+            .get(line)
+            .is_none_or(|reading| reading["amount"].is_null())
+            && !reading::holds_a_number(written(line), language)
+    };
+    // *Divided* ends the line, where *divided into 4 balls* says how.
+    let divided = |line: usize| {
+        split_words(lists, written(line), &[])
+            .last()
+            .is_some_and(|(word, _)| lists.line_divided.has(word))
+    };
+    let mut used: Vec<usize> = Vec::new();
+    let mut some_left: Vec<usize> = Vec::new();
+    read.iter()
+        .zip(uses)
+        .map(|(read, uses)| {
+            let (Some(read), Some(uses)) = (read, uses) else {
+                return Vec::new();
+            };
+            let mut rest = Vec::new();
+            for &line in uses {
+                let before = used.contains(&line);
+                if before
+                    && (some_left.contains(&line)
+                        || read.the_rest.contains(&line)
+                        || no_amount(line))
+                {
+                    rest.push(line);
+                }
+                if read.in_part.contains(&line) || (!before && divided(line)) {
+                    some_left.push(line);
+                } else if read.the_rest.contains(&line) {
+                    some_left.retain(|&left| left != line);
+                }
+            }
+            used.extend(uses);
+            rest
+        })
+        .collect()
+}
+
+/// The lines alone of what [`steps_read`] answers.
 pub fn step_uses(
     steps: &[Value],
     ingredients: &[Value],
@@ -736,6 +866,25 @@ pub fn step_uses(
     language: Option<&str>,
     title: &str,
 ) -> Vec<Option<Vec<usize>>> {
+    steps_read(steps, ingredients, readings, language, title)
+        .into_iter()
+        .map(|read| read.map(|read| read.lines))
+        .collect()
+}
+
+/// **Which Ingredient Lines each Step uses**: one slot per row of `steps`,
+/// `None` on a row that is not a Step, and otherwise the lines' indices in
+/// order. `ingredients` is the list as written, whose section rows say which
+/// section each line sits in, and `readings` is one slot per row of it, a
+/// Reading or null. `language` is the Branch's, which says where a name's
+/// main word sits, and `title` is the recipe's, whose words name the dish.
+pub fn steps_read(
+    steps: &[Value],
+    ingredients: &[Value],
+    readings: &[Value],
+    language: Option<&str>,
+    title: &str,
+) -> Vec<Option<StepRead>> {
     let lists = words::of(language.unwrap_or(UNKNOWN));
     let dish: Vec<String> = split_words(lists, title, &[])
         .into_iter()
@@ -824,6 +973,18 @@ pub fn step_uses(
                         .as_str()
                         .zip(reading["unit"].as_str())
                         .map(|(amount, unit)| (amount.to_string(), unit.to_string())),
+                    amount: reading["amount"].as_str().map(str::to_string),
+                    written: split_words(
+                        lists,
+                        ingredients
+                            .get(index)
+                            .and_then(|row| row["text"].as_str())
+                            .unwrap_or_default(),
+                        &[],
+                    )
+                    .into_iter()
+                    .map(|(word, _)| word)
+                    .collect(),
                 })
             })
             .collect(),
@@ -862,9 +1023,9 @@ pub fn step_uses(
                 &earlier,
                 &mut own_section,
             );
-            earlier.used.extend(&uses.lines);
+            earlier.used.extend(&uses.read.lines);
             earlier.cooked.extend(&uses.cooked);
-            Some(uses.lines)
+            Some(uses.read)
         })
         .collect()
 }
@@ -1318,6 +1479,236 @@ impl Recipe<'_> {
             })
     }
 
+    /// Where the words stand that say how much of a mention the Step takes,
+    /// nearest first: before it in its clause, up to another food, a joining
+    /// word or a verb, so *half the stock and the carrots* says nothing of the
+    /// carrots. *The remaining flour and milk* says it of both, since no
+    /// article sets the milk apart.
+    fn words_of_how_much(
+        &self,
+        step: &[Word],
+        mention: &Mention,
+        kept: &[(Mention, bool)],
+    ) -> Vec<usize> {
+        let lists = self.lists;
+        let clause = step[mention.start].clause;
+        if let Some(and) = mention.start.checked_sub(1)
+            && lists.step_and.has(&step[and].text)
+            && let Some((first, _)) = kept.iter().find(|(first, _)| {
+                first.start + first.len == and && step[first.start].clause == clause
+            })
+        {
+            // A number is the first food's own: *1 egg and onions*. So is
+            // the half of *half an onion and milk*.
+            let shared = self.words_of_how_much(step, first, kept);
+            let measured = self.line(first.line).measure.is_some();
+            return shared
+                .into_iter()
+                .filter(|&at| {
+                    lists.step_rest.has(&step[at].text) || (measured && step[at].figure.is_none())
+                })
+                .collect();
+        }
+        (0..mention.start)
+            .rev()
+            .take_while(|&at| {
+                let word = &step[at];
+                word.clause == clause
+                    && !lists.step_and.has(&word.text)
+                    && !kept.iter().any(|(other, _)| other.covers(at))
+                    && (lists.step_portions.has(&word.text)
+                        || lists.step_fractions.has(&word.text)
+                        || lists.step_of.has(&word.text)
+                        || word.text.starts_with(|c: char| c.is_ascii_digit())
+                        || reading::names_nothing_alone(lists, &word.text))
+            })
+            .collect()
+    }
+
+    /// The word nearest a mention that says it takes what is left, *the
+    /// remaining sugar*, never the verb of *rest the steak*.
+    fn word_of_the_rest(&self, step: &[Word], how_much: &[usize]) -> Option<usize> {
+        how_much.iter().copied().find(|&at| {
+            self.lists.step_rest.has(&step[at].text) && !self.stands_as_a_verb(step, at)
+        })
+    }
+
+    /// Whether a mention takes what is left of its own line: *the remaining
+    /// sugar*, *le sucre restant*. *The rest of the vegetables* are other
+    /// lines, unless every line was cooked and the rest is of each (#706).
+    fn takes_the_rest(
+        &self,
+        step: &[Word],
+        mention: &Mention,
+        kept: &[(Mention, bool)],
+        earlier: &Earlier,
+    ) -> bool {
+        let lists = self.lists;
+        if self.rest_of_a_group(step, mention) {
+            return earlier.cooked.contains(&mention.line);
+        }
+        let after = step[mention.start + mention.len..]
+            .iter()
+            .take_while(|word| word.clause == step[mention.start].clause)
+            .find(|word| !lists.describing.has(&word.text))
+            .is_some_and(|word| lists.step_rest_after.has(&word.text));
+        let how_much = self.words_of_how_much(step, mention, kept);
+        after || self.word_of_the_rest(step, &how_much).is_some()
+    }
+
+    /// Whether a mention takes a part of its line's amount and leaves some
+    /// for a later Step (#845): *half the sugar*, *a third of the sugar*, or
+    /// an amount smaller than the line's. Stricter than
+    /// [`named_in_part`](Self::named_in_part), which takes the 4 of *whisk 4
+    /// eggs with the sugar*, and the whole of *4 eggs*, for a part.
+    fn leaves_some(
+        &self,
+        step: &[Word],
+        measures: &[StepMeasure],
+        mention: &Mention,
+        kept: &[(Mention, bool)],
+    ) -> bool {
+        let lists = self.lists;
+        if self.is_a_share(step, mention) {
+            return false;
+        }
+        let how_much = self.words_of_how_much(step, mention, kept);
+        // *The other half* is all that is left, and *half the remaining
+        // sugar* is not.
+        let the_rest = self.word_of_the_rest(step, &how_much);
+        let how_much: Vec<usize> = how_much
+            .into_iter()
+            .filter(|&at| the_rest.is_none_or(|rest| at < rest))
+            .collect();
+        let line = self.line(mention.line);
+        let unit = |word: &Word| lists.unit(&word.text).is_some();
+        let before_of = |at: usize| {
+            step.get(at + 1)
+                .is_some_and(|next| self.says_of(&next.text))
+        };
+        // `1/3` is two words before its *of*, and `1/2 cup of` is no share.
+        let figure_before_of = |at: usize| {
+            step[at + 1..mention.start]
+                .iter()
+                .find(|word| !word.text.starts_with(char::is_numeric))
+                .is_some_and(|next| self.says_of(&next.text))
+        };
+        if how_much.iter().any(|&at| {
+            (lists.step_fractions.has(&step[at].text) && before_of(at))
+                || (step[at].figure.is_some_and(|figure| figure < 1.0) && figure_before_of(at))
+        }) {
+            return true;
+        }
+        let measured = line
+            .measure
+            .as_ref()
+            .filter(|(_, unit)| lists.unit(unit).is_some());
+        let whole = line
+            .amount
+            .as_deref()
+            .and_then(|amount| units::amount_ends(lists, amount))
+            .map(|(low, _)| low);
+        // `1/2 lemon` is all of it in *squeeze half a lemon*.
+        let under_one = measured.is_none() && whole.is_some_and(|whole| whole < 1.0);
+        if !under_one
+            && how_much.iter().any(|&at| {
+                self.says_a_part(step, at)
+                    && !line.written.contains(&step[at].text)
+                    // *Half a cup of sugar* is an amount, compared below.
+                    && !step[at + 1..mention.start].iter().any(unit)
+            })
+        {
+            return true;
+        }
+        if let Some((amount, unit)) = measured {
+            let language = self.language.unwrap_or(UNKNOWN);
+            let named = &step[mention.start..mention.start + mention.len];
+            // The 50 g of a second line of sugar is no part of the first's.
+            let of_another_line = |measure: &StepMeasure| {
+                self.lines.iter().any(|other| {
+                    other.index != line.index
+                        && kept.iter().any(|(mention, _)| mention.line == other.index)
+                        && other.measure.as_ref().is_some_and(|(amount, unit)| {
+                            units::same_measure(
+                                language,
+                                (&measure.amount, &measure.unit),
+                                (amount, unit),
+                            )
+                        })
+                })
+            };
+            // *The remaining 50 g* is all that is left, and *2 tbsp of the
+            // remaining oil* is not.
+            if the_rest.is_some() && !how_much.iter().any(|&at| step[at].figure.is_some()) {
+                return false;
+            }
+            return measures.iter().any(|measure| {
+                measure.measures(lists, named)
+                    && !of_another_line(measure)
+                    && units::smaller_measure(
+                        language,
+                        (&measure.amount, &measure.unit),
+                        (amount, unit),
+                    )
+            });
+        }
+        whole.is_some_and(|whole| {
+            how_much.iter().any(|&at| {
+                step[at].figure.is_some_and(|figure| figure < whole)
+                    && !step[at + 1..mention.start].iter().any(unit)
+            })
+        })
+    }
+
+    /// Whether a word is *of*, in any Language: [`Words::step_of`] leaves the
+    /// English one out.
+    fn says_of(&self, word: &str) -> bool {
+        self.lists.step_of.has(word) || reading::names_a_part(word)
+    }
+
+    /// Whether the word at `at` says a part of what follows it: *some sugar*,
+    /// *a drizzle of oil*, *la moitié du sucre*. An article straight after it
+    /// makes it something else, *drizzle the oil*, *corta por la mitad los
+    /// tomates*, but for a [`Words::step_half`]. *Peu à peu* is no part, and
+    /// *into the thick part of the meat* is a place on it.
+    fn says_a_part(&self, step: &[Word], at: usize) -> bool {
+        let lists = self.lists;
+        let word = &step[at].text;
+        let next = step.get(at + 1).map(|next| &next.text);
+        lists.step_portions.has(word)
+            && !lists.step_rest.has(word)
+            && !self.stands_as_a_verb(step, at)
+            && (lists.step_half.has(word)
+                || next.is_some_and(|next| self.says_of(next) || !lists.step_articles.has(next)))
+            && !at.checked_sub(3).is_some_and(|into| {
+                step[into].clause == step[at].clause
+                    && lists.food_ends.has(&step[into].text)
+                    && lists.step_articles.has(&step[into + 1].text)
+            })
+            && step.get(at + 2).is_none_or(|twice| twice.text != *word)
+            && at
+                .checked_sub(2)
+                .is_none_or(|twice| step[twice].text != *word)
+    }
+
+    /// Whether the clause of a mention says how much goes to each of several,
+    /// or in at each time, so its amount says nothing of what the Step takes
+    /// in all: *thread 3 prawns onto each skewer*, *1 egg at a time*.
+    fn is_a_share(&self, step: &[Word], mention: &Mention) -> bool {
+        let lists = self.lists;
+        let clause = step[mention.start].clause;
+        step.iter().enumerate().any(|(at, word)| {
+            word.clause == clause
+                && (lists.step_each.has(&word.text)
+                    || lists.step_each_time.has(&word.text)
+                    || (at > mention.start
+                        && lists.step_per.has(&word.text)
+                        && step
+                            .get(at + 1)
+                            .is_some_and(|next| !lists.step_per_not.has(&next.text))))
+        })
+    }
+
     /// Whether a mention is of what is left of a group, *the rest of the
     /// vegetables* or *les légumes restants*, rather than of a part of each
     /// line's amount (#706). Only articles, joining words and words saying how
@@ -1715,15 +2106,12 @@ impl Recipe<'_> {
                     return false;
                 };
                 measures.iter().any(|measure| {
-                    measure.food.windows(named.len()).any(|run| {
-                        run.iter()
-                            .zip(named)
-                            .all(|(word, named)| same_word(lists, word, &named.text))
-                    }) && units::same_measure(
-                        self.language.unwrap_or(UNKNOWN),
-                        (&measure.amount, &measure.unit),
-                        (amount, unit),
-                    )
+                    measure.measures(lists, named)
+                        && units::same_measure(
+                            self.language.unwrap_or(UNKNOWN),
+                            (&measure.amount, &measure.unit),
+                            (amount, unit),
+                        )
                 })
             };
             let in_full = |line: usize| {
@@ -1775,8 +2163,41 @@ impl Recipe<'_> {
                 })
             })
             .collect();
+        let of_a_line = |takes: &dyn Fn(&Mention) -> bool| -> Vec<usize> {
+            uses.iter()
+                .copied()
+                .filter(|&line| {
+                    kept.iter()
+                        .any(|(mention, _)| mention.line == line && takes(mention))
+                })
+                .collect()
+        };
+        // *Half of the chickpeas* and *the remaining chickpeas* in one Step
+        // are the whole of them, not what an earlier Step left.
+        let begins_here = of_a_line(&|mention: &Mention| {
+            self.leaves_some(step, measures, mention, &kept)
+                && !self.takes_the_rest(step, mention, &kept, earlier)
+        });
+        let the_rest = of_a_line(&|mention: &Mention| {
+            !begins_here.contains(&mention.line)
+                && self.takes_the_rest(step, mention, &kept, earlier)
+        });
+        // *Half the sugar*, then *the rest of the sugar* in the same Step,
+        // leaves none, and *half the remaining sugar* leaves some.
+        let takes_all_left = of_a_line(&|mention: &Mention| {
+            self.takes_the_rest(step, mention, &kept, earlier)
+                && !self.leaves_some(step, measures, mention, &kept)
+        });
+        let in_part = of_a_line(&|mention: &Mention| {
+            !takes_all_left.contains(&mention.line)
+                && self.leaves_some(step, measures, mention, &kept)
+        });
         StepUses {
-            lines: uses,
+            read: StepRead {
+                in_part,
+                the_rest,
+                lines: uses,
+            },
             cooked,
         }
     }
@@ -1965,7 +2386,7 @@ impl Recipe<'_> {
 /// named in a sentence that cooks with no part of their amount said: the
 /// cooked thing from then on (#704).
 struct StepUses {
-    lines: Vec<usize>,
+    read: StepRead,
     cooked: Vec<usize>,
 }
 
@@ -3633,6 +4054,431 @@ mod tests {
         assert_eq!(
             uses_in(Some("en"), &["Add the bloem."], &["tarwebloem"]),
             vec![Some(vec![])]
+        );
+    }
+
+    /// The lines each Step uses the rest of, each line read by the real reader.
+    fn rests_as_read(language: &str, steps: &[&str], lines: &[&str]) -> Vec<Vec<usize>> {
+        let rows = |kind: &str, texts: &[&str]| -> Vec<Value> {
+            texts
+                .iter()
+                .map(|text| json!({ "kind": kind, "text": text }))
+                .collect()
+        };
+        let readings: Vec<Value> = lines
+            .iter()
+            .map(|line| match reading::read_line(line, language) {
+                Some(read) => {
+                    json!({ "amount": read.amount, "unit": read.unit, "target": read.target })
+                }
+                None => Value::Null,
+            })
+            .collect();
+        let read = steps_read(
+            &rows("step", steps),
+            &rows("ingredient", lines),
+            &readings,
+            Some(language),
+            NO_DISH,
+        );
+        let uses: Vec<Option<Vec<usize>>> = read
+            .iter()
+            .map(|read| read.as_ref().map(|read| read.lines.clone()))
+            .collect();
+        rests(
+            &read,
+            &uses,
+            &rows("ingredient", lines),
+            &readings,
+            Some(language),
+        )
+    }
+
+    #[test]
+    fn a_line_used_in_part_leaves_the_rest_to_the_later_step() {
+        for (language, first, second, line) in [
+            (
+                "en",
+                "Whisk half the sugar with the lemon.",
+                "Add the remaining sugar.",
+                "1 cup sugar, divided",
+            ),
+            (
+                "en",
+                "Whisk half the sugar with the lemon.",
+                "Dust with the sugar.",
+                "1 cup sugar",
+            ),
+            (
+                "en",
+                "Whisk in the sugar.",
+                "Add the rest of the sugar.",
+                "1 cup sugar, divided",
+            ),
+            (
+                "en",
+                "Heat 2 tbsp of the olive oil.",
+                "Drizzle with the olive oil.",
+                "1/4 cup olive oil",
+            ),
+            ("en", "Beat 2 eggs.", "Brush with the other egg.", "3 eggs"),
+            (
+                "fr",
+                "Fouettez la moitié du sucre.",
+                "Ajoutez le sucre restant.",
+                "100 g de sucre",
+            ),
+            (
+                "es",
+                "Bate la mitad del azúcar.",
+                "Añade el resto del azúcar.",
+                "100 g de azúcar",
+            ),
+            (
+                "nl",
+                "Klop de helft van de suiker.",
+                "Voeg de rest van de suiker toe.",
+                "100 g suiker",
+            ),
+        ] {
+            assert_eq!(
+                rests_as_read(language, &[first, second], &[line]),
+                [vec![], vec![0]],
+                "{line}: {first} {second}"
+            );
+        }
+        assert_eq!(
+            rests_as_read(
+                "en",
+                &[
+                    "Add a third part of the sugar.",
+                    "Add half the remaining sugar.",
+                    "Add the last of the sugar."
+                ],
+                &["1 cup sugar"]
+            ),
+            [vec![], vec![0], vec![0]],
+            "every use after the first part"
+        );
+    }
+
+    #[test]
+    fn a_step_says_a_part_in_more_ways_than_half() {
+        for (language, first, second, line) in [
+            (
+                "en",
+                "Add a third of the sugar.",
+                "Add the sugar.",
+                "1 cup sugar",
+            ),
+            (
+                "en",
+                "Add 1/3 of the sugar.",
+                "Add the sugar.",
+                "1 cup sugar",
+            ),
+            ("en", "Fry 1/2 of the onion.", "Add the onion.", "1 onion"),
+            ("en", "Slice 1 1/2 onions.", "Fry the onions.", "3 onions"),
+            (
+                "en",
+                "Whisk the sugar.",
+                "Sprinkle with sugar.",
+                "1 cup sugar, divided",
+            ),
+            (
+                "fr",
+                "Ajoutez un tiers du sucre.",
+                "Ajoutez le sucre.",
+                "100 g de sucre",
+            ),
+            (
+                "fr",
+                "Lavez les oignons.",
+                "Ajoutez les oignons hachés restants.",
+                "3 oignons",
+            ),
+            (
+                "es",
+                "Añade un tercio del azúcar.",
+                "Añade el azúcar.",
+                "100 g de azúcar",
+            ),
+            (
+                "nl",
+                "Voeg een derde van de suiker toe.",
+                "Voeg de suiker toe.",
+                "100 g suiker",
+            ),
+        ] {
+            assert_eq!(
+                rests_as_read(language, &[first, second], &[line]),
+                [vec![], vec![0]],
+                "{line}: {first} {second}"
+            );
+        }
+        // *Half* and *the remaining* are of both foods.
+        assert_eq!(
+            rests_as_read(
+                "en",
+                &[
+                    "Add half the flour and milk.",
+                    "Add the remaining flour and milk."
+                ],
+                &["200 g flour", "200 ml milk"]
+            ),
+            [vec![], vec![0, 1]]
+        );
+    }
+
+    #[test]
+    fn words_that_only_look_like_a_part_leave_no_rest() {
+        for (language, first, second, line) in [
+            (
+                "en",
+                "Sear the steak.",
+                "Rest the steak for 8 minutes.",
+                "1 T-bone steak",
+            ),
+            (
+                "en",
+                "Cut into the thick part of the chicken.",
+                "Fry the chicken.",
+                "1 chicken",
+            ),
+            (
+                "en",
+                "Roast the chickpeas.",
+                "Toss half of the chickpeas with the oil. Top with the remaining chickpeas.",
+                "400 g chickpeas",
+            ),
+            (
+                "en",
+                "Drizzle the olive oil over.",
+                "Toss with the olive oil.",
+                "3 tbsp olive oil",
+            ),
+            (
+                "en",
+                "Portion the salmon.",
+                "Fry the salmon.",
+                "500 g salmon",
+            ),
+            (
+                "en",
+                "Squeeze half a lemon.",
+                "Zest the lemon.",
+                "1/2 lemon",
+            ),
+            (
+                "en",
+                "Add half a cup of sugar.",
+                "Stir the sugar.",
+                "1/2 cup sugar",
+            ),
+            (
+                "en",
+                "Chop a handful of parsley.",
+                "Add the parsley.",
+                "1 handful parsley",
+            ),
+            (
+                "en",
+                "Slice the 1 1/2 onions.",
+                "Fry the onions.",
+                "1 1/2 onions",
+            ),
+            (
+                "en",
+                "Slice the 1.5 onions.",
+                "Fry the onions.",
+                "1.5 onions",
+            ),
+            (
+                "en",
+                "Thread 3 prawns onto each skewer.",
+                "Grill the prawns.",
+                "12 prawns",
+            ),
+            ("en", "Add 1 egg at a time.", "Beat in the eggs.", "4 eggs"),
+            (
+                "en",
+                "Spread 1 tbsp pesto over each slice.",
+                "Serve the pesto.",
+                "4 tbsp pesto",
+            ),
+            ("en", "Peel the eggs.", "Slice the eggs.", "Eggs (4)"),
+            (
+                "en",
+                "Divide the dough.",
+                "Roll the dough.",
+                "1 kg dough, divided into 4 balls",
+            ),
+            (
+                "es",
+                "Parte el pollo en trozos.",
+                "Dora el pollo.",
+                "500 g de pollo",
+            ),
+            (
+                "es",
+                "Corta por la mitad los tomates.",
+                "Añade los tomates.",
+                "4 tomates",
+            ),
+            (
+                "es",
+                "Añade poco a poco el caldo.",
+                "Remueve el caldo.",
+                "500 ml de caldo",
+            ),
+            (
+                "es",
+                "Lava el arroz.",
+                "Enjuaga el arroz otra vez.",
+                "200 g de arroz",
+            ),
+            (
+                "fr",
+                "Incorporez peu à peu le sucre.",
+                "Mélangez le sucre.",
+                "100 g de sucre",
+            ),
+            (
+                "fr",
+                "Déposez le filet de saumon.",
+                "Retournez le saumon.",
+                "1 filet de saumon",
+            ),
+            (
+                "nl",
+                "Deel de bloemkool in roosjes.",
+                "Kook de bloemkool.",
+                "1 bloemkool",
+            ),
+            (
+                "nl",
+                "Voeg beetje bij beetje de suiker toe.",
+                "Roer de suiker.",
+                "100 g suiker",
+            ),
+        ] {
+            let rest = rests_as_read(language, &[first, second], &[line]);
+            assert_eq!(
+                rest,
+                [const { Vec::<usize>::new() }; 2],
+                "{line}: {first} {second}"
+            );
+        }
+        assert_eq!(
+            rests_as_read(
+                "en",
+                &[
+                    "Beat 100 g sugar with the butter, then whisk 50 g sugar with the cream.",
+                    "Dust with the sugar."
+                ],
+                &["100 g sugar", "50 g sugar"]
+            ),
+            [const { Vec::<usize>::new() }; 2],
+            "one line's amount is no part of another's"
+        );
+    }
+
+    #[test]
+    fn a_line_whose_rest_went_in_has_none_left() {
+        assert_eq!(
+            rests_as_read(
+                "en",
+                &[
+                    "Slice half the onion.",
+                    "Dice the remaining onion.",
+                    "Fry the onion."
+                ],
+                &["1 onion"]
+            ),
+            [vec![], vec![0], vec![]]
+        );
+        assert_eq!(
+            rests_as_read(
+                "en",
+                &[
+                    "Slice half the onion.",
+                    "Dice the other half of the onion.",
+                    "Fry the onion."
+                ],
+                &["1 onion, divided"]
+            ),
+            [vec![], vec![0], vec![]]
+        );
+    }
+
+    #[test]
+    fn the_remaining_50_g_is_all_that_is_left() {
+        for (last, after) in [
+            ("Top with the remaining 50 g of blueberries.", vec![]),
+            ("Top with 50 g of the remaining blueberries.", vec![0]),
+        ] {
+            assert_eq!(
+                rests_as_read(
+                    "en",
+                    &[
+                        "Fold in 100 g of the blueberries.",
+                        last,
+                        "Serve the blueberries."
+                    ],
+                    &["200 g blueberries"]
+                ),
+                [vec![], vec![0], after],
+                "{last}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_line_used_whole_leaves_no_rest() {
+        for (first, second, line) in [
+            ("Chop the onion.", "Fry the onion.", "1 onion"),
+            ("Chop 2 carrots and the onion.", "Fry the onion.", "1 onion"),
+            (
+                "Whisk 4 eggs with the sugar.",
+                "Dust the sugar on top.",
+                "100 g sugar",
+            ),
+            ("Beat 4 eggs.", "Pour in the eggs.", "4 eggs"),
+            ("Sift 100 g sugar.", "Fold in the sugar.", "100 g sugar"),
+            (
+                "Add half the stock and the sugar.",
+                "Stir in the sugar.",
+                "100 g sugar",
+            ),
+            (
+                "Add half the sugar, then the rest of the sugar.",
+                "Stir the sugar.",
+                "100 g sugar",
+            ),
+        ] {
+            let rest = rests_as_read("en", &[first, second], &[line, "400 ml stock", "2 carrots"]);
+            assert!(!rest[1].contains(&0), "{line}: {first} {second}");
+        }
+        assert_eq!(
+            rests_as_read(
+                "en",
+                &[
+                    "Chop the vegetables.",
+                    "Fry the onions.",
+                    "Fry the rest of the vegetables."
+                ],
+                &["2 onions", "3 carrots"]
+            ),
+            [const { Vec::<usize>::new() }; 3],
+            "the rest of a group is whole lines"
+        );
+    }
+
+    #[test]
+    fn a_line_with_no_amount_is_one_more_each_time() {
+        assert_eq!(
+            rests_as_read("en", &["Season with salt.", "Season with salt."], &["Salt"]),
+            [vec![], vec![0]]
         );
     }
 

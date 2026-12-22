@@ -89,6 +89,7 @@
 - **Settings › Sent to the AI agent** says when something stopped because the key that sent it ended, as after a recovery, and what to do: share it again from the phone, or have the recipe read again. Agents read which key as `ended_key` in `list_agent_jobs`. Before, it said you stopped it. [#864]
 - A recipe opens faster, most of all one with a long list and many steps, or one saved many times. Before, working out which ingredients each step uses could take Kamosu more than a second for each of its versions. [#890]
 - The Import Report counts one recipe as *1 recipe* and one photo as *1 photo*, in every language. Before, it said *1 recipes*. [#891]
+- On the cooking screen, an ingredient used in part on one step and finished on a later one, such as `1 cup sugar, divided`, reads as *The rest: sugar* on the later step, with a tick of its own. Before, the later step showed the whole cup, already ticked. Agents read which lines a step takes the rest of as `rest` in `get_recipe`, and tick them with `ticked_rests` in `advance_attempt`. [#845]
 
 [#830]: https://github.com/BatterWorks/Kamosu/issues/830
 [#832]: https://github.com/BatterWorks/Kamosu/issues/832
@@ -103,6 +104,7 @@
 [#842]: https://github.com/BatterWorks/Kamosu/issues/842
 [#843]: https://github.com/BatterWorks/Kamosu/issues/843
 [#844]: https://github.com/BatterWorks/Kamosu/issues/844
+[#845]: https://github.com/BatterWorks/Kamosu/issues/845
 [#846]: https://github.com/BatterWorks/Kamosu/issues/846
 [#847]: https://github.com/BatterWorks/Kamosu/issues/847
 [#848]: https://github.com/BatterWorks/Kamosu/issues/848

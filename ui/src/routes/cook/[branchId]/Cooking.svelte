@@ -839,6 +839,14 @@
 					row,
 					written,
 					changed,
+					/**
+					 * An earlier Step already took some of it (#845), so here it reads as
+					 * the rest and has a tick of its own.
+					 */
+					rest: outOfText?.rest?.includes(from) ?? false,
+					/** What the line is an amount of, where Kamosu read it. */
+					food:
+						(changed ? cooked?.reading?.target : null) ?? version?.readings?.[from]?.target ?? null,
 					beneath: row.dropped
 						? null
 						: changed
@@ -877,6 +885,8 @@
 							row: rows[next],
 							written: null,
 							changed: true,
+							rest: false,
+							food: null,
 							beneath: added?.measured ?? null,
 							hasAmount: Boolean(added?.reading?.amount || added?.notScaled),
 							asked: null,
@@ -920,8 +930,24 @@
 	 * Version, which is what the server stores and what two devices agree on, so
 	 * a line the cook added has no index and is never ticked.
 	 */
-	function isTicked(line: Line): boolean {
+	function isTicked(line: Line, rest: boolean): boolean {
+		if (rest) return restsTicked.some((each) => isThisRest(each, line.from));
 		return line.from !== null && ticked.has(line.from);
+	}
+
+	/** Whether a ticked rest is the one of the line at `from`, on this Step (#845). */
+	function isThisRest(each: RestTicked, from: number | null): boolean {
+		return each.ingredient_index === from && each.step_index === here?.row.from;
+	}
+
+	/**
+	 * The whole line a rest is of, on one line: at the amount being cooked where
+	 * it is scaled, and otherwise as written with its conversion.
+	 */
+	function wholeOf(amount: { row: Line; beneath: string | null }): string {
+		if (!amount.beneath) return amount.row.text;
+		if (scaled) return amount.beneath;
+		return amountsCaughtUp ? `${amount.row.text}, ${amount.beneath}` : amount.row.text;
 	}
 
 	function wroteStep(line: Line): boolean {
@@ -960,6 +986,10 @@
 	);
 
 	const ticked = $derived(new Set(attempt?.ticked_ingredients ?? []));
+
+	type RestTicked = StartAttemptOutput['ticked_rests'][number];
+	/** `?? []`: a cooking the phone kept from before #845 carries none. */
+	const restsTicked = $derived<RestTicked[]>(attempt?.ticked_rests ?? []);
 
 	/**
 	 * A busy Step's amounts go in two columns, and on a phone at the ingredient
@@ -1017,7 +1047,11 @@
 	 */
 	async function move(
 		optimistic: StartAttemptOutput,
-		input: { current_step_index?: number; ticked_ingredients?: number[] },
+		input: {
+			current_step_index?: number;
+			ticked_ingredients?: number[];
+			ticked_rests?: RestTicked[];
+		},
 	) {
 		const before = attempt;
 		attempt = optimistic;
@@ -1195,6 +1229,22 @@
 		else next.add(at);
 		const ticked_ingredients = [...next].sort((a, b) => a - b);
 		void move({ ...attempt, ticked_ingredients }, { ticked_ingredients });
+	}
+
+	/**
+	 * The rest of a line is ticked apart from its first use, on this Step alone
+	 * (#845): one tick for both showed the sugar done beside *add the remaining
+	 * sugar*.
+	 */
+	function tickRest(from: number | null) {
+		const step_index = here?.row.from ?? null;
+		if (!attempt || from === null || step_index === null) return;
+		const others = restsTicked.filter((each) => !isThisRest(each, from));
+		const ticked_rests =
+			others.length < restsTicked.length
+				? others
+				: [...others, { step_index, ingredient_index: from }];
+		void move({ ...attempt, ticked_rests }, { ticked_rests });
 	}
 
 	/**
@@ -2230,20 +2280,26 @@
 													</span>
 												</p>
 											{:else}
+												{@const done = isTicked(amount.row, amount.rest)}
+												{@const theRest =
+													amount.rest &&
+													!amount.row.dropped &&
+													(amount.hasAmount || /\p{N}/u.test(amount.row.text))}
+												{@const restSaid =
+													theRest && amount.food ? m.cook_the_rest({ food: amount.food }) : null}
 												<button
 													type="button"
 													class="flex min-h-12 w-full items-start gap-3 text-left"
-													aria-pressed={isTicked(amount.row)}
-													onclick={() => tick(amount.row.from)}
+													aria-pressed={done}
+													onclick={() =>
+														amount.rest ? tickRest(amount.row.from) : tick(amount.row.from)}
 												>
 													<span
 														class="mt-[2px] flex h-[26px] w-[26px] shrink-0 items-center justify-center rounded-sm border-2 wide:h-[30px] wide:w-[30px]
-														{isTicked(amount.row)
-															? 'border-cook-accent bg-cook-accent text-cook-on-accent'
-															: 'border-cook-soft'}"
+														{done ? 'border-cook-accent bg-cook-accent text-cook-on-accent' : 'border-cook-soft'}"
 														aria-hidden="true"
 													>
-														{#if isTicked(amount.row)}
+														{#if done}
 															<svg
 																viewBox="0 0 24 24"
 																class="h-[18px] w-[18px]"
@@ -2256,10 +2312,29 @@
 														{/if}
 													</span>
 													<span
-														class="min-w-0 flex-1 {isTicked(amount.row) ? 'opacity-50' : ''}
+														class="min-w-0 flex-1 {done ? 'opacity-50' : ''}
 														{amount.changed || amount.row.dropped ? 'border-l-2 border-cook-accent pl-2' : ''}"
 													>
-														{#if scaled && amount.beneath && !amount.row.dropped}
+														{#if restSaid}
+															<!--
+															THE REST OF A LINE an earlier Step took some of (#845). The big
+															words say so and give no amount: the whole cup at full size beside
+															*add the remaining sugar* was added twice. The whole line, at the
+															amount being cooked, stands small beneath.
+														-->
+															<span class="block font-display font-semibold {figure}">
+																{restSaid}
+															</span>
+															<span class="block text-step-reading text-cook-soft">
+																{m.cook_the_rest_of_line({ line: wholeOf(amount) })}
+															</span>
+															{#if scaled && !amount.beneath}
+																<span class="block text-step-reading text-cook-soft"
+																	>{m.how_much_not_scaled()}</span
+																>
+															{/if}
+														{:else if scaled && amount.beneath && !amount.row.dropped}
+															{@render restOf(theRest)}
 															<!--
 															Scaled, so the scaled line stands alone: since #680 it is
 															the whole line at the new amount, `1½ heads of garlic`, and
@@ -2274,6 +2349,7 @@
 																{amount.beneath}
 															</span>
 														{:else}
+															{@render restOf(theRest)}
 															<span
 																class="block font-display font-semibold {figure}
 																{amount.row.dropped ? 'line-through opacity-45' : ''}
@@ -2308,7 +2384,15 @@
 															</span>
 														{/if}
 													</span>
-													<span class="sr-only">{m.cook_tick({ line: amount.row.text })}</span>
+													<span class="sr-only"
+														>{m.cook_tick({
+															line:
+																restSaid ??
+																(theRest
+																	? `${m.cook_the_rest_of()} ${amount.row.text}`
+																	: amount.row.text),
+														})}</span
+													>
 												</button>
 											{/if}
 										</li>
@@ -2567,6 +2651,13 @@
 		{/if}
 	{/if}
 </div>
+
+<!-- Over a whole line whose Food Kamosu did not read, so has no name to say (#845). -->
+{#snippet restOf(theRest: boolean)}
+	{#if theRest}
+		<span class="block text-step-reading text-cook-soft">{m.cook_the_rest_of()}</span>
+	{/if}
+{/snippet}
 
 {#snippet clockIcon()}
 	<svg

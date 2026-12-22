@@ -6881,7 +6881,12 @@ fn kept_of(app: &support::TestApp, key: &str, branch_id: &str) -> (String, Value
             tag.as_object_mut().unwrap().remove("own_recipes");
         }
         for attempt in answer["attempts"].as_array_mut().into_iter().flatten() {
-            for how_far in ["current_step_index", "ticked_ingredients", "last_action_at"] {
+            for how_far in [
+                "current_step_index",
+                "ticked_ingredients",
+                "ticked_rests",
+                "last_action_at",
+            ] {
                 attempt.as_object_mut().unwrap().remove(how_far);
             }
         }
@@ -11458,6 +11463,84 @@ async fn advancing_refuses_a_step_or_ingredient_index_outside_the_pinned_version
         &json!({ "attempt_id": attempt_id, "ticked_ingredients": [99] }).to_string(),
     );
     assert_eq!(status, 400, "{refused_ingredient}");
+
+    for out_of_range in [(99, 0), (0, 99)] {
+        let (step_index, ingredient_index) = out_of_range;
+        let (status, refused_rest) = app.post_op(
+            "advance_attempt",
+            Some(&key),
+            &json!({
+                "attempt_id": attempt_id,
+                "ticked_rests": [{ "step_index": step_index, "ingredient_index": ingredient_index }],
+            })
+            .to_string(),
+        );
+        assert_eq!(status, 400, "{refused_rest}");
+    }
+}
+
+/// **A line used half in one Step and half in a later one is ticked on each**
+/// (#845): the later Step says it takes the rest, and its tick is its own.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_rest_of_a_line_is_said_on_the_later_step_and_ticked_apart() {
+    let app = support::spawn_app();
+    let (key, _) = operator_with_kitchen(&app);
+    let call = |operation: &str, input: Value| {
+        let (status, answer) = app.post_op(operation, Some(&key), &input.to_string());
+        assert_eq!(status, 200, "{operation}: {answer}");
+        answer["result"].clone()
+    };
+    let step = |text: &str| json!({ "kind": "step", "text": text });
+    let made = call(
+        "create_recipe",
+        json!({
+            "title": "Lemon meringue pie",
+            "ingredients": [
+                { "kind": "ingredient", "text": "1 cup sugar, divided" },
+                { "kind": "ingredient", "text": "4 eggs" },
+            ],
+            "steps": [
+                step("Whisk half the sugar with the lemon."),
+                step("Beat the eggs, then add the remaining sugar."),
+            ],
+        }),
+    );
+    let branch_id = made["branch_id"].clone();
+    let cooking = || {
+        call("get_recipe", json!({ "branch_id": branch_id }))["versions"][0]["cooking"]["steps"]
+            .clone()
+    };
+    let steps = cooking();
+    assert_eq!(steps[0]["uses"], json!([0]));
+    assert!(steps[0].get("rest").is_none(), "{steps}");
+    assert_eq!(steps[1]["uses"], json!([0, 1]));
+    assert_eq!(steps[1]["rest"], json!([0]));
+
+    let started = call("start_attempt", json!({ "branch_id": branch_id }));
+    assert_eq!(started["ticked_rests"], json!([]));
+    let rest = json!([{ "step_index": 1, "ingredient_index": 0 }]);
+    let moved = call(
+        "advance_attempt",
+        json!({ "attempt_id": started["id"], "ticked_ingredients": [0] }),
+    );
+    assert_eq!(
+        moved["ticked_rests"],
+        json!([]),
+        "the first tick says nothing of the rest"
+    );
+    let moved = call(
+        "advance_attempt",
+        json!({ "attempt_id": started["id"], "ticked_rests": rest }),
+    );
+    assert_eq!(moved["ticked_ingredients"], json!([0]));
+    assert_eq!(moved["ticked_rests"], rest);
+
+    // Corrected so the first Step uses no sugar, the second has it all.
+    call(
+        "set_step_uses",
+        json!({ "branch_id": branch_id, "step_index": 0, "uses": [] }),
+    );
+    assert!(cooking()[1].get("rest").is_none());
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

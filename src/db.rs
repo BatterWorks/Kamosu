@@ -2803,6 +2803,18 @@ pub const MIGRATIONS: &[Migration] = &[
         "#,
         ..Migration::SQL_ONLY
     },
+    Migration {
+        version: 89,
+        description: "a tick of its own for the rest of a line (#845)",
+        sql: r#"
+        -- Which lines are ticked on a later Step that uses the rest of them,
+        -- as a JSON array of { step_index, ingredient_index } into the
+        -- Version cooked. A line used half on one Step and half on another
+        -- goes in twice, so one tick for the line cannot say both.
+        ALTER TABLE attempts ADD COLUMN ticked_rests TEXT NOT NULL DEFAULT '[]';
+        "#,
+        ..Migration::SQL_ONLY
+    },
 ];
 
 /// Migration 41's Rust half: a correction carried forward by a later save.

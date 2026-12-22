@@ -3,6 +3,21 @@
 
 use super::*;
 
+/// The rest of an Ingredient Line, ticked on the later Step that uses it
+/// (#845). Both are indexes into the Version cooked.
+pub struct TickedRest {
+    pub step_index: i64,
+    pub ingredient_index: i64,
+}
+
+/// What [`Core::advance_attempt`] moves, each left as it stood where absent.
+pub struct AttemptMove<'a> {
+    pub current_step_index: Option<i64>,
+    pub ticked_ingredients: Option<&'a [i64]>,
+    pub ticked_rests: Option<&'a [TickedRest]>,
+    pub cooking_yield: Option<&'a Value>,
+}
+
 impl Core {
     // --- Cooking it: Attempts (#57, ADR 0005, ADR 0010) ---------------------
 
@@ -200,9 +215,9 @@ impl Core {
     }
 
     /// Move an In Progress Attempt forward: which Step, which Ingredients
-    /// are ticked, and the Yield being cooked to — a fact about this
-    /// cooking, held on the Attempt and never written as a deviation
-    /// (ADR 0010). Each of the three is sent whole, the same convention
+    /// are ticked, which rests of one are ticked on a later Step (#845), and
+    /// the Yield being cooked to. All are facts about this cooking, held on
+    /// the Attempt and never written as a deviation (ADR 0010). Each of the four is sent whole, the same convention
     /// `save_recipe_version` and `set_reading` use — never a per-field
     /// patch — and any absent one is simply left as it stood.
     ///
@@ -215,15 +230,23 @@ impl Core {
         &self,
         person_id: &str,
         attempt_id: &str,
-        current_step_index: Option<i64>,
-        ticked_ingredients: Option<&[i64]>,
-        cooking_yield: Option<&Value>,
+        moved: AttemptMove,
         written_at: Option<&str>,
     ) -> Result<Value, OpError> {
-        if current_step_index.is_none() && ticked_ingredients.is_none() && cooking_yield.is_none() {
+        let AttemptMove {
+            current_step_index,
+            ticked_ingredients,
+            ticked_rests,
+            cooking_yield,
+        } = moved;
+        if current_step_index.is_none()
+            && ticked_ingredients.is_none()
+            && ticked_rests.is_none()
+            && cooking_yield.is_none()
+        {
             return Err(OpError::bad_request(
                 "advance_attempt takes at least one of current_step_index, \
-                 ticked_ingredients, cooking_yield",
+                 ticked_ingredients, ticked_rests, cooking_yield",
             ));
         }
         if current_step_index.is_some_and(|index| index < 0) {
@@ -301,6 +324,32 @@ impl Core {
                     params![attempt_id, stored],
                 )
                 .map_err(|e| OpError::internal(format!("cannot tick Ingredients: {e}")))?;
+            }
+            if let Some(rests) = ticked_rests {
+                let ingredients_len = version_field_len(conn, &version_id, "ingredients")?;
+                let steps_len = version_field_len(conn, &version_id, "steps")?;
+                if rests.iter().any(|rest| {
+                    !(0..steps_len).contains(&rest.step_index)
+                        || !(0..ingredients_len).contains(&rest.ingredient_index)
+                }) {
+                    return Err(OpError::bad_request(
+                        "a ticked rest is out of range for this recipe",
+                    ));
+                }
+                let stored: Vec<Value> = rests
+                    .iter()
+                    .map(|rest| {
+                        json!({
+                            "step_index": rest.step_index,
+                            "ingredient_index": rest.ingredient_index,
+                        })
+                    })
+                    .collect();
+                conn.execute(
+                    "UPDATE attempts SET ticked_rests = ?2 WHERE id = ?1",
+                    params![attempt_id, Value::Array(stored).to_string()],
+                )
+                .map_err(|e| OpError::internal(format!("cannot tick the rests: {e}")))?;
             }
             if let Some(value) = cooking_yield {
                 let stored = match value {
@@ -1283,7 +1332,8 @@ pub(super) const ATTEMPT_COLUMNS: &str = concat!(
      as_cooked_version_id, \
      (SELECT content FROM versions WHERE versions.id = attempts.as_cooked_version_id), \
      (SELECT content FROM versions WHERE versions.id = attempts.version_id \
-        AND attempts.as_cooked_version_id IS NOT NULL)"
+        AND attempts.as_cooked_version_id IS NOT NULL), \
+     ticked_rests"
 );
 
 /// One Attempt row, in `ATTEMPT_COLUMNS`' order, read into `attempt_schema`'s
@@ -1291,6 +1341,7 @@ pub(super) const ATTEMPT_COLUMNS: &str = concat!(
 /// Progress and within three days of `last_action_at` (ADR 0010).
 pub(super) fn attempt_row(row: &rusqlite::Row) -> rusqlite::Result<Value> {
     let ticked_ingredients: String = row.get(5)?;
+    let ticked_rests: String = row.get(18)?;
     let cooking_yield: Option<String> = row.get(6)?;
     let resumable: i64 = row.get(12)?;
     let photographs: String = row.get(13)?;
@@ -1332,6 +1383,7 @@ pub(super) fn attempt_row(row: &rusqlite::Row) -> rusqlite::Result<Value> {
         "current_step_index": row.get::<_, i64>(4)?,
         "ticked_ingredients": serde_json::from_str::<Value>(&ticked_ingredients)
             .unwrap_or(json!([])),
+        "ticked_rests": serde_json::from_str::<Value>(&ticked_rests).unwrap_or(json!([])),
         "cooking_yield": cooking_yield
             .and_then(|text| serde_json::from_str::<Value>(&text).ok())
             .unwrap_or(Value::Null),

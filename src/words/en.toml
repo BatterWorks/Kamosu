@@ -298,6 +298,15 @@ step_portions = [
 step_rest = [
     "rest", "remaining", "remainder", "other",
 ]
+step_fractions = [
+    "third", "thirds", "quarter", "quarters",
+]
+step_half = [
+    "half",
+]
+line_divided = [
+    "divided",
+]
 step_other_forms = [
     "powder", "paste", "extract", "seed", "seeds", "flake", "flakes",
     "granule", "granules",

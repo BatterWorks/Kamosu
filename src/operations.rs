@@ -2446,7 +2446,7 @@ pub fn advance_attempt(
     input: Value,
 ) -> Result<Value, OpError> {
     let takes = "advance_attempt takes { attempt_id, current_step_index?, \
-                 ticked_ingredients?, cooking_yield? }";
+                 ticked_ingredients?, ticked_rests?, cooking_yield? }";
     let attempt_id = input
         .get("attempt_id")
         .and_then(Value::as_str)
@@ -2463,14 +2463,37 @@ pub fn advance_attempt(
         }
         Some(_) => return Err(OpError::bad_request(takes)),
     };
+    let ticked_rests = match input.get("ticked_rests") {
+        None => None,
+        Some(Value::Array(items)) => {
+            let rests = items
+                .iter()
+                .map(|item| {
+                    item["step_index"]
+                        .as_i64()
+                        .zip(item["ingredient_index"].as_i64())
+                        .map(|(step_index, ingredient_index)| crate::core::TickedRest {
+                            step_index,
+                            ingredient_index,
+                        })
+                        .ok_or_else(|| OpError::bad_request(takes))
+                })
+                .collect::<Result<Vec<_>, OpError>>()?;
+            Some(rests)
+        }
+        Some(_) => return Err(OpError::bad_request(takes)),
+    };
     let cooking_yield = input.get("cooking_yield");
     let caller = caller_of(invocation)?;
     core.advance_attempt(
         &caller.person_id,
         attempt_id,
-        current_step_index,
-        ticked_ingredients.as_deref(),
-        cooking_yield,
+        crate::core::AttemptMove {
+            current_step_index,
+            ticked_ingredients: ticked_ingredients.as_deref(),
+            ticked_rests: ticked_rests.as_deref(),
+            cooking_yield,
+        },
         written_at(&input),
     )
 }

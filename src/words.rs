@@ -851,8 +851,27 @@ word_lists! {
 
     /// The [`step_portions`](Self::step_portions) words for all that is left,
     /// which before *the vegetables* means the lines no earlier Step used
-    /// rather than more of each: *the rest of the vegetables* (#706).
+    /// rather than more of each: *the rest of the vegetables* (#706). Before
+    /// one food they are what is left of that line: *the remaining sugar*
+    /// (#845).
     step_rest: Loose,
+
+    /// The [`step_rest`](Self::step_rest) words that follow the food they are
+    /// of, *le sucre restant*. Never a word that is also a verb or *again*
+    /// there: *si le riz reste*, *otra vez* (#845).
+    step_rest_after: Loose,
+
+    /// The words for a share of a line's amount wherever *of* follows: *a
+    /// third of the sugar* (#845). *Quarter the lemons* is no share.
+    step_fractions: Loose,
+
+    /// The [`step_portions`](Self::step_portions) words an article may follow
+    /// with no *of*: *half the sugar*, never *drizzle the oil* (#845).
+    step_half: Loose,
+
+    /// The words that end an Ingredient Line whose amount goes in at more
+    /// than one Step: *1 cup sugar, divided* (#845).
+    line_divided: Loose,
 
     /// The words of a name that make it something else than the food a
     /// [`step_other_names`](Self::step_other_names) word stands for: *onion

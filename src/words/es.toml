@@ -236,6 +236,18 @@ step_portions = [
     "resto", "restante", "restantes", "mitad", "otra", "otro", "parte", "poco",
     "pizca", "chorrito", "punado", "algo",
 ]
+step_rest = [
+    "resto", "restante", "restantes", "otra", "otro",
+]
+step_rest_after = [
+    "restante", "restantes", "sobrante", "sobrantes",
+]
+step_fractions = [
+    "tercio", "tercios", "cuarto", "cuartos",
+]
+line_divided = [
+    "dividido", "dividida", "divididos", "divididas",
+]
 step_each = [
     "cada",
 ]

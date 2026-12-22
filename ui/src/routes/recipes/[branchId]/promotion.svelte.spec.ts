@@ -95,6 +95,7 @@ const cooking = (): DeclinePromotionOutput => ({
 	version_id: 'v_1',
 	current_step_index: 0,
 	ticked_ingredients: [],
+	ticked_rests: [],
 	cooking_yield: null,
 	note: null,
 	rating: null,
