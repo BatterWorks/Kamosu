@@ -25,7 +25,7 @@
 use serde_json::Value;
 use serde_json::json;
 
-use crate::core::{Caller, Core, Invocation, OpError, Reading, RelatedSide, RunnerCaller};
+use crate::core::{Caller, Core, Invocation, KeyKind, OpError, Reading, RelatedSide, RunnerCaller};
 use crate::jobs;
 
 /// The instance status: the version, whether setup has happened, and the
@@ -322,13 +322,16 @@ pub fn mint_access_key(
     // `mint_access_key` is declared `session_only`, so the caller here is a
     // Session. The Core refuses an Operator key to anybody not an Operator
     // (#369).
-    let key = if add_only {
-        core.mint_add_only_key(&caller.person_id, name, everything_to_agent)?
+    let kind = if add_only {
+        KeyKind::AddOnly {
+            everything_to_agent,
+        }
     } else if operator {
-        core.mint_operator_key(Some(caller), &caller.person_id, name, read_only)?
+        KeyKind::Operator { read_only }
     } else {
-        core.mint_access_key(&caller.person_id, name, read_only)?
+        KeyKind::Ordinary { read_only }
     };
+    let key = core.mint_own_key(caller, name, kind)?;
     Ok(json!({
         "id": key.id,
         "name": key.name,
@@ -462,12 +465,7 @@ pub fn finish_adding_passkey(
     let ceremony_id = text_in(&input, "ceremony_id", TAKES)?;
     let name = text_in(&input, "name", TAKES)?;
     let credential = text_in(&input, "credential", TAKES)?;
-    core.finish_adding_passkey(
-        &caller_of(invocation)?.person_id,
-        ceremony_id,
-        credential,
-        name,
-    )
+    core.finish_adding_passkey(caller_of(invocation)?, ceremony_id, credential, name)
 }
 
 pub fn change_password(
@@ -706,7 +704,7 @@ pub fn invite_to_kitchen(
         .and_then(Value::as_str)
         .ok_or_else(|| OpError::bad_request("invite_to_kitchen takes { kitchen_id }"))?;
     let caller = caller_of(invocation)?;
-    let (id, secret) = core.invite_to_kitchen(&caller.person_id, kitchen_id)?;
+    let (id, secret) = core.invite_to_kitchen(caller, kitchen_id)?;
     let url = at_public_address(core, &format!("/kitchen-invite/{secret}"));
     Ok(json!({ "invite_id": id, "secret": secret, "url": url }))
 }
@@ -721,7 +719,7 @@ pub fn accept_kitchen_invite(
         .and_then(Value::as_str)
         .ok_or_else(|| OpError::bad_request("accept_kitchen_invite takes { secret }"))?;
     let caller = caller_of(invocation)?;
-    core.accept_kitchen_invite(&caller.person_id, secret)
+    core.accept_kitchen_invite(caller, secret)
 }
 
 pub fn read_kitchen_invite(
@@ -838,7 +836,7 @@ pub fn invite_to_cookbook(
     _input: Value,
 ) -> Result<Value, OpError> {
     let caller = caller_of(invocation)?;
-    let (id, secret) = core.invite_to_cookbook(&caller.person_id)?;
+    let (id, secret) = core.invite_to_cookbook(caller)?;
     let url = at_public_address(core, &format!("/cookbook-invite/{secret}"));
     Ok(json!({ "invite_id": id, "secret": secret, "url": url }))
 }
@@ -880,7 +878,7 @@ pub fn accept_cookbook_invite(
         .and_then(Value::as_str)
         .ok_or_else(|| OpError::bad_request("accept_cookbook_invite takes { secret }"))?;
     let caller = caller_of(invocation)?;
-    core.accept_cookbook_invite(&caller.person_id, secret)
+    core.accept_cookbook_invite(caller, secret)
 }
 
 pub fn answer_cookbook_join(
@@ -898,7 +896,7 @@ pub fn answer_cookbook_join(
         .and_then(Value::as_bool)
         .ok_or_else(|| OpError::bad_request(takes))?;
     let caller = caller_of(invocation)?;
-    core.answer_cookbook_join(&caller.person_id, join_id, yes)
+    core.answer_cookbook_join(caller, join_id, yes)
 }
 
 pub fn leave_cookbook(
@@ -907,7 +905,7 @@ pub fn leave_cookbook(
     _input: Value,
 ) -> Result<Value, OpError> {
     let caller = caller_of(invocation)?;
-    core.leave_cookbook(&caller.person_id)
+    core.leave_cookbook(caller)
 }
 
 pub fn remove_cookbook_author(
@@ -920,7 +918,7 @@ pub fn remove_cookbook_author(
         .and_then(Value::as_str)
         .ok_or_else(|| OpError::bad_request("remove_cookbook_author takes { person_id }"))?;
     let caller = caller_of(invocation)?;
-    core.remove_cookbook_author(&caller.person_id, person_id)
+    core.remove_cookbook_author(caller, person_id)
 }
 
 /// Start a Branch of a recipe, unchanged, in the caller's own Cookbook, under

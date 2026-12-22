@@ -529,9 +529,9 @@ pub static OPERATIONS: LazyLock<Vec<Operation>> = LazyLock::new(|| {
                       any earlier one of theirs still unspent. Setting a \
                       password with it signs out everything the old one \
                       reached: Sessions, Access Keys, Runner Keys minted \
-                      with it, and passkeys. It also ends every Invite for \
-                      a new account and every recovery link they made that \
-                      is not yet used.",
+                      with it, and passkeys. It also ends every Invite, for \
+                      a new account, a Kitchen or a Cookbook, and every \
+                      recovery link they made that is not yet used.",
             permission: Permission::Operator,
             kind: Kind::Immediate,
             write: true,
@@ -1964,8 +1964,8 @@ pub static OPERATIONS: LazyLock<Vec<Operation>> = LazyLock::new(|| {
                       Cookbook's `joins` lists each one. The last yes joins \
                       the two Cookbooks. A no from anybody writing either \
                       calls it off and opens its Invite again, unless it is \
-                      the sender's own or the sender's account has ended; \
-                      from the one who accepted it, that takes the acceptance \
+                      the sender's own, or the sender's account has ended \
+                      or been recovered; from the one who accepted it, that takes the acceptance \
                       back.",
             permission: Permission::Person,
             kind: Kind::Immediate,

@@ -543,7 +543,11 @@ async fn any_member_may_rename_a_kitchen_and_set_their_own_private_nickname() {
     );
     assert_eq!(status, 401);
 
-    let invite = app.core.invite_to_kitchen(&alice, &kitchen_id).unwrap().1;
+    let invite = app
+        .core
+        .invite_to_kitchen(&as_person(&alice), &kitchen_id)
+        .unwrap()
+        .1;
     let (status, joined) = app.post_op(
         "accept_kitchen_invite",
         Some(&bob_key),
@@ -976,8 +980,14 @@ async fn leaving_is_not_a_deletion_and_even_the_last_member_may_leave() {
         &json!({ "name": "Home" }).to_string(),
     );
     let kitchen_id = created["result"]["id"].as_str().unwrap().to_string();
-    let invite = app.core.invite_to_kitchen(&alice, &kitchen_id).unwrap().1;
-    app.core.accept_kitchen_invite(&bob, &invite).unwrap();
+    let invite = app
+        .core
+        .invite_to_kitchen(&as_person(&alice), &kitchen_id)
+        .unwrap()
+        .1;
+    app.core
+        .accept_kitchen_invite(&as_person(&bob), &invite)
+        .unwrap();
 
     // Bob leaves by removing himself, and this shared Kitchen still stands
     // with Alice in it.
@@ -1020,7 +1030,7 @@ async fn an_operator_may_delete_a_kitchen_nobody_is_left_in_and_nothing_else() {
         .to_string();
     let operator_key = app
         .core
-        .mint_operator_key(None, &operator_id, "agent", false)
+        .mint_operator_key(&operator_id, "agent", false)
         .unwrap()
         .secret;
 
@@ -1105,7 +1115,7 @@ async fn deleting_a_kitchen_takes_its_invites_and_keeps_its_hands_name() {
         .to_string();
     let operator_key = app
         .core
-        .mint_operator_key(None, &operator_id, "agent", false)
+        .mint_operator_key(&operator_id, "agent", false)
         .unwrap()
         .secret;
     let key_for = |name: &str| {
@@ -5081,7 +5091,7 @@ fn operator_with_kitchen(app: &support::TestApp) -> (String, String) {
         .to_string();
     let key = app
         .core
-        .mint_operator_key(None, operator_id, "agent", false)
+        .mint_operator_key(operator_id, "agent", false)
         .unwrap()
         .secret;
     (key, kitchen_id)
@@ -11849,7 +11859,7 @@ async fn a_recipe_shows_cook_count_last_cooked_and_each_persons_most_recent_rati
     let (_marie, marie_key, _marie_kitchen) = person_with_kitchen(&app, "Marie");
     let invite = app
         .core
-        .invite_to_kitchen(&stephane, &kitchen_id)
+        .invite_to_kitchen(&as_person(&stephane), &kitchen_id)
         .unwrap()
         .1;
     let (status, joined) = app.post_op(
@@ -27551,7 +27561,7 @@ async fn the_diary_is_the_callers_own_and_never_anybody_elses() {
     let (_marie, marie_key, _marie_kitchen) = person_with_kitchen(&app, "Marie");
     let invite = app
         .core
-        .invite_to_kitchen(&stephane, &kitchen_id)
+        .invite_to_kitchen(&as_person(&stephane), &kitchen_id)
         .unwrap()
         .1;
     let (status, joined) = app.post_op(
@@ -27596,10 +27606,12 @@ async fn an_attempt_against_a_recipe_that_left_the_shelf_keeps_the_name_it_was_k
     let (marie, marie_key, _marie_kitchen) = person_with_kitchen(&app, "Marie");
     let invite = app
         .core
-        .invite_to_kitchen(&stephane, &kitchen_id)
+        .invite_to_kitchen(&as_person(&stephane), &kitchen_id)
         .unwrap()
         .1;
-    app.core.accept_kitchen_invite(&marie, &invite).unwrap();
+    app.core
+        .accept_kitchen_invite(&as_person(&marie), &invite)
+        .unwrap();
 
     let hers = cook_it(&app, &marie_key, &soup, json!({ "rating": "again" }));
 
@@ -39391,7 +39403,7 @@ async fn fetching_a_backup_is_an_operator_power_and_nobody_elses() {
         .unwrap();
     let reading_key = app
         .core
-        .mint_operator_key(None, &operator_id, "reader", true)
+        .mint_operator_key(&operator_id, "reader", true)
         .unwrap()
         .secret;
     assert_eq!(app.post_op("list_backups", Some(&reading_key), "{}").0, 200);
@@ -42777,7 +42789,7 @@ mod crouton {
         let marc_kitchen = app.core.create_kitchen(&marc, "Chez Marc").unwrap();
         let (_, secret) = app
             .core
-            .invite_to_kitchen(&marc, marc_kitchen["id"].as_str().unwrap())
+            .invite_to_kitchen(&as_person(&marc), marc_kitchen["id"].as_str().unwrap())
             .unwrap();
         let (_, joined) = app.post_op(
             "accept_kitchen_invite",
@@ -54499,7 +54511,7 @@ async fn every_operator_reads_who_changed_the_instance_and_through_what() {
             .to_string();
     let agent = app
         .core
-        .mint_operator_key(None, &operator_id, "Hermes", false)
+        .mint_operator_key(&operator_id, "Hermes", false)
         .unwrap()
         .secret;
 

@@ -287,11 +287,12 @@ impl Core {
     /// from one browser to the next, so its shape is the library's to check.
     pub fn finish_adding_passkey(
         &self,
-        person_id: &str,
+        by: &Caller,
         ceremony_id: &str,
         credential: &str,
         name: &str,
     ) -> Result<Value, OpError> {
+        let person_id = by.person_id.as_str();
         let name = required_text(name, "name")?;
         let credential: RegisterPublicKeyCredential =
             serde_json::from_str(credential).map_err(|e| {
@@ -326,6 +327,7 @@ impl Core {
             .map_err(|e| OpError::internal(format!("cannot keep the passkey: {e}")))?;
         let id = new_id("pk");
         let created_at: String = self.db().with_conn(|conn| {
+            ensure_still_signed_in(conn, by)?;
             conn.query_row(
                 "INSERT INTO passkeys (id, person_id, name, rp_id, credential_id, passkey) \
                  VALUES (?1, ?2, ?3, ?4, ?5, ?6) RETURNING created_at",
@@ -485,19 +487,23 @@ impl Core {
         passkey.update_credential(&result);
         let stored = serde_json::to_string(&passkey)
             .map_err(|e| OpError::internal(format!("cannot keep the passkey: {e}")))?;
-        let still_kept = self.db().with_conn(|conn| {
-            conn.execute(
-                "UPDATE passkeys SET passkey = ?1, \
-                        last_used_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ?2",
-                params![stored, passkey_id],
-            )
-            .map_err(|e| OpError::internal(format!("cannot note the passkey's use: {e}")))
+        // A recovery that removed it while it was being checked wins (#535),
+        // and so does the account's end (#919).
+        let session = self.mint_session(&person_id, session_name, "passkey", |conn| {
+            let still_kept = conn
+                .execute(
+                    "UPDATE passkeys SET passkey = ?1, \
+                            last_used_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') \
+                      WHERE id = ?2 \
+                        AND person_id IN (SELECT id FROM people WHERE disabled = 0)",
+                    params![stored, passkey_id],
+                )
+                .map_err(|e| OpError::internal(format!("cannot note the passkey's use: {e}")))?;
+            if still_kept == 0 {
+                return Err(OpError::unauthorized(NOT_KNOWN));
+            }
+            Ok(())
         })?;
-        // A recovery that removed it while it was being checked wins (#535).
-        if still_kept == 0 {
-            return Err(OpError::unauthorized(NOT_KNOWN));
-        }
-        let session = self.mint_session(&person_id, session_name, "passkey")?;
         Ok(
             json!({ "session_id": session.id, "person_id": person_id, "_session_secret": session.secret }),
         )

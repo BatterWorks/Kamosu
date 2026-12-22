@@ -42,8 +42,9 @@ as **Invite someone to Family**. Kamosu shows an invite link.
 
 Tap **Copy the link** and send it to them however you like. The link works
 once. Until it is opened, it waits under *Invites not opened yet*, where
-**Cancel…** stops it working. It also stops if you leave the Kitchen or are
-removed from it.
+**Cancel…** stops it working. It also stops if you leave the Kitchen, are
+removed from it, or
+[set a new password with a recovery link](/en/cook/your-account/).
 
 ## Join a Kitchen
 
@@ -92,7 +93,10 @@ and how many recipes it holds.
 ![Your Cookbook on a phone: Camille and Lucía's Cookbook with Rename, 33 recipes, Written by Camille (you) and Lucía, Invite someone to write it with you, and Leave this Cookbook](../pictures/kitchens-and-cookbooks/cookbook.png)
 
 Tap **Invite someone to write it with you**, then **Copy the link**, and send
-it. Whoever opens it can change every recipe in it, as you can.
+it. Whoever opens it can change every recipe in it, as you can. The link
+stops working if you
+[set a new password with a recovery link](/en/cook/your-account/) before it is
+opened.
 
 ![Invite link to write it together: Works once, for the first person who opens it, until you cancel it. Whoever opens it can change every recipe in it, as you can, then Copy the link and the link](../pictures/kitchens-and-cookbooks/cookbook-invite-link.png)
 

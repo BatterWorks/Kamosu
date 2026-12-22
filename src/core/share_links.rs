@@ -56,6 +56,7 @@ impl Core {
     ) -> Result<Value, OpError> {
         let person_id = caller.person_id.as_str();
         self.db().with_conn(|conn| {
+            ensure_still_signed_in(conn, caller)?;
             ensure_sees_branch(conn, branch_id, person_id)?;
 
             if let Some(offered) = address.filter(|_| caller.is_operator) {

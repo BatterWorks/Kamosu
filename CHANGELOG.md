@@ -79,7 +79,8 @@
 - A Kitchen invite stops working when whoever made it leaves the Kitchen, is removed, or has their account disabled or deleted. Before, somebody removed could come back with an invite of their own. An invite for a new person brings them into a Kitchen only while its maker is still in it. [#858]
 - Standing an Operator down, or disabling or deleting their account, ends the Runner Keys they made, each named in the security record, and **Stand down** now says so and asks first. Before, such a key went on taking everyone's waiting recipes, photos and PDFs. [#858]
 - Standing an Operator down, or disabling or deleting their account, also ends the invites for new people and the recovery links they made that nobody has used, each named in the security record. Before, they could come back as an Operator through one of their own. [#897]
-- Setting a new password with a recovery link also ends the invites for new people and the recovery links that account had made and nobody has used, each named in the security record. Before, whoever had held the old password could come back as an Operator through one of them. [#913]
+- Setting a new password with a recovery link also ends every invite and recovery link that account had made and nobody has used: invites for new people, Kitchen invites and Cookbook invites. The security record names each invite for a new person and each recovery link. Before, whoever had held the old password could come back as an Operator through one, or see and join what the recovered person cooks from. [#913] [#919]
+- Anything that gives access and was asked for with the old password just before a recovery is refused once the recovery is done: a sign-in, a password change, a key, passkey or link, making or accepting an invite, raising an Operator or enabling an account. Before, one that finished just after it still worked. [#919]
 - A Cookbook invite stops working when whoever made it has their account disabled or deleted, and stays stopped if the account is enabled again. Before, whoever held the link could still join the Cookbook. [#912]
 - Ending any key cancels what it had asked the AI agent to read and was not finished. Before, only a phone's Add-only key did. [#858]
 - A recipe no longer names a related recipe you could never see. Before, when someone you share a Cookbook with related one from another Kitchen of theirs, you were shown its title. One you could see when it was related, and no longer can, still shows its name. [#859]
@@ -127,6 +128,7 @@
 [#912]: https://github.com/BatterWorks/Kamosu/issues/912
 [#913]: https://github.com/BatterWorks/Kamosu/issues/913
 [#916]: https://github.com/BatterWorks/Kamosu/issues/916
+[#919]: https://github.com/BatterWorks/Kamosu/issues/919
 
 ## v0.7.0 - 2026-12-04
 
