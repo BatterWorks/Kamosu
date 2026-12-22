@@ -464,6 +464,13 @@ pub enum Photo {
     NotInExport,
 }
 
+#[cfg(test)]
+thread_local! {
+    /// How many numbered names this thread has tried, for the test that holds
+    /// [`numbered`] to a number of them (#894).
+    static NAMES_TRIED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 /// What each recipe is known by, given `ids` in the file's order: each as it
 /// is, and one already given numbered, `Lemonade (2)`, never as another of
 /// `ids` is already known.
@@ -482,7 +489,11 @@ pub fn numbered(ids: Vec<String>) -> Vec<String> {
             let next = reached.entry(id.clone()).or_insert(2);
             let numbered = (*next..)
                 .map(|n| (n, format!("{id} ({n})")))
-                .find(|(_, numbered)| !taken.contains(numbered))
+                .find(|(_, numbered)| {
+                    #[cfg(test)]
+                    NAMES_TRIED.set(NAMES_TRIED.get() + 1);
+                    !taken.contains(numbered)
+                })
                 .map(|(n, numbered)| {
                     *next = n + 1;
                     numbered
@@ -797,10 +808,10 @@ mod tests {
         assert!(!Handed::bytes(b"PK".to_vec()).is_zip());
     }
 
-    // #540: the k-th recipe of one name is numbered as cheaply as the
-    // second, and a number another recipe already holds is still passed by.
+    // #540: the k-th recipe of one name goes on from the number the last one
+    // reached, and a number another recipe already holds is still passed by.
     #[test]
-    fn many_recipes_of_one_name_number_in_linear_time() {
+    fn a_repeated_name_never_tries_a_number_twice() {
         assert_eq!(
             numbered(
                 ["Tart", "Tart (2)", "Tart", "Tart", "Soup", "Tart"]
@@ -811,23 +822,12 @@ mod tests {
                 "Tart", "Tart (2)", "Tart (3)", "Tart (4)", "Soup", "Tart (5)"
             ]
         );
-        let least_time = |count: usize| {
-            (0..3)
-                .map(|_| {
-                    let ids = vec!["Lemonade".to_string(); count];
-                    let started = std::time::Instant::now();
-                    let given = numbered(ids);
-                    let took = started.elapsed();
-                    assert_eq!(given[count - 1], format!("Lemonade ({count})"));
-                    took
-                })
-                .min()
-                .unwrap()
-        };
-        let ratio = least_time(80_000).as_secs_f64() / least_time(20_000).as_secs_f64();
-        assert!(
-            ratio < 9.0,
-            "four times the recipes took {ratio:.1} times as long"
-        );
+        // The tries are counted, not timed, so a busy machine cannot fail this
+        // (#894). Each repeat takes the next free number at its first try;
+        // starting again from 2 each time would try two million.
+        NAMES_TRIED.set(0);
+        let given = numbered(vec!["Lemonade".to_string(); 2_000]);
+        assert_eq!(given[1_999], "Lemonade (2000)");
+        assert_eq!(NAMES_TRIED.get(), 1_999);
     }
 }
