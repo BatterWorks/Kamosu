@@ -16,6 +16,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { cleanup, render, screen, fireEvent, within } from '@testing-library/svelte';
 import { m } from '#lib/paraglide/messages.js';
+import { setLocale } from '#lib/paraglide/runtime.js';
 import ReportTestHarness from './ReportTestHarness.svelte';
 import { standIn, type Answers } from '#lib/api/stand-in.js';
 import type { GetJobOutput, ImportCroutonOutput } from '#lib/api/catalogue.js';
@@ -342,6 +343,70 @@ describe('the Import Report', () => {
 		).toBeInTheDocument();
 		expect(screen.getByText('Show all 6')).toBeInTheDocument();
 	});
+
+	it.each([
+		[
+			'en',
+			'1 recipe · 1 photo',
+			'1 recipe · 0 photos',
+			'2 recipes · 1 photo',
+			'2 recipes · 2 photos',
+			'0 recipes · 0 photos',
+		],
+		[
+			'fr',
+			'1 recette · 1 photo',
+			'1 recette · 0 photo',
+			'2 recettes · 1 photo',
+			'2 recettes · 2 photos',
+			'0 recette · 0 photo',
+		],
+		[
+			'es',
+			'1 receta · 1 foto',
+			'1 receta · 0 fotos',
+			'2 recetas · 1 foto',
+			'2 recetas · 2 fotos',
+			'0 recetas · 0 fotos',
+		],
+		[
+			'nl',
+			'1 recept · 1 foto',
+			"1 recept · 0 foto's",
+			'2 recepten · 1 foto',
+			"2 recepten · 2 foto's",
+			"0 recepten · 0 foto's",
+		],
+	] as const)(
+		'counts one recipe and one photo as one, in %s (#891)',
+		async (locale, oneOfEach, oneWithout, twoWithOne, twoOfEach, none) => {
+			const withPhoto = arrived('ribs', 'Beef Short Ribs');
+			const another = arrived('kfc1', 'Korean Fried Chicken');
+			const without = arrived('dan', 'Dan Dan Noodles', { main_photo: null });
+			setLocale(locale, { reload: false });
+			try {
+				for (const [rows, says] of [
+					[[withPhoto], oneOfEach],
+					[[without], oneWithout],
+					[[withPhoto, without], twoWithOne],
+					[[withPhoto, another], twoOfEach],
+					[[], none],
+				] as const) {
+					// Drawn here rather than by `open`, whose clearing of localStorage forgets the Language.
+					const { client } = standIn({
+						get_job: job({
+							result: report({ arrived: [...rows], left_out: [], related_candidates: [] }),
+						}),
+					});
+					render(ReportTestHarness, { props: { client, jobId: 'j_1' } });
+					expect(await screen.findByText(says)).toBeInTheDocument();
+					cleanup();
+				}
+			} finally {
+				setLocale('en', { reload: false });
+			}
+		},
+	);
 
 	it('says what arrived, and the website icons left out, under Arrived', async () => {
 		open({ get_job: job() });

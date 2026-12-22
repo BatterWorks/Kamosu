@@ -933,7 +933,7 @@
   "report_agent_unsure": "Ce dont l'agent IA n'était pas sûr",
   "report_agent_unused_foods": "Aliments que ses corrections n'utilisent plus",
   "report_arrived": "Arrivées",
-  "report_arrived_count": "{recipes} recettes · {photos} photos",
+  "report_arrived_count": [{"declarations": ["input recipes", "input photos", "local recipesPlural = recipes: plural", "local photosPlural = photos: plural"], "selectors": ["recipesPlural", "photosPlural"], "match": {"recipesPlural=one, photosPlural=one": "{recipes} recette · {photos} photo", "recipesPlural=one, photosPlural=other": "{recipes} recette · {photos} photos", "recipesPlural=other, photosPlural=one": "{recipes} recettes · {photos} photo", "recipesPlural=other, photosPlural=other": "{recipes} recettes · {photos} photos"}}],
   "report_already_matched": "L’agent IA de Kamosu a comparé {title} à sa source : tout correspondait déjà.",
   "report_already_matched_row": "correspondait déjà à sa source",
   "report_as_it_was": "{title} est restée comme avant.",
