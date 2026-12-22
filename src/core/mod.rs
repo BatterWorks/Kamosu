@@ -296,6 +296,14 @@ pub struct Caller {
     pub add_only: bool,
 }
 
+impl Caller {
+    /// Whether this Credential may act as an Operator (ADR 0049): a Session of
+    /// one or an Operator key that may write, never a Job Key.
+    fn may_act_as_operator(&self) -> bool {
+        self.is_operator && !self.read_only && self.job_id.is_none()
+    }
+}
+
 /// A Runner, known by the Runner Key it presented. It is no Person and acts as
 /// none (ADR 0048), which is why it is no `Caller`: an Operation written for a
 /// Person takes a `Caller`, and no Runner Key ever becomes one.
@@ -719,9 +727,7 @@ impl Core {
         // that declare it accept it, which the shape check above holds.
         if asks_as_operator(&input) {
             match &mut asker {
-                Asker::Person(caller)
-                    if caller.is_operator && !caller.read_only && caller.job_id.is_none() =>
-                {
+                Asker::Person(caller) if caller.may_act_as_operator() => {
                     caller.as_operator = true;
                 }
                 _ => {

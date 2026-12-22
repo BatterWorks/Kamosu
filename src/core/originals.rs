@@ -180,9 +180,10 @@ impl Core {
             .db()
             .with_conn(|conn| jobs::cookbook_asked_for(conn, job_id))?;
         // Asked again as the failed Job was: as the Operator, where it went
-        // to somebody else's Cookbook, while the asker still is one.
+        // to somebody else's Cookbook, and only through a Credential that may
+        // act as one itself (#859).
         let caller = &Caller {
-            as_operator: caller.as_operator || into.is_some(),
+            as_operator: into.is_some() && caller.may_act_as_operator(),
             ..caller.clone()
         };
         self.hand_to_agent(

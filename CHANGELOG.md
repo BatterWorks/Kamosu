@@ -75,6 +75,8 @@
 - A Kitchen invite stops working when whoever made it leaves the Kitchen, is removed, or has their account disabled or deleted. Before, somebody removed could come back with an invite of their own. An invite for a new person brings them into a Kitchen only while its maker is still in it. [#858]
 - Standing an Operator down, or disabling or deleting their account, ends the Runner Keys they made, each named in the security record, and **Stand down** now says so and asks first. Before, such a key went on taking everyone's waiting recipes, photos and PDFs. [#858]
 - Ending any key cancels what it had asked the AI agent to read and was not finished. Before, only a phone's Add-only key did. [#858]
+- A recipe no longer names a related recipe you could never see. Before, when someone you share a Cookbook with related one from another Kitchen of theirs, you were shown its title. One you could see when it was related, and no longer can, still shows its name. [#859]
+- An Operator's ordinary Access Key, asking again for a file the AI agent failed to read, can no longer have the recipe added to somebody else's Cookbook. Only an Operator signed in, or an Operator key, can. [#859]
 
 [#830]: https://github.com/BatterWorks/Kamosu/issues/830
 [#832]: https://github.com/BatterWorks/Kamosu/issues/832
@@ -101,6 +103,7 @@
 [#856]: https://github.com/BatterWorks/Kamosu/issues/856
 [#857]: https://github.com/BatterWorks/Kamosu/issues/857
 [#858]: https://github.com/BatterWorks/Kamosu/issues/858
+[#859]: https://github.com/BatterWorks/Kamosu/issues/859
 [#881]: https://github.com/BatterWorks/Kamosu/pull/881
 [#883]: https://github.com/BatterWorks/Kamosu/issues/883
 

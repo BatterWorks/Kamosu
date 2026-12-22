@@ -2732,6 +2732,63 @@ pub const MIGRATIONS: &[Migration] = &[
         "#,
         ..Migration::SQL_ONLY
     },
+    Migration {
+        version: 87,
+        description: "who could see a Related Recipe when it was related (#859)",
+        sql: r#"
+        -- Beside each title a link remembers, everybody who could see the
+        -- recipe it names, `lineage_id`, when the two were related. They
+        -- alone are shown the title once they can open no Branch of it: a
+        -- Co-author may relate a recipe the others never saw. A row goes with
+        -- its link.
+        CREATE TABLE related_recipe_seen_by (
+            cookbook_id  TEXT NOT NULL,
+            lineage_a_id TEXT NOT NULL,
+            lineage_b_id TEXT NOT NULL,
+            lineage_id   TEXT NOT NULL,
+            person_id    TEXT NOT NULL REFERENCES people(id),
+            PRIMARY KEY (cookbook_id, lineage_a_id, lineage_b_id, lineage_id, person_id),
+            FOREIGN KEY (cookbook_id, lineage_a_id, lineage_b_id)
+                REFERENCES related_recipes (cookbook_id, lineage_a_id, lineage_b_id)
+                ON DELETE CASCADE,
+            CHECK (lineage_id IN (lineage_a_id, lineage_b_id))
+        );
+
+        -- Nothing recorded it for a link made before this, so it is read off
+        -- what is here: whoever sees a Branch whose History holds the title
+        -- today, and, for a recipe with no Branch left on the instance,
+        -- whoever opened or cooked it.
+        -- Not where one is left: an opening does not say which Branch it was
+        -- of, and another's title may be one they never saw.
+        WITH ends AS (
+            SELECT cookbook_id, lineage_a_id, lineage_b_id,
+                   lineage_a_id AS lineage_id, lineage_a_name AS title FROM related_recipes
+            UNION ALL
+            SELECT cookbook_id, lineage_a_id, lineage_b_id, lineage_b_id, lineage_b_name
+              FROM related_recipes
+        ), seen AS (
+            SELECT person_id, lineage_id FROM recipe_opens
+            UNION
+            SELECT person_id, lineage_id FROM attempts
+        )
+        INSERT INTO related_recipe_seen_by
+            (cookbook_id, lineage_a_id, lineage_b_id, lineage_id, person_id)
+        SELECT ends.cookbook_id, lineage_a_id, lineage_b_id, ends.lineage_id,
+               visible_cookbooks.person_id
+          FROM ends
+          JOIN branches ON branches.lineage_id = ends.lineage_id
+          JOIN visible_cookbooks ON visible_cookbooks.cookbook_id = branches.cookbook_id
+         WHERE EXISTS (SELECT 1 FROM branch_versions AS held
+                         JOIN versions ON versions.id = held.version_id
+                        WHERE held.branch_id = branches.id
+                          AND json_extract(versions.content, '$.title') = ends.title)
+        UNION
+        SELECT ends.cookbook_id, lineage_a_id, lineage_b_id, ends.lineage_id, seen.person_id
+          FROM ends JOIN seen ON seen.lineage_id = ends.lineage_id
+         WHERE NOT EXISTS (SELECT 1 FROM branches WHERE branches.lineage_id = ends.lineage_id);
+        "#,
+        ..Migration::SQL_ONLY
+    },
 ];
 
 /// Migration 41's Rust half: a correction carried forward by a later save.
@@ -3193,6 +3250,91 @@ mod tests {
             ]
         );
         assert_eq!(read("SELECT job_id FROM job_keys"), ["j_here"]);
+    }
+
+    /// **Migration 87 reads who could see a Related Recipe off what is here**
+    /// (#859): whoever sees a Branch whose History holds the title, and whoever opened or cooked a recipe since gone. Not somebody who only sees the link, nor
+    /// one who opened and cooked their own Branch of it, which never had that
+    /// title, nor anybody for one a rename within the hour replaced.
+    #[test]
+    fn migration_87_reads_who_could_see_a_related_recipe() {
+        let dir = tempfile::tempdir().unwrap();
+        let before_87 = MIGRATIONS
+            .iter()
+            .position(|m| m.version == 87)
+            .expect("migration 87");
+        {
+            let old = Db::open_with_migrations(dir.path(), &MIGRATIONS[..before_87]).unwrap();
+            old.with_conn(|conn| {
+                conn.pragma_update(None, "foreign_keys", "OFF").unwrap();
+                conn.execute_batch(
+                    r#"
+                    INSERT INTO people (id, name) VALUES
+                      ('p_camille', 'Camille'), ('p_lucia', 'Lucía'), ('p_mum', 'Mum'),
+                      ('p_nadia', 'Nadia');
+                    INSERT INTO lineages (id) VALUES ('l_bread'), ('l_crust'), ('l_stew'), ('l_tart');
+                    INSERT INTO cookbooks (id, hand_id) VALUES
+                      ('c_shared', 'h1'), ('c_mum', 'h2'), ('c_nadia', 'h3');
+                    INSERT INTO cookbook_authors (cookbook_id, person_id) VALUES
+                      ('c_shared', 'p_camille'), ('c_shared', 'p_lucia'), ('c_mum', 'p_mum'),
+                      ('c_nadia', 'p_nadia');
+                    INSERT INTO kitchens (id, name, hand_id) VALUES ('k_mum', 'Mum''s', 'h2');
+                    INSERT INTO kitchen_members (kitchen_id, person_id) VALUES
+                      ('k_mum', 'p_mum'), ('k_mum', 'p_camille');
+                    INSERT INTO versions (id, content) VALUES
+                      ('v_tart', '{"title":"Tart"}'), ('v_stew', '{"title":"Secret stew"}'),
+                      ('v_own', '{"title":"Stew"}'), ('v_folded', '{"title":"Naan"}'),
+                      ('v_bread', '{"title":"Bread"}');
+                    INSERT INTO branches (id, lineage_id, cookbook_id, hand_id, language, head_version_id)
+                    VALUES ('b_tart', 'l_tart', 'c_shared', 'h1', 'en', 'v_tart'),
+                           ('b_stew', 'l_stew', 'c_mum', 'h2', 'en', 'v_stew'),
+                           ('b_own', 'l_stew', 'c_nadia', 'h3', 'en', 'v_own'),
+                           ('b_bread', 'l_bread', 'c_nadia', 'h3', 'en', 'v_bread');
+                    INSERT INTO branch_versions (branch_id, version_id, sequence, hand_id) VALUES
+                      ('b_tart', 'v_tart', 1, 'h1'), ('b_stew', 'v_stew', 1, 'h2'),
+                      ('b_own', 'v_own', 1, 'h3'), ('b_bread', 'v_bread', 1, 'h3');
+                    INSERT INTO folded_versions (branch_id, version_id, sequence) VALUES
+                      ('b_bread', 'v_folded', 1);
+                    INSERT INTO recipe_opens (person_id, lineage_id) VALUES
+                      ('p_lucia', 'l_crust'), ('p_nadia', 'l_stew');
+                    INSERT INTO attempts (id, lineage_id, person_id, version_id) VALUES
+                      ('at_crust', 'l_crust', 'p_mum', 'v_tart'),
+                      ('at_stew', 'l_stew', 'p_nadia', 'v_own');
+                    INSERT INTO related_recipes
+                      (cookbook_id, lineage_a_id, lineage_b_id, lineage_a_name, lineage_b_name)
+                    VALUES ('c_shared', 'l_stew', 'l_tart', 'Secret stew', 'Tart'),
+                           ('c_shared', 'l_crust', 'l_tart', 'Shortcrust', 'Tart'),
+                           ('c_shared', 'l_bread', 'l_tart', 'Naan', 'Tart');
+                    "#,
+                )
+                .map_err(|e| OpError::internal(e.to_string()))
+            })
+            .unwrap();
+        }
+        let db = Db::open(dir.path()).unwrap();
+        let seen_by = |first: &str, end: &str| -> Vec<String> {
+            db.with_conn(|conn| {
+                let mut statement = conn
+                    .prepare(
+                        "SELECT person_id FROM related_recipe_seen_by \
+                          WHERE lineage_a_id = ?1 AND lineage_id = ?2 ORDER BY person_id",
+                    )
+                    .unwrap();
+                Ok(statement
+                    .query_map([first, end], |row| row.get(0))
+                    .unwrap()
+                    .collect::<Result<_, _>>()
+                    .unwrap())
+            })
+            .unwrap()
+        };
+        assert_eq!(seen_by("l_stew", "l_stew"), ["p_camille", "p_mum"]);
+        assert_eq!(seen_by("l_crust", "l_crust"), ["p_lucia", "p_mum"]);
+        assert_eq!(seen_by("l_bread", "l_bread"), [] as [&str; 0]);
+        assert_eq!(
+            seen_by("l_crust", "l_tart"),
+            ["p_camille", "p_lucia", "p_mum"]
+        );
     }
 
     /// **Migration 65 names a linked video by its post** (#464), in the

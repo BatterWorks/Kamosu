@@ -122,6 +122,12 @@ impl Core {
                     params![cookbook_id, lineage_a_id, lineage_b_id, lineage_a_name, lineage_b_name],
                 )
                 .map_err(|e| OpError::internal(format!("cannot relate Recipes: {e}")))?;
+                remember_who_sees(
+                    conn,
+                    (&cookbook_id, lineage_a_id, lineage_b_id),
+                    person_id,
+                    looked_after.as_deref(),
+                )?;
             } else {
                 conn.execute(
                     "DELETE FROM related_recipes WHERE cookbook_id = ?1 AND lineage_a_id = ?2 AND lineage_b_id = ?3",
@@ -140,6 +146,73 @@ impl Core {
             }))
         })
     }
+}
+
+/// Keep who may see each end of a link as it is made: everybody who sees a
+/// Branch whose History holds the title the link remembers, and an Operator
+/// making it in the Cookbook they look after. They alone are shown that title
+/// once they can open no Branch of the recipe (#859). Somebody whose own
+/// Branch never had it is not among them: another Branch's title may be one
+/// they never saw.
+fn remember_who_sees(
+    conn: &rusqlite::Connection,
+    (cookbook_id, lineage_a_id, lineage_b_id): (&str, &str, &str),
+    person_id: &str,
+    looked_after: Option<&str>,
+) -> Result<(), OpError> {
+    conn.execute(
+        "INSERT OR IGNORE INTO related_recipe_seen_by \
+         (cookbook_id, lineage_a_id, lineage_b_id, lineage_id, person_id) \
+         SELECT link.cookbook_id, link.lineage_a_id, link.lineage_b_id, \
+                branches.lineage_id, seer.person_id \
+           FROM related_recipes AS link \
+           JOIN branches ON branches.lineage_id IN (link.lineage_a_id, link.lineage_b_id) \
+           JOIN (SELECT person_id, cookbook_id FROM visible_cookbooks \
+                 UNION SELECT ?4, ?5) AS seer ON seer.cookbook_id = branches.cookbook_id \
+          WHERE link.cookbook_id = ?1 AND link.lineage_a_id = ?2 AND link.lineage_b_id = ?3 \
+            AND EXISTS (SELECT 1 FROM branch_versions AS held \
+                          JOIN versions ON versions.id = held.version_id \
+                         WHERE held.branch_id = branches.id \
+                           AND json_extract(versions.content, '$.title') = \
+                               CASE WHEN branches.lineage_id = link.lineage_a_id \
+                                    THEN link.lineage_a_name ELSE link.lineage_b_name END)",
+        params![
+            cookbook_id,
+            lineage_a_id,
+            lineage_b_id,
+            person_id,
+            looked_after
+        ],
+    )
+    .map(|_| ())
+    .map_err(|e| OpError::internal(format!("cannot keep who sees a Related Recipe: {e}")))
+}
+
+/// Carry who could see each recipe with the links copied from one Cookbook
+/// into another, but not onto a link `into` had already that remembers it by
+/// another title.
+pub(super) fn copy_who_sees(
+    conn: &rusqlite::Connection,
+    from: &str,
+    into: &str,
+) -> Result<(), OpError> {
+    conn.execute(
+        "INSERT OR IGNORE INTO related_recipe_seen_by \
+         (cookbook_id, lineage_a_id, lineage_b_id, lineage_id, person_id) \
+         SELECT ?2, seen.lineage_a_id, seen.lineage_b_id, seen.lineage_id, seen.person_id \
+           FROM related_recipe_seen_by AS seen \
+           JOIN related_recipes AS old USING (cookbook_id, lineage_a_id, lineage_b_id) \
+           JOIN related_recipes AS new \
+             ON new.cookbook_id = ?2 AND new.lineage_a_id = old.lineage_a_id \
+            AND new.lineage_b_id = old.lineage_b_id \
+          WHERE seen.cookbook_id = ?1 \
+            AND CASE WHEN seen.lineage_id = old.lineage_a_id \
+                     THEN old.lineage_a_name = new.lineage_a_name \
+                     ELSE old.lineage_b_name = new.lineage_b_name END",
+        params![from, into],
+    )
+    .map(|_| ())
+    .map_err(|e| OpError::internal(format!("cannot carry who sees Related Recipes: {e}")))
 }
 
 /// The Cookbook, Lineage, and current title of one Branch. These are the three
@@ -217,7 +290,9 @@ fn related_branch_on_shelf(
 
 /// The Related Recipes one Lineage carries in one Cookbook. A Lineage the
 /// reader may no longer see is deliberately returned with its remembered title
-/// and no Branch id: text is better than a broken pointer (#52).
+/// and no Branch id: text is better than a broken pointer (#52). One they
+/// could not see when it was related either is left out, since its title was
+/// never theirs to read (#859).
 pub(super) fn related_recipes_of_lineage(
     conn: &rusqlite::Connection,
     cookbook_id: &str,
@@ -231,62 +306,67 @@ pub(super) fn related_recipes_of_lineage(
     // hide a recipe from its owner (ADR 0006), and #105 is what first put these
     // on a screen where the difference is visible.
     let reading_language = reading_language_of(conn, person_id)?;
-    let links: Vec<(String, String)> = {
+    let links: Vec<(String, String, bool)> = {
         let mut statement = conn
             .prepare(
                 "SELECT CASE WHEN lineage_a_id = ?2 THEN lineage_b_id ELSE lineage_a_id END, \
-                        CASE WHEN lineage_a_id = ?2 THEN lineage_b_name ELSE lineage_a_name END \
-                 FROM related_recipes \
+                        CASE WHEN lineage_a_id = ?2 THEN lineage_b_name ELSE lineage_a_name END, \
+                        EXISTS (SELECT 1 FROM related_recipe_seen_by AS seen \
+                                 WHERE seen.cookbook_id = link.cookbook_id \
+                                   AND seen.lineage_a_id = link.lineage_a_id \
+                                   AND seen.lineage_b_id = link.lineage_b_id \
+                                   AND seen.lineage_id <> ?2 AND seen.person_id = ?3) \
+                 FROM related_recipes AS link \
                  WHERE cookbook_id = ?1 AND (lineage_a_id = ?2 OR lineage_b_id = ?2) \
                  ORDER BY created_at, lineage_a_id, lineage_b_id",
             )
             .map_err(|e| OpError::internal(format!("cannot read Related Recipes: {e}")))?;
         statement
-            .query_map(params![cookbook_id, lineage_id], |row| {
-                Ok((row.get(0)?, row.get(1)?))
+            .query_map(params![cookbook_id, lineage_id, person_id], |row| {
+                Ok((row.get(0)?, row.get(1)?, row.get(2)?))
             })
             .map_err(|e| OpError::internal(format!("cannot read Related Recipes: {e}")))?
             .collect::<Result<_, _>>()
             .map_err(|e| OpError::internal(format!("cannot read Related Recipes: {e}")))?
     };
 
-    links
-        .into_iter()
-        .map(|(related_lineage_id, remembered_title)| {
-            let present = related_branch_on_shelf(
-                conn,
-                person_id,
-                looked_after,
-                &related_lineage_id,
-                &reading_language,
-            )?;
-            // A Lineage that has left the shelf keeps its remembered name and
-            // gives up everything that pointed at a recipe: no Branch to open,
-            // no picture, and no Language to mark, because there is no recipe
-            // here to have any of them.
-            let (branch_id, title, main_photo, language) = match present {
-                Some(branch) => (
-                    Some(branch.branch_id),
-                    branch.title,
-                    branch.main_photo,
-                    Some(branch.language),
-                ),
-                None => (None, remembered_title, None, None),
-            };
-            Ok(json!({
-                "lineage_id": related_lineage_id,
-                "branch_id": branch_id,
-                "title": title,
-                "main_photo": main_photo,
-                "language": language,
-                // The mark, and the whole of the mark, on `shelf_entry`'s rule:
-                // an Unknown recipe is honestly more than one Language, so it
-                // is not in any Language the reader failed to ask for and is
-                // never marked (ADR 0006).
-                "language_fallback": language.as_deref().is_some_and(|language| {
-                    language != reading_language && !crate::language::is_stated_unknown(language)
-                }),
-            }))
-        })
-        .collect()
+    let mut shown = Vec::new();
+    for (related_lineage_id, remembered_title, could_see) in links {
+        let present = related_branch_on_shelf(
+            conn,
+            person_id,
+            looked_after,
+            &related_lineage_id,
+            &reading_language,
+        )?;
+        // A Lineage that has left the shelf keeps its remembered name and
+        // gives up everything that pointed at a recipe: no Branch to open,
+        // no picture, and no Language to mark, because there is no recipe
+        // here to have any of them.
+        let (branch_id, title, main_photo, language) = match present {
+            Some(branch) => (
+                Some(branch.branch_id),
+                branch.title,
+                branch.main_photo,
+                Some(branch.language),
+            ),
+            None if could_see => (None, remembered_title, None, None),
+            None => continue,
+        };
+        shown.push(json!({
+            "lineage_id": related_lineage_id,
+            "branch_id": branch_id,
+            "title": title,
+            "main_photo": main_photo,
+            "language": language,
+            // The mark, and the whole of the mark, on `shelf_entry`'s rule:
+            // an Unknown recipe is honestly more than one Language, so it
+            // is not in any Language the reader failed to ask for and is
+            // never marked (ADR 0006).
+            "language_fallback": language.as_deref().is_some_and(|language| {
+                language != reading_language && !crate::language::is_stated_unknown(language)
+            }),
+        }));
+    }
+    Ok(shown)
 }
