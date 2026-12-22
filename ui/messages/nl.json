@@ -739,7 +739,7 @@
   "operator_role_operator": "Beheert deze Kamosu",
   "operator_role_person": "Kok",
   "operator_stand_down": "Aftreden",
-  "operator_stand_down_consequence": "{who} is weer kok en beheert deze Kamosu niet meer. De Runner-sleutels van deze persoon vervallen meteen, dus een Runner die er een gebruikt, heeft een nieuwe sleutel nodig.",
+  "operator_stand_down_consequence": "{who} is weer kok en beheert deze Kamosu niet meer. Runner-sleutels, herstellinks en accountuitnodigingen die deze persoon maakte, vervallen meteen. Een Runner met zo’n sleutel heeft een nieuwe nodig.",
   "operator_stand_down_title": "{who} laten aftreden?",
   "operator_sweep_consequence": "Elke foto die een week ongebruikt is, verdwijnt, met de weergavekopieën. Een foto die een recept toont, blijft. Dit kan niet ongedaan worden gemaakt.",
   "operator_sweep_title": "De foto's opruimen waar niets naar wijst?",

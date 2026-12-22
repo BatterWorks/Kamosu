@@ -139,8 +139,8 @@ Every Operator's record:
 | `runner_key_minted`, `runner_key_revoked` | A Runner Key a recovery link ended is `runner_key_revoked` by the recovered Person, through the Session the link opened (#378). One that ended because its maker stood down, or their account was disabled or deleted, is `runner_key_revoked` by whoever did that (#858). One ended by the upgrade that brought this in has no `person`, and no line. |
 | `backup_fetched` | A Backup's archive was downloaded. It holds every password hash on the instance. |
 | `backups_resumed` | An Operator said a restore was settled, so the Backups carry on and the newer ones go as fresh ones replace them. See [Backups and where the data lives](/en/run/backups/#after-restoring). |
-| `invite_revoked` | An Invite that makes an account was revoked before it was used. It says whether it would have made an Operator. |
-| `recovery_link_revoked` | A recovery link was revoked before it was used. `subject` is the Person whose account it opened. A link a newer one, a recovery, a password change or ending the account ended is not noted. |
+| `invite_revoked` | An Invite that makes an account was revoked before it was used. It says whether it would have made an Operator. One that ended because the Operator who made it stood down, or their account was disabled or deleted, is noted as revoked by whoever did that (#897). |
+| `recovery_link_revoked` | A recovery link was revoked before it was used. `subject` is the Person whose account it opened. One that ended with the Operator who made it is noted as an Invite is (#897). A link a newer one, a recovery, a password change or ending the account it opened ended is not noted. |
 
 For the Operators' events, `person` and `credential` say who made the change
 and through what. A change made through an Operator key that nobody remembers

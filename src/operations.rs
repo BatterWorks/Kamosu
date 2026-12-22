@@ -215,14 +215,14 @@ pub fn delete_account(
 
 pub fn mint_recovery_link(
     core: &Core,
-    _invocation: &Invocation,
+    invocation: &Invocation,
     input: Value,
 ) -> Result<Value, OpError> {
     let name = input
         .get("name")
         .and_then(Value::as_str)
         .ok_or_else(|| OpError::bad_request("mint_recovery_link takes { name }"))?;
-    let link = core.mint_recovery_link(name)?;
+    let link = core.mint_recovery_link(Some(caller_of(invocation)?), name)?;
     Ok(json!({ "url": at_public_address(core, &link), "link": link }))
 }
 
