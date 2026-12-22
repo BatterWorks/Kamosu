@@ -10,7 +10,7 @@
  * the thing ADR 0013 rules out. Where the browser can tell it is on wifi it
  * starts by itself; an iPhone cannot tell, so there it waits for a tap. After
  * that, each start only fetches what the phone does not hold yet, and every
- * recipe saved since the phone kept it (#838).
+ * recipe saved or corrected since the phone kept it (#838, #869).
  */
 
 import { getContext, setContext } from 'svelte';
@@ -18,9 +18,10 @@ import { SvelteSet } from 'svelte/reactivity';
 import type { KamosuClient } from '#lib/api/catalogue.js';
 import { OperationError } from '#lib/api/client.js';
 import {
+	MARKED,
 	PHOTOGRAPHS_CACHE,
 	keptAt,
-	keptHead,
+	keptMark,
 	markBehind,
 	markReadBehind,
 	readsEmptiedAt,
@@ -112,21 +113,21 @@ export type Phase = 'unknown' | 'unavailable' | 'absent' | 'filling' | 'kept';
 export type Checked = 'done' | 'unreached' | 'signed-out';
 
 /**
- * One version of a recipe the library keeps, with where the server says it
- * stands. Only the shelf's card carries a picture: the shelf shows one card
+ * One version of a recipe the library keeps, with the read mark the server
+ * gives the recipe now (#869). Only the shelf's card carries a picture: the shelf shows one card
  * per Lineage, and it is that one's.
  */
-type Entry = { branch_id: string; main_photo: string | null; head_version_id: string };
+type Entry = { branch_id: string; main_photo: string | null; read_mark: string };
 
-/** A shelf card, as the survey reads it: every version of the recipe, with its heads (#838). */
-type Card = Entry & { branches: { branch_id: string; head_version_id: string }[] };
+/** A shelf card, as the survey reads it: every version of the recipe (#838). */
+type Card = Entry & { branches: { branch_id: string }[] };
 
 /** Every version of the recipe this card stands for, the card's own first. */
 const versionsOf = (card: Card): Entry[] => [
 	card,
 	...card.branches
 		.filter((each) => each.branch_id !== card.branch_id)
-		.map((each) => ({ ...each, main_photo: null })),
+		.map(({ branch_id }) => ({ branch_id, main_photo: null, read_mark: card.read_mark })),
 ];
 
 export class Library {
@@ -300,7 +301,7 @@ export class Library {
 		// that shelf on the phone (#808).
 		const asked = shelfAsk();
 		// Asked of Kamosu, not answered from the shelf the phone kept, whose
-		// heads are the old copies' own and would find nothing behind (#838).
+		// marks are the old copies' own and would find nothing behind (#838).
 		await markReadBehind('search_recipes', asked);
 		try {
 			const found = await this.#kamosu.searchRecipes(asked);
@@ -408,7 +409,7 @@ export class Library {
 				const versions = versionsOf(card);
 				const owes: Awaited<ReturnType<typeof owing>>[] = [];
 				for (const entry of versions) owes.push(await owing(entry));
-				// One version saved since the phone kept it, and the copies of
+				// The recipe changed since the phone kept it, and the copies of
 				// every version are behind: each one's Thread names the others,
 				// and each comparison two of them. The worker answers a read from
 				// the copy it holds, so they are marked behind first, and the
@@ -590,7 +591,7 @@ async function controlled(): Promise<boolean> {
  * worker answers with the copy when Kamosu is not reached (#838).
  */
 async function answeredFromTheCopy(branchId: string): Promise<boolean> {
-	for (const operation of ['get_recipe', 'get_thread', 'shopping_basis'] as const) {
+	for (const operation of MARKED) {
 		if (await stillBehind(operation, { branch_id: branchId })) return true;
 	}
 	return false;
@@ -599,12 +600,16 @@ async function answeredFromTheCopy(branchId: string): Promise<boolean> {
 /**
  * What the phone still owes of this recipe: `nothing`; some of it,
  * `missing`; or all of it again, `behind`, because the recipe was saved since
- * the phone kept it (#838).
+ * the phone kept it (#838), or changed with no new Version, as a corrected
+ * Reading does (#869). Each kept answer is asked, since opening the recipe
+ * refreshes some of them and never what it puts on a Shopping List.
  */
 async function owing(entry: Entry): Promise<'nothing' | 'missing' | 'behind'> {
 	if (!(await keptAt('get_recipe', { branch_id: entry.branch_id }))) return 'missing';
-	const head = await keptHead(entry.branch_id);
-	if (head !== undefined && head !== entry.head_version_id) return 'behind';
+	for (const operation of MARKED) {
+		const mark = await keptMark(operation, entry.branch_id);
+		if (mark !== undefined && mark !== entry.read_mark) return 'behind';
+	}
 	if (!(await keptAt('shopping_basis', { branch_id: entry.branch_id }))) return 'missing';
 	if (!entry.main_photo) return 'nothing';
 	const cached = await caches.match(`/api/photographs/${entry.main_photo}/card`, {

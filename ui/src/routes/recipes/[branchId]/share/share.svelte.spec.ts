@@ -22,6 +22,7 @@ import ShareTestHarness from './ShareTestHarness.svelte';
 const RECIPE = {
 	branch_id: 'b_1',
 	lineage_id: 'l_1',
+	read_mark: 'm_1',
 	cookbook: { id: 'c_1', name: null, authors: [{ person_id: 'p_1', name: 'Stéphane' }] },
 	name: null,
 	writes: true,

@@ -35,6 +35,7 @@ export function recipeAnswer(
 	return {
 		branch_id,
 		lineage_id,
+		read_mark: 'm_1',
 		cookbook: { id: 'c_1', name: null, authors: [{ person_id: 'p_1', name: 'Stéphane' }] },
 		name: null,
 		writes,
@@ -225,6 +226,7 @@ export const searchEntry = (id: string, title: string) => ({
 	head_version_id: `v_${id}`,
 	branches: [{ branch_id: `b_${id}`, head_version_id: `v_${id}` }],
 	lineage_id: `l_${id}`,
+	read_mark: 'm_1',
 	title,
 	language: 'en',
 	language_fallback: false,

@@ -326,6 +326,8 @@ impl Core {
             )?;
             Ok(json!({
                 "branch_id": branch_id,
+                // A new fact in this answer adds its rows to the mark (`read_marks.rs`).
+                "read_mark": ReadMarks::of_one(conn, person_id, &head.lineage_id)?,
                 "title": content["title"],
                 "written_yield": content["yield"],
                 "yield_nouns": head_yield_nouns(conn, &head, &content)?,

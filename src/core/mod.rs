@@ -61,6 +61,7 @@ mod kitchens;
 mod meal_plan;
 mod originals;
 mod passkeys;
+mod read_marks;
 mod reading_again;
 mod readings;
 mod recipes;
@@ -94,6 +95,7 @@ use kitchens::*;
 pub use meal_plan::Place;
 use meal_plan::{Whose, repoint_planned_meals};
 pub use originals::*;
+use read_marks::*;
 pub use readings::*;
 use recipes::*;
 // What the MCP door's instructions and the save summaries say the window is.

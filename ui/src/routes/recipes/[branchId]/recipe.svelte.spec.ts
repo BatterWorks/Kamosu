@@ -264,6 +264,7 @@ function forked(extra: Answers = {}) {
 		get_recipe: {
 			branch_id: 'mine',
 			lineage_id: 'l_1',
+			read_mark: 'm_1',
 			cookbook: MY_COOKBOOK,
 			name: null,
 			writes: true,
@@ -306,6 +307,7 @@ function forked(extra: Answers = {}) {
 		},
 		get_thread: {
 			lineage_id: 'l_1',
+			read_mark: 'm_1',
 			title: 'Tteokbokki',
 			branches: [MINE_IN_THREAD, THEIRS_IN_THREAD],
 			// **A real Divergence shares a Version.** Two Branches that parted
@@ -920,6 +922,7 @@ describe('a Divergence', () => {
 			forked({
 				get_thread: {
 					lineage_id: 'l_1',
+					read_mark: 'm_1',
 					title: 'Tteokbokki',
 					branches: [
 						MINE_IN_THREAD,
@@ -985,6 +988,7 @@ describe('a Divergence', () => {
 			forked({
 				get_thread: {
 					lineage_id: 'l_1',
+					read_mark: 'm_1',
 					title: 'Tteokbokki',
 					branches: [MINE_IN_THREAD],
 					versions: [],
@@ -1209,6 +1213,7 @@ describe('the recipe screen', () => {
 		const recipe: GetRecipeOutput = {
 			branch_id: 'mine',
 			lineage_id: 'l_1',
+			read_mark: 'm_1',
 			cookbook: MY_COOKBOOK,
 			name: null,
 			writes: true,
@@ -1277,6 +1282,7 @@ describe('the recipe screen', () => {
 			get_recipe: recipe,
 			get_thread: {
 				lineage_id: 'l_1',
+				read_mark: 'm_1',
 				title: 'Tteokbokki',
 				branches: [MINE_IN_THREAD],
 				versions: [],
@@ -1873,6 +1879,7 @@ describe('the recipe screen', () => {
 			recipes: [
 				{
 					lineage_id: 'l_brine',
+					read_mark: 'm_1',
 					branch_id: 'b_brine',
 					head_version_id: 'v_brine',
 					branches: [{ branch_id: 'b_brine', head_version_id: 'v_brine' }],
@@ -3852,6 +3859,7 @@ const ON_THE_SIDE = {
 	note_recipe_opened: { lineage_id: 'l_1', opened_at: '2026-09-22T00:00:00Z' },
 	shopping_basis: {
 		branch_id: 'mine',
+		read_mark: 'm_1',
 		title: 'Korean Fried Chicken',
 		written_yield: null,
 		yield_nouns: null,
@@ -3893,6 +3901,7 @@ const withATranslation = (extra: Answers = {}) =>
 		...ON_THE_SIDE,
 		get_thread: {
 			lineage_id: 'l_1',
+			read_mark: 'm_1',
 			title: 'Tteokbokki',
 			branches: [
 				MINE_IN_THREAD,
@@ -4100,6 +4109,7 @@ describe('naming a version (#134)', () => {
 			get_recipe: { ...base, branch_id: onPage, name: names[onPage] },
 			get_thread: {
 				lineage_id: 'l_1',
+				read_mark: 'm_1',
 				title: 'Tteokbokki',
 				branches: [
 					{ ...MINE_IN_THREAD, name: names.mine },
@@ -4279,6 +4289,7 @@ describe('naming a version (#134)', () => {
 				get_recipe: { ...(forked().get_recipe as GetRecipeOutput), name },
 				get_thread: {
 					lineage_id: 'l_1',
+					read_mark: 'm_1',
 					title: 'Tteokbokki',
 					branches: [{ ...MINE_IN_THREAD, name }],
 					versions: [occurrenceOf('mine', 1, 'v_mine', null)],

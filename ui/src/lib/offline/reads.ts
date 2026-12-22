@@ -27,7 +27,7 @@ export const NOTES_CACHE = 'kamosu-notes';
 export const KEPT_HEADER = 'x-kamosu-kept';
 /**
  * The header on a kept answer the library knows is behind the server, its
- * recipe saved since (#838). The worker asks the server first for it, and
+ * recipe saved or corrected since (#838, #869). The worker asks the server first for it, and
  * answers with it only when there is no network.
  */
 export const BEHIND_HEADER = 'x-kamosu-behind';
@@ -256,21 +256,29 @@ export function namesBranch(keyUrl: string, branchId: string): boolean {
 const pageCaches = (): CacheStorage | undefined =>
 	typeof caches === 'undefined' ? undefined : caches;
 
+/** The kept answers about a recipe that say the mark they were read at (#869). */
+export const MARKED = ['get_recipe', 'get_thread', 'shopping_basis'] as const;
+
 /**
- * The Version the kept recipe stood at when it was kept, if the phone keeps
- * it. The library compares it with the shelf's to know the copy is behind.
+ * The read mark a kept answer about this recipe carries, if the phone keeps
+ * it (#869). The library compares it with the shelf's to know the copy is
+ * behind: it moves with a new Version, and with a corrected Reading, a Tag or
+ * a merged Food, which make none. An answer kept without one is `null`, which
+ * is no mark the shelf ever gives. `undefined` is an answer not kept.
  */
-export async function keptHead(
+export async function keptMark(
+	operation: (typeof MARKED)[number],
 	branchId: string,
 	storage = pageCaches(),
-): Promise<string | undefined> {
+): Promise<string | null | undefined> {
 	if (!storage) return undefined;
 	try {
 		const store = await storage.open(READS_CACHE);
-		const kept = await store.match(readKey(location.origin, 'get_recipe', { branch_id: branchId }));
-		const envelope = (await kept?.json()) as { result?: { head_version_id?: unknown } } | undefined;
-		const head = envelope?.result?.head_version_id;
-		return typeof head === 'string' ? head : undefined;
+		const kept = await store.match(readKey(location.origin, operation, { branch_id: branchId }));
+		if (!kept) return undefined;
+		const envelope = (await kept.json()) as { result?: { read_mark?: unknown } } | undefined;
+		const mark = envelope?.result?.read_mark;
+		return typeof mark === 'string' ? mark : null;
 	} catch {
 		return undefined;
 	}

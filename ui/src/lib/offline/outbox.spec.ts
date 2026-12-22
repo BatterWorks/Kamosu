@@ -44,12 +44,14 @@ const katsu = (version_id: string) => ({
 const recipe = {
 	branch_id: 'b_1',
 	lineage_id: 'l_1',
+	read_mark: 'm_1',
 	head_version_id: 'v_2',
 	versions: [katsu('v_1'), katsu('v_2')],
 } as unknown as GetRecipeOutput;
 
 const basis = (branch_id: string, title: string, grams: number): ShoppingBasisOutput => ({
 	branch_id,
+	read_mark: 'm_1',
 	title,
 	written_yield: { amount: '4', noun: 'servings' },
 	yield_nouns: { one: 'serving', many: 'servings' },

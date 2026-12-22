@@ -28,6 +28,7 @@ describe('the Thread screen', () => {
 		renderThread('b_mine', {
 			get_thread: {
 				lineage_id: 'l_1',
+				read_mark: 'm_1',
 				title: 'Tteokbokki',
 				branches: [threadBranch('b_mine', { cookbook: cookbookLabel('c_1', ['Stéphane']) })],
 				versions: [],
@@ -41,6 +42,7 @@ describe('the Thread screen', () => {
 		const { kamosu } = renderThread('b_mine', {
 			get_thread: {
 				lineage_id: 'l_1',
+				read_mark: 'm_1',
 				title: 'Tteokbokki',
 				branches: [
 					{
@@ -133,6 +135,7 @@ describe('the Thread screen', () => {
 		renderThread('b_mine', {
 			get_thread: {
 				lineage_id: 'l_1',
+				read_mark: 'm_1',
 				title: 'Tteokbokki',
 				branches: [
 					{
@@ -244,6 +247,7 @@ describe('the Thread screen', () => {
 		renderThread('b_mine', {
 			get_thread: {
 				lineage_id: 'l_1',
+				read_mark: 'm_1',
 				title: 'Tteokbokki',
 				branches: [
 					{
@@ -428,6 +432,7 @@ describe('the Thread screen', () => {
 			get_person: NOBODY,
 			get_thread: {
 				lineage_id: 'l_1',
+				read_mark: 'm_1',
 				title: 'Tteokbokki',
 				branches: [
 					threadBranch('b_mine', {
@@ -475,6 +480,7 @@ describe('the Thread screen', () => {
 		renderThread('b_mine', {
 			get_thread: {
 				lineage_id: 'l_1',
+				read_mark: 'm_1',
 				title: 'Tteokbokki',
 				branches: [
 					{
@@ -522,6 +528,7 @@ describe('the Thread screen', () => {
 		renderThread('b_mine', {
 			get_thread: {
 				lineage_id: 'l_1',
+				read_mark: 'm_1',
 				title: 'Tteokbokki',
 				branches: [threadBranch('b_mine', { head_version_id: 'v_5' })],
 				versions,
@@ -553,6 +560,7 @@ describe('the Thread screen', () => {
 			get_person: NOBODY,
 			get_thread: {
 				lineage_id: 'l_1',
+				read_mark: 'm_1',
 				title: 'Tteokbokki',
 				branches: [
 					threadBranch('b_mine', { head_version_id: 'v_2' }),
@@ -627,6 +635,7 @@ describe('a cooking that changed the recipe, in the Thread (#209)', () => {
 	/** Two Versions on one Branch, and whichever cookings a test hangs off them. */
 	const threadWith = <Cooking>(attempts: Cooking[]) => ({
 		lineage_id: 'l_1',
+		read_mark: 'm_1',
 		title: 'Tteokbokki',
 		branches: [threadBranch('b_mine', { head_version_id: 'v_2' })],
 		versions: [version(1, 'As it came'), version(2, 'Less five-spice')],
@@ -865,6 +874,7 @@ describe('a Language said, in the Thread', () => {
 	const saidItIsFrench = {
 		get_thread: {
 			lineage_id: 'l_1',
+			read_mark: 'm_1',
 			title: 'Tteokbokki',
 			branches: [
 				{
@@ -961,6 +971,7 @@ describe('who wrote each Version, in the Thread (#113)', () => {
 		renderThread('b_mine', {
 			get_thread: {
 				lineage_id: 'l_1',
+				read_mark: 'm_1',
 				title: 'Tteokbokki',
 				branches: [
 					{
@@ -1033,6 +1044,7 @@ describe('naming a Version from the Thread (#115)', () => {
 			get_person: ME,
 			get_thread: () => ({
 				lineage_id: 'l_1',
+				read_mark: 'm_1',
 				title: 'Tteokbokki',
 				branches,
 				versions: versions.map((v) => ({
@@ -1241,6 +1253,7 @@ describe('a Translation, and a Branch nothing was saved on, in the Thread (#250)
 		renderThread('b_mine', {
 			get_thread: {
 				lineage_id: 'l_1',
+				read_mark: 'm_1',
 				title: 'Tteokbokki',
 				branches: [threadBranch('b_mine'), french],
 				versions: [
@@ -1271,6 +1284,7 @@ describe('a Translation, and a Branch nothing was saved on, in the Thread (#250)
 		renderThread('b_mine', {
 			get_thread: {
 				lineage_id: 'l_1',
+				read_mark: 'm_1',
 				title: 'Tteokbokki',
 				branches: [threadBranch('b_mine'), french],
 				versions: [
@@ -1293,6 +1307,7 @@ describe('a Translation, and a Branch nothing was saved on, in the Thread (#250)
 		renderThread('b_mine', {
 			get_thread: {
 				lineage_id: 'l_1',
+				read_mark: 'm_1',
 				title: 'Tteokbokki',
 				branches: [threadBranch('b_mine'), threadBranch('b_gf', { name: 'Gluten-free' })],
 				versions: [
@@ -1316,6 +1331,7 @@ describe('a Translation, and a Branch nothing was saved on, in the Thread (#250)
 		renderThread('b_mine', {
 			get_thread: {
 				lineage_id: 'l_1',
+				read_mark: 'm_1',
 				title: 'Tteokbokki',
 				branches: [threadBranch('b_mine'), threadBranch('b_vegan', { name: 'Vegan' })],
 				versions: [
@@ -1342,6 +1358,7 @@ describe('a Translation, and a Branch nothing was saved on, in the Thread (#250)
 		renderThread('b_mine', {
 			get_thread: {
 				lineage_id: 'l_1',
+				read_mark: 'm_1',
 				title: 'Tteokbokki',
 				branches: ids.map((id, index) =>
 					threadBranch(id, index ? { name: `Variation ${index}` } : {}),

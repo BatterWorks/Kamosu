@@ -45,6 +45,7 @@ import {
 /** One shelf card; `others` are the other versions of it the shelf names (#838). */
 const entry = (branch_id: string, main_photo: string | null = null, others: string[] = []) => ({
 	lineage_id: `l_${branch_id}`,
+	read_mark: 'm_1',
 	branch_id,
 	head_version_id: `v_${branch_id}`,
 	branches: [branch_id, ...others].map((id) => ({ branch_id: id, head_version_id: `v_${id}` })),
@@ -60,6 +61,7 @@ const entry = (branch_id: string, main_photo: string | null = null, others: stri
 const recipe = (branch_id: string): GetRecipeOutput => ({
 	branch_id,
 	lineage_id: `l_${branch_id}`,
+	read_mark: 'm_1',
 	cookbook: cookbookLabel(),
 	name: null,
 	writes: true,
@@ -112,6 +114,7 @@ const recipe = (branch_id: string): GetRecipeOutput => ({
  */
 const thread = (branch_id: string, others: string[] = []) => ({
 	lineage_id: `l_${branch_id}`,
+	read_mark: 'm_1',
 	title: 'Soup',
 	branches: [threadBranch(branch_id), ...others.map((id) => theirBranch(id))],
 	versions: [branch_id, ...others].flatMap((id) => [
@@ -144,6 +147,7 @@ const library = (): Answers => ({
 	list_kitchens: { kitchens: [kitchen('k_b_1'), kitchen('k_b_2')] },
 	shopping_basis: {
 		branch_id: 'b_1',
+		read_mark: 'm_1',
 		title: 'b_1',
 		written_yield: null,
 		yield_nouns: null,
@@ -566,17 +570,20 @@ function aPhoneKeeping() {
 			),
 		);
 	return {
-		/** A recipe kept whole at `head`, as a fill leaves it. */
-		recipe(branchId: string, head: string) {
+		/** A recipe kept whole at this read mark, as a fill leaves it (#869). */
+		recipe(branchId: string, read_mark = 'm_1') {
 			return Promise.all([
-				keep('get_recipe', { branch_id: branchId }, { ...recipe(branchId), head_version_id: head }),
-				keep('shopping_basis', { branch_id: branchId }, {}),
-				keep('get_thread', { branch_id: branchId }, thread(branchId)),
+				keep('get_recipe', { branch_id: branchId }, { ...recipe(branchId), read_mark }),
+				keep('shopping_basis', { branch_id: branchId }, { read_mark }),
+				keep('get_thread', { branch_id: branchId }, { ...thread(branchId), read_mark }),
 				open(PHOTOGRAPHS_CACHE).then((store) =>
 					store.put(`/api/photographs/p_${branchId}/card`, new Response('webp')),
 				),
 			]);
 		},
+		/** One answer about a recipe kept again on its own, as opening its page does. */
+		again: (operation: string, branch_id: string, read_mark: string) =>
+			keep(operation, { branch_id }, { read_mark }),
 		/** The Recipes shelf as the phone kept it, which the survey asks again. */
 		shelf: () => keep('search_recipes', shelfAsk(), { query: null, closest: false, recipes: [] }),
 		/** The worker's note that an upgrade emptied the reads at `at`. */
@@ -600,8 +607,8 @@ const recipesRead = (kamosu: ReturnType<typeof standIn>) =>
 describe('keeping the library level with Kamosu (#838)', () => {
 	it('reads again a recipe saved since the phone kept it, and only that one', async () => {
 		const phone = aPhoneKeeping();
-		await phone.recipe('b_1', 'v_old');
-		await phone.recipe('b_2', 'v_b_2');
+		await phone.recipe('b_1', 'm_old');
+		await phone.recipe('b_2');
 		filled(['b_1', 'b_2']);
 		const marked: Record<string, boolean | undefined> = {};
 		const kamosu = show({
@@ -609,7 +616,7 @@ describe('keeping the library level with Kamosu (#838)', () => {
 			search_recipes: {
 				query: null,
 				closest: false,
-				recipes: [{ ...entry('b_1', 'p_b_1'), head_version_id: 'v_new' }, entry('b_2', 'p_b_2')],
+				recipes: [{ ...entry('b_1', 'p_b_1'), read_mark: 'm_new' }, entry('b_2', 'p_b_2')],
 			},
 			get_recipe: (input: unknown) => {
 				const { branch_id } = input as { branch_id: string };
@@ -625,10 +632,50 @@ describe('keeping the library level with Kamosu (#838)', () => {
 		expect(marked).toEqual({ recipe: true, thread: true, other: false });
 	});
 
+	it('reads again a recipe corrected with no new Version (#869)', async () => {
+		const phone = aPhoneKeeping();
+		await phone.recipe('b_1', 'm_old');
+		await phone.recipe('b_2');
+		filled(['b_1', 'b_2']);
+		const kamosu = show({
+			...library(),
+			search_recipes: {
+				query: null,
+				closest: false,
+				// The head the phone kept it at, and another mark.
+				recipes: [{ ...entry('b_1', 'p_b_1'), read_mark: 'm_new' }, entry('b_2', 'p_b_2')],
+			},
+		});
+		const basisRead = () =>
+			kamosu.calls.filter((c) => c.operation === 'shopping_basis').map((c) => c.input);
+		await waitFor(() => expect(basisRead()).toEqual([{ branch_id: 'b_1' }]));
+		expect(recipesRead(kamosu)).toEqual(['b_1']);
+	});
+
+	it.each(['shopping_basis', 'get_thread'])(
+		'reads a recipe again when only its kept %s is behind, its page opened since (#869)',
+		async (operation) => {
+			const phone = aPhoneKeeping();
+			await phone.recipe('b_1', 'm_new');
+			await phone.again(operation, 'b_1', 'm_old');
+			await phone.recipe('b_2');
+			filled(['b_1', 'b_2']);
+			const kamosu = show({
+				...library(),
+				search_recipes: {
+					query: null,
+					closest: false,
+					recipes: [{ ...entry('b_1', 'p_b_1'), read_mark: 'm_new' }, entry('b_2', 'p_b_2')],
+				},
+			});
+			await waitFor(() => expect(recipesRead(kamosu)).toEqual(['b_1']));
+		},
+	);
+
 	it('reads nothing again when no recipe has moved', async () => {
 		const phone = aPhoneKeeping();
-		phone.recipe('b_1', 'v_b_1');
-		phone.recipe('b_2', 'v_b_2');
+		phone.recipe('b_1');
+		phone.recipe('b_2');
 		filled(['b_1', 'b_2']);
 		const kamosu = show({
 			...library(),
@@ -647,9 +694,9 @@ describe('keeping the library level with Kamosu (#838)', () => {
 
 	it('reads again another version saved on its own, with the rest of its recipe', async () => {
 		const phone = aPhoneKeeping();
-		await phone.recipe('b_1', 'v_b_1');
-		await phone.recipe('b_friend', 'v_old');
-		await phone.recipe('b_2', 'v_b_2');
+		await phone.recipe('b_1');
+		await phone.recipe('b_friend', 'm_old');
+		await phone.recipe('b_2');
 		filled(['b_1', 'b_friend', 'b_2']);
 		const kamosu = show({
 			...library(),
@@ -661,7 +708,7 @@ describe('keeping the library level with Kamosu (#838)', () => {
 			// Kamosu's answer replaces the copy, as the worker does.
 			get_recipe: async (input: unknown) => {
 				const { branch_id } = input as { branch_id: string };
-				await phone.recipe(branch_id, `v_${branch_id}`);
+				await phone.recipe(branch_id);
 				return recipe(branch_id);
 			},
 		});
@@ -713,8 +760,8 @@ describe('keeping the library level with Kamosu (#838)', () => {
 
 	it('says "updated" only once a recipe saved since is the new one', async () => {
 		const phone = aPhoneKeeping();
-		await phone.recipe('b_1', 'v_old');
-		await phone.recipe('b_2', 'v_b_2');
+		await phone.recipe('b_1', 'm_old');
+		await phone.recipe('b_2');
 		filled(['b_1', 'b_2']);
 		const was = JSON.parse(localStorage.getItem('kamosu.library')!).filledAt;
 		let reachable = false;
@@ -724,13 +771,13 @@ describe('keeping the library level with Kamosu (#838)', () => {
 				search_recipes: {
 					query: null,
 					closest: false,
-					recipes: [{ ...entry('b_1', 'p_b_1'), head_version_id: 'v_new' }, entry('b_2', 'p_b_2')],
+					recipes: [{ ...entry('b_1', 'p_b_1'), read_mark: 'm_new' }, entry('b_2', 'p_b_2')],
 				},
 				// What the worker does: Kamosu's answer replaces the copy, or,
 				// with Kamosu out of reach, the copy answers and stays behind.
 				get_recipe: async (input: unknown) => {
 					const { branch_id } = input as { branch_id: string };
-					if (reachable) await phone.recipe(branch_id, 'v_new');
+					if (reachable) await phone.recipe(branch_id, 'm_new');
 					return recipe(branch_id);
 				},
 			},
@@ -807,8 +854,8 @@ describe('keeping the library level with Kamosu (#838)', () => {
 
 		it('looks once the new worker that took the page mid-visit has emptied it', async () => {
 			const phone = aPhoneKeeping();
-			await phone.recipe('b_1', 'v_b_1');
-			await phone.recipe('b_2', 'v_b_2');
+			await phone.recipe('b_1');
+			await phone.recipe('b_2');
 			localStorage.setItem(
 				'kamosu.library',
 				JSON.stringify({ filledAt: Date.now() - 1_000, held: ['b_1', 'b_2'], recipes: 2 }),
@@ -848,8 +895,8 @@ describe('keeping the library level with Kamosu (#838)', () => {
 
 		it('reads again what a fill running across the update read before it', async () => {
 			const phone = aPhoneKeeping();
-			await phone.recipe('b_1', 'v_b_1');
-			await phone.recipe('b_2', 'v_old');
+			await phone.recipe('b_1');
+			await phone.recipe('b_2', 'm_old');
 			localStorage.setItem(
 				'kamosu.library',
 				JSON.stringify({ filledAt: Date.now() - 1_000, held: ['b_1', 'b_2'], recipes: 2 }),
@@ -865,12 +912,12 @@ describe('keeping the library level with Kamosu (#838)', () => {
 				search_recipes: {
 					query: null,
 					closest: false,
-					recipes: [entry('b_1', 'p_b_1'), { ...entry('b_2', 'p_b_2'), head_version_id: 'v_new' }],
+					recipes: [entry('b_1', 'p_b_1'), { ...entry('b_2', 'p_b_2'), read_mark: 'm_new' }],
 				},
 				get_recipe: async (input: unknown) => {
 					const { branch_id } = input as { branch_id: string };
 					if (branch_id === 'b_2') await hanging;
-					await phone.recipe(branch_id, branch_id === 'b_2' ? 'v_new' : 'v_b_1');
+					await phone.recipe(branch_id, branch_id === 'b_2' ? 'm_new' : 'm_1');
 					return recipe(branch_id);
 				},
 			});

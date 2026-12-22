@@ -22,6 +22,7 @@ function show(over: Answers = {}) {
 		get_recipe: recipeAnswer(),
 		get_thread: {
 			lineage_id: 'l_1',
+			read_mark: 'm_1',
 			title: 'Tteokbokki',
 			branches: [threadBranch('b_1', { hand_id: 'h_1', head_version_id: 'v_1' })],
 			versions: [],
@@ -41,6 +42,7 @@ function show(over: Answers = {}) {
 		note_recipe_opened: { lineage_id: 'l_1', opened_at: '2026-09-22T00:00:00Z' },
 		shopping_basis: {
 			branch_id: 'b_1',
+			read_mark: 'm_1',
 			title: 'Miso Soup',
 			written_yield: null,
 			yield_nouns: null,

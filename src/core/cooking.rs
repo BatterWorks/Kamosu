@@ -1248,6 +1248,16 @@ fn thrown_away_since() -> OpError {
     }
 }
 
+/// Whether a cooking can still be resumed: In Progress, and moved on within
+/// three days (ADR 0010). A macro only so that `concat!` can take it below.
+macro_rules! resumable {
+    () => {
+        "(attempts.finished_at IS NULL \
+          AND julianday('now') - julianday(attempts.last_action_at) <= 3.0)"
+    };
+}
+pub(super) const RESUMABLE: &str = resumable!();
+
 /// Read one Attempt back in the shape `attempt_schema` declares.
 /// `resumable` is computed in SQL rather than in Rust: still In Progress
 /// and within three days of `last_action_at` (ADR 0010) — the same clock
@@ -1261,18 +1271,20 @@ fn thrown_away_since() -> OpError {
 /// The As Cooked arrives as a scalar subquery rather than a join, so that
 /// every existing query reading Attempts — one by id, one Lineage's worth, the
 /// whole diary — grows it without any of them changing their FROM clause.
-pub(super) const ATTEMPT_COLUMNS: &str = "id, lineage_id, person_id, version_id, current_step_index, \
+pub(super) const ATTEMPT_COLUMNS: &str = concat!(
+    "id, lineage_id, person_id, version_id, current_step_index, \
      ticked_ingredients, cooking_yield, note, rating, finished_at, \
      created_at, last_action_at, \
-     CASE WHEN finished_at IS NULL \
-               AND julianday('now') - julianday(last_action_at) <= 3.0 \
-          THEN 1 ELSE 0 END AS resumable, \
+     CASE WHEN ",
+    resumable!(),
+    " THEN 1 ELSE 0 END AS resumable, \
      photographs, \
      promotion_declined_at, \
      as_cooked_version_id, \
      (SELECT content FROM versions WHERE versions.id = attempts.as_cooked_version_id), \
      (SELECT content FROM versions WHERE versions.id = attempts.version_id \
-        AND attempts.as_cooked_version_id IS NOT NULL)";
+        AND attempts.as_cooked_version_id IS NOT NULL)"
+);
 
 /// One Attempt row, in `ATTEMPT_COLUMNS`' order, read into `attempt_schema`'s
 /// shape. `resumable` is computed in SQL rather than in Rust: still In

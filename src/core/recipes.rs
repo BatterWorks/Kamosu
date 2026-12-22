@@ -1141,6 +1141,10 @@ impl Core {
                 "language": language,
                 "origin_address": origin_address,
                 "head_version_id": head_version_id,
+                // What the shelf says of this recipe too, so a phone that
+                // kept this answer learns when it is behind (#869).
+                // A new fact in this answer adds its rows to the mark (`read_marks.rs`).
+                "read_mark": ReadMarks::of_one(conn, person_id, &lineage_id)?,
                 "versions": versions,
                 // How this recipe stands as a Translation, or null — which is
                 // what the overwhelming majority of recipes are. Computed, not
@@ -1313,6 +1317,8 @@ impl Core {
 
             Ok(json!({
                 "lineage_id": lineage_id,
+                // A new fact in this answer adds its rows to the mark (`read_marks.rs`).
+                "read_mark": ReadMarks::of_one(conn, person_id, &lineage_id)?,
                 "title": title,
                 "branches": branches,
                 "versions": versions,

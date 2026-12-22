@@ -6654,6 +6654,10 @@ fn shelf_entry_schema() -> Value {
                     "additionalProperties": false,
                 },
             },
+            "read_mark": {
+                "type": "string",
+                "description": "Changes whenever get_recipe, get_thread or shopping_basis would answer something new, a corrected Reading included. Each carries the one it was read at.",
+            },
             "title": { "type": "string" },
             "language": { "type": "string" },
             // True where the reader is being shown a Language they
@@ -6714,7 +6718,7 @@ fn shelf_entry_schema() -> Value {
             },
         },
         "required": [
-            "lineage_id", "branch_id", "head_version_id", "branches", "title", "language",
+            "lineage_id", "branch_id", "head_version_id", "branches", "read_mark", "title", "language",
             "language_fallback", "main_photo", "yield", "matched",
             "cookbook", "writes", "mine"
         ],
@@ -6790,6 +6794,7 @@ fn recipe_schema() -> Value {
             "language": { "type": "string" },
             "origin_address": { "type": ["string", "null"] },
             "head_version_id": { "type": "string" },
+            "read_mark": { "type": "string" },
             "versions": {
                 "type": "array",
                 "items": {
@@ -6846,7 +6851,7 @@ fn recipe_schema() -> Value {
         "required": [
             "branch_id", "lineage_id", "cookbook", "name", "writes", "mine", "arrived", "hand_id",
             "language",
-            "origin_address", "head_version_id", "versions", "translation",
+            "origin_address", "head_version_id", "read_mark", "versions", "translation",
             "tags", "related_recipes", "cooked"
         ],
         "additionalProperties": false,
@@ -7062,13 +7067,14 @@ fn thread_schema() -> Value {
         "type": "object",
         "properties": {
             "lineage_id": { "type": "string" },
+            "read_mark": { "type": "string" },
             // The title of the Branch the Thread was entered from (#652).
             "title": { "type": "string" },
             "branches": { "type": "array", "items": thread_branch_schema() },
             "versions": { "type": "array", "items": thread_version_schema() },
             "attempts": { "type": "array", "items": thread_attempt_schema() },
         },
-        "required": ["lineage_id", "title", "branches", "versions", "attempts"],
+        "required": ["lineage_id", "read_mark", "title", "branches", "versions", "attempts"],
         "additionalProperties": false,
     })
 }
@@ -9325,6 +9331,7 @@ fn shopping_basis_schema() -> Value {
         "type": "object",
         "properties": {
             "branch_id": { "type": "string" },
+            "read_mark": { "type": "string" },
             "title": { "type": "string" },
             "written_yield": yield_schema(),
             // So a phone adding it with no network has the list's own shape.
@@ -9415,7 +9422,7 @@ fn shopping_basis_schema() -> Value {
                 },
             },
         },
-        "required": ["branch_id", "title", "written_yield", "yield_nouns", "lines"],
+        "required": ["branch_id", "read_mark", "title", "written_yield", "yield_nouns", "lines"],
         "additionalProperties": false,
     })
 }
