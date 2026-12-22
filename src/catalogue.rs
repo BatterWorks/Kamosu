@@ -529,7 +529,9 @@ pub static OPERATIONS: LazyLock<Vec<Operation>> = LazyLock::new(|| {
                       any earlier one of theirs still unspent. Setting a \
                       password with it signs out everything the old one \
                       reached: Sessions, Access Keys, Runner Keys minted \
-                      with it, and passkeys.",
+                      with it, and passkeys. It also ends every Invite for \
+                      a new account and every recovery link they made that \
+                      is not yet used.",
             permission: Permission::Operator,
             kind: Kind::Immediate,
             write: true,

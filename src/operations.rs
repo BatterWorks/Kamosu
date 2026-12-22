@@ -159,7 +159,7 @@ pub fn mint_invite(core: &Core, invocation: &Invocation, input: Value) -> Result
     };
     let caller = caller_of(invocation)?;
     let kitchen_id = input.get("kitchen_id").and_then(Value::as_str);
-    let (id, link) = core.mint_invite_with_id(&caller.person_id, kitchen_id, is_operator)?;
+    let (id, link) = core.mint_invite_with_id(caller, kitchen_id, is_operator)?;
     Ok(json!({ "id": id, "url": at_public_address(core, &link), "link": link }))
 }
 

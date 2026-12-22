@@ -729,18 +729,18 @@ impl Core {
     /// An Invite with the id its revoking takes (#648), as `mint_invite` the
     /// Operation answers it. It can bring its newcomer into a Kitchen too
     /// (#469): one of the Operator's own, since one they are not in is not
-    /// theirs to fill. So `person_id`, who mints it, is kept beside it, and it
+    /// theirs to fill. So `by`, who mints it, is kept beside it, and it
     /// fills the Kitchen only while they are still in it (#858).
     pub fn mint_invite_with_id(
         &self,
-        person_id: &str,
+        by: &Caller,
         kitchen_id: Option<&str>,
         is_operator: bool,
     ) -> Result<(String, String), OpError> {
         if let Some(kitchen_id) = kitchen_id {
-            self.ensure_own_kitchen(person_id, kitchen_id)?;
+            self.ensure_own_kitchen(&by.person_id, kitchen_id)?;
         }
-        self.mint_invite_into(is_operator, kitchen_id, Some(person_id))
+        self.mint_invite_into(is_operator, kitchen_id, Some(by))
     }
 
     fn ensure_own_kitchen(&self, person_id: &str, kitchen_id: &str) -> Result<(), OpError> {
@@ -758,12 +758,13 @@ impl Core {
         &self,
         is_operator: bool,
         kitchen_id: Option<&str>,
-        minted_by: Option<&str>,
+        by: Option<&Caller>,
     ) -> Result<(String, String), OpError> {
+        let minted_by = by.map(|caller| caller.person_id.as_str());
         let secret = generate_secret();
         let id = account_link_id();
         self.db().with_conn(|conn| {
-            ensure_maker_is_operator(conn, minted_by)?;
+            ensure_maker_still_may(conn, by)?;
             conn.execute("INSERT INTO account_links (id, secret_hash, kind, is_operator, kitchen_id, minted_by) VALUES (?1, ?2, 'invite', ?3, ?4, ?5)", params![id, hash_secret(&secret), is_operator as i64, kitchen_id, minted_by])
                 .map_err(|e| OpError::internal(format!("cannot mint Invite: {e}")))?;
             Ok(())
@@ -854,8 +855,8 @@ impl Core {
     /// A recovery link for an active Person. It ends any of theirs still
     /// unspent, as a Calendar Link ends the one before (#535): only the
     /// newest link an Operator sent can take the account. `by` is who mints
-    /// it, whose end or standing down ends it (#897), and nobody for `kamosu
-    /// recover`.
+    /// it, whose end, standing down (#897) or own recovery (#913) ends it,
+    /// and nobody for `kamosu recover`.
     pub fn mint_recovery_link(&self, by: Option<&Caller>, name: &str) -> Result<String, OpError> {
         let minted_by = by.map(|caller| caller.person_id.as_str());
         let secret = generate_secret();
@@ -866,7 +867,7 @@ impl Core {
             // would fail rather than wait if the server wrote between.
             let tx = rusqlite::Transaction::new_unchecked(conn, rusqlite::TransactionBehavior::Immediate)
                 .map_err(|e| OpError::internal(e.to_string()))?;
-            ensure_maker_is_operator(&tx, minted_by)?;
+            ensure_maker_still_may(&tx, by)?;
             let person_id: Option<String> = tx.query_row("SELECT id FROM people WHERE name = ?1 AND disabled = 0 AND deleted = 0", params![name], |r| r.get(0)).optional()
                 .map_err(|e| OpError::internal(format!("cannot read Person for recovery: {e}")))?;
             let person_id = person_id.ok_or_else(|| OpError::not_found(format!("no active Person '{name}'")))?;
@@ -940,14 +941,19 @@ impl Core {
     /// as revoked by whoever revoked it, or ended its maker's place (#897).
     fn note_links_ended(&self, by: &Caller, ended: &[EndedLink]) {
         for link in ended {
-            let event = match &link.recovers {
-                Some(person_id) => {
-                    Event::instance("recovery_link_revoked", Some(by)).about(person_id)
-                }
-                None => Event::instance("invite_revoked", Some(by))
-                    .saying(json!({ "operator": link.makes_operator })),
-            };
-            self.note(event.naming(self.named_credential(by)));
+            self.note(
+                link.noted(|event| {
+                    Event::instance(event, Some(by)).naming(self.named_credential(by))
+                }),
+            );
+        }
+    }
+
+    /// Note the Invites and recovery links a recovery ended in every
+    /// Operator's record, each as revoked by the recovered Person (#913).
+    fn note_links_recovery_ended(&self, person_id: &str, session_name: &str, ended: &[EndedLink]) {
+        for link in ended {
+            self.note(link.noted(|event| Event::recovery(event, person_id, session_name)));
         }
     }
 
@@ -982,6 +988,10 @@ impl Core {
                 let person_id: Option<String> = conn.query_row("SELECT people.id FROM account_links JOIN people ON people.id=account_links.person_id WHERE secret_hash=?1 AND kind='recovery' AND spent=0 AND revoked=0 AND disabled=0 AND deleted=0", params![hash_secret(secret)], |r| r.get(0)).optional().map_err(|e| OpError::internal(e.to_string()))?;
                 let person_id=person_id.ok_or_else(|| OpError::unauthorized("this recovery link has already been spent or revoked"))?;
                 conn.execute("UPDATE account_links SET spent=1 WHERE secret_hash=?1 AND spent=0",params![hash_secret(secret)]).map_err(|e| OpError::internal(e.to_string()))?;
+                // Nobody comes back through an Invite or a recovery link made
+                // with the old password (#913). Before the line below, which
+                // ends one made for this account with nothing noted.
+                let ended_links = end_links_made_by(conn, &person_id)?;
                 // Nor can an older link take the account back over (#535).
                 end_recovery_links_of(conn, &person_id)?;
                 conn.execute("UPDATE people SET password_hash=?1 WHERE id=?2",params![password_hash,person_id]).map_err(|e| OpError::internal(e.to_string()))?;
@@ -996,13 +1006,14 @@ impl Core {
                 // their own again once signed in.
                 let ended_passkeys = conn.execute("DELETE FROM passkeys WHERE person_id=?1",params![person_id]).map_err(|e| OpError::internal(format!("cannot end the passkeys: {e}")))?;
                 conn.execute("INSERT INTO sessions (id,secret_hash,person_id,name) VALUES (?1,?2,?3,?4)",params![session.id,hash_secret(&session.secret),person_id,session_name]).map_err(|e| OpError::internal(e.to_string()))?;
-                let ended = RecoveryEnded { sessions: ended_sessions, access_keys: ended_access_keys, runner_keys: ended_runner_keys, passkeys: ended_passkeys };
+                let ended = RecoveryEnded { sessions: ended_sessions, access_keys: ended_access_keys, runner_keys: ended_runner_keys, passkeys: ended_passkeys, links: ended_links };
                 Ok((person_id, ended))
             })();
             match result { Ok(ended) => { conn.execute_batch("COMMIT").map_err(|e| OpError::internal(e.to_string()))?; Ok(ended) }, Err(e) => { let _=conn.execute_batch("ROLLBACK"); Err(e) } }
         })?;
         self.note_signed_in(&person_id, session_name, "recovery_link", Some(&ended));
         self.note_runner_keys_recovery_ended(&person_id, session_name, &ended.runner_keys);
+        self.note_links_recovery_ended(&person_id, session_name, &ended.links);
         crate::jobs::cancel_those_of_ended_keys(self, &person_id);
         Ok(
             json!({"session_id":session.id,"person_id":person_id,"_session_secret":session.secret,"ended_sessions":ended.sessions,"ended_access_keys":ended.access_keys,"ended_runner_keys":ended.runner_keys.len(),"ended_passkeys":ended.passkeys}),
@@ -1474,14 +1485,17 @@ fn forget_cookbook_of(conn: &Connection, person_id: &str) -> Result<(), OpError>
     Ok(())
 }
 
-/// What a recovery link ended with the old password, counted for its answer
-/// and its line in the Security Record.
+/// What a recovery link ended with the old password: all but the links are
+/// counted for its answer and its line in the Security Record.
 struct RecoveryEnded {
     sessions: usize,
     access_keys: usize,
     /// The Runner Keys by name, each noted in every Operator's record.
     runner_keys: Vec<String>,
     passkeys: usize,
+    /// The unused Invites and recovery links it had made, each noted in every
+    /// Operator's record (#913).
+    links: Vec<EndedLink>,
 }
 
 /// A new id for an Invite or a recovery link, which an Operator names it by
@@ -1506,25 +1520,40 @@ impl EndedLink {
             recovers: row.get(1)?,
         })
     }
+
+    /// Its end as the Security Record notes it. `by_whom` makes an event of
+    /// that name, done by whoever ended it.
+    fn noted(&self, by_whom: impl FnOnce(&'static str) -> Event) -> Event {
+        match &self.recovers {
+            Some(person_id) => by_whom("recovery_link_revoked").about(person_id),
+            None => by_whom("invite_revoked").saying(json!({ "operator": self.makes_operator })),
+        }
+    }
 }
 
-/// Refuse to make a link for somebody who stopped being an Operator since
-/// their call was let in: `end_links_made_by` ran already, and would leave it
-/// live (#897).
-fn ensure_maker_is_operator(conn: &Connection, minted_by: Option<&str>) -> Result<(), OpError> {
-    let Some(person_id) = minted_by else {
+/// Refuse to make an Invite, a recovery link (#897) or a Runner Key (#913)
+/// for somebody who stopped being an Operator since their call was let in, or
+/// whose Session or key ended since, as a recovery ends them: what ends the
+/// ones they made ran already, and would leave this one live.
+pub(super) fn ensure_maker_still_may(
+    conn: &Connection,
+    by: Option<&Caller>,
+) -> Result<(), OpError> {
+    let Some(by) = by else {
         return Ok(());
     };
     let still: bool = conn
         .query_row(
             "SELECT EXISTS(SELECT 1 FROM people WHERE id = ?1 \
-                            AND is_operator = 1 AND disabled = 0 AND deleted = 0)",
-            params![person_id],
+                            AND is_operator = 1 AND disabled = 0 AND deleted = 0) \
+                AND (?2 IS NULL OR EXISTS(SELECT 1 FROM sessions WHERE id = ?2 AND revoked = 0)) \
+                AND (?3 IS NULL OR EXISTS(SELECT 1 FROM access_keys WHERE id = ?3 AND revoked = 0))",
+            params![by.person_id, by.session_id, by.access_key_id],
             |row| row.get(0),
         )
         .map_err(|e| OpError::internal(format!("cannot read who administers: {e}")))?;
     if !still {
-        return Err(OpError::unauthorized("only an Operator makes this link"));
+        return Err(OpError::unauthorized("you may no longer make this"));
     }
     Ok(())
 }
