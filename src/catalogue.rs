@@ -2978,9 +2978,17 @@ pub static OPERATIONS: LazyLock<Vec<Operation>> = LazyLock::new(|| {
                                     "type": "boolean",
                                     "description": "Whether `reason` is the agent's own words.",
                                 },
+                                "ended_key": {
+                                    "enum": ["add_only_key", "access_key", null],
+                                    "description": "Which key sent it, where it was cancelled \
+                                                     because that key ended: a phone's \
+                                                     Add-only key, or another. Null otherwise, \
+                                                     and where Kamosu kept no reason.",
+                                },
                                 "next": {
                                     "type": "array",
-                                    "description": "What can be done about a failure: \
+                                    "description": "What can be done about a failure, or \
+                                                     a recipe whose key ended: \
                                                      `read_recipe_again`, `read_job_again` \
                                                      (`send_again`), `import_by_agent` with \
                                                      the link or another file \
@@ -2998,7 +3006,8 @@ pub static OPERATIONS: LazyLock<Vec<Operation>> = LazyLock::new(|| {
                             "required": [
                                 "job_id", "created_at", "ended_at", "status", "kind", "pages",
                                 "link", "kept", "first_words", "preview", "read_again",
-                                "fills_in", "recipe", "reason", "in_agents_words", "next"
+                                "fills_in", "recipe", "reason", "in_agents_words", "ended_key",
+                                "next"
                             ],
                             "additionalProperties": false,
                         },
