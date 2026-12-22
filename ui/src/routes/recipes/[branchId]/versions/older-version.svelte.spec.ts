@@ -158,6 +158,7 @@ const attempt = (version_id: string) => ({
 	version_id,
 	current_step_index: 0,
 	ticked_ingredients: [],
+	ticked_rests: [],
 	cooking_yield: null,
 	note: null,
 	rating: null,

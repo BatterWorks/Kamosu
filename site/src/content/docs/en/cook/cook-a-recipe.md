@@ -85,6 +85,10 @@ through.
 Tap an ingredient as it goes into the pan. Its box gets a tick and the line
 fades, so a glance tells you what is still to add.
 
+Some ingredients go in twice, half the sugar now and the rest later. The later
+step then says **The rest: sugar**, with the whole amount small beneath it and
+a box of its own to tick.
+
 ## A timer
 
 Most steps that say how long to cook offer a timer: **Timer 10 min**. Tap it

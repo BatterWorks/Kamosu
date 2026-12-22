@@ -4576,9 +4576,13 @@ pub static OPERATIONS: LazyLock<Vec<Operation>> = LazyLock::new(|| {
         Operation {
             name: "advance_attempt",
             summary: "Move an In Progress Attempt forward. It says which Step, \
-                      which Ingredients are ticked, and the Yield being cooked \
-                      to: a fact about this cooking, never a deviation. Any of \
-                      the three, each sent whole rather than patched.",
+                      which Ingredients are ticked, which rests are, and the \
+                      Yield being cooked to: facts about this cooking, never a \
+                      deviation. A Step's `rest` names the lines an earlier \
+                      Step already took some of; tick one there in \
+                      `ticked_rests`, by that later Step's index and the \
+                      line's. Any of the four, each sent whole rather than \
+                      patched.",
             permission: Permission::Person,
             kind: Kind::Immediate,
             write: true,
@@ -4596,6 +4600,7 @@ pub static OPERATIONS: LazyLock<Vec<Operation>> = LazyLock::new(|| {
                         "type": "array",
                         "items": { "type": "integer", "minimum": 0 },
                     },
+                    "ticked_rests": ticked_rests_schema(),
                     "cooking_yield": wanted_yield_schema(),
                     "written_at": written_at_schema(),
                 },
@@ -8660,6 +8665,9 @@ fn measured_step_schema() -> Value {
 /// (ADR 0054), and what Kamosu reads there as `as_read`, which is what taking
 /// the correction away would return the Step to (#456).
 ///
+/// `rest` names those of `uses` an earlier Step already took some of (#845),
+/// and is there only where one is.
+///
 /// `timer_seconds` is read out of the Step's own text at display time. Nothing
 /// is typed beside the sentence and nothing is written down: a range answers
 /// with its lower end, because a timer that goes off early sends you to look
@@ -8683,6 +8691,12 @@ fn cooking_schema() -> Value {
                         // What Kamosu reads, on a Step corrected by hand
                         // alone: elsewhere it is `uses` (#456).
                         "as_read": {
+                            "type": "array",
+                            "items": { "type": "integer", "minimum": 0 },
+                        },
+                        // Of `uses`, the lines an earlier Step already took
+                        // some of, only where there is one (#845).
+                        "rest": {
                             "type": "array",
                             "items": { "type": "integer", "minimum": 0 },
                         },
@@ -8827,6 +8841,23 @@ fn wanted_yield_schema() -> Value {
     })
 }
 
+/// The rests ticked on their later Steps (#845), as an Attempt serves them and
+/// `advance_attempt` takes them.
+fn ticked_rests_schema() -> Value {
+    json!({
+        "type": "array",
+        "items": {
+            "type": "object",
+            "properties": {
+                "step_index": { "type": "integer", "minimum": 0 },
+                "ingredient_index": { "type": "integer", "minimum": 0 },
+            },
+            "required": ["step_index", "ingredient_index"],
+            "additionalProperties": false,
+        },
+    })
+}
+
 /// The shape an Attempt is served in — created by `start_attempt`, moved by
 /// `advance_attempt`, ended by `finish_attempt`, corrected by `edit_attempt`,
 /// and read back by `get_current_attempt`. `resumable` is computed at read
@@ -8845,6 +8876,7 @@ fn attempt_schema() -> Value {
                 "type": "array",
                 "items": { "type": "integer", "minimum": 0 },
             },
+            "ticked_rests": ticked_rests_schema(),
             "cooking_yield": wanted_yield_schema(),
             "note": { "type": ["string", "null"] },
             "rating": rating_schema(),
@@ -8861,7 +8893,7 @@ fn attempt_schema() -> Value {
         },
         "required": [
             "id", "lineage_id", "person_id", "version_id", "current_step_index",
-            "ticked_ingredients", "cooking_yield", "note", "rating", "finished_at",
+            "ticked_ingredients", "ticked_rests", "cooking_yield", "note", "rating", "finished_at",
             "resumable", "created_at", "last_action_at", "photographs", "as_cooked",
         ],
         "additionalProperties": false,

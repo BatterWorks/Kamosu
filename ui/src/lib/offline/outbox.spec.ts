@@ -22,6 +22,7 @@ const attempt = (over: Partial<StartAttemptOutput> = {}): StartAttemptOutput => 
 	version_id: 'v_1',
 	current_step_index: 0,
 	ticked_ingredients: [],
+	ticked_rests: [],
 	cooking_yield: null,
 	note: null,
 	rating: null,
@@ -224,8 +225,13 @@ describe('writing with no network', () => {
 			attempt_id: started.id,
 			current_step_index: 2,
 			ticked_ingredients: [0],
+			ticked_rests: [{ step_index: 2, ingredient_index: 0 }],
 		});
-		expect(moved).toMatchObject({ current_step_index: 2, ticked_ingredients: [0] });
+		expect(moved).toMatchObject({
+			current_step_index: 2,
+			ticked_ingredients: [0],
+			ticked_rests: [{ step_index: 2, ingredient_index: 0 }],
+		});
 		await at.call('set_as_cooked', { attempt_id: started.id, as_cooked: { title: 'Katsu Curry' } });
 		const finished = await at.call('finish_attempt', { attempt_id: started.id });
 		expect(finished.finished_at).not.toBeNull();

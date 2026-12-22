@@ -1651,7 +1651,7 @@ fn number_worth(lists: &Words, word: &str) -> Option<f64> {
 /// Whether a word joins a number to what it is a part of, `de`, `of`, `van`
 /// or `d'`: after one a number word names something, as in `dos de
 /// cabillaud`.
-fn names_a_part(word: &str) -> bool {
+pub fn names_a_part(word: &str) -> bool {
     matches!(folded(word).as_str(), "de" | "of" | "van" | "d")
 }
 

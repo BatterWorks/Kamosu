@@ -66,6 +66,7 @@ const attempt = (over: Partial<StartAttemptOutput> = {}): StartAttemptOutput => 
 	version_id: 'v_1',
 	current_step_index: 0,
 	ticked_ingredients: [],
+	ticked_rests: [],
 	cooking_yield: null,
 	note: null,
 	rating: null,
@@ -707,6 +708,163 @@ describe('the cooking screen', () => {
 		await fireEvent.click(panko);
 		const advance = kamosu.calls.find((call) => call.operation === 'advance_attempt');
 		expect(advance?.input).toEqual({ attempt_id: 'at_1', ticked_ingredients: [2] });
+	});
+
+	/** The recipe with its water used half on one Step and the rest on the next (#845). */
+	const divided = (food: string | null = 'water', amount: string | null = '800', rest = 3) => {
+		const recipe = withCooking({
+			steps: [
+				null,
+				{ uses: [], by_hand: false, timer_seconds: null },
+				{ uses: [3], by_hand: false, timer_seconds: null },
+				{ uses: [3, 4], rest: [rest], by_hand: false, timer_seconds: null },
+			],
+		});
+		const readings = INGREDIENTS.map((_, index) =>
+			index === 3 ? { amount, unit: amount && 'ml', target: food, lineage_id: null } : null,
+		) as GetRecipeOutput['versions'][number]['readings'];
+		return { ...recipe, versions: [{ ...recipe.versions[0], readings }] };
+	};
+
+	it('reads a line an earlier Step took some of as the rest, not yet ticked (#845)', async () => {
+		const kamosu = await cook({
+			start_attempt: attempt({ current_step_index: 3, ticked_ingredients: [3] }),
+			get_recipe: divided(),
+		});
+		const rest = await screen.findByRole('button', { name: /the rest: water/i });
+		expect(await exactly('The rest: water')).toBeVisible();
+		expect(await exactly('of 800 ml water')).toBeVisible();
+		// Ticked on the Step before, and not here.
+		expect(rest).toHaveAttribute('aria-pressed', 'false');
+		await fireEvent.click(rest);
+		const sent = kamosu.calls.find((call) => call.operation === 'advance_attempt');
+		expect(sent?.input).toEqual({
+			attempt_id: 'at_1',
+			ticked_rests: [{ step_index: 3, ingredient_index: 3 }],
+		});
+	});
+
+	it('keeps the whole line and its own tick on the Step that takes the first part (#845)', async () => {
+		await cook({
+			start_attempt: attempt({
+				current_step_index: 2,
+				ticked_rests: [{ step_index: 3, ingredient_index: 3 }],
+			}),
+			get_recipe: divided(),
+		});
+		const whole = await screen.findByRole('button', { name: /800 ml water/i });
+		expect(whole).toHaveAttribute('aria-pressed', 'false');
+		expect(screen.queryByText(/the rest/i)).toBeNull();
+	});
+
+	it('takes the tick off the rest and leaves the others (#845)', async () => {
+		const elsewhere = { step_index: 2, ingredient_index: 3 };
+		const kamosu = await cook({
+			start_attempt: attempt({
+				current_step_index: 3,
+				ticked_rests: [elsewhere, { step_index: 3, ingredient_index: 3 }],
+			}),
+			get_recipe: divided(),
+		});
+		const rest = await screen.findByRole('button', { name: /the rest: water/i });
+		expect(rest).toHaveAttribute('aria-pressed', 'true');
+		await fireEvent.click(rest);
+		const sent = kamosu.calls.find((call) => call.operation === 'advance_attempt');
+		expect(sent?.input).toEqual({ attempt_id: 'at_1', ticked_rests: [elsewhere] });
+	});
+
+	it('says the rest over the whole line where Kamosu read no Food (#845)', async () => {
+		await cook({
+			start_attempt: attempt({ current_step_index: 3 }),
+			get_recipe: divided(null),
+		});
+		expect(await exactly('The rest of')).toBeVisible();
+		expect(await exactly('800 ml water')).toBeVisible();
+	});
+
+	it('says the rest of a line whose number Kamosu could not read (#845)', async () => {
+		await cook({
+			start_attempt: attempt({ current_step_index: 3 }),
+			get_recipe: divided('water', null),
+		});
+		expect(await exactly('The rest: water')).toBeVisible();
+	});
+
+	it('gives a line with no amount its words and a tick of its own (#845)', async () => {
+		await cook({
+			start_attempt: attempt({ current_step_index: 3, ticked_ingredients: [4] }),
+			get_recipe: divided('water', '800', 4),
+		});
+		const line = await screen.findByRole('button', { name: /a pinch of salt/i });
+		expect(line).toHaveAttribute('aria-pressed', 'false');
+		expect(screen.queryByText(/the rest/i)).toBeNull();
+	});
+
+	it('says the rest at the amount being cooked (#845)', async () => {
+		const recipe = divided();
+		const version = recipe.versions[0];
+		const ingredients = [null, null, null, '1.6 l water', null];
+		await cook(
+			{
+				start_attempt: attempt({
+					current_step_index: 3,
+					cooking_yield: { amount: '8', noun: 'servings' },
+				}),
+				get_recipe: {
+					...recipe,
+					versions: [
+						{
+							...version,
+							scaled_to: { amount: '8', noun: 'servings' },
+							measured: { ...version.measured, ingredients },
+						},
+					],
+				},
+			},
+			{ asked: true },
+		);
+		expect(await exactly('The rest: water')).toBeVisible();
+		expect(await exactly('of 1.6 l water')).toBeVisible();
+		expect(screen.queryByText('kept as written')).toBeNull();
+	});
+
+	it('still says the rest of a line the cook changed before Kamosu has read it (#845)', async () => {
+		const recipe = divided();
+		const content = recipe.versions[0].content;
+		type Row = NonNullable<StartAttemptOutput['as_cooked']>['against']['ingredients'][number];
+		const row = (index: number, kind: string, mine: string, theirs = mine): Row => ({
+			from_branch_point: false,
+			kind,
+			mine: { index, kind, text: mine },
+			place: { mine: index, theirs: index },
+			state: mine === theirs ? 'same' : 'changed',
+			theirs: { index, kind, text: theirs },
+		});
+		const cooked = content.ingredients.map((line, index) =>
+			index === 3 ? { ...line, text: '600 ml water' } : line,
+		);
+		await cook({
+			start_attempt: attempt({
+				current_step_index: 3,
+				as_cooked: {
+					against: {
+						ingredients: content.ingredients.map((line, index) =>
+							row(index, line.kind, line.text, cooked[index].text),
+						),
+						steps: content.steps.map((step, index) => row(index, step.kind, step.text)),
+					},
+					content: { ...content, ingredients: cooked },
+					promotion_declined: false,
+					version_id: 'v_2',
+					// As a phone with no network holds it.
+					readings: [],
+					measured: { ingredients: [], scaled_to: null },
+				},
+			}),
+			get_recipe: recipe,
+		});
+		expect(await exactly('The rest: water')).toBeVisible();
+		expect(await exactly('of 600 ml water')).toBeVisible();
 	});
 
 	it('shows the cook where they are without making them read a number', async () => {

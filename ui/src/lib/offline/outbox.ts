@@ -589,6 +589,8 @@ export class Outbox implements Keeping {
 					attempt.current_step_index = input.current_step_index as number;
 				if (input.ticked_ingredients !== undefined)
 					attempt.ticked_ingredients = input.ticked_ingredients as number[];
+				if (input.ticked_rests !== undefined)
+					attempt.ticked_rests = input.ticked_rests as Attempt['ticked_rests'];
 				if (input.cooking_yield !== undefined)
 					attempt.cooking_yield = input.cooking_yield as Attempt['cooking_yield'];
 				break;
@@ -722,6 +724,7 @@ export class Outbox implements Keeping {
 			version_id,
 			current_step_index: 0,
 			ticked_ingredients: [],
+			ticked_rests: [],
 			cooking_yield: null,
 			note: null,
 			rating: null,

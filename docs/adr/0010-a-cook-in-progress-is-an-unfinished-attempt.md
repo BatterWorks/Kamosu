@@ -6,6 +6,8 @@ An In Progress Attempt additionally holds where the cook has got to: which **Ste
 
 _(Amended by #847: starting to cook another Branch of the same Lineage ends the cooking In Progress where its cook last left it, rather than handing it back, so the screen never shows one Branch while recording against another. A cooking of a Version both Branches hold is handed back as before.)_
 
+_(Extended for [#845](https://github.com/BatterWorks/Kamosu/issues/845): a line used in part on one Step and finished on a later one is ticked on each. The later Step's tick is held beside the others as `ticked_rests`, by Step and by line.)_
+
 _(Amended by [ADR 0053](./0053-an-imported-attempt-names-its-cook-and-was-never-in-progress.md): an Attempt brought in from another app's cooking history is written finished, dated as that app dated it, and was never In Progress.)_
 
 ## Why

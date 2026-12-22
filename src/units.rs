@@ -2501,6 +2501,21 @@ pub fn same_measure(language: &str, one: (&str, &str), other: (&str, &str)) -> b
             })
 }
 
+/// Whether one amount is less than another of the same family, each with its
+/// Unit as written in `language`: `2` `tbsp` of `1/4` `cup`. Two within a
+/// twentieth of each other are the same amount said in two systems, `250` `ml`
+/// of `1` `cup`, and neither is less.
+pub fn smaller_measure(language: &str, one: (&str, &str), other: (&str, &str)) -> bool {
+    let lists = words::of(language);
+    let (Some(unit), Some(other_unit)) = (lists.unit(one.1), lists.unit(other.1)) else {
+        return false;
+    };
+    unit.family == other_unit.family
+        && amount_ends(lists, one.0)
+            .zip(amount_ends(lists, other.0))
+            .is_some_and(|((_, high), (low, _))| high * unit.base < low * other_unit.base * 0.95)
+}
+
 /// **One amount, scaled and converted, before it is worded.** A range keeps
 /// both its ends, each in the Unit the larger one is worded in.
 struct Figure {

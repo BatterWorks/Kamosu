@@ -13,6 +13,8 @@ export function fresh(cooking: StartAttemptOutput): boolean {
 	return (
 		cooking.current_step_index === 0 &&
 		cooking.ticked_ingredients.length === 0 &&
+		// `?.`: a cooking the phone kept from before #845 carries none.
+		!cooking.ticked_rests?.length &&
 		cooking.cooking_yield === null &&
 		cooking.as_cooked === null &&
 		cooking.photographs.length === 0

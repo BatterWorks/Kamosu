@@ -1569,6 +1569,7 @@ export type CreateRecipeOutput = {
 			steps: ({
 				as_read?: number[];
 				by_hand: boolean;
+				rest?: number[];
 				timer_seconds: number | null;
 				uses: number[];
 			} | null)[];
@@ -1866,6 +1867,7 @@ export type StartVariationOutput = {
 			steps: ({
 				as_read?: number[];
 				by_hand: boolean;
+				rest?: number[];
 				timer_seconds: number | null;
 				uses: number[];
 			} | null)[];
@@ -2072,6 +2074,7 @@ export type KeepVersionAsCopyOutput = {
 			steps: ({
 				as_read?: number[];
 				by_hand: boolean;
+				rest?: number[];
 				timer_seconds: number | null;
 				uses: number[];
 			} | null)[];
@@ -2369,6 +2372,7 @@ export type StartTranslationOutput = {
 			steps: ({
 				as_read?: number[];
 				by_hand: boolean;
+				rest?: number[];
 				timer_seconds: number | null;
 				uses: number[];
 			} | null)[];
@@ -3285,6 +3289,7 @@ export type GetRecipeOutput = {
 			steps: ({
 				as_read?: number[];
 				by_hand: boolean;
+				rest?: number[];
 				timer_seconds: number | null;
 				uses: number[];
 			} | null)[];
@@ -3436,6 +3441,10 @@ export type GetThreadOutput = {
 		rating: "again" | "tweak" | "no" | null;
 		resumable: boolean;
 		ticked_ingredients: number[];
+		ticked_rests: {
+			ingredient_index: number;
+			step_index: number;
+		}[];
 		version_id: string;
 	}[];
 	branches: {
@@ -4744,10 +4753,14 @@ export type StartAttemptOutput = {
 	rating: "again" | "tweak" | "no" | null;
 	resumable: boolean;
 	ticked_ingredients: number[];
+	ticked_rests: {
+		ingredient_index: number;
+		step_index: number;
+	}[];
 	version_id: string;
 };
 
-/** Move an In Progress Attempt forward. It says which Step, which Ingredients are ticked, and the Yield being cooked to: a fact about this cooking, never a deviation. Any of the three, each sent whole rather than patched. */
+/** Move an In Progress Attempt forward. It says which Step, which Ingredients are ticked, which rests are, and the Yield being cooked to: facts about this cooking, never a deviation. A Step's `rest` names the lines an earlier Step already took some of; tick one there in `ticked_rests`, by that later Step's index and the line's. Any of the four, each sent whole rather than patched. */
 export type AdvanceAttemptInput = {
 	attempt_id: string;
 	cooking_yield?: {
@@ -4757,6 +4770,10 @@ export type AdvanceAttemptInput = {
 	current_step_index?: number;
 	sent_at?: string;
 	ticked_ingredients?: number[];
+	ticked_rests?: {
+		ingredient_index: number;
+		step_index: number;
+	}[];
 	written_at?: string;
 };
 /** What advance_attempt answers. */
@@ -4863,6 +4880,10 @@ export type AdvanceAttemptOutput = {
 	rating: "again" | "tweak" | "no" | null;
 	resumable: boolean;
 	ticked_ingredients: number[];
+	ticked_rests: {
+		ingredient_index: number;
+		step_index: number;
+	}[];
 	version_id: string;
 };
 
@@ -4980,6 +5001,10 @@ export type FinishAttemptOutput = {
 	rating: "again" | "tweak" | "no" | null;
 	resumable: boolean;
 	ticked_ingredients: number[];
+	ticked_rests: {
+		ingredient_index: number;
+		step_index: number;
+	}[];
 	version_id: string;
 };
 
@@ -5097,6 +5122,10 @@ export type EditAttemptOutput = {
 	rating: "again" | "tweak" | "no" | null;
 	resumable: boolean;
 	ticked_ingredients: number[];
+	ticked_rests: {
+		ingredient_index: number;
+		step_index: number;
+	}[];
 	version_id: string;
 };
 
@@ -5271,6 +5300,10 @@ export type SetAsCookedOutput = {
 	rating: "again" | "tweak" | "no" | null;
 	resumable: boolean;
 	ticked_ingredients: number[];
+	ticked_rests: {
+		ingredient_index: number;
+		step_index: number;
+	}[];
 	version_id: string;
 };
 
@@ -5383,6 +5416,10 @@ export type DeclinePromotionOutput = {
 	rating: "again" | "tweak" | "no" | null;
 	resumable: boolean;
 	ticked_ingredients: number[];
+	ticked_rests: {
+		ingredient_index: number;
+		step_index: number;
+	}[];
 	version_id: string;
 };
 
@@ -5516,6 +5553,10 @@ export type GetCurrentAttemptOutput = {
 		rating: "again" | "tweak" | "no" | null;
 		resumable: boolean;
 		ticked_ingredients: number[];
+		ticked_rests: {
+			ingredient_index: number;
+			step_index: number;
+		}[];
 		version_id: string;
 	} | null;
 };
@@ -5639,6 +5680,10 @@ export type ListAttemptsOutput = {
 		};
 		resumable: boolean;
 		ticked_ingredients: number[];
+		ticked_rests: {
+			ingredient_index: number;
+			step_index: number;
+		}[];
 		unkept: {
 			arrived: boolean;
 			branch_id: string;
@@ -14797,6 +14842,13 @@ export const CATALOGUE = [
 												"by_hand": {
 													"type": "boolean"
 												},
+												"rest": {
+													"items": {
+														"minimum": 0,
+														"type": "integer"
+													},
+													"type": "array"
+												},
 												"timer_seconds": {
 													"minimum": 1,
 													"type": [
@@ -16430,6 +16482,13 @@ export const CATALOGUE = [
 												"by_hand": {
 													"type": "boolean"
 												},
+												"rest": {
+													"items": {
+														"minimum": 0,
+														"type": "integer"
+													},
+													"type": "array"
+												},
 												"timer_seconds": {
 													"minimum": 1,
 													"type": [
@@ -17587,6 +17646,13 @@ export const CATALOGUE = [
 												},
 												"by_hand": {
 													"type": "boolean"
+												},
+												"rest": {
+													"items": {
+														"minimum": 0,
+														"type": "integer"
+													},
+													"type": "array"
 												},
 												"timer_seconds": {
 													"minimum": 1,
@@ -19164,6 +19230,13 @@ export const CATALOGUE = [
 												},
 												"by_hand": {
 													"type": "boolean"
+												},
+												"rest": {
+													"items": {
+														"minimum": 0,
+														"type": "integer"
+													},
+													"type": "array"
 												},
 												"timer_seconds": {
 													"minimum": 1,
@@ -23866,6 +23939,13 @@ export const CATALOGUE = [
 												"by_hand": {
 													"type": "boolean"
 												},
+												"rest": {
+													"items": {
+														"minimum": 0,
+														"type": "integer"
+													},
+													"type": "array"
+												},
 												"timer_seconds": {
 													"minimum": 1,
 													"type": [
@@ -24709,6 +24789,27 @@ export const CATALOGUE = [
 								},
 								"type": "array"
 							},
+							"ticked_rests": {
+								"items": {
+									"additionalProperties": false,
+									"properties": {
+										"ingredient_index": {
+											"minimum": 0,
+											"type": "integer"
+										},
+										"step_index": {
+											"minimum": 0,
+											"type": "integer"
+										}
+									},
+									"required": [
+										"step_index",
+										"ingredient_index"
+									],
+									"type": "object"
+								},
+								"type": "array"
+							},
 							"version_id": {
 								"type": "string"
 							}
@@ -24720,6 +24821,7 @@ export const CATALOGUE = [
 							"version_id",
 							"current_step_index",
 							"ticked_ingredients",
+							"ticked_rests",
 							"cooking_yield",
 							"note",
 							"rating",
@@ -31734,6 +31836,27 @@ export const CATALOGUE = [
 					},
 					"type": "array"
 				},
+				"ticked_rests": {
+					"items": {
+						"additionalProperties": false,
+						"properties": {
+							"ingredient_index": {
+								"minimum": 0,
+								"type": "integer"
+							},
+							"step_index": {
+								"minimum": 0,
+								"type": "integer"
+							}
+						},
+						"required": [
+							"step_index",
+							"ingredient_index"
+						],
+						"type": "object"
+					},
+					"type": "array"
+				},
 				"version_id": {
 					"type": "string"
 				}
@@ -31745,6 +31868,7 @@ export const CATALOGUE = [
 				"version_id",
 				"current_step_index",
 				"ticked_ingredients",
+				"ticked_rests",
 				"cooking_yield",
 				"note",
 				"rating",
@@ -31760,7 +31884,7 @@ export const CATALOGUE = [
 	},
 	{
 		"name": "advance_attempt",
-		"summary": "Move an In Progress Attempt forward. It says which Step, which Ingredients are ticked, and the Yield being cooked to: a fact about this cooking, never a deviation. Any of the three, each sent whole rather than patched.",
+		"summary": "Move an In Progress Attempt forward. It says which Step, which Ingredients are ticked, which rests are, and the Yield being cooked to: facts about this cooking, never a deviation. A Step's `rest` names the lines an earlier Step already took some of; tick one there in `ticked_rests`, by that later Step's index and the line's. Any of the four, each sent whole rather than patched.",
 		"permission": "person",
 		"kind": "immediate",
 		"input_schema": {
@@ -31801,6 +31925,27 @@ export const CATALOGUE = [
 					"items": {
 						"minimum": 0,
 						"type": "integer"
+					},
+					"type": "array"
+				},
+				"ticked_rests": {
+					"items": {
+						"additionalProperties": false,
+						"properties": {
+							"ingredient_index": {
+								"minimum": 0,
+								"type": "integer"
+							},
+							"step_index": {
+								"minimum": 0,
+								"type": "integer"
+							}
+						},
+						"required": [
+							"step_index",
+							"ingredient_index"
+						],
+						"type": "object"
 					},
 					"type": "array"
 				},
@@ -32373,6 +32518,27 @@ export const CATALOGUE = [
 					},
 					"type": "array"
 				},
+				"ticked_rests": {
+					"items": {
+						"additionalProperties": false,
+						"properties": {
+							"ingredient_index": {
+								"minimum": 0,
+								"type": "integer"
+							},
+							"step_index": {
+								"minimum": 0,
+								"type": "integer"
+							}
+						},
+						"required": [
+							"step_index",
+							"ingredient_index"
+						],
+						"type": "object"
+					},
+					"type": "array"
+				},
 				"version_id": {
 					"type": "string"
 				}
@@ -32384,6 +32550,7 @@ export const CATALOGUE = [
 				"version_id",
 				"current_step_index",
 				"ticked_ingredients",
+				"ticked_rests",
 				"cooking_yield",
 				"note",
 				"rating",
@@ -33019,6 +33186,27 @@ export const CATALOGUE = [
 					},
 					"type": "array"
 				},
+				"ticked_rests": {
+					"items": {
+						"additionalProperties": false,
+						"properties": {
+							"ingredient_index": {
+								"minimum": 0,
+								"type": "integer"
+							},
+							"step_index": {
+								"minimum": 0,
+								"type": "integer"
+							}
+						},
+						"required": [
+							"step_index",
+							"ingredient_index"
+						],
+						"type": "object"
+					},
+					"type": "array"
+				},
 				"version_id": {
 					"type": "string"
 				}
@@ -33030,6 +33218,7 @@ export const CATALOGUE = [
 				"version_id",
 				"current_step_index",
 				"ticked_ingredients",
+				"ticked_rests",
 				"cooking_yield",
 				"note",
 				"rating",
@@ -33665,6 +33854,27 @@ export const CATALOGUE = [
 					},
 					"type": "array"
 				},
+				"ticked_rests": {
+					"items": {
+						"additionalProperties": false,
+						"properties": {
+							"ingredient_index": {
+								"minimum": 0,
+								"type": "integer"
+							},
+							"step_index": {
+								"minimum": 0,
+								"type": "integer"
+							}
+						},
+						"required": [
+							"step_index",
+							"ingredient_index"
+						],
+						"type": "object"
+					},
+					"type": "array"
+				},
 				"version_id": {
 					"type": "string"
 				}
@@ -33676,6 +33886,7 @@ export const CATALOGUE = [
 				"version_id",
 				"current_step_index",
 				"ticked_ingredients",
+				"ticked_rests",
 				"cooking_yield",
 				"note",
 				"rating",
@@ -34573,6 +34784,27 @@ export const CATALOGUE = [
 					},
 					"type": "array"
 				},
+				"ticked_rests": {
+					"items": {
+						"additionalProperties": false,
+						"properties": {
+							"ingredient_index": {
+								"minimum": 0,
+								"type": "integer"
+							},
+							"step_index": {
+								"minimum": 0,
+								"type": "integer"
+							}
+						},
+						"required": [
+							"step_index",
+							"ingredient_index"
+						],
+						"type": "object"
+					},
+					"type": "array"
+				},
 				"version_id": {
 					"type": "string"
 				}
@@ -34584,6 +34816,7 @@ export const CATALOGUE = [
 				"version_id",
 				"current_step_index",
 				"ticked_ingredients",
+				"ticked_rests",
 				"cooking_yield",
 				"note",
 				"rating",
@@ -35177,6 +35410,27 @@ export const CATALOGUE = [
 					},
 					"type": "array"
 				},
+				"ticked_rests": {
+					"items": {
+						"additionalProperties": false,
+						"properties": {
+							"ingredient_index": {
+								"minimum": 0,
+								"type": "integer"
+							},
+							"step_index": {
+								"minimum": 0,
+								"type": "integer"
+							}
+						},
+						"required": [
+							"step_index",
+							"ingredient_index"
+						],
+						"type": "object"
+					},
+					"type": "array"
+				},
 				"version_id": {
 					"type": "string"
 				}
@@ -35188,6 +35442,7 @@ export const CATALOGUE = [
 				"version_id",
 				"current_step_index",
 				"ticked_ingredients",
+				"ticked_rests",
 				"cooking_yield",
 				"note",
 				"rating",
@@ -35876,6 +36131,27 @@ export const CATALOGUE = [
 							},
 							"type": "array"
 						},
+						"ticked_rests": {
+							"items": {
+								"additionalProperties": false,
+								"properties": {
+									"ingredient_index": {
+										"minimum": 0,
+										"type": "integer"
+									},
+									"step_index": {
+										"minimum": 0,
+										"type": "integer"
+									}
+								},
+								"required": [
+									"step_index",
+									"ingredient_index"
+								],
+								"type": "object"
+							},
+							"type": "array"
+						},
 						"version_id": {
 							"type": "string"
 						}
@@ -35887,6 +36163,7 @@ export const CATALOGUE = [
 						"version_id",
 						"current_step_index",
 						"ticked_ingredients",
+						"ticked_rests",
 						"cooking_yield",
 						"note",
 						"rating",
@@ -36541,6 +36818,27 @@ export const CATALOGUE = [
 								},
 								"type": "array"
 							},
+							"ticked_rests": {
+								"items": {
+									"additionalProperties": false,
+									"properties": {
+										"ingredient_index": {
+											"minimum": 0,
+											"type": "integer"
+										},
+										"step_index": {
+											"minimum": 0,
+											"type": "integer"
+										}
+									},
+									"required": [
+										"step_index",
+										"ingredient_index"
+									],
+									"type": "object"
+								},
+								"type": "array"
+							},
 							"unkept": {
 								"additionalProperties": false,
 								"properties": {
@@ -36623,6 +36921,7 @@ export const CATALOGUE = [
 							"version_id",
 							"current_step_index",
 							"ticked_ingredients",
+							"ticked_rests",
 							"cooking_yield",
 							"note",
 							"rating",
@@ -42116,7 +42415,7 @@ export interface KamosuClient {
 	rereadIngredientLines(input?: RereadIngredientLinesInput): Promise<Answer<'reread_ingredient_lines'>>;
 	/** Start cooking a Recipe. It creates the Attempt, or hands back the one already In Progress for this Lineage — the cooking screen is that Attempt, never a second thing beside it. Pinned by fingerprint to the Branch's head Version at this moment, or to version_id — an older Version read back from the Thread — when one is given. Anyone who can see the recipe may. */
 	startAttempt(input: StartAttemptInput): Promise<Answer<'start_attempt'>>;
-	/** Move an In Progress Attempt forward. It says which Step, which Ingredients are ticked, and the Yield being cooked to: a fact about this cooking, never a deviation. Any of the three, each sent whole rather than patched. */
+	/** Move an In Progress Attempt forward. It says which Step, which Ingredients are ticked, which rests are, and the Yield being cooked to: facts about this cooking, never a deviation. A Step's `rest` names the lines an earlier Step already took some of; tick one there in `ticked_rests`, by that later Step's index and the line's. Any of the four, each sent whole rather than patched. */
 	advanceAttempt(input: AdvanceAttemptInput): Promise<Answer<'advance_attempt'>>;
 	/** End an In Progress Attempt. It takes the judgement that lands with it: a rating, a note and Photographs, all optional. Ending is not what makes the cooking real — starting already did — only what stops it being In Progress, so a cook who says nothing still cooked. */
 	finishAttempt(input: FinishAttemptInput): Promise<Answer<'finish_attempt'>>;

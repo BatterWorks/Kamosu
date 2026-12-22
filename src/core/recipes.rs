@@ -2439,7 +2439,8 @@ fn held_from(
 /// the panel degrading to prose
 /// rather than failing. Where a person corrected a Step, `by_hand` holds the
 /// lines they gave, and those stand instead (ADR 0054), with what was read
-/// beside them as `as_read` (#456).
+/// beside them as `as_read` (#456). Of those lines, `rest` holds the ones an
+/// earlier Step already took some of (#845).
 ///
 /// It is worked out in the Core rather than on the screen so that both Doors
 /// get it: an agent asked to read out the next step names the same amounts the
@@ -2454,36 +2455,52 @@ fn cooking_for_version(
     let step_lines = content["steps"].as_array().unwrap_or(&no_lines);
     let ingredient_rows = content["ingredients"].as_array().unwrap_or(&no_lines);
     let title = content["title"].as_str().unwrap_or_default();
-    let uses = crate::step_uses::step_uses(step_lines, ingredient_rows, readings, language, title);
+    let read = crate::step_uses::steps_read(step_lines, ingredient_rows, readings, language, title);
+    let uses: Vec<Option<Vec<usize>>> = read
+        .iter()
+        .enumerate()
+        .map(|(at, read)| {
+            read.as_ref().map(|read| {
+                by_hand
+                    .iter()
+                    .find(|(step, _)| *step == at)
+                    .map_or_else(|| read.lines.clone(), |(_, uses)| uses.clone())
+            })
+        })
+        .collect();
+    let rests = crate::step_uses::rests(&read, &uses, ingredient_rows, readings, language);
 
     let steps: Vec<Value> = step_lines
         .iter()
-        .zip(uses)
+        .zip(read.into_iter().zip(uses))
+        .zip(rests)
         .enumerate()
-        .map(|(at, (line, uses))| match (uses, line["text"].as_str()) {
-            (Some(read), Some(text)) => {
-                // A person's correction stands in place of what was read
-                // (#439, ADR 0054), and what was read is said beside it: it
-                // is what putting the correction back returns to (#456).
-                let corrected = by_hand.iter().find(|(step, _)| *step == at);
-                let duration =
-                    units::step_duration(text, language.unwrap_or(crate::language::UNKNOWN));
-                match corrected {
-                    Some((_, uses)) => json!({
+        .map(
+            |(at, ((line, (read, uses)), rest))| match (read, line["text"].as_str()) {
+                (Some(read), Some(text)) => {
+                    let read = read.lines;
+                    // A person's correction stands in place of what was read
+                    // (#439, ADR 0054), and what was read is said beside it: it
+                    // is what putting the correction back returns to (#456).
+                    let corrected = by_hand.iter().any(|(step, _)| *step == at);
+                    let duration =
+                        units::step_duration(text, language.unwrap_or(crate::language::UNKNOWN));
+                    let mut step = json!({
                         "uses": uses,
-                        "by_hand": true,
-                        "as_read": read,
+                        "by_hand": corrected,
                         "timer_seconds": duration,
-                    }),
-                    None => json!({
-                        "uses": read,
-                        "by_hand": false,
-                        "timer_seconds": duration,
-                    }),
+                    });
+                    if corrected {
+                        step["as_read"] = json!(read);
+                    }
+                    if !rest.is_empty() {
+                        step["rest"] = json!(rest);
+                    }
+                    step
                 }
-            }
-            _ => Value::Null,
-        })
+                _ => Value::Null,
+            },
+        )
         .collect();
 
     json!({ "steps": steps })
