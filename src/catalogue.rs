@@ -6518,7 +6518,8 @@ fn tag_schema() -> Value {
 
 /// A Related Recipe shown from one end: an ordinary name when the other
 /// Lineage has left this Kitchen's shelf, otherwise its current Branch and
-/// title. It is a shelf note and has no place inside a Version (#52).
+/// title. It is a shelf note and has no place inside a Version (#52). One
+/// this reader could never see is not listed at all (#859).
 fn related_recipe_schema() -> Value {
     json!({
         "type": "object",

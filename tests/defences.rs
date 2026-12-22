@@ -4935,3 +4935,225 @@ async fn revoking_an_access_key_cancels_the_agents_jobs_it_asked_for() {
     );
     assert_eq!(status, 401, "{refused}");
 }
+
+// --- What a link and a failed Job remember (#859) ----------------------------
+
+/// **A Related Recipe names nothing to a reader who could never see it.**
+/// Camille relates the tart she writes with Lucía to a stew only she sees,
+/// through Mum's Kitchen. Lucía is not told there is one, in either
+/// Operation's answer or in the Cookbook she leaves with. Whoever could see a
+/// recipe when it was related keeps its name once it is gone, and somebody who
+/// came later does not.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_related_recipes_title_is_kept_from_whoever_could_never_see_it() {
+    const STEW: &str = "Mum's secret Sunday stew";
+    const CRUST: &str = "Shortcrust";
+    let app = support::spawn_app();
+    let camille = a_household(&app, "Camille");
+    let lucia = a_household(&app, "Lucía");
+    let mum = a_household(&app, "Mum");
+    let invite = done(&app, &camille.key, "invite_to_cookbook", json!({}));
+    done(
+        &app,
+        &lucia.key,
+        "accept_cookbook_invite",
+        json!({ "secret": invite["secret"] }),
+    );
+    joins(&app, &mum, &camille);
+    let stew = a_recipe(&app, &mum, STEW);
+    let tart = a_recipe(&app, &camille, "Tarte Tatin");
+    let crust = a_recipe(&app, &camille, CRUST);
+    // Each link a reader is shown: its title, and whether it opens.
+    let shown = |answer: &Value| -> Vec<(String, bool)> {
+        answer["related_recipes"]
+            .as_array()
+            .unwrap_or_else(|| panic!("the links: {answer}"))
+            .iter()
+            .map(|link| {
+                (
+                    link["title"].as_str().expect("a title").to_string(),
+                    link["branch_id"].is_string(),
+                )
+            })
+            .collect()
+    };
+    let link = |title: &str, opens: bool| (title.to_string(), opens);
+    let relate = |who: &Household, far: &str| {
+        shown(&done(
+            &app,
+            &who.key,
+            "set_related_recipe",
+            json!({ "branch_id": tart, "related_branch_id": far, "related": true }),
+        ))
+    };
+
+    assert_eq!(relate(&camille, &stew), [link(STEW, true)]);
+    assert_eq!(relate(&lucia, &crust), [link(CRUST, true)]);
+    let read = |who: &Household| shown(&read_recipe(&app, &who.key, &tart));
+    assert_eq!(read(&lucia), [link(CRUST, true)]);
+    assert_eq!(read(&camille), [link(STEW, true), link(CRUST, true)]);
+
+    // Both recipes go: the stew from Camille's sight, the crust for good.
+    let camille_id = done(&app, &camille.key, "get_person", json!({}))["person_id"].clone();
+    done(
+        &app,
+        &camille.key,
+        "remove_kitchen_member",
+        json!({ "kitchen_id": mum.kitchen, "person_id": camille_id }),
+    );
+    done(
+        &app,
+        &camille.key,
+        "delete_recipe",
+        json!({ "branch_id": crust }),
+    );
+    assert_eq!(read(&camille), [link(STEW, false), link(CRUST, false)]);
+    assert_eq!(read(&lucia), [link(CRUST, false)]);
+    let nadia = a_household(&app, "Nadia");
+    joins(&app, &camille, &nadia);
+    assert_eq!(read(&nadia), []);
+
+    // Her own Cookbook, once she leaves the one they wrote together.
+    done(&app, &lucia.key, "leave_cookbook", json!({}));
+    let shelf = done(
+        &app,
+        &lucia.key,
+        "search_recipes",
+        json!({ "query": "Tarte" }),
+    );
+    let hers = shelf["recipes"][0]["branch_id"]
+        .as_str()
+        .unwrap_or_else(|| panic!("her tart: {shelf}"));
+    assert_ne!(hers, tart);
+    assert_eq!(
+        shown(&read_recipe(&app, &lucia.key, hers)),
+        [link(CRUST, false)],
+        "what she leaves with"
+    );
+}
+
+/// **Nor another version's title.** Olga keeps a Copy of Mum's stew from
+/// before Mum gave hers the name Camille's link remembers. The link opens
+/// Olga's own, and once she deletes that, it does not tell her Mum's name.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_related_recipe_never_shows_the_title_of_a_version_its_reader_never_saw() {
+    let app = support::spawn_app();
+    let camille = a_household(&app, "Camille");
+    let mum = a_household(&app, "Mum");
+    let olga = a_household(&app, "Olga");
+    joins(&app, &mum, &camille);
+    joins(&app, &mum, &olga);
+    joins(&app, &camille, &olga);
+    let stew = a_recipe(&app, &mum, "Stew");
+    let tart = a_recipe(&app, &camille, "Tarte Tatin");
+    let hers = done(
+        &app,
+        &olga.key,
+        "edit_recipe",
+        json!({ "branch_id": stew, "note": "More thyme." }),
+    )["branch_id"]
+        .clone();
+    assert_ne!(hers, json!(stew), "a Copy of her own");
+    let olga_id = done(&app, &olga.key, "get_person", json!({}))["person_id"].clone();
+    done(
+        &app,
+        &olga.key,
+        "remove_kitchen_member",
+        json!({ "kitchen_id": mum.kitchen, "person_id": olga_id }),
+    );
+    done(
+        &app,
+        &mum.key,
+        "edit_recipe",
+        json!({ "branch_id": stew, "title": "Mum's secret Sunday stew" }),
+    );
+    done(
+        &app,
+        &camille.key,
+        "set_related_recipe",
+        json!({ "branch_id": tart, "related_branch_id": stew, "related": true }),
+    );
+    let read = || read_recipe(&app, &olga.key, &tart)["related_recipes"].clone();
+    assert_eq!(read()[0]["branch_id"], hers);
+    assert_eq!(read()[0]["title"], json!("Stew"));
+    done(
+        &app,
+        &olga.key,
+        "delete_recipe",
+        json!({ "branch_id": hers }),
+    );
+    assert_eq!(read(), json!([]));
+}
+
+/// **Asking a failed Job again acts as an Operator only for one who may.** An
+/// Operator had an agent's recipe land in Marie's Cookbook, and it failed.
+/// Their ordinary Access Key (#369) does not send it there again; their
+/// Operator key does. A Job for their own Cookbook the ordinary key asks again.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_operators_ordinary_key_asks_no_job_again_as_the_operator() {
+    let app = support::spawn_app();
+    let (operator_id, operator_key) = operator(&app);
+    let ordinary = app
+        .core
+        .mint_access_key(&operator_id, "an ordinary agent", false)
+        .expect("an Access Key")
+        .secret;
+    let marie = a_household(&app, "Marie");
+    let recipe = a_recipe(&app, &marie, "Gratin");
+    let cookbook = read_recipe(&app, &marie.key, &recipe)["cookbook"]["id"].clone();
+    let runner = app
+        .core
+        .mint_runner_key(None, "a Runner")
+        .expect("a Runner Key")
+        .secret;
+    let work = |ask: &str| {
+        let version = json!({ "runner_version": env!("CARGO_PKG_VERSION"), "ask": ask });
+        done(&app, &runner, "ask_for_work", version)["job"].clone()
+    };
+    let is_handed_and_fails = |ask: &str, job_id: &Value| {
+        assert_eq!(&work(ask)["job_id"], job_id);
+        done(
+            &app,
+            &runner,
+            "report_on_job",
+            json!({ "job_id": job_id, "outcome": "could_not_be_read", "reason": "Blurred." }),
+        );
+    };
+    let fails = |ask: &str, input: Value| -> Value {
+        let job_id = done(&app, &operator_key, "import_by_agent", input)["job_id"].clone();
+        is_handed_and_fails(ask, &job_id);
+        job_id
+    };
+    let for_marie = fails(
+        "one",
+        json!({ "as_operator": true, "text": "Tian\n2 tomatoes", "cookbook_id": cookbook }),
+    );
+    let for_themselves = fails("two", json!({ "text": "Fig tart\n4 figs" }));
+
+    let (status, refused) = app.post_op(
+        "read_job_again",
+        Some(&ordinary),
+        &json!({ "job_id": for_marie }).to_string(),
+    );
+    assert_eq!(status, 404, "{refused}");
+    assert_eq!(
+        work("three"),
+        Value::Null,
+        "an agent was asked all the same"
+    );
+
+    let own = done(
+        &app,
+        &ordinary,
+        "read_job_again",
+        json!({ "job_id": for_themselves }),
+    );
+    is_handed_and_fails("four", &own["job_id"]);
+    let theirs = done(
+        &app,
+        &operator_key,
+        "read_job_again",
+        json!({ "job_id": for_marie }),
+    );
+    assert_eq!(work("five")["job_id"], theirs["job_id"]);
+}

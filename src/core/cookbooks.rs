@@ -2445,7 +2445,7 @@ fn copy_related(conn: &Connection, from: &str, into: &str) -> Result<(), OpError
         params![from, into],
     )
     .map_err(|e| OpError::internal(format!("cannot carry Related Recipes: {e}")))?;
-    Ok(())
+    copy_who_sees(conn, from, into)
 }
 
 /// `leaver` separates from `cookbook_id` (#131, questions 5 and 7), and the

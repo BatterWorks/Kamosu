@@ -251,7 +251,7 @@ A word a recipe can be described by, kept once in a single list belonging to a *
 _Avoid_: Keyword, category, label, folder
 
 **Related Recipe**:
-A plain "see also" link between two Lineages — my mum's ratatouille and Marmiton's, or the curry and the naan. It has no type and no direction, both recipes show it, and either may remove it. It is a note about one shelf rather than part of a recipe, so it never travels in a share bundle. Kamosu makes one only when a person says so; after an Import it may offer recipes sharing a Source as candidates to accept.
+A plain "see also" link between two Lineages — my mum's ratatouille and Marmiton's, or the curry and the naan. It has no type and no direction, both recipes show it, and either may remove it. It is shown to whoever can see the recipe at the other end, or could see it by that name when the two were related, and to nobody else. It is a note about one shelf rather than part of a recipe, so it never travels in a share bundle. Kamosu makes one only when a person says so; after an Import it may offer recipes sharing a Source as candidates to accept.
 _Avoid_: Relation, association, see also, cross-reference, link
 
 **Source**:
