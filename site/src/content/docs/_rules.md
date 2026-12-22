@@ -58,7 +58,8 @@ Each page has one reader, named in its group:
 - Pictures are a phone's, at 390 × 844 in the page's Language, of the Sample
   Library, declared in `ui/tools/docs-pictures.mjs` and taken by
   `just docs-pictures`. Never stage one by hand. Something the Sample Library
-  lacks goes into its story.
+  lacks goes into its story. A save made on another device while a screen is
+  open is the one thing no story can hold, and is a step of the picture.
 - A phone picture is drawn 300 px wide, by the site's stylesheet.
 - Every picture has a description that says what the screen shows, in the
   screen's words. The plain-text copy an agent reads shows that description

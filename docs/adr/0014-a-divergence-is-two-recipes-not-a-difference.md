@@ -8,6 +8,8 @@ Each Branch marks the handful of lines that are not the same as the other's, and
 
 History is a separate screen — the **Thread** — running oldest to newest and forking at the Branch Point.
 
+_(Amended on 22 December 2026, #852: one panel does list differences. When a cook saves a recipe that changed while the edit screen was open, Kamosu says what that save would take out of it, line by line, before anything is saved. The maintainer chose it from a prototype over whole recipes, because the question there is not which recipe to cook but whether to lose a change nobody on this screen has seen. It still merges nothing: the cook keeps their version, starts again from the newer one, or goes back and writes the change in by hand.)_
+
 ## Why
 
 - **A recipe is a thing you stand in.** Everything else in Kamosu already says this: a Version is a complete state, not a delta ([ADR 0004](./0004-one-lineage-many-branches.md)); an As Cooked is a complete state, not a rival structured record ([ADR 0005](./0005-an-attempt-is-a-version-you-cooked-but-did-not-keep.md)); an Ingredient Line is a written line, not a bundle of fields ([ADR 0002](./0002-the-written-ingredient-line-is-the-truth.md)). A difference view would have been the one place Kamosu shows a cook something that is not a recipe.

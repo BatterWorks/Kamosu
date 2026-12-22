@@ -1426,15 +1426,32 @@ impl Core {
         self.db().with_conn(|conn| {
             // `ordered_chain` checks the caller may see the Branch.
             let chain = ordered_chain(conn, branch_id, person_id)?;
-            if !chain.iter().any(|each| each == version_id) {
-                return Err(OpError::bad_request(
-                    "version_id is not a Version of this Branch",
-                ));
+            // The place on the chain the Version is read at. The same content
+            // can recur on one Branch, and the last time it was saved is the
+            // one the Thread shows nearest the head. A Version a later save
+            // folded away is on no chain, and is read at the place it held: a
+            // screen may still be open on it (#852).
+            let on_the_chain = chain.iter().any(|each| each == version_id);
+            let place: i64 = if on_the_chain {
+                conn.query_row(
+                    "SELECT MAX(sequence) FROM branch_versions \
+                      WHERE branch_id = ?1 AND version_id = ?2",
+                    params![branch_id, version_id],
+                    |row| row.get(0),
+                )
+            } else {
+                conn.query_row(
+                    "SELECT sequence FROM folded_versions \
+                      WHERE branch_id = ?1 AND version_id = ?2",
+                    params![branch_id, version_id],
+                    |row| row.get(0),
+                )
             }
+            .optional()
+            .map_err(|e| OpError::internal(format!("cannot place a Version: {e}")))?
+            .ok_or_else(|| OpError::bad_request("version_id is not a Version of this Branch"))?;
 
             let now = branch_head(conn, branch_id)?;
-            // The same content can recur on one Branch. The last time it was
-            // saved is the one the Thread shows nearest the head.
             let (sequence, hand_id, name, change_note, created_at, hand_name): (
                 i64,
                 String,
@@ -1446,11 +1463,10 @@ impl Core {
                 .query_row(
                     &format!(
                         "SELECT sequence, hand_id, name, change_note, created_at, {} \
-                           FROM branch_versions WHERE branch_id = ?1 AND version_id = ?2 \
-                          ORDER BY sequence DESC LIMIT 1",
+                           FROM branch_versions WHERE branch_id = ?1 AND sequence = ?2",
                         hand_name_sql("branch_versions.hand_id"),
                     ),
-                    params![branch_id, version_id],
+                    params![branch_id, place],
                     |row| {
                         Ok((
                             row.get(0)?,
@@ -1484,7 +1500,46 @@ impl Core {
                 "hand_id": hand_id,
                 "hand_name": hand_name,
                 "newest": version_id == now.head_version_id,
+                "folded": !on_the_chain,
             });
+            // Who saved the recipe as it stands, and when: what the edit screen
+            // says of a change made while it was open (#852).
+            // `alone` where every save since was that same Hand's. The save that
+            // folded the Version away sits at the place it held, so it counts.
+            let since = if on_the_chain { place + 1 } else { place };
+            answer["newest_save"] = conn
+                .query_row(
+                    &format!(
+                        "SELECT hand_id, {}, created_at, \
+                                (SELECT COUNT(DISTINCT since.hand_id) FROM branch_versions since \
+                                  WHERE since.branch_id = ?1 AND since.sequence >= ?2) <= 1 \
+                           FROM branch_versions \
+                          WHERE branch_id = ?1 ORDER BY sequence DESC LIMIT 1",
+                        hand_name_sql("branch_versions.hand_id"),
+                    ),
+                    params![branch_id, since],
+                    |row| {
+                        Ok(json!({
+                            "hand_id": row.get::<_, String>(0)?,
+                            "hand_name": row.get::<_, Option<String>>(1)?,
+                            "created_at": row.get::<_, String>(2)?,
+                            "alone": row.get::<_, bool>(3)?,
+                        }))
+                    },
+                )
+                .map_err(|e| OpError::internal(format!("cannot read the newest save: {e}")))?;
+            // Which lines each of its Steps uses, as `get_recipe` answers it,
+            // so the edit screen can start again from this answer (#852).
+            let readings = answer["mine"]["readings"]
+                .as_array()
+                .cloned()
+                .unwrap_or_default();
+            answer["cooking"] = cooking_for_version(
+                &answer["mine"]["content"],
+                &readings,
+                Some(&now.language),
+                &step_uses_by_hand(conn, branch_id, &now.head_version_id)?,
+            );
             // Whether the reader writes this Branch, as `get_recipe` says it:
             // only then can a line be written back into the recipe.
             let own = cookbook_of_person(conn, person_id)?;

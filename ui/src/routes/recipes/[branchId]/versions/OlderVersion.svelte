@@ -125,6 +125,12 @@
 					void navigate(`/recipes/${asked.branch_id}`, { replace: true });
 					return;
 				}
+				// A later save took its place, so it is not one of the History's
+				// to put back or start from. Only the edit screen asks after one.
+				if (answer.version.folded) {
+					failed = true;
+					return;
+				}
 				compared = answer;
 			})
 			.catch((error: unknown) => {

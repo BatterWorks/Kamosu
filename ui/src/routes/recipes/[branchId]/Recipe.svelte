@@ -160,7 +160,12 @@
 	import { m } from '#lib/paraglide/messages.js';
 	import { useKamosu } from '#lib/kamosu.js';
 	import { OperationError } from '#lib/api/client.js';
-	import type { DivergenceOutput, GetRecipeOutput, GetThreadOutput } from '#lib/api/catalogue.js';
+	import type {
+		ChangedSinceOutput,
+		DivergenceOutput,
+		GetRecipeOutput,
+		GetThreadOutput,
+	} from '#lib/api/catalogue.js';
 	import Hero from './Hero.svelte';
 	import VersionStrip from './VersionStrip.svelte';
 	import { branchPlainName, yoursAmong } from '#lib/cookbook.js';
@@ -348,9 +353,24 @@
 	 * for Save, the way a paste made on that screen does (#83).
 	 */
 	let pastedDraft = $state<PastedDraft | undefined>(undefined);
+	/**
+	 * The newer recipe the writing screen was started again from (#852), as
+	 * `changed_since` answered it: `get_recipe` may answer the phone's kept
+	 * copy, which is the older one.
+	 */
+	let startedAgain = $state.raw<ChangedSinceOutput | undefined>(undefined);
+	function startAgain(since: ChangedSinceOutput) {
+		pastedDraft = undefined;
+		startedAgain = since;
+		window.scrollTo(0, 0);
+		// The page behind is the older recipe too, and Cancel goes back to it.
+		reread += 1;
+	}
 	/** Close the writing screen and drop its draft: Cancel, and leaving the recipe (#549). */
 	function closeWriting() {
 		writing = false;
+		if (startedAgain) reread += 1;
+		startedAgain = undefined;
 		pastedDraft = undefined;
 		translatingInto = undefined;
 	}
@@ -936,44 +956,57 @@
 	why the shape is what it is.
 -->
 {#if writing && readHere && recipe && content}
-	<Writing
-		{branchId}
-		lineageId={recipe.lineage_id}
-		whose={recipe}
-		baseVersionId={recipe.head_version_id}
-		content={pastedDraft
-			? {
-					...content,
-					title: pastedDraft.title ?? content.title,
-					note: pastedDraft.note ?? content.note,
-					source: pastedDraft.source ?? content.source,
-					ingredients: pastedDraft.ingredients,
-					steps: pastedDraft.steps.map((step) => ({ ...step, photo: null })),
+	{#key startedAgain}
+		<Writing
+			{branchId}
+			lineageId={recipe.lineage_id}
+			whose={recipe}
+			baseVersionId={startedAgain?.mine.head_version_id ??
+				here?.head_version_id ??
+				recipe.head_version_id}
+			content={startedAgain
+				? startedAgain.mine.content
+				: pastedDraft
+					? {
+							...content,
+							title: pastedDraft.title ?? content.title,
+							note: pastedDraft.note ?? content.note,
+							source: pastedDraft.source ?? content.source,
+							ingredients: pastedDraft.ingredients,
+							steps: pastedDraft.steps.map((step) => ({ ...step, photo: null })),
+						}
+					: content}
+			components={startedAgain?.mine.components ??
+				here?.components ??
+				recipe.versions.at(-1)?.components ??
+				[]}
+			cooking={startedAgain
+				? startedAgain.cooking
+				: pastedDraft || (here && here.head_version_id !== recipe.head_version_id)
+					? undefined
+					: recipe.versions.at(-1)?.cooking}
+			{translatingInto}
+			again={startedAgain !== undefined}
+			onStartAgain={startAgain}
+			onCancel={closeWriting}
+			onSaved={(landed) => {
+				const wasTranslating = translatingInto !== undefined;
+				closeWriting();
+				// A Translation is a Branch of its own, and the cook has just
+				// written it — so the page goes there, the way it follows a Copy.
+				// Staying here would leave them reading the recipe they translated
+				// with no sign the translation exists. It answers no offer: it
+				// declared the Language it is written in.
+				if (wasTranslating && landed.branch_id !== branchId) {
+					// Leaving: nothing keyed by this recipe's lines may follow.
+					fixes.forget();
+					follow(landed.branch_id);
+					return;
 				}
-			: content}
-		components={recipe.versions.at(-1)?.components ?? []}
-		cooking={pastedDraft || (divergence && divergent.side === 'mine')
-			? undefined
-			: recipe.versions.at(-1)?.cooking}
-		{translatingInto}
-		onCancel={closeWriting}
-		onSaved={(landed) => {
-			const wasTranslating = translatingInto !== undefined;
-			closeWriting();
-			// A Translation is a Branch of its own, and the cook has just
-			// written it — so the page goes there, the way it follows a Copy.
-			// Staying here would leave them reading the recipe they translated
-			// with no sign the translation exists. It answers no offer: it
-			// declared the Language it is written in.
-			if (wasTranslating && landed.branch_id !== branchId) {
-				// Leaving: nothing keyed by this recipe's lines may follow.
-				fixes.forget();
-				follow(landed.branch_id);
-				return;
-			}
-			afterSave(landed);
-		}}
-	/>
+				afterSave(landed);
+			}}
+		/>
+	{/key}
 {:else}
 	<div
 		class="mx-auto pb-tabbar {divergence ? 'max-w-2xl' : 'recipe-page'}"

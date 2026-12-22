@@ -20,6 +20,7 @@
 
 - `set_reading` and `set_step_uses` take `version_id`, the version a line or step was read in, and land the correction where that line now sits. An agent's Job may correct a Reading on its recipe when another recipe is written the same, which it was refused before: the correction stays on the Job's recipe. [#849]
 - In a French, Spanish or Dutch recipe, a full stop before three digits separates thousands, as those languages write it: `1.250 kg` is 1250 kg, where it was 1.25 kg. A recipe in English reads it as before. [#839]
+- Agents get who saved a recipe last, and when, from `changed_since` as `newest_save`, and which lines each step uses as `cooking`. It also answers for a version a later save within the hour took the place of, with `folded` true, where it refused one. [#852]
 
 ### Fixed
 
@@ -87,6 +88,8 @@
 - A recipe no longer names a related recipe you could never see. Before, when someone you share a Cookbook with related one from another Kitchen of theirs, you were shown its title. One you could see when it was related, and no longer can, still shows its name. [#859]
 - An Operator's ordinary Access Key, asking again for a file the AI agent failed to read, can no longer have the recipe added to somebody else's Cookbook. Only an Operator signed in, or an Operator key, can. [#859]
 - **Settings › Sent to the AI agent** says when something stopped because the key that sent it ended, as after a recovery, and what to do: share it again from the phone, or have the recipe read again. Agents read which key as `ended_key` in `list_agent_jobs`. Before, it said you stopped it. [#864]
+- Saving a recipe that changed while you were editing it says so first: who saved it, when, and each thing that changed. You keep your version, start again from the newer one, or go back to editing, and the same goes for a copy and a variation. Before, your save took the other change out of the recipe without a word. [#852]
+- **Save** waits for a photo still on its way, saying *Adding the photo…*, and a photo that could not be kept is said beside it. Before, saving at once left the photo out of the recipe. [#852]
 - A recipe opens faster, most of all one with a long list and many steps, or one saved many times. Before, working out which ingredients each step uses could take Kamosu more than a second for each of its versions. [#890]
 - The Import Report counts one recipe as *1 recipe* and one photo as *1 photo*, in every language. Before, it said *1 recipes*. [#891]
 - On the cooking screen, an ingredient used in part on one step and finished on a later one, such as `1 cup sugar, divided`, reads as *The rest: sugar* on the later step, with a tick of its own. Before, the later step showed the whole cup, already ticked. Agents read which lines a step takes the rest of as `rest` in `get_recipe`, and tick them with `ticked_rests` in `advance_attempt`. [#845]
@@ -111,6 +114,7 @@
 [#849]: https://github.com/BatterWorks/Kamosu/issues/849
 [#850]: https://github.com/BatterWorks/Kamosu/issues/850
 [#851]: https://github.com/BatterWorks/Kamosu/issues/851
+[#852]: https://github.com/BatterWorks/Kamosu/issues/852
 [#853]: https://github.com/BatterWorks/Kamosu/issues/853
 [#854]: https://github.com/BatterWorks/Kamosu/issues/854
 [#855]: https://github.com/BatterWorks/Kamosu/issues/855

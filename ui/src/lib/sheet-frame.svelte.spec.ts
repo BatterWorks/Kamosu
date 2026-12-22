@@ -92,6 +92,16 @@ describe('the caret', () => {
 		},
 	);
 
+	it('stays in a sheet that takes its place, and goes back from there (#852)', async () => {
+		const { opener } = await opened({ next: true });
+		await fireEvent.click(screen.getByRole('button', { name: 'Next' }));
+		const second = screen.getByRole('dialog', { name: 'The next sheet' });
+		await new Promise((done) => setTimeout(done, 60));
+		expect(document.activeElement).toBe(second);
+		await fireEvent.click(screen.getByRole('button', { name: 'Finish' }));
+		await waitFor(() => expect(document.activeElement).toBe(opener));
+	});
+
 	it('goes to the control standing in its place when the opener is gone', async () => {
 		await opened({ replaces: true });
 		await fireEvent.click(screen.getByRole('button', { name: 'Done' }));
@@ -232,6 +242,8 @@ describe('every sheet in Kamosu', () => {
 			'Carrying.svelte',
 			'ChangePassword.svelte',
 			'ChangeSheet.svelte',
+			// The recipe changed while it was being edited (#852).
+			'ChangedMeanwhile.svelte',
 			'ComponentPicker.svelte',
 			'Confirm.svelte',
 			'Cooking.svelte',

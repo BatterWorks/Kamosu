@@ -4267,7 +4267,14 @@ pub static OPERATIONS: LazyLock<Vec<Operation>> = LazyLock::new(|| {
                       Branch at the Version named. A row only `theirs` has is \
                       a line taken out since; a row only `mine` has is a line \
                       written since. The newest Version answers with every \
-                      row the same and `newest` true. `writes` says whether \
+                      row the same and `newest` true. A Version a later save \
+                      collapsed into answers too, where get_thread no longer \
+                      lists it, with `folded` true and `version` saying who \
+                      saved what took its place; it cannot be put back, kept \
+                      or started from. `cooking` says which lines each Step \
+                      of `mine` uses, as get_recipe does. `newest_save` says who saved the \
+                      Branch as it stands, and when, and `alone` whether \
+                      nobody else did since that Version. `writes` says whether \
                       the caller may save onto this Branch, and so may \
                       put_back_version or start_variation from that Version; \
                       anybody else may keep_version_as_copy.",
@@ -7369,13 +7376,31 @@ fn changed_since_schema() -> Value {
             "hand_name": { "type": ["string", "null"] },
             // The Version named is the Branch's head: the recipe itself.
             "newest": { "type": "boolean" },
+            // A later save collapsed it away: it is on no Thread (#852).
+            "folded": { "type": "boolean" },
         },
         "required": [
             "version_id", "sequence", "name", "change_note", "created_at",
-            "hand_id", "hand_name", "newest",
+            "hand_id", "hand_name", "newest", "folded",
         ],
         "additionalProperties": false,
     });
+    // Who saved the Branch as it stands, and when (#852).
+    schema["properties"]["newest_save"] = json!({
+        "type": "object",
+        "properties": {
+            "hand_id": { "type": "string" },
+            "hand_name": { "type": ["string", "null"] },
+            "created_at": { "type": "string" },
+            // Whether nobody else saved it since the Version asked about.
+            "alone": { "type": "boolean" },
+        },
+        "required": ["hand_id", "hand_name", "created_at", "alone"],
+        "additionalProperties": false,
+    });
+    // Which lines each Step of the Branch as it stands uses, as get_recipe
+    // answers it.
+    schema["properties"]["cooking"] = cooking_schema();
     schema["properties"]["writes"] = json!({ "type": "boolean" });
     schema["properties"]["keeping_needs_name"] = json!({
         "type": "boolean",
@@ -7386,6 +7411,8 @@ fn changed_since_schema() -> Value {
         .expect("a divergence declares what it requires")
         .extend([
             json!("version"),
+            json!("newest_save"),
+            json!("cooking"),
             json!("writes"),
             json!("keeping_needs_name"),
         ]);

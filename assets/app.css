@@ -1366,6 +1366,9 @@
   .min-h-\[56px\] {
     min-height: 56px;
   }
+  .min-h-\[64px\] {
+    min-height: 64px;
+  }
   .min-h-\[68px\] {
     min-height: 68px;
   }
@@ -2357,6 +2360,9 @@
   }
   .break-words {
     overflow-wrap: break-word;
+  }
+  .wrap-anywhere {
+    overflow-wrap: anywhere;
   }
   .break-all {
     word-break: break-all;

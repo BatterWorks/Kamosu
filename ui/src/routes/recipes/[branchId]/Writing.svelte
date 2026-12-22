@@ -103,6 +103,7 @@
 -->
 <script lang="ts">
 	import { tick, untrack } from 'svelte';
+	import { SvelteSet } from 'svelte/reactivity';
 	import Refusal from '#lib/Refusal.svelte';
 	import type { Attachment } from 'svelte/attachments';
 	import { m } from '#lib/paraglide/messages.js';
@@ -111,7 +112,11 @@
 	import { useKamosu } from '#lib/kamosu.js';
 	import { OperationError } from '#lib/api/client.js';
 	import { usePhotograph } from '#lib/api/upload.js';
-	import type { GetRecipeOutput, ReadPastedRecipeOutput } from '#lib/api/catalogue.js';
+	import type {
+		ChangedSinceOutput,
+		GetRecipeOutput,
+		ReadPastedRecipeOutput,
+	} from '#lib/api/catalogue.js';
 	import type { Nutrition } from './divergence';
 	import { languageName, type WrittenLanguage } from '#lib/language.js';
 	import { hostOf } from '#lib/source.js';
@@ -123,6 +128,8 @@
 	import DropHere from '#lib/DropHere.svelte';
 	import ComponentPicker, { type NamedRecipe } from './ComponentPicker.svelte';
 	import StepUsesSheet from './StepUsesSheet.svelte';
+	import ChangedMeanwhile from './ChangedMeanwhile.svelte';
+	import { leaving, type Change, type DraftLine } from './meanwhile';
 	import PasteCheck from '#lib/PasteCheck.svelte';
 	import { drafted as splitPaste, readPasted } from '#lib/pasted.svelte.js';
 	import { joined, split } from '#lib/duration.js';
@@ -176,7 +183,15 @@
 		 * own words because replacing them in place is what translating is.
 		 */
 		translatingInto?: WrittenLanguage;
+		/** Whether this is the newer recipe, opened in a dropped draft's place (#852). */
+		again?: boolean;
 		onCancel: () => void;
+		/**
+		 * The recipe changed while this was open, and the cook chose the newer
+		 * one (#852): this draft is dropped, and the page opens the screen again
+		 * on what `changed_since` answered.
+		 */
+		onStartAgain: (since: ChangedSinceOutput) => void;
 		/**
 		 * A Version landed. The page re-reads and this screen closes, so what
 		 * happened is handed UP rather than said here: a line drawn by a
@@ -228,7 +243,9 @@
 		components = [],
 		cooking,
 		translatingInto,
+		again = false,
 		onCancel,
+		onStartAgain,
 		onSaved,
 	}: Props = $props();
 
@@ -238,6 +255,12 @@
 	 * it would say a draft written from the old Version came from the new one.
 	 */
 	const openedFrom = untrack(() => baseVersionId);
+
+	/** The words each list was seeded with, by place (#852). */
+	const seededWith = untrack(() => ({
+		ingredients: content.ingredients.map((line) => line.text),
+		steps: content.steps.map((line) => line.text),
+	}));
 
 	/** Whether this screen is rendering the recipe into another Language rather than editing it. */
 	const translating = $derived(translatingInto !== undefined);
@@ -380,7 +403,8 @@
 	let linesEl = $state<HTMLElement | undefined>(undefined);
 	let stepsEl = $state<HTMLElement | undefined>(undefined);
 
-	let photoFailed = $state(false);
+	/** The places whose last picture did not arrive (#852). */
+	const unkept = new SvelteSet<PhotoPlace>();
 	/**
 	 * Which line the picker is open for, by the row's own id rather than its
 	 * index (#87) — the same reason the list is keyed by id: an index stops
@@ -796,21 +820,57 @@
 	 * name no server has ever heard of and draw a broken picture for ever.
 	 * This screen needs the server anyway, so there is nothing to keep.
 	 */
-	async function takePhoto(file: File, onto: (name: string) => void) {
-		photoFailed = false;
+	async function takePhoto(file: File, place: PhotoPlace, onto: (name: string) => void) {
+		const ticket = (choices += 1);
+		unkept.delete(place);
+		latest.set(place, ticket);
+		sending.add(place);
+		let name: string | undefined;
 		try {
-			onto(await sendPhotograph(file));
+			name = await sendPhotograph(file);
 		} catch {
-			photoFailed = true;
+			// Said below, where the picture is still wanted.
 		}
+		// Another was chosen for the same place meanwhile, or it was taken off.
+		if (latest.get(place) !== ticket) return;
+		sending.delete(place);
+		if (name === undefined) unkept.add(place);
+		else onto(name);
 	}
 
-	const pick = (event: Event, onto: (name: string) => void) => {
+	/** Where a picture goes: the recipe's own, or the Step with this row id. */
+	type PhotoPlace = 'main' | number;
+	let choices = 0;
+	/** Whether a place still wants its picture: a Step taken out does not. */
+	const wanted = (place: PhotoPlace) =>
+		place === 'main' || steps.some((row) => row.kind === 'step' && row.id === place);
+	/** The picture chosen last for each place, so an earlier one landing late is dropped. */
+	const latest = new Map<PhotoPlace, number>();
+	/** The places whose picture is still on its way. */
+	const sending = new SvelteSet<PhotoPlace>();
+	/**
+	 * Whether a picture this recipe will hold is still on its way, which Save
+	 * waits for (#852): saved now, the recipe would be without it. One chosen
+	 * for a Step since taken out is waited for by nobody.
+	 */
+	const waiting = $derived([...sending].some(wanted));
+	/** Whether a picture this recipe wanted did not arrive. */
+	const photoFailed = $derived([...unkept].some(wanted));
+
+	/** Take a picture off, one still on its way too. */
+	function dropPhoto(place: PhotoPlace, off: () => void) {
+		latest.delete(place);
+		sending.delete(place);
+		unkept.delete(place);
+		off();
+	}
+
+	const pick = (event: Event, place: PhotoPlace, onto: (name: string) => void) => {
 		const input = event.currentTarget as HTMLInputElement;
 		const file = input.files?.[0];
 		// Cleared so choosing the same file twice in a row still fires.
 		input.value = '';
-		if (file) void takePhoto(file, onto);
+		if (file) void takePhoto(file, place, onto);
 	};
 
 	/**
@@ -821,7 +881,7 @@
 	 * Recipes is; a Step is too small for that and is framed instead.
 	 */
 	const mainPlace = new FilePlace(isPicture, (file) => {
-		void takePhoto(file, (name) => (mainPhoto = name));
+		void takePhoto(file, 'main', (name) => (mainPhoto = name));
 	});
 	const MAIN_SAYS = {
 		ok: [m.drop_photo_recipe, m.drop_photo_recipe_then],
@@ -836,7 +896,7 @@
 		if (!place) {
 			place = new FilePlace(isPicture, (file) => {
 				// Found again when the picture lands: the row may have moved since.
-				void takePhoto(file, (name) => {
+				void takePhoto(file, id, (name) => {
 					const row = steps.find((step) => step.id === id);
 					if (row) row.photo = name;
 				});
@@ -1188,16 +1248,99 @@
 		};
 	}
 
+	/**
+	 * What changed on the recipe since this screen opened (#852), while the
+	 * cook is asked which of the two to keep. Nothing where nothing did.
+	 */
+	let meanwhile = $state<{ since: ChangedSinceOutput; changes: Change[] } | undefined>(undefined);
+	/** The reader, whose own save the question says "you" of. */
+	let me = $state<string | undefined>(undefined);
+	/** The newest Version the cook was shown, and chose to save their own over. */
+	let overruled: string | undefined;
+
+	/**
+	 * **Whether the recipe moved while this was open** (#852), asked just
+	 * before a save. The Core takes a save from a Version that is no longer
+	 * the newest, and keeps the other change in History (ADR 0004, #536), so
+	 * without this it would leave the recipe and nobody would be told. A Copy
+	 * and a variation start from the newest Version as well.
+	 *
+	 * Never for a Translation: it is a recipe of its own, which names the
+	 * Version it renders and is shown as behind (#850).
+	 */
+	async function movedOn(): Promise<boolean> {
+		if (translating) return false;
+		let since: ChangedSinceOutput;
+		try {
+			since = await kamosu.changedSince({ branch_id: branchId, version_id: openedFrom });
+		} catch (error) {
+			// The Core has no record of the Version this opened on, from a copy
+			// the phone kept from long ago. There is nothing to lay the recipe
+			// against, and refusing would leave the cook no way to save.
+			if (error instanceof OperationError && error.kind === 'bad_request') return false;
+			throw error;
+		}
+		if (since.version.newest || since.mine.head_version_id === overruled) return false;
+		// Everything that changed is written here too, so nothing would leave.
+		const changes = leaving(since, {
+			...drafted(),
+			ingredients: draftLines(since, 'ingredients', keptLines()),
+			steps: draftLines(since, 'steps', steps),
+		});
+		if (changes.length === 0) return false;
+		me = await kamosu.getPerson().then(
+			(person) => person.person_id,
+			() => undefined,
+		);
+		meanwhile = { since, changes };
+		return true;
+	}
+
+	/**
+	 * The rows a save would send, each with the line it was when this opened.
+	 * Opened on a paste, the rows are the paste's, so a place counts only where
+	 * the Version really holds that line.
+	 */
+	function draftLines(
+		since: ChangedSinceOutput,
+		list: 'ingredients' | 'steps',
+		rows: (Line | Step)[],
+	): DraftLine[] {
+		return rows
+			.filter((row) => row.text.trim() !== '')
+			.map((row) => {
+				const at = row.from === null ? undefined : since.theirs.content[list][row.from];
+				const seeded = row.from === null ? undefined : seededWith[list][row.from];
+				return {
+					kind: row.kind,
+					text: row.text,
+					photo: 'photo' in row ? row.photo : null,
+					from: at && seeded === at.text ? row.from : null,
+				};
+			});
+	}
+
+	/** Save what is written here over the newer Version the cook was just shown. */
+	function keepMine() {
+		overruled = meanwhile?.since.mine.head_version_id;
+		void save();
+	}
+
 	async function save() {
 		// Belt and braces: both controls are already disabled while `wrong` is
-		// set, and the reason is on screen beside them.
-		if (wrong) return;
+		// set, and the reason is on screen beside them. So they are while a
+		// picture is on its way, but Enter saves from the sheet too.
+		if (wrong || waiting || saving) return;
 		// A variation is named, since nothing else tells the two apart: the
 		// button waits for one (ADR 0041).
 		if (beside && variationName.trim() === '') return;
 		saving = true;
 		failed = undefined;
 		try {
+			if (await movedOn()) {
+				saving = false;
+				return;
+			}
 			if (beside) {
 				await startVariation();
 				return;
@@ -1261,6 +1404,7 @@
 			failed = error.message;
 			saving = false;
 			asking = false;
+			meanwhile = undefined;
 		}
 	}
 
@@ -1429,11 +1573,12 @@
 		{/if}
 		<button
 			type="button"
-			class="text-body font-medium {!wrong ? 'text-accent' : 'text-ink-2'}"
-			disabled={saving || Boolean(wrong)}
+			class="text-body font-medium {!wrong && !waiting ? 'text-accent' : 'text-ink-2'}"
+			disabled={saving || waiting || Boolean(wrong)}
+			aria-busy={waiting || saving ? 'true' : undefined}
 			onclick={openSheet}
 		>
-			{saving ? m.write_saving() : m.write_save()}
+			{saving ? m.write_saving() : waiting ? m.write_photo_sending() : m.write_save()}
 		</button>
 	</div>
 	<!--
@@ -1444,6 +1589,19 @@
 	{#if failed}
 		<p class="border-b border-rule px-gutter py-3 text-read text-support" role="alert">
 			<Refusal words={failed} />
+		</p>
+	{/if}
+	<!-- A picture that did not arrive, said by Save: saved now, the recipe is
+	     without it (#852). A Step's may be far down the page from here, so it is
+	     said again by the Save at the foot. -->
+	{#if photoFailed}
+		<p class="border-b border-rule px-gutter py-3 text-read text-support" role="alert">
+			{m.write_photo_failed()}
+		</p>
+	{/if}
+	{#if again}
+		<p class="border-b border-rule px-gutter py-3 text-read text-ink" role="status">
+			{m.meanwhile_again_done()}
 		</p>
 	{/if}
 
@@ -1508,21 +1666,22 @@
 				class="hidden"
 				onchange={(event) => {
 					mainPlace.refused = false;
-					pick(event, (name) => (mainPhoto = name));
+					pick(event, 'main', (name) => (mainPhoto = name));
 				}}
 			/>
 		</label>
-		{#if mainPhoto}
-			<button type="button" class="{QUIET} text-support" onclick={() => (mainPhoto = null)}>
+		{#if mainPhoto || sending.has('main')}
+			<button
+				type="button"
+				class="{QUIET} text-support"
+				onclick={() => dropPhoto('main', () => (mainPhoto = null))}
+			>
 				{m.write_photo_remove()}
 			</button>
 		{:else}
 			<span class="text-read text-ink-2">{m.write_photo_cover()}</span>
 		{/if}
 	</div>
-	{#if photoFailed}
-		<p class="px-gutter pt-2 text-read text-support" role="alert">{m.write_photo_failed()}</p>
-	{/if}
 	{#if mainPlace.refused}
 		<p class="px-gutter pt-2 text-read text-support" role="alert">
 			{m.drop_photo_recipe_refused()}
@@ -1831,16 +1990,16 @@
 													type="file"
 													accept="image/*"
 													class="hidden"
-													onchange={(event) => pick(event, (name) => (row.photo = name))}
+													onchange={(event) => pick(event, row.id, (name) => (row.photo = name))}
 												/>
 											</label>
-											{#if row.photo}
+											{#if row.photo || sending.has(row.id)}
 												<button
 													type="button"
 													class="{TOOL} border-rule text-support"
 													aria-label={m.write_step_photo_remove()}
 													title={m.write_step_photo_remove()}
-													onclick={() => (row.photo = null)}
+													onclick={() => dropPhoto(row.id, () => (row.photo = null))}
 												>
 													<svg
 														viewBox="0 0 24 24"
@@ -1929,6 +2088,9 @@
 			<!-- Announced once, by the line under the bar. -->
 			<p class="mt-4 px-gutter text-read text-support"><Refusal words={failed} /></p>
 		{/if}
+		{#if photoFailed}
+			<p class="mt-4 px-gutter text-read text-support">{m.write_photo_failed()}</p>
+		{/if}
 
 		<div class="px-gutter py-6">
 			{#if wrong}
@@ -1937,10 +2099,11 @@
 			<button
 				type="button"
 				class="w-full {act.grave && !wrong ? 'second-button loses' : 'main-button'}"
-				disabled={saving || Boolean(wrong)}
+				disabled={saving || waiting || Boolean(wrong)}
+				aria-busy={waiting || saving ? 'true' : undefined}
 				onclick={openSheet}
 			>
-				{act.does}
+				{waiting ? m.write_photo_sending() : saving ? m.write_saving() : act.does}
 			</button>
 		</div>
 	</div>
@@ -2130,7 +2293,23 @@
 	not yours — your own copy. It names the recipe, because *Save* and *Save*
 	are the same word for different acts.
 -->
-{#if asking}
+{#if meanwhile}
+	<ChangedMeanwhile
+		since={meanwhile.since}
+		changes={meanwhile.changes}
+		{me}
+		making={forking ? 'copy' : beside ? 'variation' : 'version'}
+		{saving}
+		onKeep={keepMine}
+		onStartAgain={() => {
+			if (meanwhile) onStartAgain(meanwhile.since);
+		}}
+		onBack={() => {
+			meanwhile = undefined;
+			asking = false;
+		}}
+	/>
+{:else if asking}
 	<!--
 		Enter saves, from the sheet or from one of its fields (#196), under the
 		same conditions the button is held to. Only where the sheet asks one
@@ -2218,10 +2397,11 @@
 		<button
 			type="button"
 			class="mt-4 w-full {act.grave ? 'second-button loses' : 'main-button'}"
-			disabled={saving || (beside && variationName.trim() === '')}
+			disabled={saving || waiting || (beside && variationName.trim() === '')}
+			aria-busy={waiting || saving ? 'true' : undefined}
 			onclick={save}
 		>
-			{act.does}
+			{waiting ? m.write_photo_sending() : saving ? m.write_saving() : act.does}
 		</button>
 		<button type="button" class="mt-2 second-button w-full" onclick={() => (asking = false)}>
 			{m.write_back()}

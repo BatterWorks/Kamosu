@@ -16,13 +16,14 @@
  */
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { render, screen, fireEvent, waitFor, within } from '@testing-library/svelte';
+import { cleanup, render, screen, fireEvent, waitFor, within } from '@testing-library/svelte';
 import { tick } from 'svelte';
 import { standIn, type Answers } from '#lib/api/stand-in.js';
 import type { GetRecipeOutput } from '#lib/api/catalogue.js';
 import type { Whose } from '#lib/cookbook.js';
 import type { Room } from '#lib/room.svelte.js';
 import WritingTestHarness from './WritingTestHarness.svelte';
+import { changedSince } from '../../../testing/changed-since';
 import { recipeAnswer, writtenByMe } from '../../../testing/recipes';
 import { carrying } from '../../../testing/drops';
 import { m } from '#lib/paraglide/messages.js';
@@ -55,6 +56,8 @@ const content = (): Content => ({
 });
 
 const SAVED = {
+	// The recipe has not moved since the screen opened (#852).
+	changed_since: changedSince(),
 	save_recipe_version: {
 		branch_id: 'mine',
 		version_id: 'v_2',
@@ -259,6 +262,10 @@ async function saveThrough(name: RegExp) {
 	await fireEvent.click((await screen.findAllByRole('button', { name }))[0] as HTMLElement);
 	const inSheet = await screen.findAllByRole('button', { name });
 	await fireEvent.click(inSheet[inSheet.length - 1] as HTMLElement);
+	// A save is several asks, one after another. Every answer here is ready at
+	// once, so by the next task they have all been made, and a test may say
+	// what was sent and what never was.
+	await new Promise((done) => setTimeout(done));
 }
 
 afterEach(() => {
@@ -858,6 +865,7 @@ describe('writing a recipe', () => {
 		// line drawn here would be destroyed before anybody read it. The
 		// recipe page draws it.
 		const { kamosu, onSaved } = renderWriting({
+			changed_since: changedSince(),
 			save_recipe_version: {
 				branch_id: 'mine',
 				version_id: 'v_1',
@@ -895,6 +903,7 @@ describe('writing a recipe', () => {
 		// the cook reading the recipe they deliberately did not change.
 		const { onSaved } = renderWriting(
 			{
+				changed_since: changedSince(),
 				save_recipe_version: {
 					branch_id: 'b_my_copy',
 					version_id: 'v_9',
@@ -1049,6 +1058,7 @@ describe('writing a recipe', () => {
 	async function startNotedVariation(save: Answers['save_recipe_version']) {
 		const rendered = renderWriting({
 			start_variation: recipeAnswer({ branch_id: 'b_veg' }),
+			changed_since: changedSince(),
 			save_recipe_version: save,
 		} as Answers);
 		await screen.findByRole('textbox', { name: 'Ingredient line 1' });
@@ -1724,6 +1734,7 @@ describe('the Language offer a save answers', () => {
 		// no production code in ui/ read it, so the offered half of ADR 0006
 		// never happened for anybody using a browser.
 		const { onSaved } = renderWriting({
+			changed_since: changedSince(),
 			save_recipe_version: {
 				branch_id: 'mine',
 				version_id: 'v_2',
@@ -1886,6 +1897,7 @@ describe('dropping a photograph where it goes (#205)', () => {
 describe('a save a Demo refuses (#407)', () => {
 	it('says so under the bar, beside the Save that was pressed, with the way to installing', async () => {
 		renderWriting({
+			changed_since: changedSince(),
 			save_recipe_version: { refuse: 'bad_request', reason: 'demo', message: 'In English.' },
 		} as Answers);
 
@@ -2208,5 +2220,305 @@ describe('which ingredients a Step uses, as the lines change in the same edit (#
 				{ branch_id: 'mine', version_id: 'v_2', step_index: 3, uses: [4] },
 			]),
 		);
+	});
+});
+
+describe('a photograph still on its way (#852)', () => {
+	/** An upload each test lands, or fails, when it says so. */
+	function slowly() {
+		const uploads: { land: (name: string) => void; fail: () => void }[] = [];
+		const photograph = () =>
+			new Promise<string>((land, no) => {
+				uploads.push({ land, fail: () => no(new Error('no network')) });
+			});
+		const kamosu = standIn(SAVED);
+		render(WritingTestHarness, {
+			props: { client: kamosu.client, content: content(), photograph },
+		});
+		return { kamosu, uploads };
+	}
+	const choose = (input: Element | null | undefined) =>
+		fireEvent.change(input as HTMLInputElement, {
+			target: { files: [new File(['x'], 'pan.jpg', { type: 'image/jpeg' })] },
+		});
+	const mainInput = () => document.querySelector('input[type="file"]');
+	const stepInput = (name: string) =>
+		screen.getByRole('textbox', { name }).closest('li')?.querySelector('input[type="file"]');
+	const held = () => screen.queryAllByRole('button', { name: 'Adding the photo…' });
+
+	it('holds both Save buttons, saying why, and saves the recipe with it once it lands', async () => {
+		const { kamosu, uploads } = slowly();
+		await choose(mainInput());
+
+		await waitFor(() => expect(held()).toHaveLength(2));
+		for (const button of held()) {
+			expect(button).toBeDisabled();
+			expect(button).toHaveAttribute('aria-busy', 'true');
+		}
+		expect(screen.queryByRole('button', { name: 'Save onto mine' })).toBeNull();
+
+		uploads[0]?.land('p_landed');
+		await waitFor(() => expect(held()).toHaveLength(0));
+		await saveThrough(/^Save onto mine$/);
+		await waitFor(() => expect(sent(kamosu)?.main_photo).toBe('p_landed'));
+	});
+
+	it("waits for a Step's as well, and for no Step that was taken out", async () => {
+		slowly();
+		await choose(stepInput('Step 2'));
+		await waitFor(() => expect(held()).toHaveLength(2));
+		const row = screen.getByRole('textbox', { name: 'Step 2' }).closest('li') as HTMLElement;
+		await fireEvent.click(within(row).getByRole('button', { name: 'Remove' }));
+		expect(held()).toHaveLength(0);
+	});
+
+	it('says by Save that it did not arrive, before the editor can close', async () => {
+		const { uploads } = slowly();
+		await choose(stepInput('Step 2'));
+		uploads[0]?.fail();
+		expect(await screen.findByRole('alert')).toHaveTextContent(
+			'That picture could not be kept. Choose it again, or save without it.',
+		);
+		expect(held()).toHaveLength(0);
+	});
+
+	it("keeps saying one did not arrive while another place's is chosen, and drops it with its Step", async () => {
+		const { uploads } = slowly();
+		await choose(stepInput('Step 2'));
+		uploads[0]?.fail();
+		await screen.findByRole('alert');
+		await choose(mainInput());
+		uploads[1]?.land('p_main');
+		await waitFor(() => expect(held()).toHaveLength(0));
+		expect(screen.getByRole('alert')).toHaveTextContent('That picture could not be kept');
+		const row = screen.getByRole('textbox', { name: 'Step 2' }).closest('li') as HTMLElement;
+		await fireEvent.click(within(row).getByRole('button', { name: 'Remove' }));
+		expect(screen.queryByRole('alert')).toBeNull();
+	});
+
+	it('keeps the picture chosen last, whichever lands last', async () => {
+		const { kamosu, uploads } = slowly();
+		await choose(mainInput());
+		await choose(mainInput());
+		uploads[1]?.land('p_second');
+		await waitFor(() => expect(held()).toHaveLength(0));
+		uploads[0]?.land('p_first');
+		await tick();
+		await saveThrough(/^Save onto mine$/);
+		await waitFor(() => expect(sent(kamosu)?.main_photo).toBe('p_second'));
+	});
+
+	it('stops waiting for one taken off before it landed', async () => {
+		const { kamosu, uploads } = slowly();
+		await choose(mainInput());
+		await fireEvent.click(await screen.findByRole('button', { name: 'Remove the photograph' }));
+		expect(held()).toHaveLength(0);
+		uploads[0]?.land('p_late');
+		await tick();
+		await saveThrough(/^Save onto mine$/);
+		await waitFor(() => expect(sent(kamosu)).toBeDefined());
+		expect(sent(kamosu)?.main_photo).toBeNull();
+	});
+});
+
+describe('a recipe that changed while it was being edited (#852)', () => {
+	const NEWER = {
+		note: 'Use the big pan',
+		cook_time_minutes: 100,
+		ingredients: [
+			...content().ingredients.slice(0, 4),
+			{ kind: 'ingredient' as const, text: '5 tbsp peanuts' },
+			{ kind: 'ingredient' as const, text: '1 bunch coriander' },
+		],
+		steps: content().steps.map((row, index) => (index === 1 ? { ...row, photo: 'p_new' } : row)),
+	};
+	const moved = {
+		changed_since: changedSince(content(), NEWER),
+		get_person: { person_id: 'p_1', name: 'Stéphane', is_operator: false },
+	} as Answers;
+	const panel = () =>
+		screen.findByRole('dialog', { name: 'This recipe changed while you were editing' });
+
+	function draw(answers: Answers = moved, writes = true) {
+		const onStartAgain = vi.fn();
+		const onSaved = vi.fn();
+		const kamosu = standIn({ ...SAVED, ...answers });
+		render(WritingTestHarness, {
+			props: { client: kamosu.client, content: content(), writes, onStartAgain, onSaved },
+		});
+		return { kamosu, onStartAgain, onSaved };
+	}
+
+	it('stops the save, says who saved it and shows each change', async () => {
+		const { kamosu } = draw();
+		await saveThrough(/^Save onto mine$/);
+		const shown = within(await panel());
+
+		expect(shown.getByText(/^Hélène saved it on 21 Sept 2026/)).toBeInTheDocument();
+		const rows = shown.getAllByRole('listitem').map((row) => row.textContent?.replace(/\s+/g, ' '));
+		expect(rows).toHaveLength(5);
+		expect(
+			shown.getByText('Hélène’s changes leave the recipe. They stay in the History.'),
+		).toBeInTheDocument();
+		expect(rows[0]).toContain('3 tbsp peanuts (finely chopped)');
+		expect(rows[0]).toContain('5 tbsp peanuts');
+		expect(rows[1]).toMatch(/Ingredient · added.*1 bunch coriander/);
+		expect(rows[2]).toMatch(/Step 1.*Photo added/);
+		expect(rows[3]).toMatch(/Cook time.*15 min.*1 h 40 min/);
+		expect(rows[4]).toMatch(/note.*added.*Use the big pan/);
+		expect(sent(kamosu)).toBeUndefined();
+		expect(kamosu.calls.find((call) => call.operation === 'changed_since')?.input).toEqual({
+			branch_id: 'mine',
+			version_id: 'v_opened',
+		});
+	});
+
+	it('names nobody where several saved it since, and says one change of one', async () => {
+		const many = changedSince(content(), NEWER);
+		draw({
+			...moved,
+			changed_since: { ...many, newest_save: { ...many.newest_save, alone: false } },
+		} as Answers);
+		await saveThrough(/^Save onto mine$/);
+		expect(await screen.findByText(/^These changes leave the recipe/)).toBeInTheDocument();
+		cleanup();
+
+		draw({ ...moved, changed_since: changedSince(content(), { note: 'One' }) } as Answers);
+		await saveThrough(/^Save onto mine$/);
+		expect(await screen.findByText(/^That change leaves the recipe/)).toBeInTheDocument();
+	});
+
+	it('keeps mine: saves the draft, still from the Version it was opened on', async () => {
+		const { kamosu, onSaved } = draw();
+		await saveThrough(/^Save onto mine$/);
+		await fireEvent.click(within(await panel()).getByRole('button', { name: 'Keep my version' }));
+		await waitFor(() => expect(onSaved).toHaveBeenCalledOnce());
+		// Named as the base, the older Version is what stops the save folding
+		// the other change out of the History (#536).
+		expect(sent(kamosu)).toMatchObject({ base_version_id: 'v_opened', note: null });
+	});
+
+	it('asks again where the recipe moved once more while it was being asked', async () => {
+		let asked = 0;
+		const { kamosu } = draw({
+			...moved,
+			changed_since: () =>
+				changedSince(content(), { note: `Note ${(asked += 1)}` }, { head: `v_${asked}` }),
+		} as Answers);
+		await saveThrough(/^Save onto mine$/);
+		await fireEvent.click(within(await panel()).getByRole('button', { name: 'Keep my version' }));
+		expect(await screen.findByText('Note 2')).toBeInTheDocument();
+		expect(sent(kamosu)).toBeUndefined();
+	});
+
+	it('hands up the newer recipe to start again from, and saves nothing', async () => {
+		const { kamosu, onStartAgain } = draw();
+		await saveThrough(/^Save onto mine$/);
+		const shown = within(await panel());
+		expect(shown.getByText('What you typed here is lost.')).toBeInTheDocument();
+		await fireEvent.click(shown.getByRole('button', { name: 'Start again from the newer one' }));
+		expect(onStartAgain).toHaveBeenCalledOnce();
+		expect(onStartAgain.mock.calls[0]?.[0].mine.head_version_id).toBe('v_newer');
+		expect(sent(kamosu)).toBeUndefined();
+	});
+
+	it('goes back to editing with everything typed still there', async () => {
+		draw();
+		await fireEvent.input(await screen.findByRole('textbox', { name: 'Title' }), {
+			target: { value: 'My noodles' },
+		});
+		await saveThrough(/^Save onto mine$/);
+		await fireEvent.click(within(await panel()).getByRole('button', { name: 'Back to editing' }));
+		expect(screen.queryByRole('dialog')).toBeNull();
+		expect(screen.getByRole('textbox', { name: 'Title' })).toHaveValue('My noodles');
+	});
+
+	it('asks the same of a save that makes a Copy', async () => {
+		const { kamosu } = draw(moved, false);
+		await saveThrough(/^Start my own copy$/);
+		const shown = within(await panel());
+		expect(
+			shown.getByText('Your copy is made without these changes. Hélène’s recipe keeps them.'),
+		).toBeInTheDocument();
+		expect(sent(kamosu)).toBeUndefined();
+		await fireEvent.click(shown.getByRole('button', { name: 'Start my copy from my version' }));
+		await waitFor(() => expect(sent(kamosu)).toBeDefined());
+	});
+
+	it('asks the same of a variation, before it is started', async () => {
+		const { kamosu } = draw();
+		await fireEvent.click(
+			(await screen.findAllByRole('button', { name: 'Save onto mine' }))[0] as HTMLElement,
+		);
+		await fireEvent.click(await screen.findByRole('radio', { name: /As a variation beside it/ }));
+		await fireEvent.input(screen.getByRole('textbox', { name: 'Call the variation' }), {
+			target: { value: 'Mild' },
+		});
+		await fireEvent.click(
+			within(screen.getByRole('dialog')).getByRole('button', { name: 'Start the variation' }),
+		);
+		expect(
+			within(await panel()).getByRole('button', { name: 'Start the variation from my version' }),
+		).toBeInTheDocument();
+		expect(kamosu.calls.map((call) => call.operation)).not.toContain('start_variation');
+	});
+
+	it('says "you" of a save of your own', async () => {
+		const mine = changedSince(content(), NEWER);
+		draw({
+			...moved,
+			changed_since: {
+				...mine,
+				newest_save: { ...mine.newest_save, hand_id: 'p_1', hand_name: 'Stéphane' },
+			},
+		} as Answers);
+		await saveThrough(/^Save onto mine$/);
+		expect(
+			within(await panel()).getByText(/^You saved it on another device on 21 Sept 2026/),
+		).toBeInTheDocument();
+	});
+
+	it('says nothing of a change the cook wrote in too, and asks nothing once all are', async () => {
+		const { kamosu } = draw({
+			...moved,
+			changed_since: changedSince(content(), {
+				note: 'Use the big pan',
+				cook_time_minutes: 100,
+			}),
+		} as Answers);
+		await saveThrough(/^Save onto mine$/);
+		await fireEvent.click(within(await panel()).getByRole('button', { name: 'Back to editing' }));
+		const note = screen.getByRole('textbox', { name: 'A note about this recipe' });
+		await fireEvent.input(note, { target: { value: 'Use the big pan' } });
+		await saveThrough(/^Save onto mine$/);
+		const left = within(await panel()).getAllByRole('listitem');
+		expect(left).toHaveLength(1);
+		expect(left[0]).toHaveTextContent(/Cook time/);
+		expect(sent(kamosu)).toBeUndefined();
+		cleanup();
+
+		// All of it, as after a save that landed with its answer lost.
+		const same = draw({
+			...moved,
+			changed_since: changedSince({ title: 'x' }, content()),
+		} as Answers);
+		await saveThrough(/^Save onto mine$/);
+		await waitFor(() => expect(sent(same.kamosu)).toBeDefined());
+	});
+
+	it('keeps the caret in the panel, not on the Save behind it', async () => {
+		draw();
+		const save = (await screen.findAllByRole('button', { name: /^Save onto mine$|^Save$/ }))[0];
+		(save as HTMLElement).focus();
+		await saveThrough(/^Save onto mine$/);
+		const shown = await panel();
+		await new Promise((done) => setTimeout(done, 60));
+		expect(shown).toContainElement(document.activeElement as HTMLElement);
+	});
+
+	it('saves where Kamosu has no record of the Version it was opened on', async () => {
+		const { kamosu } = draw({ changed_since: { refuse: 'bad_request' } } as Answers);
+		await saveThrough(/^Save onto mine$/);
+		await waitFor(() => expect(sent(kamosu)).toBeDefined());
 	});
 });

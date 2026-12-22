@@ -290,7 +290,9 @@ export function controlOf(page, step) {
 
 /**
  * The first of a locator's matches a person can see, waiting up to `limit`
- * for one, or nothing.
+ * for one, or nothing. One in an open sheet goes before one on the page it
+ * covers, which nobody can tap: the edit screen and its save sheet both have
+ * a *Save onto mine* (#852).
  * @param {import('playwright').Locator} locator
  * @param {number} limit
  */
@@ -298,10 +300,15 @@ export async function firstVisible(locator, limit) {
 	const deadline = Date.now() + limit;
 	for (;;) {
 		const count = await locator.count();
+		let covered;
 		for (let at = 0; at < count; at++) {
 			const one = locator.nth(at);
-			if (await one.isVisible()) return one;
+			if (!(await one.isVisible())) continue;
+			if (count === 1 || (await one.evaluate((el) => !!el.closest('[aria-modal="true"]'))))
+				return one;
+			covered ??= one;
 		}
+		if (covered) return covered;
 		if (Date.now() > deadline) return undefined;
 		await new Promise((done) => setTimeout(done, 200));
 	}
