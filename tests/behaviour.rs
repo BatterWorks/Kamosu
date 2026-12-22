@@ -38425,6 +38425,111 @@ async fn a_save_from_a_stale_base_keeps_the_other_devices_save() {
     );
 }
 
+/// **What the Core answers for a save from a stale base** (#852). The save is
+/// taken, on top of the change it never saw, and the change leaves the recipe
+/// and stays in its History. So a screen asks `changed_since` first, naming
+/// the Version it opened on, and is told what changed, who saved it and when.
+/// It is told the same where that later save folded the opened Version away,
+/// which leaves it on no chain.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_screen_open_on_a_stale_version_can_ask_what_changed_since() {
+    let app = support::spawn_app();
+    let (_person, key, _) = person_with_kitchen(&app, "Ann");
+    // A Co-author from the start, who saves last.
+    let (_, bob, _) = person_with_kitchen(&app, "Bob");
+    write_together(&app, &key, &bob);
+    for folds in [false, true] {
+        let content = |title: &str, note: Option<&str>| {
+            json!({
+                "title": title,
+                "note": note,
+                "ingredients": [{ "kind": "ingredient", "text": "1 onion" }],
+                "steps": [{ "kind": "step", "text": "Fry the onion." }],
+            })
+        };
+        let title = if folds { "Broth" } else { "Soup" };
+        let (_, created) = app.post_op(
+            "create_recipe",
+            Some(&key),
+            &content(title, None).to_string(),
+        );
+        let soup = created["result"]["branch_id"].as_str().unwrap().to_string();
+        let opened = created["result"]["head_version_id"].clone();
+        if !folds {
+            age_branch_head(&app, &soup);
+        }
+        let save = |title: &str, note: Option<&str>, base: Option<&Value>| {
+            let mut body = content(title, note);
+            body["branch_id"] = json!(soup);
+            if let Some(base) = base {
+                body["base_version_id"] = base.clone();
+            }
+            let (status, saved) = app.post_op("save_recipe_version", Some(&key), &body.to_string());
+            assert_eq!(status, 200, "{saved}");
+            saved["result"].clone()
+        };
+        let since = |version: &Value| {
+            let (status, answer) = app.post_op(
+                "changed_since",
+                Some(&key),
+                &json!({ "branch_id": soup, "version_id": version }).to_string(),
+            );
+            assert_eq!(status, 200, "{answer}");
+            answer["result"].clone()
+        };
+        assert_eq!(since(&opened)["version"]["newest"], json!(true));
+
+        // The other device adds a note while the screen is open.
+        let noted = save(title, Some("Use the big pan"), None);
+        assert_eq!(noted["collapsed"], json!(folds), "{noted}");
+
+        let changed = since(&opened);
+        assert_eq!(changed["version"]["newest"], json!(false), "{changed}");
+        assert_eq!(changed["mine"]["head_version_id"], noted["version_id"]);
+        assert_eq!(
+            changed["fields"]["note"],
+            json!({ "same": false, "mine": "Use the big pan", "theirs": null })
+        );
+        assert_eq!(changed["fields"]["title"]["same"], json!(true));
+        assert_eq!(changed["newest_save"]["hand_name"], json!("Ann"));
+        assert!(changed["newest_save"]["created_at"].is_string());
+        assert_eq!(changed["newest_save"]["alone"], json!(true));
+        let (_, read) = read_as(&app, &key, &soup);
+        assert_eq!(
+            changed["cooking"],
+            read["versions"].as_array().unwrap().last().unwrap()["cooking"]
+        );
+
+        // Kept anyway: the save lands on top, and the note is in the History.
+        let mine = save("Onion soup", None, Some(&opened));
+        assert_eq!(mine["collapsed"], json!(false), "{mine}");
+        assert_eq!(mine["parent_version_id"], noted["version_id"]);
+        let (_, read) = read_as(&app, &key, &soup);
+        let versions = read["versions"].as_array().unwrap();
+        assert_eq!(versions.last().unwrap()["content"]["note"], Value::Null);
+        assert_eq!(
+            versions[versions.len() - 2]["content"]["note"],
+            json!("Use the big pan")
+        );
+
+        // Somebody else's save since is the newest, and not the only hand's.
+        assert_eq!(since(&opened)["version"]["folded"], json!(folds));
+        let (status, saved) = app.post_op(
+            "edit_recipe",
+            Some(&bob),
+            &json!({ "branch_id": soup, "note": "Salt it" }).to_string(),
+        );
+        assert_eq!(status, 200, "{saved}");
+        let newest = &since(&opened)["newest_save"];
+        assert_eq!(newest["hand_name"], json!("Bob"));
+        assert_eq!(newest["alone"], json!(false));
+        assert_eq!(
+            since(&mine["version_id"])["newest_save"]["alone"],
+            json!(true)
+        );
+    }
+}
+
 /// The History says whose cooking each one is (#249): everyone else's sit
 /// together under a Version as names, apart from the reader's own, and a
 /// screen has only a Person's id to go on unless the Thread names them.

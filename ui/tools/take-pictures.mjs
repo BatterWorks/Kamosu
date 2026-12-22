@@ -73,8 +73,9 @@ const SLOW_INSTANCE_MS = 5 * 60_000;
 const ALL_SIZES = /** @type {Record<string, number[]>} */ ({ ...SIZES, ...AUDIT_PHONES });
 
 /**
- * @typedef {(import('./ux-walk.mjs').Step & { choose?: string }) | { scroll: string }} PictureStep
- *   a tap, a typed entry, or a scroll that puts the words it names at the top of the screen.
+ * @typedef {(import('./ux-walk.mjs').Step & { choose?: string }) | { scroll: string } | { elsewhere: Record<string, unknown> }} PictureStep
+ *   a tap, a typed entry, a scroll that puts the words it names at the top of the screen, or
+ *   a change the same cook saves to the start's recipe on another device meanwhile (#852).
  *   A tap that opens the file chooser names the file it chooses, under `sample-library/`
  *   (#799)
  */
@@ -239,6 +240,8 @@ export function pictureFaults(pictures) {
 			const where = `${name}, step ${at + 1}`;
 			if ('scroll' in step) {
 				if (!step.scroll?.trim()) faults.push(`${where}: it names nothing to scroll to`);
+			} else if ('elsewhere' in step) {
+				if (kind !== 'recipe') faults.push(`${where}: only a recipe is changed elsewhere`);
 			} else {
 				faults.push(...stepFaults(step, where));
 				if (step.choose !== undefined) faults.push(...chooseFaults(step, where));
@@ -364,14 +367,16 @@ export function changedFiles(files, root = ROOT) {
  * @param {string} origin
  * @param {Picture & { start: string }} picture its start already a path
  * @param {string} file
- * @param {{ clock: string, stoppedIn: string, limit?: number }} options
+ * @param {{ clock: string, stoppedIn: string, limit?: number,
+ *   saveElsewhere?: (changes: Record<string, unknown>) => Promise<unknown> }} options
+ *   `saveElsewhere` saves an `elsewhere` step's change to the start's recipe
  */
 export async function takePicture(
 	page,
 	origin,
 	picture,
 	file,
-	{ clock, stoppedIn, limit = LIMIT_MS },
+	{ clock, stoppedIn, limit = LIMIT_MS, saveElsewhere },
 ) {
 	const name = nameOf(picture);
 	fs.rmSync(stoppedIn, { recursive: true, force: true });
@@ -409,6 +414,9 @@ export async function takePicture(
 			const words = await firstVisible(page.getByText(step.scroll, { exact: false }), limit);
 			if (!words) return await stop(where, `the screen does not show "${step.scroll}"`);
 			await words.evaluate((element) => element.scrollIntoView({ block: 'start' }));
+		} else if ('elsewhere' in step) {
+			if (!saveElsewhere) return await stop(where, 'nothing saves the recipe elsewhere');
+			await saveElsewhere(step.elsewhere);
 		} else {
 			const named = /** @type {string} */ (step.tap ?? step.into);
 			const control = await firstVisible(controlOf(page, step), limit);
@@ -778,7 +786,15 @@ async function main() {
 						instance.origin,
 						{ ...picture, start },
 						path.join(taken, picture.file),
-						{ clock: CLOCK, stoppedIn: path.join(kept, name) },
+						{
+							clock: CLOCK,
+							stoppedIn: path.join(kept, name),
+							saveElsewhere: (changes) =>
+								op(instance.api, secret, 'edit_recipe', {
+									branch_id: start.slice('/recipes/'.length),
+									...changes,
+								}),
+						},
 					).catch((error) => {
 						if (error instanceof Stopped && errors.length) {
 							error.message += `\n  the page also failed on its own:\n${errors.join('\n')}`;

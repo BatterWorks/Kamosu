@@ -42,6 +42,24 @@ The recipe now reads as you saved it, for you and everyone who cooks it. The
 version before is in its History. If you save again within the hour, Kamosu
 counts the two saves as one version.
 
+If you just chose a photo, **Save** reads *Adding the photo…* until it has
+arrived. When a photo could not be kept, Kamosu says so under **Save**: choose
+it again, or save without it.
+
+If the recipe changed while you were editing, on another device or by
+someone who shares your Cookbook, Kamosu tells you when you save. It says who
+saved it and when, and lists what changed: the words before are struck
+through, the words now are under them.
+
+![This recipe changed while you were editing, on a phone: You saved it on another device at 12:00, Prep time 10 min and now 15 min, Cook time 20 min and now 35 min, then Keep my version, Start again from the newer one and Back to editing](../pictures/versions-and-history/changed-meanwhile.png)
+
+- **Keep my version** saves what you wrote. The other changes leave the
+  recipe, and stay in its History.
+- **Start again from the newer one** opens the newer recipe to edit. What you
+  typed is lost.
+- **Back to editing** saves nothing yet, so you can write the other changes
+  into yours.
+
 > [!NOTE]
 > A recipe from someone else's Cookbook, such as one you cook in a shared
 > Kitchen, is theirs to change. When you change it, Kamosu makes you a copy in

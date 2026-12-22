@@ -5,7 +5,7 @@
 	through one.
 -->
 <script lang="ts">
-	import type { KamosuClient, GetRecipeOutput } from '#lib/api/catalogue.js';
+	import type { ChangedSinceOutput, KamosuClient, GetRecipeOutput } from '#lib/api/catalogue.js';
 	import type { WrittenLanguage } from '#lib/language.js';
 	import type { Whose } from '#lib/cookbook.js';
 	import type { Room } from '#lib/room.svelte.js';
@@ -31,6 +31,7 @@
 		/** Translating into this Language rather than editing (#106). */
 		translatingInto?: WrittenLanguage;
 		onCancel?: () => void;
+		onStartAgain?: (since: ChangedSinceOutput) => void;
 		onSaved?: (landed: {
 			branch_id: string;
 			collapsed: boolean;
@@ -58,6 +59,7 @@
 		room = 'phone',
 		translatingInto,
 		onCancel = () => {},
+		onStartAgain = () => {},
 		onSaved = () => {},
 	}: Props = $props();
 </script>
@@ -73,6 +75,7 @@
 		{cooking}
 		{translatingInto}
 		{onCancel}
+		{onStartAgain}
 		{onSaved}
 	/>
 </Kamosu>

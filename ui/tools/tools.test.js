@@ -1763,6 +1763,7 @@ describe('the pictures docs-pictures takes (#792)', () => {
 			'en/pictures/versions-and-history/more',
 			'en/pictures/versions-and-history/editing',
 			'en/pictures/versions-and-history/save',
+			'en/pictures/versions-and-history/changed-meanwhile',
 			'en/pictures/versions-and-history/history',
 			'en/pictures/versions-and-history/older',
 			'en/pictures/versions-and-history/put-back',
@@ -1903,6 +1904,7 @@ describe('the pictures docs-pictures takes (#792)', () => {
 					start: /** @type {any} */ ({ invite: 'kitchen', from: 'Camille', kitchen: 3 }),
 				}),
 				one({ file: 'docs/t.png', start: { invite: 'account', from: 'Lucía' } }),
+				one({ file: 'docs/u.png', start: '/recipes', steps: [{ elsewhere: { note: 'x' } }] }),
 				one({ file: 'docs/j.png', steps: [{ tap: 'Pick', choose: '.env' }] }),
 				one({ file: 'docs/k.png', steps: [{ tap: 'Pick', choose: 'sample-library/none.jpg' }] }),
 				one({
@@ -1920,6 +1922,7 @@ describe('the pictures docs-pictures takes (#792)', () => {
 			'r: keepsCopy is true or false',
 			's: a Kitchen invite names its Kitchen',
 			't: only Camille, the Operator, makes an Invite that makes an account',
+			'u, step 1: only a recipe is changed elsewhere',
 			'j, step 1: it chooses ".env", which is not a file under sample-library/',
 			'k, step 1: it chooses "sample-library/none.jpg", which is not a file under sample-library/',
 			'l, step 1: only a tap chooses a file',

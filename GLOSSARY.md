@@ -313,7 +313,7 @@ The id one instance files its own copy of a **Branch** under — what every Oper
 _Avoid_: Row id, primary key, internal id, database id
 
 **Divergence**:
-Two Versions of one Lineage laid over each other: two whole recipes and the rows between them, never a list of differences. Each row carries both sides' own words, and a line only one side has is a **Ghost**; which line is which is a **Pairing**. Asked of two Branches it is read against their **Branch Point**. Asked of one Branch it is an older Version beside the one it has now, which is what `changed_since` answers. Kamosu shows it and never merges the two sides.
+Two Versions of one Lineage laid over each other: two whole recipes and the rows between them, never a list of differences but on the edit screen, which lists what a save would take out of a recipe that changed while it was open (ADR 0014, #852). Each row carries both sides' own words, and a line only one side has is a **Ghost**; which line is which is a **Pairing**. Asked of two Branches it is read against their **Branch Point**. Asked of one Branch it is an older Version beside the one it has now, which is what `changed_since` answers. Kamosu shows it and never merges the two sides.
 _Avoid_: Diff, conflict, merge, delta
 
 **Branch Point**:

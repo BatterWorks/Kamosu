@@ -4239,7 +4239,7 @@ export type DivergenceOutput = {
 	};
 };
 
-/** See what changed on a recipe since an older Version. That Version of a Branch is laid over the newest Version of the same Branch. The answer is a divergence's, two whole recipes and the rows between them (ADR 0014). `mine` is the Branch as it stands and `theirs` is the Branch at the Version named. A row only `theirs` has is a line taken out since; a row only `mine` has is a line written since. The newest Version answers with every row the same and `newest` true. `writes` says whether the caller may save onto this Branch, and so may put_back_version or start_variation from that Version; anybody else may keep_version_as_copy. */
+/** See what changed on a recipe since an older Version. That Version of a Branch is laid over the newest Version of the same Branch. The answer is a divergence's, two whole recipes and the rows between them (ADR 0014). `mine` is the Branch as it stands and `theirs` is the Branch at the Version named. A row only `theirs` has is a line taken out since; a row only `mine` has is a line written since. The newest Version answers with every row the same and `newest` true. A Version a later save collapsed into answers too, where get_thread no longer lists it, with `folded` true and `version` saying who saved what took its place; it cannot be put back, kept or started from. `cooking` says which lines each Step of `mine` uses, as get_recipe does. `newest_save` says who saved the Branch as it stands, and when, and `alone` whether nobody else did since that Version. `writes` says whether the caller may save onto this Branch, and so may put_back_version or start_variation from that Version; anybody else may keep_version_as_copy. */
 export type ChangedSinceInput = {
 	branch_id: string;
 	version_id: string;
@@ -4247,6 +4247,15 @@ export type ChangedSinceInput = {
 /** What changed_since answers. */
 export type ChangedSinceOutput = {
 	branch_point_version_id: string;
+	cooking: {
+		steps: ({
+			as_read?: number[];
+			by_hand: boolean;
+			rest?: number[];
+			timer_seconds: number | null;
+			uses: number[];
+		} | null)[];
+	};
 	fields: {
 		cook_time_minutes: {
 			mine: unknown;
@@ -4422,6 +4431,12 @@ export type ChangedSinceOutput = {
 			unit: string | null;
 		} | null)[];
 	};
+	newest_save: {
+		alone: boolean;
+		created_at: string;
+		hand_id: string;
+		hand_name: string | null;
+	};
 	steps: {
 		from_branch_point: boolean;
 		kind: string;
@@ -4556,6 +4571,7 @@ export type ChangedSinceOutput = {
 	version: {
 		change_note: string | null;
 		created_at: string;
+		folded: boolean;
 		hand_id: string;
 		hand_name: string | null;
 		name: string | null;
@@ -29109,7 +29125,7 @@ export const CATALOGUE = [
 	},
 	{
 		"name": "changed_since",
-		"summary": "See what changed on a recipe since an older Version. That Version of a Branch is laid over the newest Version of the same Branch. The answer is a divergence's, two whole recipes and the rows between them (ADR 0014). `mine` is the Branch as it stands and `theirs` is the Branch at the Version named. A row only `theirs` has is a line taken out since; a row only `mine` has is a line written since. The newest Version answers with every row the same and `newest` true. `writes` says whether the caller may save onto this Branch, and so may put_back_version or start_variation from that Version; anybody else may keep_version_as_copy.",
+		"summary": "See what changed on a recipe since an older Version. That Version of a Branch is laid over the newest Version of the same Branch. The answer is a divergence's, two whole recipes and the rows between them (ADR 0014). `mine` is the Branch as it stands and `theirs` is the Branch at the Version named. A row only `theirs` has is a line taken out since; a row only `mine` has is a line written since. The newest Version answers with every row the same and `newest` true. A Version a later save collapsed into answers too, where get_thread no longer lists it, with `folded` true and `version` saying who saved what took its place; it cannot be put back, kept or started from. `cooking` says which lines each Step of `mine` uses, as get_recipe does. `newest_save` says who saved the Branch as it stands, and when, and `alone` whether nobody else did since that Version. `writes` says whether the caller may save onto this Branch, and so may put_back_version or start_variation from that Version; anybody else may keep_version_as_copy.",
 		"permission": "person",
 		"kind": "immediate",
 		"input_schema": {
@@ -29133,6 +29149,63 @@ export const CATALOGUE = [
 			"properties": {
 				"branch_point_version_id": {
 					"type": "string"
+				},
+				"cooking": {
+					"additionalProperties": false,
+					"properties": {
+						"steps": {
+							"items": {
+								"additionalProperties": false,
+								"properties": {
+									"as_read": {
+										"items": {
+											"minimum": 0,
+											"type": "integer"
+										},
+										"type": "array"
+									},
+									"by_hand": {
+										"type": "boolean"
+									},
+									"rest": {
+										"items": {
+											"minimum": 0,
+											"type": "integer"
+										},
+										"type": "array"
+									},
+									"timer_seconds": {
+										"minimum": 1,
+										"type": [
+											"integer",
+											"null"
+										]
+									},
+									"uses": {
+										"items": {
+											"minimum": 0,
+											"type": "integer"
+										},
+										"type": "array"
+									}
+								},
+								"required": [
+									"uses",
+									"by_hand",
+									"timer_seconds"
+								],
+								"type": [
+									"object",
+									"null"
+								]
+							},
+							"type": "array"
+						}
+					},
+					"required": [
+						"steps"
+					],
+					"type": "object"
 				},
 				"fields": {
 					"additionalProperties": false,
@@ -30052,6 +30125,33 @@ export const CATALOGUE = [
 					],
 					"type": "object"
 				},
+				"newest_save": {
+					"additionalProperties": false,
+					"properties": {
+						"alone": {
+							"type": "boolean"
+						},
+						"created_at": {
+							"type": "string"
+						},
+						"hand_id": {
+							"type": "string"
+						},
+						"hand_name": {
+							"type": [
+								"string",
+								"null"
+							]
+						}
+					},
+					"required": [
+						"hand_id",
+						"hand_name",
+						"created_at",
+						"alone"
+					],
+					"type": "object"
+				},
 				"steps": {
 					"items": {
 						"additionalProperties": false,
@@ -30831,6 +30931,9 @@ export const CATALOGUE = [
 						"created_at": {
 							"type": "string"
 						},
+						"folded": {
+							"type": "boolean"
+						},
 						"hand_id": {
 							"type": "string"
 						},
@@ -30864,7 +30967,8 @@ export const CATALOGUE = [
 						"created_at",
 						"hand_id",
 						"hand_name",
-						"newest"
+						"newest",
+						"folded"
 					],
 					"type": "object"
 				},
@@ -30881,6 +30985,8 @@ export const CATALOGUE = [
 				"steps",
 				"fields",
 				"version",
+				"newest_save",
+				"cooking",
 				"writes",
 				"keeping_needs_name"
 			],
@@ -42403,7 +42509,7 @@ export interface KamosuClient {
 	branchPoint(input: BranchPointInput): Promise<Answer<'branch_point'>>;
 	/** Lay two Branches of one Lineage over each other. That lets a screen show two whole recipes with a switch between them rather than a difference (ADR 0014). Every row carries both sides' own words; a line only one side has is a Ghost. A line both have word for word in another place is `moved`, and `place` says where each side's page draws a row. Which line is which is read against the Branch Point, never by an id stapled to a line (ADR 0019), and an uncertain reading declines to pair rather than claiming a connection. A Translation has no Branch Point with its source, nor with another Translation of it, and the two are in different Languages, so nothing pairs their lines and the call is refused. Read the link from `translation` on the Branch in `get_thread` or `get_recipe`, or from `translates_version_id` on each of the Translation's Versions. */
 	divergence(input: DivergenceInput): Promise<Answer<'divergence'>>;
-	/** See what changed on a recipe since an older Version. That Version of a Branch is laid over the newest Version of the same Branch. The answer is a divergence's, two whole recipes and the rows between them (ADR 0014). `mine` is the Branch as it stands and `theirs` is the Branch at the Version named. A row only `theirs` has is a line taken out since; a row only `mine` has is a line written since. The newest Version answers with every row the same and `newest` true. `writes` says whether the caller may save onto this Branch, and so may put_back_version or start_variation from that Version; anybody else may keep_version_as_copy. */
+	/** See what changed on a recipe since an older Version. That Version of a Branch is laid over the newest Version of the same Branch. The answer is a divergence's, two whole recipes and the rows between them (ADR 0014). `mine` is the Branch as it stands and `theirs` is the Branch at the Version named. A row only `theirs` has is a line taken out since; a row only `mine` has is a line written since. The newest Version answers with every row the same and `newest` true. A Version a later save collapsed into answers too, where get_thread no longer lists it, with `folded` true and `version` saying who saved what took its place; it cannot be put back, kept or started from. `cooking` says which lines each Step of `mine` uses, as get_recipe does. `newest_save` says who saved the Branch as it stands, and when, and `alone` whether nobody else did since that Version. `writes` says whether the caller may save onto this Branch, and so may put_back_version or start_variation from that Version; anybody else may keep_version_as_copy. */
 	changedSince(input: ChangedSinceInput): Promise<Answer<'changed_since'>>;
 	/** Correct the Reading on one Ingredient Line. The line is on a Recipe's current state; the Reading is an amount, a Unit and a target, sent together as the whole new Reading (never a per-field patch, the same convention save_recipe_version uses for the whole recipe). Mints no Version and appears in no history (ADR 0021). All of them left out together clears the Reading, taking the line back to fully unread. The target is either a Food's written word or — as `lineage_id` — the Recipe this line names, which makes the Ingredient a Component (ADR 0008); never both, and a Lineage this instance does not hold is accepted, because a Component goes on naming its recipe when the recipe is gone. A save carries the Reading of each line left word for word as it was onto the new Version and never reads that line again, so this is how to correct a misreading without rewording the line. The correction lands on this recipe and on every other recipe you see that holds the same Version, and on no other recipe. Send `version_id`, the Version `line_index` counts in, as get_recipe answered it: where the recipe has been saved since, the correction lands on that line where it now sits, and is refused once the line no longer reads word for word as it did. Left out, `line_index` counts in the newest Version. An amount is kept as the recipe's Language reads its numbers, so `1,500` in an English recipe is 1500. */
 	setReading(input: SetReadingInput): Promise<Answer<'set_reading'>>;

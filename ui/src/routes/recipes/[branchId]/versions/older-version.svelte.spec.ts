@@ -5,7 +5,7 @@
  */
 
 import { describe, expect, it } from 'vitest';
-import { render, screen, fireEvent, within } from '@testing-library/svelte';
+import { render, screen, fireEvent, waitFor, within } from '@testing-library/svelte';
 import { standIn, type Answers } from '#lib/api/stand-in.js';
 import type { ChangedSinceOutput } from '#lib/api/catalogue.js';
 import OlderVersionTestHarness from './OlderVersionTestHarness.svelte';
@@ -79,7 +79,15 @@ function compared(over: Partial<ChangedSinceOutput> = {}): ChangedSinceOutput {
 			hand_id: 'p_stephane',
 			hand_name: 'Stéphane',
 			newest: false,
+			folded: false,
 		},
+		newest_save: {
+			hand_id: 'p_stephane',
+			hand_name: 'Stéphane',
+			created_at: '2026-10-10T10:00:00Z',
+			alone: true,
+		},
+		cooking: { steps: STEPS_NOW.map(() => null) },
 		writes: true,
 		keeping_needs_name: true,
 		mine: side('v_now', NOW, STEPS_NOW),
@@ -684,6 +692,14 @@ describe('what is different in the recipe now, on an older version (#652)', () =
 		expect(
 			(await screen.findByText('Different in the recipe now:')).closest('p'),
 		).toHaveTextContent('Different in the recipe now: 1 ingredient and 1 step.');
+	});
+
+	it('draws no page for a Version a later save took the place of (#852)', async () => {
+		const then = compared();
+		renderOlder({ changed_since: { ...then, version: { ...then.version, folded: true } } });
+		await waitFor(() => expect(screen.queryByText('Loading…')).toBeNull());
+		expect(screen.queryByRole('button', { name: 'Put this version back' })).toBeNull();
+		expect(screen.queryByRole('button', { name: 'Cook this version' })).toBeNull();
 	});
 
 	it('says you saved it, where you did', async () => {

@@ -17,6 +17,8 @@
 		/** Whether closing replaces the control that opened it, as choosing a
 		 *  recipe for a line does. */
 		replaces?: boolean;
+		/** Whether *Next* puts a second sheet in this one's place. */
+		next?: boolean;
 		onconfirm?: () => void;
 	}
 
@@ -27,6 +29,7 @@
 		field = false,
 		confirms = false,
 		replaces = false,
+		next = false,
 		onconfirm = () => {},
 	}: Props = $props();
 
@@ -34,9 +37,11 @@
 
 	let open = $state(false);
 	let replaced = $state(false);
+	let second = $state(false);
 
 	function close() {
 		open = false;
+		second = false;
 		if (replaces) replaced = true;
 	}
 </script>
@@ -50,7 +55,11 @@
 	{/if}
 </p>
 
-{#if open}
+{#if second}
+	<SheetFrame label="The next sheet" onclose={close}>
+		<button type="button" onclick={close}>Finish</button>
+	</SheetFrame>
+{:else if open}
 	<SheetFrame
 		label="A sheet"
 		{kind}
@@ -64,5 +73,8 @@
 		{/if}
 		<textarea aria-label="A note"></textarea>
 		<button type="button" onclick={close}>Done</button>
+		{#if next}
+			<button type="button" onclick={() => (second = true)}>Next</button>
+		{/if}
 	</SheetFrame>
 {/if}

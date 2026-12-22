@@ -26,6 +26,7 @@ import type { DivergenceOutput, GetRecipeOutput } from '#lib/api/catalogue.js';
 import RecipeTestHarness from './RecipeTestHarness.svelte';
 import MoreSheet from './MoreSheet.svelte';
 import { went } from '../../../testing/navigation';
+import { changedSince } from '../../../testing/changed-since';
 import { outlivingTheWait, withTheClockFaked } from '../../../testing/jobs';
 import { cookbookLabel, threadBranch, writtenByMe } from '../../../testing/recipes';
 import { holdPaste, takePaste } from '#lib/pasted.svelte.js';
@@ -413,6 +414,8 @@ function renderRecipe(
 		list_attempts: { attempts: [] },
 		get_recipe_job: { job: null },
 		can_read_recipe_again: NOT_READ_AGAIN,
+		// A save asks first whether the recipe moved on (#852). It has not.
+		changed_since: changedSince(),
 		...answers,
 	});
 	const { rerender } = render(RecipeTestHarness, {
@@ -2076,6 +2079,79 @@ describe('the recipe screen', () => {
 		await fireEvent.click(inSheet[inSheet.length - 1] as HTMLElement);
 		expect(await screen.findByText('Saved.')).toBeInTheDocument();
 		expect(screen.getByRole('alert')).toHaveTextContent(m.write_step_uses_failed());
+	});
+
+	it('asks what changed since the Version whose words the edit screen holds (#852)', async () => {
+		// The recipe was read again and the comparison not yet, so the page
+		// shows the comparison's words, of the Version before.
+		const { kamosu } = renderRecipe(
+			onTheirs({
+				...SAVED_ONTO_MINE,
+				get_recipe: { ...marcsRecipe(), head_version_id: 'v_after' },
+			}),
+			'theirs',
+		);
+		await compared();
+		const shown = divergence().theirs.head_version_id;
+		await fireEvent.click(await inMore('Edit this recipe'));
+		const save = await screen.findAllByRole('button', { name: /Start my own copy/ });
+		await fireEvent.click(save[0] as HTMLElement);
+		await fireEvent.click(
+			within(await screen.findByRole('dialog')).getByRole('button', { name: /Start my own copy/ }),
+		);
+		await vi.waitFor(() =>
+			expect(kamosu.calls.find((call) => call.operation === 'changed_since')?.input).toEqual({
+				branch_id: 'theirs',
+				version_id: shown,
+			}),
+		);
+		expect(shown).not.toBe('v_after');
+	});
+
+	it('opens the edit screen again on the newer recipe, and saves from that one (#852)', async () => {
+		const opened = solo().get_recipe as GetRecipeOutput;
+		const before = opened.versions.at(-1)?.content;
+		const { kamosu } = renderRecipe({
+			...solo(),
+			...SAVED_ONTO_MINE,
+			get_person: { person_id: 'p_x', name: 'Someone', is_operator: false },
+			changed_since: ({ version_id }) =>
+				version_id === 'v_newer'
+					? changedSince()
+					: changedSince(before, { title: 'The newer title' }),
+		} as Answers);
+		const saveIt = async () => {
+			const save = await screen.findAllByRole('button', { name: /Save onto mine/ });
+			await fireEvent.click(save[0] as HTMLElement);
+			await fireEvent.click(
+				within(await screen.findByRole('dialog')).getByRole('button', { name: /Save onto mine/ }),
+			);
+		};
+		await fireEvent.click(await inMore('Edit this recipe'));
+		await fireEvent.input(await screen.findByRole('textbox', { name: 'Title' }), {
+			target: { value: 'What I typed' },
+		});
+		await saveIt();
+		await fireEvent.click(
+			await screen.findByRole('button', { name: 'Start again from the newer one' }),
+		);
+
+		expect(
+			await screen.findByText('This is the newer version. Carry on from here.'),
+		).toBeInTheDocument();
+		expect(screen.getByRole('textbox', { name: 'Title' })).toHaveValue('The newer title');
+		// The page reads the recipe again behind it, which leaves the typing be.
+		await fireEvent.input(screen.getByRole('textbox', { name: 'Title' }), {
+			target: { value: 'Newer still' },
+		});
+		await new Promise((done) => setTimeout(done, 20));
+		expect(screen.getByRole('textbox', { name: 'Title' })).toHaveValue('Newer still');
+
+		await saveIt();
+		expect(await screen.findByText('Saved.')).toBeInTheDocument();
+		expect(
+			kamosu.calls.filter((call) => call.operation === 'save_recipe_version').map((c) => c.input),
+		).toEqual([expect.objectContaining({ title: 'Newer still', base_version_id: 'v_newer' })]);
 	});
 
 	it('leaves what a save did behind when you walk to another recipe', async () => {

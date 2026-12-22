@@ -5,8 +5,9 @@
  * path or a recipe by its title, then steps named by the words a person sees,
  * as `ux-tasks.mjs` names them, and words the screen shows once there.
  *
- * A step is `{ tap }`, `{ type, into }`, or `{ scroll }`, which puts the words
- * it names at the top of the screen. A picture that needs something the
+ * A step is `{ tap }`, `{ type, into }`, `{ scroll }`, which puts the words
+ * it names at the top of the screen, or `{ elsewhere }`, a change to the
+ * recipe saved from another device while the screen is open (#852). A picture that needs something the
  * Sample Library lacks gets it in `sample-library/story.json`, never staged by
  * hand, so a Demo shows it too.
  *
@@ -335,6 +336,17 @@ const VERSIONS_AND_HISTORY = [
 		start: SHAKSHUKA,
 		steps: [{ tap: 'More' }, { tap: 'Edit this recipe' }, { tap: 'Save' }],
 		shows: 'As a variation beside it',
+	}),
+	phone('versions-and-history/changed-meanwhile', 'Camille', {
+		start: SHAKSHUKA,
+		steps: [
+			{ tap: 'More' },
+			{ tap: 'Edit this recipe' },
+			{ elsewhere: { prep_time_minutes: 15, cook_time_minutes: 35 } },
+			{ tap: 'Save' },
+			{ tap: 'Save onto mine' },
+		],
+		shows: 'This recipe changed while you were editing',
 	}),
 	phone('versions-and-history/history', 'Camille', {
 		start: ISLANDS,

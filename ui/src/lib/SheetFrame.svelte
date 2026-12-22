@@ -19,6 +19,17 @@
 	What a sheet holds stays its own, and so does its padding and its colour,
 	which it hands in as `class`.
 -->
+<script lang="ts" module>
+	/** What opened a sheet: the control, and what held it. */
+	interface Opener {
+		cameFrom: Element | null;
+		held: HTMLElement | null;
+	}
+	/** The opener a sheet took over from the one it replaced, by its frame. */
+	const inherited = new WeakMap<Element, Opener>();
+	const openSheets = () => [...document.querySelectorAll('[role="dialog"][aria-modal="true"]')];
+</script>
+
 <script lang="ts">
 	import type { Snippet } from 'svelte';
 	import type { Attachment } from 'svelte/attachments';
@@ -112,15 +123,29 @@
 	 * that was focused is destroyed by the choice it was opened to make. What
 	 * held it survives, so the caret goes to the button that now stands there.
 	 *
+	 * Not while another sheet has taken this one's place (#852): the caret
+	 * stays in that one, which gives it back to the same control when it closes.
+	 *
 	 * On a frame rather than at once, because at teardown the replacement has
 	 * not been drawn yet, and focusing then would land on `<body>` after all.
 	 */
 	const caret: Attachment<HTMLElement> = (node) => {
 		const cameFrom = document.activeElement;
-		const held = cameFrom instanceof HTMLElement ? cameFrom.parentElement : null;
+		// The sheets already open: this one closing gives the caret back into them.
+		const under = new Set(openSheets());
+		const opener: Opener = {
+			cameFrom,
+			held: cameFrom instanceof HTMLElement ? cameFrom.parentElement : null,
+		};
 		(node.querySelector<HTMLElement>('[data-sheet-focus]') ?? node).focus();
 		return () => {
 			requestAnimationFrame(() => {
+				const { cameFrom, held } = inherited.get(node) ?? opener;
+				const instead = openSheets().findLast((sheet) => !under.has(sheet));
+				if (instead) {
+					inherited.set(instead, { cameFrom, held });
+					return;
+				}
 				if (cameFrom instanceof HTMLElement && cameFrom.isConnected) {
 					cameFrom.focus();
 					return;
