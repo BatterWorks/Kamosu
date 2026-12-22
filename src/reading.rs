@@ -92,11 +92,7 @@ fn listed_as_glue(lists: &Words, word: &str) -> bool {
 /// with their accents gone, and asks this first so that `thé` does not reach
 /// [`only_joins`] as `the` (#230).
 pub fn accented_name<'a>(lists: &'a Words, word: &str) -> Option<&'a str> {
-    let word = folded_keeping_accents(word);
-    lists
-        .accented_names
-        .iter()
-        .find(|name| folded_keeping_accents(name) == word)
+    lists.accented_names.named(word)
 }
 
 /// **Read one Ingredient Line**, or answer nothing where there is nothing
@@ -1018,10 +1014,13 @@ pub fn names_nothing_alone(lists: &Words, word: &str) -> bool {
         || lists.very.has(bare)
         || lists.names_nothing_alone.has(bare)
         || measures(lists, bare)
-        || lists
-            .warmth
-            .iter()
-            .any(|phrase| phrase.iter().any(|part| *part == folded(bare)))
+        || {
+            let folded_bare = folded(bare);
+            lists
+                .warmth
+                .iter()
+                .any(|phrase| phrase.contains(&folded_bare))
+        }
 }
 
 /// **Whether a word makes a name something made from a food**, as *powder*
@@ -1079,10 +1078,7 @@ pub fn only_joins(lists: &Words, word: &str) -> bool {
         || lists.describing_joins.has(bare)
         || lists.choices.has(bare)
         || lists.food_ends.has(bare)
-        || lists
-            .elisions
-            .iter()
-            .any(|elision| folded(elision) == folded(bare))
+        || lists.is_elision(bare)
 }
 
 /// Whether a word is a measure: a Unit the closed set recognises, or one of

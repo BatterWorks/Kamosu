@@ -45,10 +45,19 @@ pub(crate) fn folded_keeping_accents(word: &str) -> String {
     fold(word, true)
 }
 
+#[cfg(test)]
+thread_local! {
+    /// How many words this thread has folded, for a test that holds a read to
+    /// a number of them (#890).
+    pub(crate) static FOLDS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 fn fold(word: &str, keep_accents: bool) -> String {
     use caseless::Caseless;
     use unicode_normalization::UnicodeNormalization;
     use unicode_normalization::char::is_combining_mark;
+    #[cfg(test)]
+    FOLDS.set(FOLDS.get() + 1);
     word.chars()
         .nfd()
         .default_case_fold()
@@ -111,6 +120,42 @@ impl Exact {
     }
 }
 
+/// Names only an accent tells from another word, each folded once with its
+/// accent kept and pointing at the name as the file spells it.
+#[derive(Default)]
+pub struct Accented(HashMap<String, String>);
+
+impl Accented {
+    /// The name `word` is, as the file spells it. A word of plain letters
+    /// alone is none of them, since each holds an accent, so it is answered
+    /// without folding: the Step linker asks this of every word it compares.
+    pub fn named(&self, word: &str) -> Option<&str> {
+        if word.is_ascii() {
+            return None;
+        }
+        self.0
+            .get(&folded_keeping_accents(word))
+            .map(String::as_str)
+    }
+}
+
+impl<'de> Deserialize<'de> for Accented {
+    fn deserialize<D: serde::Deserializer<'de>>(from: D) -> Result<Self, D::Error> {
+        let names = Vec::<String>::deserialize(from)?;
+        names
+            .into_iter()
+            .map(|name| {
+                let folded = folded_keeping_accents(&name);
+                if folded.is_ascii() {
+                    return Err(serde::de::Error::custom(format!("{name} holds no accent")));
+                }
+                Ok((folded, name))
+            })
+            .collect::<Result<_, _>>()
+            .map(Accented)
+    }
+}
+
 /// A list of phrases, each written in a file as its words with spaces between.
 #[derive(Default)]
 pub struct Phrases(Vec<Vec<String>>);
@@ -170,6 +215,12 @@ impl Gather for Exact {
     }
 }
 
+impl Gather for Accented {
+    fn gather(&mut self, from: Self) {
+        self.0.extend(from.0);
+    }
+}
+
 impl Gather for Phrases {
     fn gather(&mut self, from: Self) {
         self.0.extend(from.0);
@@ -221,6 +272,10 @@ macro_rules! word_lists {
             /// `units`, never read from a file.
             #[serde(skip)]
             by_spelling: HashMap<String, &'static Unit>,
+            /// The `elisions`, folded once, for a word that has lost its
+            /// apostrophe. Never read from a file.
+            #[serde(skip)]
+            elisions_folded: List,
             /// The rules these words are read by.
             #[serde(skip)]
             pub grammar: Grammar,
@@ -345,8 +400,9 @@ word_lists! {
     /// (#213).
     ///
     /// Only the accented spelling is kept. `1 the vert` is what an English
-    /// article looks like, and goes on reading as *vert*.
-    accented_names: Exact,
+    /// article looks like, and goes on reading as *vert*. A file naming one
+    /// with no accent is refused.
+    accented_names: Accented,
 
     /// Words that open a line to say *a few* or *about*. Kamosu can do no
     /// arithmetic on *a few*, so one is never the amount; left standing it hid
@@ -943,6 +999,7 @@ impl Words {
             words.gather(file);
         }
         words.by_spelling = spellings_of(&words.units);
+        words.elisions_folded = List(words.elisions.iter().map(folded).collect());
         words.grammar = grammar;
         words
     }
@@ -964,6 +1021,12 @@ impl Words {
             return None;
         }
         self.by_spelling.get(&folded).copied()
+    }
+
+    /// Whether a word is one of [`elisions`](Self::elisions), its apostrophe
+    /// there or lost.
+    pub fn is_elision(&self, word: &str) -> bool {
+        self.elisions_folded.has(word)
     }
 
     /// Whether these are the Dutch words, and read by Dutch grammar.
@@ -1195,5 +1258,13 @@ mod tests {
     #[test]
     fn a_list_a_file_misspells_refuses_the_file() {
         assert!(toml::from_str::<Words>("sizez = [\"large\"]").is_err());
+    }
+
+    /// A name with no accent would never be found: a word of plain letters is
+    /// answered without looking (#890).
+    #[test]
+    fn an_accented_name_without_its_accent_refuses_the_file() {
+        assert!(toml::from_str::<Words>("accented_names = [\"the\"]").is_err());
+        assert!(toml::from_str::<Words>("accented_names = [\"th\u{e9}\"]").is_ok());
     }
 }
