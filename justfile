@@ -803,25 +803,28 @@ tokens-fresh: _check-tokens-fresh
 docker-build: _check-tokens-fresh _check-client-fresh
     docker build --load -t kamosu .
 
-# The same image built by Podman. `--format docker` keeps the HEALTHCHECK,
-# which the OCI format Podman defaults to has no field for. `--ulimit` because
-# Podman allows a build step 1024 open files, and the Paraglide compile writes
-# ~2000 at once, dropping the ones refused without an error.
-podman-build: _check-tokens-fresh _check-client-fresh
-    podman build --format docker --ulimit nofile=65536:65536 -t localhost/kamosu .
-
 # The Runner beside an agent in a container of its own (#315, #317). The
 # Runner is Kamosu's own image started as `kamosu runner`, because a Kamosu
 # refuses a Runner of any other version, so this builds that image from the
-# working copy, then the agent's from agent-image/.
+# working copy, then the agent's from agent-image/. Docker builds both, so one
+# engine keeps one build cache, and Podman, which runs them, is handed the
+# finished images under the localhost/ names the recipes below use (#882).
 runner_container := "kamosu-runner"
 agent_container := "kamosu-agent"
 fence_container := "kamosu-agent-fence"
 agent_socket_volume := "kamosu-agent-socket"
 relay_socket_volume := "kamosu-relay-socket"
 
-agent-image: podman-build
-    podman build --format docker -t localhost/{{agent_container}} agent-image
+agent-image: docker-build
+    #!/usr/bin/env bash
+    set -euo pipefail
+    images=(localhost/kamosu localhost/{{agent_container}})
+    docker tag kamosu localhost/kamosu
+    docker build --load -t localhost/{{agent_container}} agent-image
+    docker save "${images[@]}" | podman load
+    # Podman holds them now. Docker's build cache keeps the layers, so the
+    # next build is as quick without Docker's own copies.
+    docker image rm "${images[@]}" >/dev/null
 
 # Start both beside the dev instance, as the docs site's Runner page
 # (site/src/content/docs/en/run/runner.md) starts them with Compose.

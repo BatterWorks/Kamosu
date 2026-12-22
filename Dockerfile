@@ -12,8 +12,12 @@
 #
 # Every image name is written in full (docker.io/library/…): Podman refuses or
 # prompts on a short name like `rust:1.100-slim`, where Docker silently assumes
-# Docker Hub. Build with Podman as `podman build --format docker`, or the
-# HEALTHCHECK below is dropped. The OCI image format has no field for it.
+# Docker Hub. Work on Kamosu builds with Docker: `just docker-build`, or `just
+# agent-image` for images Podman runs. Any other build made by Podman needs
+# `--format docker`, because the OCI format it defaults to has no field for the
+# HEALTHCHECK below, and `--ulimit nofile=65536:65536`, because it allows a
+# build step 1024 open files and the Paraglide compile writes about 2000 at
+# once, dropping the ones refused without an error.
 
 # The interface is built here and compiled *into* the binary below, never copied
 # beside it. Node exists in this stage and nowhere else: the artefact is the

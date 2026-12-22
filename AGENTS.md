@@ -206,7 +206,7 @@ just dev-status # each half running? since when? build-cache size
 just dev-logs   # follow .dev/kamosu.log and .dev/vite.log together
 just dev-stop   # stops both process groups
 just docker-build && just docker-run   # the one-mount-one-port install, as a stranger runs it
-just agent-image    # Kamosu's image from this tree, for the Runner, then the agent's image (#315, #317)
+just agent-image    # Kamosu's image from this tree, for the Runner, then the agent's image (#315, #317), built by Docker and loaded into Podman (#882)
 just runner-start   # both beside the dev instance, settings from ~/.config/kamosu-runner.env
 just runner-logs    # follow the Runner and its agent
 just runner-stop    # stop both; a Job the Runner held waits again once the hold lapses
