@@ -124,6 +124,7 @@ const SHELF = {
 		recipes: [
 			{
 				lineage_id: 'l_chilli',
+				read_mark: 'm_1',
 				branch_id: 'b_chilli',
 				head_version_id: 'v_chilli',
 				branches: [{ branch_id: 'b_chilli', head_version_id: 'v_chilli' }],
@@ -148,6 +149,7 @@ const READ_BACK = {
 	get_recipe: {
 		branch_id: 'mine',
 		lineage_id: 'l_1',
+		read_mark: 'm_1',
 		cookbook: { id: 'c_1', name: null, authors: [{ person_id: 'p_1', name: 'Stéphane' }] },
 		name: null,
 		writes: true,

@@ -33,7 +33,11 @@ impl Core {
         self.db().with_conn(|conn| {
             let reading_language = reading_language_of(conn, person_id)?;
             let (lineages, branches) = shelf_of(conn, person_id, None, None, &reading_language)?;
-            let own_cookbook_id = cookbook_of_person(conn, person_id)?;
+            let reads = ShelfReads {
+                own_cookbook_id: cookbook_of_person(conn, person_id)?,
+                reading_language: reading_language.clone(),
+                marks: ReadMarks::of(conn, person_id, &lineages)?,
+            };
 
             // This Person's own cooking, and nobody else's. An Attempt is on the
             // Person rather than on the Kitchen (ADR 0005), and every other
@@ -111,12 +115,7 @@ impl Core {
                 let title = content["title"].as_str().unwrap_or_default().to_string();
                 let sorts_as = folded_for_search(&title);
                 let card = shelf_entry(
-                    conn,
-                    &own_cookbook_id,
-                    of_lineage,
-                    &title,
-                    &reading_language,
-                    &content,
+                    conn, &reads, of_lineage, &title, &content,
                     // Nothing was searched for, so nothing matched. Home is a
                     // suggestion, not an answer to a question.
                     None,
@@ -425,22 +424,33 @@ const QUICK_TONIGHT_MINUTES: i64 = 30;
 /// six rows of the two-column shelf, or a rail long enough to be worth pushing.
 const HOME_SHELF_SHOWN: usize = 12;
 
+/// What every entry of one reader's shelf is read with, worked out once for
+/// the whole of it.
+pub(super) struct ShelfReads {
+    pub(super) own_cookbook_id: String,
+    pub(super) reading_language: String,
+    pub(super) marks: ReadMarks,
+}
+
 /// One entry on the shelf, built the one way, so a match, a near miss and an
 /// unsearched shelf cannot drift into describing the same recipe differently.
 ///
-/// `own_cookbook_id` is the reader's own Cookbook, read once by the caller
-/// rather than once per entry. `of_lineage` is every Branch of the recipe the
-/// reader may see, the one the card opens first, as `shelf_of` answers it.
+/// `of_lineage` is every Branch of the recipe the reader may see, the one the card opens
+/// first, as `shelf_of` answers it.
 pub(super) fn shelf_entry(
     conn: &Connection,
-    own_cookbook_id: &str,
+    reads: &ShelfReads,
     of_lineage: &[ShelfBranch],
     title: &str,
-    reading_language: &str,
     content: &Value,
     matched: Option<Value>,
 ) -> Result<Value, OpError> {
     let shown = &of_lineage[0];
+    let ShelfReads {
+        own_cookbook_id,
+        reading_language,
+        marks,
+    } = reads;
     Ok(json!({
         "lineage_id": shown.lineage_id,
         "branch_id": shown.branch_id,
@@ -458,6 +468,9 @@ pub(super) fn shelf_entry(
                 "head_version_id": branch.head_version_id,
             }))
             .collect::<Vec<_>>(),
+        // What moves when a phone's kept copy of any of them is behind for a
+        // reason no head shows: a corrected Reading, a Tag, a merged Food (#869).
+        "read_mark": marks.of_lineage(&shown.lineage_id),
         "title": title,
         "language": shown.language,
         // Whether this entry is being read in a Language the reader did not ask
@@ -468,7 +481,7 @@ pub(super) fn shelf_entry(
         // Language, so it is not in any Language the reader failed to ask for.
         // It shows to everyone exactly as it is, which is the whole of what
         // Unknown buys — no prompt, no badge, no nag (ADR 0006).
-        "language_fallback": shown.language != reading_language
+        "language_fallback": shown.language != *reading_language
             && !crate::language::is_stated_unknown(&shown.language),
         "main_photo": content["main_photo"].clone(),
         "yield": content["yield"].clone(),
@@ -478,6 +491,6 @@ pub(super) fn shelf_entry(
         // shelf knows in advance what the Core will decide (#177).
         "cookbook": cookbook_label(conn, &shown.cookbook_id)?,
         "writes": cookbook_writes_branch(conn, own_cookbook_id, &shown.branch_id)?,
-        "mine": shown.cookbook_id == own_cookbook_id,
+        "mine": shown.cookbook_id == *own_cookbook_id,
     }))
 }

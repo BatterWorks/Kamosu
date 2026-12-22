@@ -37,6 +37,7 @@ type Shelf = HomeShelvesOutput['shelves'][number];
 /** One card, with everything the Catalogue requires present. */
 const card = (over: Record<string, unknown> = {}) => ({
 	lineage_id: 'l_1',
+	read_mark: 'm_1',
 	branch_id: 'b_1',
 	head_version_id: 'v_1',
 	branches: [{ branch_id: 'b_1', head_version_id: 'v_1' }],
@@ -477,6 +478,7 @@ describe('Home', () => {
 			create_recipe: {
 				branch_id: 'b_new',
 				lineage_id: 'l_new',
+				read_mark: 'm_1',
 				cookbook: { id: 'c_1', name: null, authors: [{ person_id: 'p_1', name: 'Stéphane' }] },
 				name: null,
 				writes: true,

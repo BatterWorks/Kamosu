@@ -83,6 +83,7 @@ const meaningOff = (over: Partial<MeaningSearchStatusOutput> = {}): MeaningSearc
 /** One entry on the shelf, with everything the Catalogue requires present. */
 const entry = (over: Record<string, unknown> = {}) => ({
 	lineage_id: 'l_1',
+	read_mark: 'm_1',
 	branch_id: 'b_1',
 	head_version_id: 'v_1',
 	branches: [{ branch_id: 'b_1', head_version_id: 'v_1' }],
@@ -307,6 +308,7 @@ describe('the recipes screen', () => {
 			create_recipe: {
 				branch_id: 'b_new',
 				lineage_id: 'l_new',
+				read_mark: 'm_1',
 				cookbook: cookbookLabel(),
 				name: null,
 				writes: true,
@@ -350,6 +352,7 @@ describe('the recipes screen', () => {
 			create_recipe: {
 				branch_id: 'b_new',
 				lineage_id: 'l_new',
+				read_mark: 'm_1',
 				cookbook: cookbookLabel(),
 				name: null,
 				writes: true,
@@ -1149,6 +1152,7 @@ describe('adding a recipe (#174, #650)', () => {
 	const made = {
 		branch_id: 'b_new',
 		lineage_id: 'l_new',
+		read_mark: 'm_1',
 		cookbook: cookbookLabel(),
 		name: null,
 		writes: true,

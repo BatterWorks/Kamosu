@@ -340,7 +340,11 @@ impl Core {
             let reading_language = reading_language_of(conn, person_id)?;
             let (lineages, branches) =
                 shelf_of(conn, person_id, kitchen_id, cookbook_id, &reading_language)?;
-            let own_cookbook_id = cookbook_of_person(conn, person_id)?;
+            let reads = ShelfReads {
+                own_cookbook_id: cookbook_of_person(conn, person_id)?,
+                reading_language: reading_language.clone(),
+                marks: ReadMarks::of(conn, person_id, &lineages)?,
+            };
 
             // Every Lineage's best block, against this query — over exactly the
             // Branches the shelf has just decided this reader may see, filters
@@ -429,15 +433,7 @@ impl Core {
                     entries.push((
                         0.0,
                         folded_for_search(&title),
-                        shelf_entry(
-                            conn,
-                            &own_cookbook_id,
-                            of_lineage,
-                            &title,
-                            &reading_language,
-                            &content,
-                            None,
-                        )?,
+                        shelf_entry(conn, &reads, of_lineage, &title, &content, None)?,
                     ));
                     continue;
                 }
@@ -464,10 +460,9 @@ impl Core {
                                 folded_for_search(&title),
                                 shelf_entry(
                                     conn,
-                                    &own_cookbook_id,
+                                    &reads,
                                     of_lineage,
                                     &title,
-                                    &reading_language,
                                     &content,
                                     Some(matched_by(&hit.matched, "meaning")),
                                 )?,
@@ -493,15 +488,7 @@ impl Core {
                 entries.push((
                     score,
                     folded_for_search(&title),
-                    shelf_entry(
-                        conn,
-                        &own_cookbook_id,
-                        of_lineage,
-                        &title,
-                        &reading_language,
-                        &content,
-                        Some(quoted),
-                    )?,
+                    shelf_entry(conn, &reads, of_lineage, &title, &content, Some(quoted))?,
                 ));
             }
 

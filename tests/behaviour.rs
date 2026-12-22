@@ -6833,6 +6833,493 @@ async fn a_shelf_entry_names_every_version_of_its_recipe_at_its_head() {
     assert_eq!(named, threaded);
 }
 
+/// What a phone keeps of one recipe: the three answers, and the mark each was
+/// read at, which has to be the one mark the shelf gives the recipe. Left out
+/// of the answers is what moves no mark on purpose: how far a cooking has
+/// got, and how many other recipes share a Tag.
+fn kept_of(app: &support::TestApp, key: &str, branch_id: &str) -> (String, Value) {
+    let mark = shelf(app, key, json!({}))
+        .into_iter()
+        .find(|entry| {
+            entry["branches"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|each| each["branch_id"] == json!(branch_id))
+        })
+        .unwrap_or_else(|| panic!("{branch_id} is on the shelf"))["read_mark"]
+        .as_str()
+        .expect("a shelf entry carries its mark")
+        .to_string();
+    let mut answers = Vec::new();
+    for operation in ["get_recipe", "get_thread", "shopping_basis"] {
+        let (status, answer) = app.post_op(
+            operation,
+            Some(key),
+            &json!({ "branch_id": branch_id }).to_string(),
+        );
+        assert_eq!(status, 200, "{operation}: {answer}");
+        let mut answer = answer["result"].clone();
+        assert_eq!(
+            answer["read_mark"],
+            json!(mark),
+            "{operation} was read at the shelf's mark"
+        );
+        answer.as_object_mut().unwrap().remove("read_mark");
+        for tag in answer["tags"].as_array_mut().into_iter().flatten() {
+            tag.as_object_mut().unwrap().remove("recipes");
+            tag.as_object_mut().unwrap().remove("own_recipes");
+        }
+        for attempt in answer["attempts"].as_array_mut().into_iter().flatten() {
+            for how_far in ["current_step_index", "ticked_ingredients", "last_action_at"] {
+                attempt.as_object_mut().unwrap().remove(how_far);
+            }
+        }
+        answers.push(answer);
+    }
+    (mark, Value::Array(answers))
+}
+
+/// **A change that makes no new Version still moves the recipe's mark**
+/// (#869), and only the marks of the recipes it changes. The phone reads again
+/// what the shelf says has moved and nothing else, so a mark that stood still
+/// here would leave the old Reading in its offline Shopping List for good, and
+/// one that moved for nothing would have every phone read its library again.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_recipes_read_mark_moves_with_every_change_to_what_a_phone_keeps_of_it() {
+    let app = support::spawn_app();
+    let (key, _) = operator_with_kitchen(&app);
+    let (_, housemate, their_kitchen) = person_with_kitchen(&app, "Marc");
+    ask_into_kitchen(&app, &housemate, &their_kitchen, &key);
+
+    let ingredient = |text: &str| json!({ "kind": "ingredient", "text": text });
+    let step = |text: &str| json!({ "kind": "step", "text": text });
+    let dough = shelve_recipe(
+        &app,
+        &key,
+        json!({
+            "title": "Dough",
+            "yield": { "amount": "1", "noun": "kg" },
+            "ingredients": [ingredient("500 g rye flour"), ingredient("300 g water")],
+            "steps": [step("Knead.")],
+        }),
+    );
+    let pizza = shelve_recipe(
+        &app,
+        &key,
+        json!({
+            "title": "Pizza",
+            "ingredients": [
+                ingredient("500 g dough"), ingredient("2 tbsp soy sauce"), ingredient("1 cup sugar"),
+            ],
+            "steps": [step("Bake it all.")],
+        }),
+    );
+    let bystander = shelve_recipe(
+        &app,
+        &key,
+        json!({ "title": "Salad", "ingredients": [ingredient("1 cup milk")] }),
+    );
+    let tag = tag_in(&app, &key, "en", "dinner");
+    let call = |key: &str, operation: &str, input: Value| {
+        let (status, answer) = app.post_op(operation, Some(key), &input.to_string());
+        assert_eq!(status, 200, "{operation}: {answer}");
+        answer["result"].clone()
+    };
+    let lineage = |branch: &str| {
+        call(&key, "get_recipe", json!({ "branch_id": branch }))["lineage_id"].clone()
+    };
+    let dough_lineage = lineage(&dough);
+
+    // Each change, whether it changes the bystander too, and what it is.
+    let moves = |what: &str, bystander_moves: bool, change: &dyn Fn()| {
+        let (before, answered) = kept_of(&app, &key, &pizza);
+        let (aside, aside_answered) = kept_of(&app, &key, &bystander);
+        change();
+        let (after, answers) = kept_of(&app, &key, &pizza);
+        assert_ne!(answers, answered, "{what} changes what the phone keeps");
+        assert_ne!(after, before, "{what} moves the mark");
+        let (aside_after, aside_answers) = kept_of(&app, &key, &bystander);
+        assert_eq!(
+            (aside_after != aside, aside_answers != aside_answered),
+            (bystander_moves, bystander_moves),
+            "{what}, on a recipe it does not touch"
+        );
+    };
+
+    moves("a corrected Reading", false, &|| {
+        call(
+            &key,
+            "set_reading",
+            json!({ "branch_id": pizza, "line_index": 1, "amount": "3", "unit": "tbsp", "target": "tamari" }),
+        );
+    });
+    moves("a Reading taken away", false, &|| {
+        call(
+            &key,
+            "set_reading",
+            json!({ "branch_id": pizza, "line_index": 1 }),
+        );
+    });
+    moves("a line made a Component", false, &|| {
+        call(
+            &key,
+            "set_reading",
+            json!({
+                "branch_id": pizza, "line_index": 0,
+                "amount": "500", "unit": "g", "lineage_id": dough_lineage,
+            }),
+        );
+    });
+    moves("a Reading corrected in a Component", false, &|| {
+        call(
+            &key,
+            "set_reading",
+            json!({ "branch_id": dough, "line_index": 1, "amount": "350", "unit": "g", "target": "water" }),
+        );
+    });
+    moves("a Component saved", false, &|| {
+        call(
+            &key,
+            "edit_recipe",
+            json!({ "branch_id": dough, "steps": [step("Knead well.")] }),
+        );
+    });
+    moves("a Step's lines by hand", false, &|| {
+        call(
+            &key,
+            "set_step_uses",
+            json!({ "branch_id": pizza, "step_index": 0, "uses": [0, 2] }),
+        );
+    });
+    moves("a Food's cup weight", false, &|| {
+        let sugar = food_named(&app, &key, "en", "sugar");
+        call(
+            &key,
+            "set_food_cup_weight",
+            json!({ "food_id": sugar, "cup_weight_grams": 111 }),
+        );
+    });
+    moves("a Food's name", false, &|| {
+        let sugar = food_named(&app, &key, "en", "sugar");
+        call(
+            &key,
+            "set_food_names",
+            json!({ "food_id": sugar, "language": "en", "names": ["white sugar", "sugar"] }),
+        );
+    });
+    moves("a Food merge, in a Component", false, &|| {
+        read_a_word(&app, &key, "en", "dark rye");
+        let survivor = food_named(&app, &key, "en", "dark rye");
+        let absorbed = food_named(&app, &key, "en", "rye flour");
+        let merge = json!({ "survivor_food_id": survivor, "absorbed_food_id": absorbed });
+        let preview = call(&key, "preview_food_merge", merge.clone());
+        let mut merge = merge;
+        merge["ingredient_lines"] = preview["ingredient_lines"].clone();
+        call(&key, "merge_food", merge);
+    });
+    moves("a Tag put on", false, &|| {
+        file_under(&app, &key, &pizza, &tag, true);
+    });
+    moves("a Tag renamed", false, &|| {
+        call(
+            &key,
+            "rename_tag",
+            json!({ "tag_id": tag, "language": "en", "name": "supper" }),
+        );
+    });
+    moves("a Related Recipe", false, &|| {
+        call(
+            &key,
+            "set_related_recipe",
+            json!({ "branch_id": pizza, "related_branch_id": dough, "related": true }),
+        );
+    });
+    moves("a Version named", false, &|| {
+        call(
+            &key,
+            "rename_version",
+            json!({ "branch_id": pizza, "sequence": 1, "name": "The first" }),
+        );
+    });
+    let variation = std::cell::RefCell::new(String::new());
+    moves("a variation started", false, &|| {
+        let started = call(
+            &key,
+            "start_variation",
+            json!({ "branch_id": pizza, "name": "Vegan" }),
+        );
+        *variation.borrow_mut() = started["branch_id"].as_str().unwrap().to_string();
+    });
+    moves("a variation renamed", false, &|| {
+        call(
+            &key,
+            "rename_branch",
+            json!({ "branch_id": *variation.borrow(), "name": "Vegetarian" }),
+        );
+    });
+    let cooking = std::cell::RefCell::new(String::new());
+    moves("a housemate's cooking", false, &|| {
+        let started = call(&housemate, "start_attempt", json!({ "branch_id": pizza }));
+        *cooking.borrow_mut() = started["id"].as_str().unwrap().to_string();
+    });
+    moves("a housemate's rating", false, &|| {
+        call(
+            &housemate,
+            "finish_attempt",
+            json!({ "attempt_id": *cooking.borrow(), "rating": "again" }),
+        );
+    });
+    moves("a housemate's name", false, &|| {
+        call(&housemate, "rename_person", json!({ "name": "Marcel" }));
+    });
+    moves("the Cookbook's name", true, &|| {
+        call(&key, "rename_cookbook", json!({ "name": "Ours" }));
+    });
+    moves("the reader's Measures", true, &|| {
+        reads_in(&app, &key, "en", "metric");
+    });
+
+    // And nothing moves where nothing the phone keeps has: read again, opened,
+    // planned, a cooking a Step further, a Tag on another recipe.
+    let started = call(&key, "start_attempt", json!({ "branch_id": pizza }));
+    let (before, answered) = kept_of(&app, &key, &pizza);
+    assert_eq!(
+        kept_of(&app, &key, &pizza),
+        (before.clone(), answered.clone())
+    );
+    call(&key, "note_recipe_opened", json!({ "branch_id": pizza }));
+    call(
+        &key,
+        "advance_attempt",
+        json!({ "attempt_id": started["id"], "current_step_index": 0, "ticked_ingredients": [1] }),
+    );
+    call(
+        &key,
+        "plan_recipe",
+        json!({ "branch_id": pizza, "day": day_from_today(1) }),
+    );
+    file_under(&app, &key, &bystander, &tag, true);
+    assert_eq!(kept_of(&app, &key, &pizza), (before, answered));
+}
+
+/// **The mark follows what a recipe is read beside, too** (#869): a
+/// Translation's source, a Hand's name, a picture a Component withholds, the
+/// clock, what the reader changed at the stove, and who sees what. A
+/// housemate's own As Cooked is never answered to anybody else, so nothing
+/// they do to it sends another phone to read the recipe again.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_recipes_read_mark_moves_with_what_the_recipe_is_read_beside() {
+    let app = support::spawn_app();
+    operator_with_kitchen(&app);
+    let (_, key, kitchen) = person_with_kitchen(&app, "Lucía");
+    let (marc_id, marc, _) = person_with_kitchen(&app, "Marc");
+    ask_into_kitchen(&app, &key, &kitchen, &marc);
+    let call = |key: &str, operation: &str, input: Value| {
+        let (status, answer) = app.post_op(operation, Some(key), &input.to_string());
+        assert_eq!(status, 200, "{operation}: {answer}");
+        answer["result"].clone()
+    };
+    let ingredient = |text: &str| json!({ "kind": "ingredient", "text": text });
+    let written = |title: &str, line: &str| {
+        json!({
+            "title": title,
+            "ingredients": [ingredient(line)],
+            "steps": [{ "kind": "step", "text": "Bake." }],
+        })
+    };
+    let moves = |branch: &str, what: &str, change: &dyn Fn()| {
+        let (before, answered) = kept_of(&app, &key, branch);
+        change();
+        let (after, answers) = kept_of(&app, &key, branch);
+        assert_ne!(answers, answered, "{what} changes what the phone keeps");
+        assert_ne!(after, before, "{what} moves the mark");
+    };
+    let stays = |branch: &str, what: &str, change: &dyn Fn()| {
+        let before = kept_of(&app, &key, branch);
+        change();
+        assert_eq!(kept_of(&app, &key, branch), before, "{what} moves nothing");
+    };
+
+    // Marc's sauce, in a tart of the reader's and beside it.
+    let sauce = shelve_recipe(&app, &marc, written("Sauce", "2 cups cream"));
+    let tart = shelve_recipe(&app, &key, written("Tart", "1 cup sauce"));
+    let sauce_lineage =
+        call(&key, "get_recipe", json!({ "branch_id": sauce }))["lineage_id"].clone();
+    call(
+        &key,
+        "set_reading",
+        json!({
+            "branch_id": tart, "line_index": 0,
+            "amount": "1", "unit": "cup", "lineage_id": sauce_lineage,
+        }),
+    );
+    call(
+        &key,
+        "set_related_recipe",
+        json!({ "branch_id": tart, "related_branch_id": sauce, "related": true }),
+    );
+    moves(&tart, "a Related Recipe retitled at its other end", &|| {
+        call(
+            &marc,
+            "edit_recipe",
+            json!({ "branch_id": sauce, "title": "Cream sauce" }),
+        );
+    });
+    // Marc has cooked neither, so only the name of the Hand carries this.
+    moves(&sauce, "the name of whoever wrote it", &|| {
+        call(&marc, "rename_person", json!({ "name": "Marcel" }));
+    });
+    let hash = "a".repeat(64);
+    let withholding = |sql: &str| {
+        app.core
+            .db()
+            .with_conn(|conn| {
+                conn.execute(sql, rusqlite::params![sauce, hash])
+                    .map_err(|e| kamosu::core::OpError::internal(e.to_string()))?;
+                Ok(())
+            })
+            .expect("withhold a picture");
+    };
+    let (before, _) = kept_of(&app, &key, &tart);
+    withholding("INSERT INTO photographs_withheld (holder_id, hash) VALUES (?1, ?2)");
+    assert_ne!(
+        kept_of(&app, &key, &tart).0,
+        before,
+        "a picture a Component withholds moves the mark"
+    );
+    withholding("DELETE FROM photographs_withheld WHERE holder_id = ?1 AND hash = ?2");
+
+    // A Translation, which falls behind its source.
+    let source = shelve_recipe(&app, &key, written("Pancakes", "250 g flour"));
+    let french = std::cell::RefCell::new(String::new());
+    moves(&source, "a Translation started", &|| {
+        let started = call(
+            &key,
+            "start_translation",
+            json!({
+                "branch_id": source, "language": "fr", "title": "Crêpes",
+                "ingredients": [ingredient("250 g de farine")],
+            }),
+        );
+        *french.borrow_mut() = started["branch_id"].as_str().unwrap().to_string();
+    });
+    backdate_branch_head(&app, &source);
+    moves(&french.borrow(), "a Translation's source saved", &|| {
+        call(
+            &key,
+            "edit_recipe",
+            json!({ "branch_id": source, "title": "Thin pancakes" }),
+        );
+    });
+    moves(&source, "the recipe's Language", &|| {
+        call(
+            &key,
+            "set_recipe_language",
+            json!({ "branch_id": source, "language": "nl" }),
+        );
+    });
+
+    // The reader's own cooking: what they changed at the stove, how they read
+    // it, and the three days it can be resumed for.
+    let bread = shelve_recipe(&app, &key, written("Bread", "2 cups flour"));
+    let mine = call(&key, "start_attempt", json!({ "branch_id": bread }))["id"].clone();
+    moves(&bread, "the reader's own As Cooked", &|| {
+        call(
+            &key,
+            "set_as_cooked",
+            json!({ "attempt_id": mine, "as_cooked": written("Bread", "3 cups flour") }),
+        );
+    });
+    moves(&bread, "a cooking too old to resume", &|| {
+        backdate_attempt_action(&app, mine.as_str().unwrap(), 4);
+    });
+    moves(&bread, "the reader declining to keep it", &|| {
+        call(
+            &key,
+            "decline_promotion",
+            json!({ "attempt_id": mine, "declined": true }),
+        );
+    });
+
+    // A housemate's: the cooking is shown, and what they changed is not.
+    let theirs = call(&marc, "start_attempt", json!({ "branch_id": bread }))["id"].clone();
+    stays(&bread, "a housemate's As Cooked", &|| {
+        call(
+            &marc,
+            "set_as_cooked",
+            json!({ "attempt_id": theirs, "as_cooked": written("Bread", "4 cups flour") }),
+        );
+    });
+    stays(&bread, "a housemate's Measures", &|| {
+        reads_in(&app, &marc, "fr", "metric");
+    });
+
+    // Leaving takes the sauce out of the reader's sight, and so out of the tart.
+    moves(&tart, "a Component gone out of sight", &|| {
+        call(
+            &key,
+            "remove_kitchen_member",
+            json!({ "kitchen_id": kitchen, "person_id": marc_id }),
+        );
+    });
+}
+
+/// **An As Cooked read through a recipe since gone from sight** (#869). The
+/// reader kept a Copy and left the Kitchen, and the cooking still reads its
+/// lines as the recipe it was cooked on corrects them.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_recipes_read_mark_moves_with_an_as_cooked_whose_recipe_is_out_of_sight() {
+    let app = support::spawn_app();
+    operator_with_kitchen(&app);
+    let (reader_id, key, _) = person_with_kitchen(&app, "Lucía");
+    let (_, owner, kitchen) = person_with_kitchen(&app, "Marc");
+    ask_into_kitchen(&app, &owner, &kitchen, &key);
+    let call = |key: &str, operation: &str, input: Value| {
+        let (status, answer) = app.post_op(operation, Some(key), &input.to_string());
+        assert_eq!(status, 200, "{operation}: {answer}");
+        answer["result"].clone()
+    };
+    let bread = |line: &str, title: &str| {
+        json!({
+            "title": title,
+            "ingredients": [{ "kind": "ingredient", "text": line }],
+            "steps": [{ "kind": "step", "text": "Bake." }],
+        })
+    };
+    let theirs = shelve_recipe(&app, &owner, bread("2 cups flour", "Bread"));
+    let cooking = call(&key, "start_attempt", json!({ "branch_id": theirs }))["id"].clone();
+    call(
+        &key,
+        "set_as_cooked",
+        json!({ "attempt_id": cooking, "as_cooked": bread("2 cups flour", "Loaf") }),
+    );
+    let copy = call(
+        &key,
+        "edit_recipe",
+        json!({ "branch_id": theirs, "title": "My bread" }),
+    )["branch_id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    assert_ne!(copy, theirs, "the reader's save started a Copy");
+    call(
+        &key,
+        "remove_kitchen_member",
+        json!({ "kitchen_id": kitchen, "person_id": reader_id }),
+    );
+
+    let (before, answered) = kept_of(&app, &key, &copy);
+    call(
+        &owner,
+        "set_reading",
+        json!({ "branch_id": theirs, "line_index": 0, "amount": "5", "unit": "cup", "target": "flour" }),
+    );
+    let (after, answers) = kept_of(&app, &key, &copy);
+    assert_ne!(answers, answered, "the As Cooked reads as corrected");
+    assert_ne!(after, before, "and the mark moves with it");
+}
+
 /// A Tag says how many recipes carry it, counted the way the shelf counts
 /// (#104) — so *9 recipes* in Settings and *9 tagged batch cook* on the shelf
 /// are the same nine.
@@ -40190,8 +40677,15 @@ async fn receiving_makes_no_branch_of_your_own_and_changing_it_does() {
         Some(&nadia_key),
         &json!({ "branch_id": pizza_here }).to_string(),
     );
+    // All but its read mark, which says its Thread now names hers (#869).
+    let but_its_mark = |answer: &Value| {
+        let mut recipe = answer["result"].clone();
+        recipe.as_object_mut().unwrap().remove("read_mark");
+        recipe
+    };
     assert_eq!(
-        theirs["result"], before["result"],
+        but_its_mark(&theirs),
+        but_its_mark(&before),
         "the sender's Branch is untouched"
     );
     let (_, copy) = here.post_op(
@@ -50725,6 +51219,8 @@ async fn the_shelf_narrows_to_one_cookbook_and_opens_its_branch() {
         });
         app.post_mcp(&call.to_string(), Some(key)).1["result"].clone()
     };
+    // Asked again, since a Tag and a cooking have moved a read mark (#869).
+    let of_hers = shelf(&app, &stephane, json!({ "cookbook_id": hers }));
     let through_mcp = call(json!({ "cookbook_id": hers }), &stephane);
     assert_eq!(
         through_mcp["structuredContent"]["recipes"],

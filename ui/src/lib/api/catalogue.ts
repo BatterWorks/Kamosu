@@ -1456,6 +1456,7 @@ export type CreateRecipeOutput = {
 	mine: boolean;
 	name: string | null;
 	origin_address: string | null;
+	read_mark: string;
 	related_recipes: {
 		branch_id: string | null;
 		language: string | null;
@@ -1752,6 +1753,7 @@ export type StartVariationOutput = {
 	mine: boolean;
 	name: string | null;
 	origin_address: string | null;
+	read_mark: string;
 	related_recipes: {
 		branch_id: string | null;
 		language: string | null;
@@ -1957,6 +1959,7 @@ export type KeepVersionAsCopyOutput = {
 	mine: boolean;
 	name: string | null;
 	origin_address: string | null;
+	read_mark: string;
 	related_recipes: {
 		branch_id: string | null;
 		language: string | null;
@@ -2253,6 +2256,7 @@ export type StartTranslationOutput = {
 	mine: boolean;
 	name: string | null;
 	origin_address: string | null;
+	read_mark: string;
 	related_recipes: {
 		branch_id: string | null;
 		language: string | null;
@@ -3006,6 +3010,7 @@ export type SearchRecipesOutput = {
 			where: "title" | "tag" | "ingredient" | "step" | "section" | "note" | "attempt";
 		} | null;
 		mine: boolean;
+		read_mark: string;
 		title: string;
 		writes: boolean;
 		yield: {
@@ -3048,6 +3053,7 @@ export type HomeShelvesOutput = {
 				where: "title" | "tag" | "ingredient" | "step" | "section" | "note" | "attempt";
 			} | null;
 			mine: boolean;
+			read_mark: string;
 			title: string;
 			writes: boolean;
 			yield: {
@@ -3166,6 +3172,7 @@ export type GetRecipeOutput = {
 	mine: boolean;
 	name: string | null;
 	origin_address: string | null;
+	read_mark: string;
 	related_recipes: {
 		branch_id: string | null;
 		language: string | null;
@@ -3455,6 +3462,7 @@ export type GetThreadOutput = {
 		} | null;
 	}[];
 	lineage_id: string;
+	read_mark: string;
 	title: string;
 	versions: {
 		branch_id: string;
@@ -5716,6 +5724,7 @@ export type ShoppingBasisOutput = {
 		said: string | null;
 		text: string;
 	}[];
+	read_mark: string;
 	title: string;
 	written_yield: {
 		amount: string;
@@ -14129,6 +14138,9 @@ export const CATALOGUE = [
 						"null"
 					]
 				},
+				"read_mark": {
+					"type": "string"
+				},
 				"related_recipes": {
 					"items": {
 						"additionalProperties": false,
@@ -15025,6 +15037,7 @@ export const CATALOGUE = [
 				"language",
 				"origin_address",
 				"head_version_id",
+				"read_mark",
 				"versions",
 				"translation",
 				"tags",
@@ -15758,6 +15771,9 @@ export const CATALOGUE = [
 						"null"
 					]
 				},
+				"read_mark": {
+					"type": "string"
+				},
 				"related_recipes": {
 					"items": {
 						"additionalProperties": false,
@@ -16654,6 +16670,7 @@ export const CATALOGUE = [
 				"language",
 				"origin_address",
 				"head_version_id",
+				"read_mark",
 				"versions",
 				"translation",
 				"tags",
@@ -16912,6 +16929,9 @@ export const CATALOGUE = [
 						"null"
 					]
 				},
+				"read_mark": {
+					"type": "string"
+				},
 				"related_recipes": {
 					"items": {
 						"additionalProperties": false,
@@ -17808,6 +17828,7 @@ export const CATALOGUE = [
 				"language",
 				"origin_address",
 				"head_version_id",
+				"read_mark",
 				"versions",
 				"translation",
 				"tags",
@@ -18485,6 +18506,9 @@ export const CATALOGUE = [
 						"null"
 					]
 				},
+				"read_mark": {
+					"type": "string"
+				},
 				"related_recipes": {
 					"items": {
 						"additionalProperties": false,
@@ -19381,6 +19405,7 @@ export const CATALOGUE = [
 				"language",
 				"origin_address",
 				"head_version_id",
+				"read_mark",
 				"versions",
 				"translation",
 				"tags",
@@ -22436,6 +22461,10 @@ export const CATALOGUE = [
 								"description": "Whether the reader's own Cookbook holds this Branch, written there or arrived there. Changes made to the Cookbook rather than the recipe, such as putting a Tag on it, are allowed exactly where this is true. Not the same as the `mine` filter on search_recipes, which is a history.",
 								"type": "boolean"
 							},
+							"read_mark": {
+								"description": "Changes whenever get_recipe, get_thread or shopping_basis would answer something new, a corrected Reading included. Each carries the one it was read at.",
+								"type": "string"
+							},
 							"title": {
 								"type": "string"
 							},
@@ -22468,6 +22497,7 @@ export const CATALOGUE = [
 							"branch_id",
 							"head_version_id",
 							"branches",
+							"read_mark",
 							"title",
 							"language",
 							"language_fallback",
@@ -22651,6 +22681,10 @@ export const CATALOGUE = [
 											"description": "Whether the reader's own Cookbook holds this Branch, written there or arrived there. Changes made to the Cookbook rather than the recipe, such as putting a Tag on it, are allowed exactly where this is true. Not the same as the `mine` filter on search_recipes, which is a history.",
 											"type": "boolean"
 										},
+										"read_mark": {
+											"description": "Changes whenever get_recipe, get_thread or shopping_basis would answer something new, a corrected Reading included. Each carries the one it was read at.",
+											"type": "string"
+										},
 										"title": {
 											"type": "string"
 										},
@@ -22683,6 +22717,7 @@ export const CATALOGUE = [
 										"branch_id",
 										"head_version_id",
 										"branches",
+										"read_mark",
 										"title",
 										"language",
 										"language_fallback",
@@ -23171,6 +23206,9 @@ export const CATALOGUE = [
 						"string",
 						"null"
 					]
+				},
+				"read_mark": {
+					"type": "string"
 				},
 				"related_recipes": {
 					"items": {
@@ -24068,6 +24106,7 @@ export const CATALOGUE = [
 				"language",
 				"origin_address",
 				"head_version_id",
+				"read_mark",
 				"versions",
 				"translation",
 				"tags",
@@ -24823,6 +24862,9 @@ export const CATALOGUE = [
 				"lineage_id": {
 					"type": "string"
 				},
+				"read_mark": {
+					"type": "string"
+				},
 				"title": {
 					"type": "string"
 				},
@@ -24902,6 +24944,7 @@ export const CATALOGUE = [
 			},
 			"required": [
 				"lineage_id",
+				"read_mark",
 				"title",
 				"branches",
 				"versions",
@@ -36943,6 +36986,9 @@ export const CATALOGUE = [
 					},
 					"type": "array"
 				},
+				"read_mark": {
+					"type": "string"
+				},
 				"title": {
 					"type": "string"
 				},
@@ -36987,6 +37033,7 @@ export const CATALOGUE = [
 			},
 			"required": [
 				"branch_id",
+				"read_mark",
 				"title",
 				"written_yield",
 				"yield_nouns",

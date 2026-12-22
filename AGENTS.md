@@ -612,6 +612,12 @@ src/core/           the Core, one file per area, all adding to one `Core`:
   reading_again.rs  a Co-author asking for an agent to read a recipe again
                     from its kept Original, a file handed over again, or
                     its Source's link, and whether one can (#272, #273)
+  read_marks.rs     a recipe's read mark: one short value a shelf entry gives
+                    it, and `get_recipe`, `get_thread` and `shopping_basis`
+                    too, by which a phone learns its kept copy is behind.
+                    Worked out from the rows those three read, and stored
+                    nowhere, so a new fact in one of them is added here
+                    (#869)
   readings.rs       Ingredient Lines, Readings, Foods and Food merges
   passkeys.rs       passkeys: signing in with one, adding one after the
                     password, the list a Person keeps, and the address each
