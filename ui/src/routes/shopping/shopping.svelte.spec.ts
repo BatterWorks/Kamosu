@@ -455,6 +455,60 @@ describe('Shopping', () => {
 		});
 	});
 
+	it('doubles a recipe whose Yield is a dozen when 2 is typed (#877)', async () => {
+		const dozen = {
+			written_yield: { amount: 'a dozen', noun: 'cookies' },
+			yield_nouns: { one: 'cookie', many: 'cookies' },
+		};
+		const { kamosu } = show({
+			get_shopping_list: list({ chosen: [chosen(dozen)] }),
+			set_shopping_yield: list({
+				chosen: [chosen({ ...dozen, shopping_yield: { amount: '2', noun: '' } })],
+			}),
+		});
+		await screen.findByText('soy sauce');
+
+		await fireEvent.click(
+			screen.getByRole('button', { name: /How much of Korean Fried Chicken/i }),
+		);
+		await fireEvent.input(screen.getByLabelText('How many'), { target: { value: '2' } });
+		await fireEvent.submit(screen.getByLabelText('How many').closest('form') as HTMLFormElement);
+
+		// 2 cookies of a dozen is no share Kamosu can work out, so the 2 is
+		// twice the recipe, as its own page offers it.
+		expect(kamosu.calls.at(-1)).toEqual({
+			operation: 'set_shopping_yield',
+			input: { branch_id: 'b_chicken', shopping_yield: { amount: '2', noun: '' } },
+		});
+		expect(await screen.findByText('shopping for ×2')).toBeInTheDocument();
+	});
+
+	it.each([
+		{ written: '4', typed: '8' },
+		{ written: '4–6', typed: '6' },
+	])(
+		'keeps the noun of a recipe for $written servings when only $typed is typed (#877)',
+		async ({ written, typed }) => {
+			const servings = { written_yield: { amount: written, noun: 'servings' } };
+			const { kamosu } = show({
+				get_shopping_list: list({ chosen: [chosen(servings)] }),
+				set_shopping_yield: list({ chosen: [chosen(servings)] }),
+			});
+			await screen.findByText('soy sauce');
+
+			await fireEvent.click(
+				screen.getByRole('button', { name: /How much of Korean Fried Chicken/i }),
+			);
+			await fireEvent.input(screen.getByLabelText('How many'), { target: { value: typed } });
+			await fireEvent.submit(screen.getByLabelText('How many').closest('form') as HTMLFormElement);
+
+			expect(kamosu.calls.at(-1)).toEqual({
+				operation: 'set_shopping_yield',
+				input: { branch_id: 'b_chicken', shopping_yield: { amount: typed, noun: 'servings' } },
+			});
+		},
+	);
+
 	it('reads how its Person reads, so the phone adds the list up the same with no network (#746)', async () => {
 		const { kamosu } = show({ get_shopping_list: list() });
 		await screen.findByText('bin bags');
