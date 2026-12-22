@@ -112,6 +112,28 @@ pub fn accented_name<'a>(lists: &'a Words, word: &str) -> Option<&'a str> {
 /// there `1,020 g` is a thousand and twenty grams (#383). A caller that knows
 /// no Language passes [`crate::language::UNKNOWN`].
 pub fn read_line(line: &str, language: &str) -> Option<Reading> {
+    read_with_notes(line, language).0
+}
+
+/// **The first measure's amount alone, where a line's Reading adds a second
+/// to it** (#872): the Reading of `1 lb 8 oz ground beef`, and the `1` its
+/// line writes. Nothing where the Reading holds the amount as one measure.
+pub(crate) fn read_with_first_part(line: &str, language: &str) -> Option<(Reading, String)> {
+    let (reading, notes) = read_with_notes(line, language);
+    reading.zip(notes.first_part)
+}
+
+/// What reading a line found beside its [`Reading`].
+#[derive(Default)]
+struct LineNotes {
+    /// A measure restated after a slash was left out of the Food.
+    restating: bool,
+    /// The first measure's amount, where a second was added to it (#872).
+    first_part: Option<String>,
+}
+
+/// [`read_line`]'s work, with what else it found.
+fn read_with_notes(line: &str, language: &str) -> (Option<Reading>, LineNotes) {
     use unicode_normalization::UnicodeNormalization;
     let lists = words::of(language);
     let opens_with_a_bracket = line.trim_start().starts_with(['(', '[', '{']);
@@ -135,18 +157,21 @@ pub fn read_line(line: &str, language: &str) -> Option<Reading> {
     // there is none, the line is read as written, so `salt/2 tsp pepper`
     // names the Food the cook spelt and not a respaced copy of it (#182).
     let read = match read_split(lists, &slashes_apart(line)) {
-        (reading, true) => reading,
-        _ => read_split(lists, line).0,
+        (reading, notes) if notes.restating => (reading, notes),
+        _ => read_split(lists, line),
     };
     // A measure in brackets is the cook's aside, unless it is the only one
     // the line holds: `Butter (100 g)` is 100 g of butter (#839).
-    if read.as_ref().is_none_or(|reading| reading.amount.is_none())
+    if read
+        .0
+        .as_ref()
+        .is_none_or(|reading| reading.amount.is_none())
         && let Some(measure) =
             measure_in_brackets(lists, &with_line_thousands_read(lists, &original, language))
-        && let (Some(again), _) = read_split(lists, &format!("{measure} {line}"))
+        && let (Some(again), notes) = read_split(lists, &format!("{measure} {line}"))
         && again.amount.is_some()
     {
-        return Some(again);
+        return (Some(again), notes);
     }
     read
 }
@@ -302,9 +327,8 @@ pub fn holds_a_number(line: &str, language: &str) -> bool {
         })
 }
 
-/// [`read_line`]'s work on a line with its brackets gone, and whether a
-/// measure restated after a slash was left out of the Food.
-fn read_split(lists: &Words, line: &str) -> (Option<Reading>, bool) {
+/// [`read_line`]'s work on a line with its brackets gone.
+fn read_split(lists: &Words, line: &str) -> (Option<Reading>, LineNotes) {
     let Some((before, rest)) = at_the_colon(lists, line) else {
         return read_clauses(lists, line);
     };
@@ -475,7 +499,7 @@ fn past_the_colon(lists: &Words, rest: &str) -> PastTheColon {
 }
 
 /// [`read_split`]'s work on a line no colon cuts.
-fn read_clauses(lists: &Words, line: &str) -> (Option<Reading>, bool) {
+fn read_clauses(lists: &Words, line: &str) -> (Option<Reading>, LineNotes) {
     let mut clauses = split_clauses(line).into_iter();
     let head = split_elisions(lists, clauses.next().unwrap_or_default());
     let mut tokens: Vec<&str> = head.split_whitespace().collect();
@@ -490,7 +514,7 @@ fn read_clauses(lists: &Words, line: &str) -> (Option<Reading>, bool) {
         tokens.drain(..taken_from_at(lists, &tokens));
     }
     if tokens.is_empty() {
-        return (None, false);
+        return (None, LineNotes::default());
     }
     stand_the_unit_apart(lists, &mut tokens, 0);
     let pack_restated = drop_the_pack_size(lists, &mut tokens);
@@ -591,7 +615,10 @@ fn read_clauses(lists: &Words, line: &str) -> (Option<Reading>, bool) {
     // Where there is nothing there either, the Reading names no Food rather
     // than promoting the Unit or a describing word into one (ADR 0002).
     let mut named = &rest[unit_taken..];
-    let mut restating = pack_restated;
+    let mut notes = LineNotes {
+        restating: pack_restated,
+        first_part: None,
+    };
     let has_amount_and_unit = reading.amount.is_some() && reading.unit.is_some();
     if has_amount_and_unit {
         let sizes_containers = reading
@@ -600,24 +627,48 @@ fn read_clauses(lists: &Words, line: &str) -> (Option<Reading>, bool) {
             .and_then(|unit| lists.unit(unit))
             .is_some_and(units::sizes_containers);
         // The last Unit said, which a measure adding to it follows (#840).
-        let mut last_unit = reading.unit.as_deref().and_then(|unit| lists.unit(unit));
+        let first_unit = reading.unit.as_deref().and_then(|unit| lists.unit(unit));
+        let mut last_unit = first_unit;
+        // What adds to the amount itself, in the base of its Unit's family
+        // (#872). With nothing joining it, a measure after a restatement adds
+        // to that instead, the `5oz` of `1.5kg/3lb 5oz`.
+        let mut added = 0.0;
+        let mut after_a_restatement = false;
+        let mut sizes_a_container = false;
         // A measure restated may stand before the container or after it.
         loop {
             if let Some(taken) = restated(lists, named) {
                 last_unit = unit_ending(lists, &named[..taken]).or(last_unit);
                 named = &named[taken..];
-                restating = true;
+                notes.restating = true;
+                after_a_restatement = true;
             } else if let Some(first) = last_unit
-                && let Some(taken) = added_measure(lists, named, first)
+                && let Some(more) = added_measure(lists, named, first).or_else(|| {
+                    // `1 cup/120 g plus 2 tablespoons` adds to the cup.
+                    added_measure(lists, named, first_unit?).filter(|more| more.joined)
+                })
             {
                 // `1 lb 8 oz ground beef` and `3lb 5oz pork belly` name
                 // ground beef and pork belly (#840).
-                named = &named[taken..];
+                named = &named[more.words..];
+                if more.joined || !after_a_restatement {
+                    added += more.base;
+                }
             } else if sizes_containers && let Some(inside) = past_a_container(lists, named) {
                 named = inside;
+                // A size in two parts is the container's (#708).
+                sizes_a_container = true;
             } else {
                 break;
             }
+        }
+        if added > 0.0
+            && !sizes_a_container
+            && let Some(first_unit) = first_unit
+            && let Some(first) = reading.amount.as_deref().and_then(units::parse_amount)
+        {
+            let whole = units::whole_written(first, added, first_unit);
+            notes.first_part = reading.amount.replace(whole);
         }
     }
     let measured = reading.amount.is_some() || reading.unit.is_some();
@@ -637,7 +688,7 @@ fn read_clauses(lists: &Words, line: &str) -> (Option<Reading>, bool) {
     } else {
         None
     };
-    (reading.is_something().then_some(reading), restating)
+    (reading.is_something().then_some(reading), notes)
 }
 
 /// **Where a measure written after the Food begins**, in `Pâtes orzo 200 g`
@@ -1079,10 +1130,19 @@ fn restated(lists: &Words, words: &[&str]) -> Option<usize> {
     (unit > 0).then_some(1 + amount + unit)
 }
 
-/// **How many words a measure adding to the one before it takes** (#840):
+/// A measure adding to the one before it, as [`units::AddedOn`] is in a line's
+/// text: how many words it takes, what it adds in the base of its family, and
+/// whether a word or `+` joins it.
+struct AddedWords {
+    words: usize,
+    base: f64,
+    joined: bool,
+}
+
+/// **A measure adding to the one before it** (#840):
 /// `plus 2 tablespoons` after `1 cup`, `+ 2 tbsp`, or `8 oz` after `1 lb`,
 /// as [`units::added_on`] reads it in a scaled line.
-fn added_measure(lists: &Words, words: &[&str], first: &units::Unit) -> Option<usize> {
+fn added_measure(lists: &Words, words: &[&str], first: &units::Unit) -> Option<AddedWords> {
     let joined = words.first().is_some_and(|word| {
         *word == "+" || word.starts_with(char::is_alphabetic) && lists.measure_adds.has(word)
     });
@@ -1101,9 +1161,12 @@ fn added_measure(lists: &Words, words: &[&str], first: &units::Unit) -> Option<u
         }
     };
     let second = lists.unit(&unit)?;
-    (units::parse_amount(&amount).is_some_and(|quantity| quantity > 0.0)
-        && units::adds_to(first, second, joined))
-    .then_some(usize::from(joined) + taken)
+    let quantity = units::parse_amount(&amount).filter(|quantity| *quantity > 0.0)?;
+    units::adds_to(first, second, joined).then(|| AddedWords {
+        words: usize::from(joined) + taken,
+        base: quantity * second.base,
+        joined,
+    })
 }
 
 /// The Unit of the closed set a run of words ends with: the `lb` of `/ 3lb`
@@ -2124,6 +2187,30 @@ pub fn amounts_in_step(text: &str, language: &str) -> Vec<StepAmount> {
         }
     }
     found
+}
+
+/// **[`amounts_in_step`], each in two parts taken as one** (#872): `1 lb 8 oz
+/// ground beef` is 1.5 `lb` of ground beef, as [`read_line`] reads it. For
+/// matching a Step's amount to an Ingredient Line's; what a Step shows beside
+/// its text still stands after each part.
+pub fn whole_amounts_in_step(text: &str, language: &str) -> Vec<StepAmount> {
+    let lists = words::of(language);
+    let mut whole: Vec<StepAmount> = Vec::new();
+    for mut amount in amounts_in_step(text, language) {
+        if whole.last().is_some_and(|last| amount.start < last.end) {
+            continue;
+        }
+        if let Some(unit) = lists.unit(&amount.unit)
+            && let Some(first) = units::parse_amount(&amount.amount)
+            && let Some(added) = units::all_added_on(&text[amount.end..], language, unit)
+        {
+            amount.end += added.end;
+            amount.amount = units::whole_written(first, added.base, unit);
+            amount.food = food_after(lists, &text[amount.end..]);
+        }
+        whole.push(amount);
+    }
+    whole
 }
 
 /// Each whitespace-separated word of `text`, with where it starts and ends.
@@ -4978,6 +5065,79 @@ mod tests {
             read("un peu de sel : 2 g"),
             parts(Some("2"), Some("g"), Some("sel"))
         );
+    }
+
+    /// A measure that adds to the first is part of the amount, said in the
+    /// first measure's Unit (#872).
+    #[test]
+    fn a_measure_in_two_parts_reads_as_its_whole() {
+        for (line, language, amount, unit, food) in [
+            ("1 lb 8 oz ground beef", "en", "1.5", "lb", "ground beef"),
+            ("1lb 8oz ground beef", "en", "1.5", "lb", "ground beef"),
+            (
+                "1 cup plus 2 tablespoons flour",
+                "en",
+                "1.125",
+                "cup",
+                "flour",
+            ),
+            ("1 cup + 2 tbsp sugar", "en", "1.125", "cup", "sugar"),
+            ("1 1/2 cups plus 2 tbsp milk", "en", "1.625", "cups", "milk"),
+            ("one cup plus 2 tbsp milk", "en", "1.125", "cup", "milk"),
+            (
+                "1 cup plus 1 tbsp plus 1 tbsp milk",
+                "en",
+                "1.125",
+                "cup",
+                "milk",
+            ),
+            // Each part said again in grams, in brackets.
+            (
+                "1 cup (120 g) plus 2 tbsp (15 g) flour",
+                "en",
+                "1.125",
+                "cup",
+                "flour",
+            ),
+            ("1 kg et 250 g de farine", "fr", "1.25", "kg", "farine"),
+            // The ounces add to the pounds, which only restate the kilograms.
+            ("1.5kg/3lb 5oz pork belly", "en", "1.5", "kg", "pork belly"),
+            // A container's size stays as written (#708).
+            ("1 lb 8 oz jar passata", "en", "1", "lb", "passata"),
+            ("1 lb 8 oz large jar passata", "en", "1", "lb", "passata"),
+            (
+                "1 lb 8 oz jar plus 2 oz passata",
+                "en",
+                "1",
+                "lb",
+                "passata",
+            ),
+            // Restated after a slash, and joined to the amount by a word.
+            (
+                "1 cup/240 ml plus 2 tablespoons/30 ml milk",
+                "en",
+                "1.125",
+                "cup",
+                "milk",
+            ),
+            (
+                "1 cup/120 g plus 2 tablespoons/15 g flour",
+                "en",
+                "1.125",
+                "cup",
+                "flour",
+            ),
+            // A third is a fraction, as a cook writes it.
+            ("2 tbsp plus 1 tsp sugar", "en", "2 1/3", "tbsp", "sugar"),
+            // A range has no one amount to add to.
+            ("1-2 cups plus 2 tbsp milk", "en", "1-2", "cups", "milk"),
+        ] {
+            assert_eq!(
+                in_language(line, language),
+                Some((Some(amount.into()), Some(unit.into()), Some(food.into()))),
+                "{line}"
+            );
+        }
     }
 
     /// A Dutch line's Reading, as its three parts.

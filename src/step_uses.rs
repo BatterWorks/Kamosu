@@ -836,7 +836,7 @@ pub fn step_uses(
             }
             let text = row["text"].as_str()?;
             let measures: Vec<StepMeasure> =
-                reading::amounts_in_step(text, language.unwrap_or(UNKNOWN))
+                reading::whole_amounts_in_step(text, language.unwrap_or(UNKNOWN))
                     .into_iter()
                     .map(|amount| StepMeasure {
                         food: amount
@@ -2456,6 +2456,39 @@ mod tests {
                 ]
             ),
             [step(&[1, 2])],
+        );
+    }
+
+    /// A Step writing a line's amount in the same two parts shows that line,
+    /// and not the one holding a part of it (#872).
+    #[test]
+    fn a_step_writing_an_amount_in_two_parts_shows_that_line() {
+        assert_eq!(
+            uses_measured(
+                Some("en"),
+                &[
+                    "Brown 1 lb 8 oz ground beef.",
+                    "Whisk 1 cup plus 2 tablespoons flour into the milk.",
+                    "Dust with 2 tablespoons flour.",
+                ],
+                &[
+                    ("8", "oz", "ground beef"),
+                    ("1.5", "lb", "ground beef"),
+                    ("2", "tablespoons", "flour"),
+                    ("1.125", "cup", "flour"),
+                    ("1", "cup", "milk"),
+                ]
+            ),
+            [step(&[1]), step(&[3, 4]), step(&[2])],
+        );
+        // A container's size is its first part, on the line and in the Step.
+        assert_eq!(
+            uses_measured(
+                Some("en"),
+                &["Pour in the 1 lb 8 oz jar passata."],
+                &[("2", "tbsp", "passata"), ("1", "lb", "passata")]
+            ),
+            [step(&[1])],
         );
     }
 

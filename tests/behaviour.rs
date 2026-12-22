@@ -35082,6 +35082,111 @@ async fn a_line_counted_in_recipes_unfolds_the_whole_recipe() {
     );
 }
 
+/// **A line measured in two parts counts whole** (#872): `1 lb 8 oz` is a
+/// pound and a half on the Shopping List, as a share of a Component, and at
+/// another Yield, where the line says it once. A line saved while the reader
+/// took the first part alone takes the whole when every line is read again.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_line_measured_in_two_parts_counts_whole() {
+    let app = support::spawn_app();
+    let (key, _) = operator_with_kitchen(&app);
+    let post = |name: &str, input: Value| {
+        let (status, answer) = app.post_op(name, Some(&key), &input.to_string());
+        assert_eq!(status, 200, "{name}: {answer}");
+        answer["result"].clone()
+    };
+    let (chili, _) = recipe_with(
+        &app,
+        &key,
+        "Chili",
+        Some(("4", "servings")),
+        json!([{ "kind": "ingredient", "text": "1 lb 8 oz ground beef" }]),
+        json!([]),
+    );
+    let (_dough, dough_lineage) = recipe_with(
+        &app,
+        &key,
+        "Dough",
+        Some(("3", "lb")),
+        json!([{ "kind": "ingredient", "text": "2 lb flour" }]),
+        json!([]),
+    );
+    let reading = || {
+        let read = post("get_recipe", json!({ "branch_id": chili }));
+        read["versions"].as_array().unwrap().last().unwrap()["readings"][0].clone()
+    };
+    let whole =
+        json!({ "amount": "1.5", "unit": "lb", "target": "ground beef", "lineage_id": null });
+    assert_eq!(reading(), whole);
+
+    // Stored by the reader before this, and read again.
+    post(
+        "set_reading",
+        json!({
+            "branch_id": chili, "line_index": 0,
+            "amount": "1", "unit": "lb", "target": "ground beef",
+        }),
+    );
+    as_if_the_reader_wrote(&app, &chili, 0);
+    assert_eq!(reading()["amount"], "1");
+    let (ids_before, _) = version_ids_and_mismatches(&app);
+    let asked = post("reread_ingredient_lines", json!({}));
+    let job_id = asked["job_id"].as_str().expect("a job id");
+    let finished = support::wait_terminal(&app, Some(&key), job_id);
+    assert_eq!(finished["status"], "completed", "{finished}");
+    assert_eq!(reading(), whole);
+    let (ids_after, mismatched) = version_ids_and_mismatches(&app);
+    assert_eq!((ids_after, mismatched), (ids_before, 0), "no id moved");
+
+    // On the Shopping List, for an American and a metric reader.
+    post("add_to_shopping_list", json!({ "branch_id": chili }));
+    for (measures, says) in [("us", "1½ lb"), ("metric", "about 680 g")] {
+        post(
+            "set_reading_preferences",
+            json!({ "reading_language": "en", "reading_measures": measures }),
+        );
+        let list = post("get_shopping_list", json!({}));
+        assert!(list.to_string().contains(says), "{measures}: {list}");
+    }
+
+    // At twice the Yield, said once.
+    post(
+        "set_reading_preferences",
+        json!({ "reading_language": "en", "reading_measures": "us" }),
+    );
+    let doubled = post(
+        "get_recipe",
+        json!({ "branch_id": chili, "wanted_yield": { "amount": "8", "noun": "servings" } }),
+    );
+    assert_eq!(
+        doubled["versions"].as_array().unwrap().last().unwrap()["measured"]["ingredients"][0],
+        "3 lb ground beef",
+        "{doubled}"
+    );
+
+    // As a Component: a pound and a half of three pounds is half.
+    let (pie, _) = recipe_with(
+        &app,
+        &key,
+        "Pie",
+        Some(("1", "pie")),
+        json!([{ "kind": "ingredient", "text": "1 lb 8 oz dough" }]),
+        json!([]),
+    );
+    let read = post("get_recipe", json!({ "branch_id": pie }));
+    let read = &read["versions"].as_array().unwrap().last().unwrap()["readings"][0];
+    make_component(
+        &app,
+        &key,
+        &pie,
+        0,
+        read["amount"].as_str(),
+        read["unit"].as_str(),
+        &dough_lineage,
+    );
+    assert_eq!(components_of(&app, &key, &pie)[0]["share"], json!(0.5));
+}
+
 /// **A cycle is never refused; unfolding stops at the first repeat and says
 /// so** (ADR 0008).
 ///
