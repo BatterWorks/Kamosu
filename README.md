@@ -159,7 +159,17 @@ curl -fsSLO https://raw.githubusercontent.com/BatterWorks/Kamosu/main/docker-com
 docker compose up -d
 ```
 
-Or with Podman:
+Or with Podman. With rootless Podman, run these two first, or Kamosu can stop
+when you log out and stays off after the machine restarts:
+
+```sh
+loginctl enable-linger "$USER"
+systemctl --user enable --now podman-restart.service
+```
+
+With Podman run as root, run
+`sudo systemctl enable --now podman-restart.service` instead. Then, rootless or
+not:
 
 ```sh
 podman run -d --name kamosu --restart always \
@@ -167,9 +177,7 @@ podman run -d --name kamosu --restart always \
 ```
 
 On Fedora, RHEL and other systems with SELinux, write the folder as
-`-v ./kamosu-data:/data:Z`. Rootless Podman starts nothing again after
-the machine restarts until you ask it to: step 3 of the install page says
-how.
+`-v ./kamosu-data:/data:Z`.
 
 Open `http://localhost:5266` and create the first account. **The first person
 to open Kamosu becomes its Operator**, the account that runs it and invites

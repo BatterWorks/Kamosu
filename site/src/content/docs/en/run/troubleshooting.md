@@ -24,6 +24,7 @@ docker logs kamosu
 | `NEWER than what this Kamosu understands` | The folder was opened by a newer release than this image | Run the newer image. Never run an older one on that folder |
 | `migration … failed` | A change to the database could not be made, and nothing was changed | Go back to the release before, as [Upgrading](/en/run/upgrading/#going-back-to-the-release-before) says, and report it with the log |
 | `curl` answers `Connection refused` | Kamosu is not running | `docker ps -a`: `Restarting` or `Exited` means it stopped, and `docker logs kamosu` says why |
+| Kamosu stops soon after you log out, with rootless Podman | Linger is off, so the machine ends what you started when you log out | Run the first two commands under [With Podman](/en/run/install/#with-podman) on the install page, then `podman start kamosu`. With a Runner, start its three too: `podman start kamosu-agent-fence kamosu-agent kamosu-runner` |
 | Nothing comes back after the machine restarts, with rootless Podman | Podman starts again only containers with `--restart always`, and only with its restart service on | Turn it on as [the install page](/en/run/install/#with-podman) shows |
 
 ## Signing in

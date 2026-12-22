@@ -89,14 +89,16 @@ never runs it):
 podman unshare chown 65532:65532 kamosu-data
 ```
 
-**You should see** nothing: both commands are silent when they work.
+**You should see** nothing, or, right after Podman was installed, the warnings
+below.
 
 > [!NOTE]
 > Right after Podman is installed, every `podman` command over SSH can print
-> warnings about the cgroup manager and the session bus, such as
-> `Failed to add pause process to systemd sandbox cgroup`, `podman logs`
-> included. They are harmless, and the command still worked. They stop once
-> you log out and back in.
+> warnings, `podman logs` included, such as `The cgroupv2 manager is set to
+> systemd but there is no systemd user session available` and `Failed to add
+> pause process to systemd sandbox cgroup`. They are harmless, and the command
+> still worked. Some suggest `loginctl enable-linger`, which step 3 runs. They
+> stop once the machine has restarted.
 
 ## 3. Start Kamosu
 
@@ -128,6 +130,35 @@ digits: the new container's id.
 
 ### With Podman
 
+With rootless Podman, run these two first. Without them, the machine can stop
+Kamosu about ten seconds after you log out, and does not start it again after
+a restart:
+
+```sh
+loginctl enable-linger "$USER"
+systemctl --user enable --now podman-restart.service
+```
+
+The first, called *linger*, keeps what you started running once you log out.
+The second starts your containers again after a restart, but only those
+started with `--restart always`, as the command below is.
+
+**You should see** one line, `Created symlink …`, or nothing if the service
+was on already. `loginctl show-user "$USER" -p Linger` then answers
+`Linger=yes`.
+
+**If you see something else:**
+
+- `Linger=no`: run `sudo loginctl enable-linger "$USER"`.
+- `Failed to connect to user scope bus`, or to `bus`: you became this user
+  with `su` or `sudo`. Run `export XDG_RUNTIME_DIR=/run/user/$(id -u)`, then
+  the second command again.
+
+With Podman run as root, run this one instead, so Kamosu starts again after a
+restart: `sudo systemctl enable --now podman-restart.service`.
+
+Then start Kamosu, with `sudo` in front if you run Podman as root:
+
 ```sh
 podman run -d --name kamosu --restart always \
   -v ./kamosu-data:/data -p 5266:5266 docker.io/battermanz/kamosu:latest
@@ -139,20 +170,10 @@ podman run -d --name kamosu --restart always \
 > On Fedora, RHEL and other systems with SELinux, write the folder as
 > `-v ./kamosu-data:/data:Z` instead, or Kamosu cannot open it.
 
-Rootless Podman starts nothing again after the machine restarts unless you
-ask it to. Its restart service brings back only containers started with
-`--restart always`, as the command above is. To have Kamosu come back after a
-reboot:
-
-```sh
-systemctl --user enable --now podman-restart.service
-loginctl enable-linger "$USER"
-```
-
-**You should see** one line, `Created symlink …`, and
-`loginctl show-user "$USER" -p Linger` then answers `Linger=yes`. After a restart, check Kamosu with step 4's `curl`. If
-it does not answer, `podman inspect kamosu --format '{{.HostConfig.RestartPolicy.Name}}'`
-must say `always`; `podman update --restart always kamosu` sets it.
+After a restart of the machine, check Kamosu with step 4's `curl`. If it does
+not answer, `podman inspect kamosu --format '{{.HostConfig.RestartPolicy.Name}}'`
+must say `always`. If it says anything else, run `podman rm -f kamosu`, which
+keeps the data folder, and start Kamosu again with the command above.
 
 ## 4. Check that it answers
 

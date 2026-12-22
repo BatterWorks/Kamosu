@@ -67,6 +67,21 @@ and `:Z` on the folder if your system needs it.
 
 ### With Podman
 
+With rootless Podman, check first that Kamosu will keep running once you log
+out, and start again after a restart:
+
+```sh
+loginctl show-user "$USER" -p Linger
+systemctl --user is-enabled podman-restart.service
+```
+
+**You should see** `Linger=yes`, then `enabled`. **If you see `Linger=no` or
+`disabled`**, run the first two commands under
+[With Podman](/en/run/install/#with-podman) on the install page, then come
+back.
+
+Then, rootless or not:
+
 ```sh
 podman pull docker.io/battermanz/kamosu:latest
 podman rm -f kamosu
