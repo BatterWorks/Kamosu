@@ -638,6 +638,15 @@ fn mentions_of(lists: &Words, line: &Line, step: &[Word], language: Option<&str>
         };
         for start in 0..step.len().saturating_sub(run.words.len() - 1) {
             let there = &step[start..start + run.words.len()];
+            // The words first: nearly every place in a Step fails here, and
+            // what is asked below looks words up in many lists (#890).
+            if !there
+                .iter()
+                .zip(&run.words)
+                .all(|(word, want)| same(&word.text, want))
+            {
+                continue;
+            }
             // A Step's word that names nothing alone is no part of a name
             // either, though its plural is: *the green portion* is no
             // *mustard greens* (#697).
@@ -668,13 +677,7 @@ fn mentions_of(lists: &Words, line: &Line, step: &[Word], language: Option<&str>
                     Some("en" | "nl") => before(),
                     _ => before() || after(),
                 };
-            if !names_nothing
-                && !another_kind
-                && there
-                    .iter()
-                    .zip(&run.words)
-                    .all(|(word, want)| same(&word.text, want))
-            {
+            if !names_nothing && !another_kind {
                 found.push(Mention {
                     line: line.index,
                     start,
@@ -2054,6 +2057,19 @@ mod tests {
         "Carefully transfer to a wire rack and allow to cool completely before slicing.",
         "Garnish with shredded coconut.",
     ];
+
+    /// Linking a recipe's Steps looks words up in the word lists a bounded
+    /// number of times. It ran to hundreds of thousands on an ordinary recipe,
+    /// each folding its word again, and one read of it took seconds in a
+    /// debug build (#890). This recipe takes about 1,700 folds, and took
+    /// 22,000 with only the order of the questions in `mentions_of` undone.
+    #[test]
+    fn linking_a_recipe_folds_a_bounded_number_of_words() {
+        let before = words::FOLDS.get();
+        uses_in(Some("en"), CAKE_STEPS, CAKE_TARGETS);
+        let folds = words::FOLDS.get() - before;
+        assert!(folds < 10_000, "{folds} folds");
+    }
 
     #[test]
     fn a_step_links_an_ingredient_by_the_short_name_the_recipe_uses_for_it() {
