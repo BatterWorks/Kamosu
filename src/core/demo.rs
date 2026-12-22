@@ -666,7 +666,7 @@ impl Core {
                 "Many people are arriving at this demo at once. Try again in a moment.",
             ));
         }
-        let session = self.mint_session(&person_id, session_name, "demo")?;
+        let session = self.mint_session(&person_id, session_name, "demo", |_| Ok(()))?;
         Ok(
             json!({ "session_id": session.id, "person_id": person_id, "_session_secret": session.secret }),
         )

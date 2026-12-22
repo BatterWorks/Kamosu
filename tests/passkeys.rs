@@ -590,6 +590,13 @@ async fn a_recovery_ends_every_passkey_whoever_added_it() {
     let login = json!({ "name": "Camille", "password": PASSWORD, "session_name": "not theirs" });
     let intruder =
         support::session_cookie_secret(&app.post_auth_response("/auth/login", &login.to_string()));
+    // They begin another first, and finish it on a call let in just before
+    // the recovery (#919). First, because every device here makes the one
+    // credential id, which is refused once a passkey holds it.
+    let begin = json!({ "password": PASSWORD }).to_string();
+    let (_, begun) = app.post_op("start_adding_passkey", Some(&intruder), &begin);
+    let another = a_device().make(ADDRESS, &begun["result"]["options"]);
+    let let_in = app.core.authenticate(Some(&intruder)).expect("let in");
     let mut device = a_device();
     add_a_passkey(&app, &intruder, &mut device);
     drop(joined);
@@ -614,6 +621,16 @@ async fn a_recovery_ends_every_passkey_whoever_added_it() {
     assert_eq!(
         status, 401,
         "the intruder's passkey signs in no more: {body}"
+    );
+    let ceremony = begun["result"]["ceremony_id"].as_str().expect("begun");
+    let refused = app
+        .core
+        .finish_adding_passkey(&let_in, ceremony, &another, "theirs")
+        .expect_err("the Session it was begun on has ended");
+    assert_eq!(
+        refused.kind,
+        kamosu::core::ErrorKind::Unauthorized,
+        "{refused}"
     );
     let (_, listed) = app.post_op("list_passkeys", Some(&camille), "{}");
     assert_eq!(listed["result"]["passkeys"], json!([]), "{listed}");

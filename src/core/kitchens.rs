@@ -82,13 +82,15 @@ impl Core {
     /// Kitchen. The raw Secret is returned once and stored only as its hash.
     pub fn invite_to_kitchen(
         &self,
-        person_id: &str,
+        by: &Caller,
         kitchen_id: &str,
     ) -> Result<(String, String), OpError> {
+        let person_id = &by.person_id;
         let secret = generate_secret();
         let hash = hash_secret(&secret);
         let id = new_id("ki");
         self.db().with_conn(|conn| {
+            ensure_still_signed_in(conn, by)?;
             ensure_member(conn, kitchen_id, person_id)?;
             conn.execute(
                 "INSERT INTO kitchen_invites (id, secret_hash, kitchen_id, created_by) VALUES (?1, ?2, ?3, ?4)",
@@ -147,9 +149,11 @@ impl Core {
     /// Open a Kitchen Invite: the Person presenting it joins the Kitchen, and
     /// the Invite is spent. Already being a member is not an error — the
     /// Invite is still spent, and the Kitchen is simply handed back.
-    pub fn accept_kitchen_invite(&self, person_id: &str, secret: &str) -> Result<Value, OpError> {
+    pub fn accept_kitchen_invite(&self, by: &Caller, secret: &str) -> Result<Value, OpError> {
+        let person_id = &by.person_id;
         let hash = hash_secret(secret);
         self.db().with_conn(|conn| {
+            ensure_still_signed_in(conn, by)?;
             let (invite_id, kitchen_id): (String, String) = conn
                 .query_row(
                     "SELECT id, kitchen_id FROM kitchen_invites \
@@ -423,8 +427,8 @@ fn leaving(
 
 /// End the Kitchen Invites a Person minted that nobody has opened (#858):
 /// those into `kitchen_id` when they leave it, or every one when their
-/// account ends. Otherwise whoever held the link, the one removed among them,
-/// could still walk in.
+/// account ends or is recovered (#919). Otherwise whoever held the link, the
+/// one removed among them, could still walk in.
 pub(super) fn end_kitchen_invites_of(
     conn: &Connection,
     person_id: &str,

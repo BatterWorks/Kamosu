@@ -23,6 +23,7 @@ impl Core {
         let secret = generate_secret();
         let id = new_id("cl");
         let (made_at, ended_before) = self.db().with_conn(|conn| {
+            ensure_still_signed_in(conn, caller)?;
             let ended_before = end_live(conn, person_id)?;
             conn.execute(
                 "INSERT INTO calendar_links (id, person_id, secret_hash) VALUES (?1, ?2, ?3)",

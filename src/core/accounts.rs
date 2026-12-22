@@ -24,17 +24,40 @@ pub struct AccessKey {
 }
 
 /// Which of the three kinds of Access Key is minted (ADR 0055).
-enum KeyKind {
-    Ordinary { read_only: bool },
-    Operator { read_only: bool },
-    AddOnly { everything_to_agent: bool },
+pub enum KeyKind {
+    Ordinary {
+        read_only: bool,
+    },
+    /// Carries its Person's powers as an Operator for as long as they are one
+    /// (#369).
+    Operator {
+        read_only: bool,
+    },
+    /// The key a phone's Shortcut carries, which may add a recipe with
+    /// `add_this`, stage the files it reads and read a Job as its Person may,
+    /// and nothing else. It keeps whether what it adds goes to the agent
+    /// every time.
+    AddOnly {
+        everything_to_agent: bool,
+    },
 }
 
 impl Core {
+    /// Mint an Access Key for the caller, as they asked at a Door. The raw
+    /// Secret is returned once and stored only as its hash. `by` is the
+    /// Credential that minted it, which every Operator's Security Record
+    /// names for an Operator key (#371).
+    pub fn mint_own_key(
+        &self,
+        by: &Caller,
+        key_name: &str,
+        kind: KeyKind,
+    ) -> Result<AccessKey, OpError> {
+        self.mint_key(Some(by), &by.person_id, key_name, kind)
+    }
+
     /// Mint an Access Key for a Person, one that acts as an ordinary Person
-    /// whoever they are. Plumbing beneath both Doors and the terminal —
-    /// obtaining a Credential is not an Operation. The raw Secret is returned
-    /// once and stored only as its hash.
+    /// whoever they are. Plumbing, for what asks through no Door.
     pub fn mint_access_key(
         &self,
         person_id: &str,
@@ -44,38 +67,15 @@ impl Core {
         self.mint_key(None, person_id, key_name, KeyKind::Ordinary { read_only })
     }
 
-    /// Mint an Add-only key (ADR 0055): the key a phone's Shortcut carries,
-    /// which may add a recipe with `add_this`, stage the files it reads and
-    /// read a Job as its Person may, and nothing else. It keeps whether
-    /// what it adds goes to the agent every time.
-    pub fn mint_add_only_key(
-        &self,
-        person_id: &str,
-        key_name: &str,
-        everything_to_agent: bool,
-    ) -> Result<AccessKey, OpError> {
-        self.mint_key(
-            None,
-            person_id,
-            key_name,
-            KeyKind::AddOnly {
-                everything_to_agent,
-            },
-        )
-    }
-
-    /// Mint an Operator key: an Access Key that carries its Person's powers as
-    /// an Operator for as long as they are one (#369). Refused for a Person who
-    /// is not an Operator now. `by` is the Credential that minted it, which
-    /// every Operator's Security Record names (#371); nobody for plumbing.
+    /// The same for an Operator key. Refused for a Person who is not an
+    /// Operator now.
     pub fn mint_operator_key(
         &self,
-        by: Option<&Caller>,
         person_id: &str,
         key_name: &str,
         read_only: bool,
     ) -> Result<AccessKey, OpError> {
-        self.mint_key(by, person_id, key_name, KeyKind::Operator { read_only })
+        self.mint_key(None, person_id, key_name, KeyKind::Operator { read_only })
     }
 
     fn mint_key(
@@ -97,6 +97,9 @@ impl Core {
         let hash = hash_secret(&secret);
         let id = new_id("ak");
         self.db().with_conn(|conn| {
+            if let Some(by) = by {
+                ensure_still_signed_in(conn, by)?;
+            }
             let is_operator: Option<bool> = conn
                 .query_row("SELECT is_operator FROM people WHERE id = ?1", params![person_id], |r| r.get(0))
                 .optional()
@@ -345,9 +348,10 @@ impl Core {
             what_counts(password),
             person.as_ref().map(|(_, hash)| hash.as_str()),
         ))?;
-        let Some((person_id, _)) = person.filter(|_| verified) else {
+        let no_match = || OpError::unauthorized("that name and password do not match");
+        let Some((person_id, password_hash)) = person.filter(|_| verified) else {
             turn.missed(self.record_login_failure(name)?);
-            return Err(OpError::unauthorized("that name and password do not match"));
+            return Err(no_match());
         };
         self.db().with_conn(|conn| {
             conn.execute("DELETE FROM login_failures WHERE name = ?1", params![name])
@@ -355,7 +359,14 @@ impl Core {
             Ok(())
         })?;
         turn.matched();
-        let session = self.mint_session(&person_id, session_name, "password")?;
+        // The password checked may have been replaced since, as a recovery
+        // replaces one somebody else learned, or the account ended (#919).
+        let session = self.mint_session(&person_id, session_name, "password", |conn| {
+            if !password_still_opens(conn, &person_id, &password_hash)? {
+                return Err(no_match());
+            }
+            Ok(())
+        })?;
         Ok(
             json!({ "session_id": session.id, "person_id": person_id, "_session_secret": session.secret }),
         )
@@ -540,16 +551,21 @@ impl Core {
     }
 
     /// Mint the Session a sign-in unlocks, and note it in the Security
-    /// Record with `how` it was signed in: `password` or `passkey`.
+    /// Record with `how` it was signed in: `password`, `passkey` or `demo`.
+    /// `still_opens` runs in the same step, and refuses where what was
+    /// presented opens the account no longer (#919). It may write there too,
+    /// as a passkey notes its use.
     pub(super) fn mint_session(
         &self,
         person_id: &str,
         name: &str,
         how: &str,
+        still_opens: impl FnOnce(&Connection) -> Result<(), OpError>,
     ) -> Result<Session, OpError> {
         let secret = generate_secret();
         let id = new_id("s");
         self.db().with_conn(|conn| {
+            still_opens(conn)?;
             conn.execute(
                 "INSERT INTO sessions (id, secret_hash, person_id, name) VALUES (?1, ?2, ?3, ?4)",
                 params![id, hash_secret(&secret), person_id, name],
@@ -621,6 +637,9 @@ impl Core {
             conn.execute_batch("BEGIN IMMEDIATE")
                 .map_err(|e| OpError::internal(e.to_string()))?;
             let result = (|| -> Result<(usize, usize), OpError> {
+                // Otherwise whoever held the old password could set theirs
+                // over the one a recovery just chose (#919).
+                ensure_still_signed_in(conn, caller)?;
                 conn.execute(
                     "UPDATE people SET password_hash = ?1 WHERE id = ?2",
                     params![password_hash, caller.person_id],
@@ -992,6 +1011,10 @@ impl Core {
                 // with the old password (#913). Before the line below, which
                 // ends one made for this account with nothing noted.
                 let ended_links = end_links_made_by(conn, &person_id)?;
+                // Nor sees or joins what they cook from through an Invite made
+                // with it (#919).
+                end_kitchen_invites_of(conn, &person_id, None)?;
+                end_cookbook_invites_of(conn, &person_id)?;
                 // Nor can an older link take the account back over (#535).
                 end_recovery_links_of(conn, &person_id)?;
                 conn.execute("UPDATE people SET password_hash=?1 WHERE id=?2",params![password_hash,person_id]).map_err(|e| OpError::internal(e.to_string()))?;
@@ -1076,6 +1099,7 @@ impl Core {
             conn.execute_batch("BEGIN IMMEDIATE")
                 .map_err(|e| OpError::internal(e.to_string()))?;
             let result = (|| -> Result<Value, OpError> {
+                ensure_maker_still_may(conn, Some(by))?;
                 let person_id = undeleted_person_named(conn, name)?;
                 if !is_operator {
                     ensure_an_operator_remains(conn, &person_id, name, "standing them down")?;
@@ -1155,6 +1179,8 @@ impl Core {
         let (person_id, ended_runner_keys, ended_links) = self.db().with_conn(|conn| {
             conn.execute_batch("BEGIN IMMEDIATE").map_err(|e| OpError::internal(e.to_string()))?;
             let result = (|| -> Result<(String, Vec<String>, Vec<EndedLink>), OpError> {
+                // An account's end may let a waiting join go ahead (#919).
+                ensure_maker_still_may(conn, Some(by))?;
                 // #101: a deleted namesake may share this Name, so the Person
                 // is found once and every write below is keyed on their id.
                 let person_id = undeleted_person_named(conn, name)?;
@@ -1241,6 +1267,7 @@ impl Core {
     pub fn enable_account(&self, by: &Caller, name: &str) -> Result<(), OpError> {
         let name = required_text(name, "name")?;
         let enabled = self.db().with_conn(|conn| {
+            ensure_maker_still_may(conn, Some(by))?;
             let person_id = undeleted_person_named(conn, name)?;
             let changed = conn
                 .execute(
@@ -1531,8 +1558,8 @@ impl EndedLink {
     }
 }
 
-/// Refuse to make an Invite, a recovery link (#897) or a Runner Key (#913)
-/// for somebody who stopped being an Operator since their call was let in, or
+/// Refuse to make an Invite, a recovery link (#897) or a Runner Key (#913),
+/// raise an Operator, or enable or end an account (#919), for somebody who stopped being an Operator since their call was let in, or
 /// whose Session or key ended since, as a recovery ends them: what ends the
 /// ones they made ran already, and would leave this one live.
 pub(super) fn ensure_maker_still_may(
@@ -1542,20 +1569,59 @@ pub(super) fn ensure_maker_still_may(
     let Some(by) = by else {
         return Ok(());
     };
+    ensure_still_signed_in(conn, by)?;
+    let still_operator: bool = conn
+        .query_row(
+            "SELECT is_operator FROM people WHERE id = ?1",
+            params![by.person_id],
+            |row| row.get(0),
+        )
+        .map_err(|e| OpError::internal(format!("cannot read who administers: {e}")))?;
+    if !still_operator {
+        return Err(no_longer());
+    }
+    Ok(())
+}
+
+/// Refuse to make or accept anything that gives access for somebody whose account, or
+/// whose Session or key, ended since their call was let in (#919). A recovery
+/// ends them because somebody else held the password, and what ends the rest
+/// ran already, and would leave this one live. Ask it in the same `with_conn`
+/// as the write.
+pub(super) fn ensure_still_signed_in(conn: &Connection, by: &Caller) -> Result<(), OpError> {
     let still: bool = conn
         .query_row(
-            "SELECT EXISTS(SELECT 1 FROM people WHERE id = ?1 \
-                            AND is_operator = 1 AND disabled = 0 AND deleted = 0) \
+            "SELECT EXISTS(SELECT 1 FROM people WHERE id = ?1 AND disabled = 0 AND deleted = 0) \
                 AND (?2 IS NULL OR EXISTS(SELECT 1 FROM sessions WHERE id = ?2 AND revoked = 0)) \
                 AND (?3 IS NULL OR EXISTS(SELECT 1 FROM access_keys WHERE id = ?3 AND revoked = 0))",
             params![by.person_id, by.session_id, by.access_key_id],
             |row| row.get(0),
         )
-        .map_err(|e| OpError::internal(format!("cannot read who administers: {e}")))?;
+        .map_err(|e| OpError::internal(format!("cannot read who is signed in: {e}")))?;
     if !still {
-        return Err(OpError::unauthorized("you may no longer make this"));
+        return Err(no_longer());
     }
     Ok(())
+}
+
+/// Whether the password behind this hash still signs its Person in: it is
+/// theirs yet, and their account has not ended.
+fn password_still_opens(
+    conn: &Connection,
+    person_id: &str,
+    password_hash: &str,
+) -> Result<bool, OpError> {
+    conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM people WHERE id = ?1 AND password_hash = ?2 \
+                        AND disabled = 0 AND deleted = 0)",
+        params![person_id, password_hash],
+        |row| row.get(0),
+    )
+    .map_err(|e| OpError::internal(format!("cannot read Person for login: {e}")))
+}
+
+fn no_longer() -> OpError {
+    OpError::unauthorized("you may no longer do this")
 }
 
 /// Revoke every Invite and recovery link this Person made and nobody has used
@@ -1950,6 +2016,56 @@ mod tests {
             .unwrap_err();
         assert_eq!(refused.kind, ErrorKind::Unauthorized, "{refused}");
         assert_eq!(work(&core), (2, 0), "no refusal above hashed a password");
+    }
+
+    /// A password checked just before a recovery replaced it signs nobody in
+    /// just after (#919), and nor does one whose account ended meanwhile. The
+    /// sign-in is held at its password check while either changes under it.
+    #[test]
+    fn a_password_replaced_while_it_was_checked_opens_nothing() {
+        let another = argon2_hash("another only they know").unwrap();
+        for change in [
+            "UPDATE people SET password_hash = ?1",
+            "UPDATE people SET disabled = ?1 IS NOT NULL",
+        ] {
+            overtaken_by(change, &another);
+        }
+    }
+
+    fn overtaken_by(change: &str, another: &str) {
+        let (_dir, core) = a_core();
+        core.create_first_person("cook", PASSWORD, "laptop")
+            .unwrap();
+        let count = |table: &str| -> i64 {
+            let count = format!("SELECT COUNT(*) FROM {table}");
+            core.db()
+                .with_conn(|conn| Ok(conn.query_row(&count, [], |row| row.get(0)).unwrap()))
+                .unwrap()
+        };
+        std::thread::scope(|scope| {
+            // Every password worker is busy, so the sign-in waits in line,
+            // which it joins once it has read the hash it checks against.
+            let passwords = &core.passwords.work;
+            passwords.line.lock().unwrap().running = PASSWORD_WORKERS;
+            let signing_in = scope.spawn(|| core.log_in("cook", PASSWORD, "not theirs"));
+            while passwords.line.lock().unwrap().waiting == 0 {
+                assert!(!signing_in.is_finished(), "it never waited: {change}");
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            core.db()
+                .with_conn(|conn| {
+                    conn.execute(change, params![another]).unwrap();
+                    Ok(())
+                })
+                .unwrap();
+            passwords.line.lock().unwrap().running = 0;
+            passwords.freed.notify_all();
+            let refused = signing_in.join().unwrap().unwrap_err();
+            assert_eq!(refused.kind, ErrorKind::Unauthorized, "{refused}");
+        });
+        assert_eq!(count("sessions"), 1, "the laptop's alone: {change}");
+        // The password was right when it was checked, not a wrong one.
+        assert_eq!(count("login_failures"), 0, "{change}");
     }
 
     /// A name nobody holds is checked against a password exactly as a real

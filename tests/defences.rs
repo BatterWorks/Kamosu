@@ -46,7 +46,7 @@ fn operator(app: &support::TestApp) -> (String, String) {
         .to_string();
     let key = app
         .core
-        .mint_operator_key(None, &person, "agent", false)
+        .mint_operator_key(&person, "agent", false)
         .expect("an Access Key")
         .secret;
     (person, key)
@@ -4738,10 +4738,7 @@ async fn a_cookbook_invite_ends_with_its_makers_account() {
         done(&app, &session, operation, json!({ "name": "Marie" }));
 
         // A call of hers let in just before makes no new one.
-        assert!(
-            app.core.invite_to_cookbook(&let_in.person_id).is_err(),
-            "{operation}"
-        );
+        assert!(app.core.invite_to_cookbook(&let_in).is_err(), "{operation}");
         cookbook_invite_refused(&app, &tom, &hers, operation);
         if operation == "disable_account" {
             done(&app, &session, "enable_account", json!({ "name": "Marie" }));
@@ -5083,6 +5080,211 @@ async fn the_links_an_operator_made_end_when_their_account_is_recovered() {
         assert_eq!(row["by"], "Marie", "{row}");
         assert_eq!(row["credential"]["kind"], "session", "{row}");
         assert_eq!(row["credential"]["name"], "a browser", "{row}");
+    }
+}
+
+/// **Recovering an account ends the Kitchen Invites and Cookbook Invites it
+/// made** (#919), which whoever held the old password could still join by. The
+/// other member's and the Co-author's stay.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_invites_a_person_made_end_when_their_account_is_recovered() {
+    let app = support::spawn_app();
+    let session = operators_session(&app);
+    let marie = joined_by_invite(&app, &session, "Marie", None);
+    let paul = joined_by_invite(&app, &session, "Paul", None);
+    let tom = joined_by_invite(&app, &session, "Tom", None);
+    let shared = cookbook_invite(&app, &marie);
+    done(&app, &paul, "accept_cookbook_invite", shared);
+    let kitchen = done(&app, &marie, "create_kitchen", json!({ "name": "Family" }))["id"].clone();
+    let kitchen_invite = |secret: &str| {
+        let input = json!({ "kitchen_id": kitchen });
+        json!({ "secret": done(&app, secret, "invite_to_kitchen", input)["secret"] })
+    };
+    done(&app, &paul, "accept_kitchen_invite", kitchen_invite(&marie));
+    let (her_kitchens, her_cookbooks) = (kitchen_invite(&marie), cookbook_invite(&app, &marie));
+    let (his_kitchens, his_cookbooks) = (kitchen_invite(&paul), cookbook_invite(&app, &paul));
+    done(&app, &tom, "read_kitchen_invite", her_kitchens.clone());
+    done(&app, &tom, "read_cookbook_invite", her_cookbooks.clone());
+
+    let link = recovery_made_by(&app, &session, "Marie");
+    assert_eq!(link_used(&app, &link, "").status, 200);
+
+    for opening in ["read_kitchen_invite", "accept_kitchen_invite"] {
+        let (status, answered) = app.post_op(opening, Some(&tom), &her_kitchens.to_string());
+        assert_eq!(status, 401, "{opening}: {answered}");
+    }
+    cookbook_invite_refused(&app, &tom, &her_cookbooks, "recovered");
+    done(&app, &tom, "accept_kitchen_invite", his_kitchens);
+    done(&app, &tom, "accept_cookbook_invite", his_cookbooks);
+}
+
+/// **A call let in on a Session or a key a recovery ended since makes nothing
+/// that gives access** (#919): no key, no Invite, no Calendar Link, no Share
+/// Link, no Operator, and no new password over the one just chosen. Nor does
+/// it bring them into anybody's Kitchen or Cookbook. The Session the recovery
+/// opened does each.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn nothing_that_gives_access_is_made_on_a_session_a_recovery_ended() {
+    let app = support::spawn_app();
+    let session = operators_session(&app);
+    let marie = joined_by_invite(&app, &session, "Marie", None);
+    let raise = json!({ "name": "Marie", "is_operator": true });
+    done(&app, &session, "set_operator", raise);
+    let address = json!({ "public_address": "https://kamosu.example" });
+    done(&app, &session, "set_public_address", address);
+    let kitchen = done(&app, &marie, "create_kitchen", json!({ "name": "Family" }))["id"].clone();
+    let kitchen = kitchen.as_str().expect("a Kitchen");
+    let soup = done(
+        &app,
+        &marie,
+        "create_recipe",
+        json!({ "title": "Soup", "steps": [{ "kind": "step", "text": "Simmer." }] }),
+    );
+    let soup = soup["branch_id"].as_str().expect("a recipe");
+    // Agents she trusts with everything, so each refusal is for the key ending.
+    let key = json!({ "name": "agent", "operator": true });
+    let key = done(&app, &marie, "mint_access_key", key)["secret"].clone();
+
+    // Tom's Invites, a join of Paul's that waits on her, and an account she
+    // could enable.
+    let tom = joined_by_invite(&app, &session, "Tom", None);
+    let toms = done(&app, &tom, "create_kitchen", json!({ "name": "Tom's" }))["id"].clone();
+    let toms = json!({ "kitchen_id": toms });
+    let to_kitchen = done(&app, &tom, "invite_to_kitchen", toms)["secret"].clone();
+    let to_kitchen = to_kitchen.as_str().expect("a Secret");
+    let to_cookbook = cookbook_invite(&app, &tom)["secret"].clone();
+    let to_cookbook = to_cookbook.as_str().expect("a Secret");
+    let lea = joined_by_invite(&app, &session, "Léa", None);
+    let paul = joined_by_invite(&app, &session, "Paul", None);
+    done(
+        &app,
+        &lea,
+        "accept_cookbook_invite",
+        cookbook_invite(&app, &marie),
+    );
+    done(
+        &app,
+        &paul,
+        "accept_cookbook_invite",
+        cookbook_invite(&app, &lea),
+    );
+    let join = done(&app, &marie, "get_cookbook", json!({}))["joins"][0]["join_id"].clone();
+    let join = join.as_str().expect("a join waiting on Marie");
+    joined_by_invite(&app, &session, "Nadia", None);
+    done(
+        &app,
+        &session,
+        "disable_account",
+        json!({ "name": "Nadia" }),
+    );
+    joined_by_invite(&app, &session, "Zoé", None);
+    let lea_id = done(&app, &lea, "get_person", json!({}))["person_id"].clone();
+    let lea_id = lea_id.as_str().expect("Léa");
+
+    let core = &app.core;
+    let on_session = core.authenticate(Some(&marie)).expect("Marie");
+    let on_key = core.authenticate(key.as_str()).expect("Marie's agent");
+
+    let link = recovery_made_by(&app, &session, "Marie");
+    let recovered = link_used(&app, &link, "");
+    assert_eq!(recovered.status, 200, "{}", recovered.text());
+    let chosen = "a password only its person knows";
+    let anew = support::session_cookie_secret(&recovered);
+    let anew = core.authenticate(Some(&anew)).expect("Marie again");
+
+    use kamosu::core::{Caller, KeyKind, OpError};
+    type Making<'a> = Box<dyn Fn(&Caller) -> Result<(), OpError> + 'a>;
+    let a_key = |by: &Caller, kind| core.mint_own_key(by, "a key", kind).map(drop);
+    let makings: [(&str, Making); 16] = [
+        (
+            "an Access Key",
+            Box::new(|by| a_key(by, KeyKind::Ordinary { read_only: true })),
+        ),
+        (
+            "an Operator key",
+            Box::new(|by| a_key(by, KeyKind::Operator { read_only: false })),
+        ),
+        (
+            "an Add-only key",
+            Box::new(|by| {
+                a_key(
+                    by,
+                    KeyKind::AddOnly {
+                        everything_to_agent: false,
+                    },
+                )
+            }),
+        ),
+        (
+            "a Kitchen Invite",
+            Box::new(|by| core.invite_to_kitchen(by, kitchen).map(drop)),
+        ),
+        (
+            "a Cookbook Invite",
+            Box::new(|by| core.invite_to_cookbook(by).map(drop)),
+        ),
+        (
+            "a Calendar Link",
+            Box::new(|by| core.make_calendar_link(by).map(drop)),
+        ),
+        (
+            "a Share Link",
+            Box::new(|by| core.share_recipe(by, soup, None).map(drop)),
+        ),
+        (
+            "a password",
+            Box::new(|by| {
+                core.change_password(by, chosen, "the old holder's own one", false, false)
+                    .map(drop)
+            }),
+        ),
+        (
+            "an Operator",
+            Box::new(|by| core.set_operator(by, "Tom", true).map(drop)),
+        ),
+        (
+            "an account enabled",
+            Box::new(|by| core.enable_account(by, "Nadia")),
+        ),
+        (
+            "a Kitchen joined",
+            Box::new(|by| core.accept_kitchen_invite(by, to_kitchen).map(drop)),
+        ),
+        (
+            "a join answered",
+            Box::new(|by| core.answer_cookbook_join(by, join, true).map(drop)),
+        ),
+        (
+            "a Co-author removed",
+            Box::new(|by| core.remove_cookbook_author(by, lea_id).map(drop)),
+        ),
+        (
+            "a Cookbook left",
+            Box::new(|by| core.leave_cookbook(by).map(drop)),
+        ),
+        (
+            "an account ended",
+            Box::new(|by| core.end_account(by, "Zoé", false)),
+        ),
+        (
+            "a Cookbook joined",
+            Box::new(|by| core.accept_cookbook_invite(by, to_cookbook).map(drop)),
+        ),
+    ];
+    for (what, making) in &makings {
+        for (ended, by) in [("Session", &on_session), ("key", &on_key)] {
+            let refused = making(by).expect_err(what);
+            assert_eq!(
+                refused.kind,
+                kamosu::core::ErrorKind::Unauthorized,
+                "{what} on an ended {ended}: {refused}"
+            );
+        }
+    }
+    for (what, making) in &makings {
+        if let Err(refused) = making(&anew) {
+            panic!("{what} on the new Session: {refused}");
+        }
     }
 }
 

@@ -36,7 +36,7 @@
   "account_password_again": "Password again",
   "account_password_mismatch": "The two passwords aren't the same.",
   "account_password_too_short": "Your new password needs at least {count} characters.",
-  "account_recover_blurb": "This link works once. A new password signs out every device but this one and ends your Access Keys. An Operator's Runner Keys, recovery links and new-account invites end too: a Runner then needs a new key.",
+  "account_recover_blurb": "This link works once. A new password signs out your other devices and ends your Access Keys, passkeys and unused invites. An Operator's Runner Keys and recovery links end too: a Runner then needs a new key.",
   "account_recover_submit": "Set new password",
   "account_recover_title": "Choose a new password",
   "account_session_unknown_device": "A browser",

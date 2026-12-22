@@ -92,16 +92,12 @@ impl Core {
 
     /// Mint a one-use link to write the caller's Cookbook with somebody (#131,
     /// screen choice 2). The raw Secret is returned once and kept only hashed.
-    pub fn invite_to_cookbook(&self, person_id: &str) -> Result<(String, String), OpError> {
+    pub fn invite_to_cookbook(&self, by: &Caller) -> Result<(String, String), OpError> {
+        let person_id = &by.person_id;
         let secret = generate_secret();
         let id = new_id("ci");
         self.db().with_conn(|conn| {
-            // A call let in just before their account ended finds it ended:
-            // `end_cookbook_invites_of` ran already, and would leave this one
-            // live (#912).
-            if !signs_in(conn, person_id)? {
-                return Err(OpError::unauthorized("this account has ended"));
-            }
+            ensure_still_signed_in(conn, by)?;
             let cookbook_id = cookbook_of_person(conn, person_id)?;
             conn.execute(
                 "INSERT INTO cookbook_invites (id, secret_hash, cookbook_id, created_by) \
@@ -183,8 +179,10 @@ impl Core {
     /// friend's Branch received on both sides is folded into the longer where
     /// one history holds the other, and otherwise kept under a new Travelling
     /// id.
-    pub fn accept_cookbook_invite(&self, person_id: &str, secret: &str) -> Result<Value, OpError> {
+    pub fn accept_cookbook_invite(&self, by: &Caller, secret: &str) -> Result<Value, OpError> {
+        let person_id = &by.person_id;
         self.db().with_conn(|conn| {
+            ensure_still_signed_in(conn, by)?;
             let transaction = conn
                 .unchecked_transaction()
                 .map_err(|e| OpError::internal(format!("cannot begin: {e}")))?;
@@ -228,11 +226,13 @@ impl Core {
     /// were not here (ADR 0040).
     pub fn answer_cookbook_join(
         &self,
-        person_id: &str,
+        by: &Caller,
         join_id: &str,
         yes: bool,
     ) -> Result<Value, OpError> {
+        let person_id = &by.person_id;
         self.db().with_conn(|conn| {
+            ensure_still_signed_in(conn, by)?;
             let transaction = conn
                 .unchecked_transaction()
                 .map_err(|e| OpError::internal(format!("cannot begin: {e}")))?;
@@ -261,8 +261,12 @@ impl Core {
 
     /// Leave the Cookbook the caller writes with others, taking a Branch of
     /// every recipe in it (ADR 0041). Leaving is what separating is.
-    pub fn leave_cookbook(&self, person_id: &str) -> Result<Value, OpError> {
+    pub fn leave_cookbook(&self, by: &Caller) -> Result<Value, OpError> {
+        let person_id = &by.person_id;
         self.db().with_conn(|conn| {
+            // Leaving may let a waiting join go ahead, which brings somebody
+            // in.
+            ensure_still_signed_in(conn, by)?;
             let transaction = conn
                 .unchecked_transaction()
                 .map_err(|e| OpError::internal(format!("cannot begin: {e}")))?;
@@ -285,10 +289,14 @@ impl Core {
     /// a Branch of every recipe in it, exactly as though they had left.
     pub fn remove_cookbook_author(
         &self,
-        person_id: &str,
+        by: &Caller,
         target_person_id: &str,
     ) -> Result<Value, OpError> {
+        let person_id = &by.person_id;
         self.db().with_conn(|conn| {
+            // The removal may let a waiting join go ahead, which brings
+            // somebody in.
+            ensure_still_signed_in(conn, by)?;
             let transaction = conn
                 .unchecked_transaction()
                 .map_err(|e| OpError::internal(format!("cannot begin: {e}")))?;
@@ -961,8 +969,9 @@ pub(super) fn authors_of(conn: &Connection, cookbook_id: &str) -> Result<Vec<Str
 }
 
 /// End the Cookbook Invites a Person made, for good, when their account ends
-/// (#912). One already accepted is among them: its join waits on as it did,
-/// but called off, it opens the Invite again only where that has not ended.
+/// (#912) or is recovered (#919). One already accepted is among them: its join
+/// waits on as it did, but called off, it opens the Invite again only where
+/// that has not ended.
 pub(super) fn end_cookbook_invites_of(conn: &Connection, person_id: &str) -> Result<(), OpError> {
     conn.execute(
         "UPDATE cookbook_invites SET ended_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') \
@@ -1221,8 +1230,8 @@ pub(super) fn settle_joins_of(conn: &Connection, cookbook_id: &str) -> Result<()
 
 /// Call a waiting join off. Its Invite opens again, so the one who accepted
 /// it can open the same link once whatever stood in the way has gone (#135,
-/// answer 3), unless its sender's account ended meanwhile (#912). Where the
-/// no is the sender's own, the Invite ends instead: sending it was their yes,
+/// answer 3), unless its sender's account ended (#912) or was recovered
+/// (#919) meanwhile. Where the no is the sender's own, the Invite ends instead: sending it was their yes,
 /// and they have taken it back.
 fn end_join(conn: &Connection, join: &Join, refused_by: Option<&str>) -> Result<(), OpError> {
     conn.execute(

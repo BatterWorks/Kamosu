@@ -113,7 +113,7 @@ export type DeleteAccountOutput = {
 	deleted: boolean;
 };
 
-/** Mint a recovery link for a Person who forgot their password. The link is spent on its one use, and ends any earlier one of theirs still unspent. Setting a password with it signs out everything the old one reached: Sessions, Access Keys, Runner Keys minted with it, and passkeys. It also ends every Invite for a new account and every recovery link they made that is not yet used. */
+/** Mint a recovery link for a Person who forgot their password. The link is spent on its one use, and ends any earlier one of theirs still unspent. Setting a password with it signs out everything the old one reached: Sessions, Access Keys, Runner Keys minted with it, and passkeys. It also ends every Invite, for a new account, a Kitchen or a Cookbook, and every recovery link they made that is not yet used. */
 export type MintRecoveryLinkInput = {
 	name: string;
 };
@@ -1059,7 +1059,7 @@ export type AcceptCookbookInviteOutput = {
 	recipe_count: number;
 };
 
-/** Say yes or no to a Cookbook join that waits on you. Your Cookbook's `joins` lists each one. The last yes joins the two Cookbooks. A no from anybody writing either calls it off and opens its Invite again, unless it is the sender's own or the sender's account has ended; from the one who accepted it, that takes the acceptance back. */
+/** Say yes or no to a Cookbook join that waits on you. Your Cookbook's `joins` lists each one. The last yes joins the two Cookbooks. A no from anybody writing either calls it off and opens its Invite again, unless it is the sender's own, or the sender's account has ended or been recovered; from the one who accepted it, that takes the acceptance back. */
 export type AnswerCookbookJoinInput = {
 	join_id: string;
 	yes: boolean;
@@ -8139,7 +8139,7 @@ export const CATALOGUE = [
 	},
 	{
 		"name": "mint_recovery_link",
-		"summary": "Mint a recovery link for a Person who forgot their password. The link is spent on its one use, and ends any earlier one of theirs still unspent. Setting a password with it signs out everything the old one reached: Sessions, Access Keys, Runner Keys minted with it, and passkeys. It also ends every Invite for a new account and every recovery link they made that is not yet used.",
+		"summary": "Mint a recovery link for a Person who forgot their password. The link is spent on its one use, and ends any earlier one of theirs still unspent. Setting a password with it signs out everything the old one reached: Sessions, Access Keys, Runner Keys minted with it, and passkeys. It also ends every Invite, for a new account, a Kitchen or a Cookbook, and every recovery link they made that is not yet used.",
 		"permission": "operator",
 		"kind": "immediate",
 		"input_schema": {
@@ -12279,7 +12279,7 @@ export const CATALOGUE = [
 	},
 	{
 		"name": "answer_cookbook_join",
-		"summary": "Say yes or no to a Cookbook join that waits on you. Your Cookbook's `joins` lists each one. The last yes joins the two Cookbooks. A no from anybody writing either calls it off and opens its Invite again, unless it is the sender's own or the sender's account has ended; from the one who accepted it, that takes the acceptance back.",
+		"summary": "Say yes or no to a Cookbook join that waits on you. Your Cookbook's `joins` lists each one. The last yes joins the two Cookbooks. A no from anybody writing either calls it off and opens its Invite again, unless it is the sender's own, or the sender's account has ended or been recovered; from the one who accepted it, that takes the acceptance back.",
 		"permission": "person",
 		"kind": "immediate",
 		"input_schema": {
@@ -41884,7 +41884,7 @@ export interface KamosuClient {
 	enableAccount(input: EnableAccountInput): Promise<Answer<'enable_account'>>;
 	/** Delete an account while preserving its Hand in history. The Person's name is freed for somebody new to sign in with; what they wrote keeps their Hand and the name they had. Disabling an account keeps the name. */
 	deleteAccount(input: DeleteAccountInput): Promise<Answer<'delete_account'>>;
-	/** Mint a recovery link for a Person who forgot their password. The link is spent on its one use, and ends any earlier one of theirs still unspent. Setting a password with it signs out everything the old one reached: Sessions, Access Keys, Runner Keys minted with it, and passkeys. It also ends every Invite for a new account and every recovery link they made that is not yet used. */
+	/** Mint a recovery link for a Person who forgot their password. The link is spent on its one use, and ends any earlier one of theirs still unspent. Setting a password with it signs out everything the old one reached: Sessions, Access Keys, Runner Keys minted with it, and passkeys. It also ends every Invite, for a new account, a Kitchen or a Cookbook, and every recovery link they made that is not yet used. */
 	mintRecoveryLink(input: MintRecoveryLinkInput): Promise<Answer<'mint_recovery_link'>>;
 	/** List the live Invites and recovery links. Live is not yet spent, not revoked, and for a recovery link, its Person's account still open. Each by its id and when it was made, never its Secret. An Invite says whether it makes an Operator; a recovery link names whose account it opens. Kitchen and Cookbook Invites are not among them. */
 	listAccountLinks(input?: ListAccountLinksInput): Promise<Answer<'list_account_links'>>;
@@ -41990,7 +41990,7 @@ export interface KamosuClient {
 	readCookbookInvite(input: ReadCookbookInviteInput): Promise<Answer<'read_cookbook_invite'>>;
 	/** Open a Cookbook Invite to join the Cookbook it names. Your Cookbook joins that one, and every recipe in either becomes one Cookbook you all change. Where either Cookbook has other writers, the join waits until each of them says yes, and the answer is your own Cookbook with the join in `joins`. Spent on use. */
 	acceptCookbookInvite(input: AcceptCookbookInviteInput): Promise<Answer<'accept_cookbook_invite'>>;
-	/** Say yes or no to a Cookbook join that waits on you. Your Cookbook's `joins` lists each one. The last yes joins the two Cookbooks. A no from anybody writing either calls it off and opens its Invite again, unless it is the sender's own or the sender's account has ended; from the one who accepted it, that takes the acceptance back. */
+	/** Say yes or no to a Cookbook join that waits on you. Your Cookbook's `joins` lists each one. The last yes joins the two Cookbooks. A no from anybody writing either calls it off and opens its Invite again, unless it is the sender's own, or the sender's account has ended or been recovered; from the one who accepted it, that takes the acceptance back. */
 	answerCookbookJoin(input: AnswerCookbookJoinInput): Promise<Answer<'answer_cookbook_join'>>;
 	/** Leave the Cookbook you write with others. You take your own Branch of every recipe in it with its whole history. Whoever started a recipe keeps the original; everyone else a copy. */
 	leaveCookbook(input?: LeaveCookbookInput): Promise<Answer<'leave_cookbook'>>;
