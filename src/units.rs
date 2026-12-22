@@ -824,8 +824,10 @@ pub fn scaled_line_in(
     language: &str,
     cup_weight_grams: Option<f64>,
 ) -> Option<String> {
-    let amount = amount?;
+    let whole = amount?;
     // The amount as written, before a measure that adds to it is folded in.
+    let first = unit.and_then(|unit| first_part(text, written_in_language, whole, unit));
+    let amount = first.as_deref().unwrap_or(whole);
     let amount_before_sum = parse_amount(amount);
     // A measure that adds to the amount is scaled with it, as one (#840).
     let summed = unit.and_then(|unit| with_the_sum(text, written_in_language, amount, unit));
@@ -1425,6 +1427,37 @@ pub(crate) fn added_on(rest: &str, language: &str, first: &Unit) -> Option<Added
     })
 }
 
+/// **Every measure that adds to the first, one after another**, as one
+/// [`AddedOn`] (#872). Nothing where they size a container, `1 lb 8 oz jar`:
+/// that size stays as written (#708).
+pub(crate) fn all_added_on(rest: &str, language: &str, first: &Unit) -> Option<AddedOn> {
+    let mut all = added_on(rest, language, first)?;
+    while let Some(more) = added_on(&rest[all.end..], language, first) {
+        all.end += more.end;
+        all.base += more.base;
+    }
+    let sizes_one = sizes_containers(first) && opens_with_a_container(&rest[all.end..], language);
+    (!sizes_one).then_some(all)
+}
+
+/// An amount and what adds to it, `added` in the base of its family, said in
+/// `unit` as a Reading stores it (#872): `1.5`, `1.125`, and thirds as a
+/// fraction, `2 1/3`, which no decimal says.
+pub(crate) fn whole_written(first: f64, added: f64, unit: &Unit) -> String {
+    let whole = first + added / unit.base;
+    let thirds = whole * 3.0;
+    let is_thirds = (thirds - thirds.round()).abs() < 1e-5 && thirds.round() % 3.0 != 0.0;
+    if !is_thirds {
+        return exact_decimal(whole);
+    }
+    let (count, part) = ((thirds.round() / 3.0).floor(), thirds.round() % 3.0);
+    if count == 0.0 {
+        format!("{part}/3")
+    } else {
+        format!("{count} {part}/3")
+    }
+}
+
 /// Whether a measure in `second` adds to one in `first` (#840): any Unit of
 /// the same family where a word or `+` joins them, and with nothing between,
 /// only a smaller Unit of the same system, `1 lb 8 oz`.
@@ -1437,6 +1470,8 @@ pub(crate) fn adds_to(first: &Unit, second: &Unit, joined: bool) -> bool {
 /// (#840), and the sum: `1 cup plus 2 tablespoons flour` is `1.125 cup
 /// flour`, so a line scaled or converted says the whole and never the first
 /// part alone. Nothing where nothing adds to the amount.
+///
+/// `amount` is the first part's, as the line writes it ([`first_part`]).
 fn with_the_sum(text: &str, language: &str, amount: &str, unit: &str) -> Option<Summed> {
     let source = words::of(language).unit(unit)?;
     let quantity = parse_amount(amount)?;
@@ -1447,12 +1482,7 @@ fn with_the_sum(text: &str, language: &str, amount: &str, unit: &str) -> Option<
         return None;
     }
     let rest_at = at + amount.len() + gap + whole_unit_word(&after[gap..], unit, language).len();
-    let added = added_on(&text[rest_at..], language, source)?;
-    // A container's size in two parts, `1 lb 8 oz jar`, is the container's
-    // and stays as written (#708).
-    if opens_with_a_container(&text[rest_at + added.end..], language) {
-        return None;
-    }
+    let added = all_added_on(&text[rest_at..], language, source)?;
     let sum = exact_decimal(quantity + added.base / source.base);
     let folded = format!(
         "{}{sum}{}{}",
@@ -1464,6 +1494,18 @@ fn with_the_sum(text: &str, language: &str, amount: &str, unit: &str) -> Option<
         text: folded,
         amount: sum,
     })
+}
+
+/// **The amount the line writes first, where the Reading holds the whole of a
+/// measure in two parts** (#872): the `1` of `1 lb 8 oz ground beef`, read as
+/// `1.5` `lb`. Nothing where the line reads otherwise than the Reading says,
+/// as after one corrected by hand.
+fn first_part(text: &str, language: &str, amount: &str, unit: &str) -> Option<String> {
+    let whole = parse_amount(amount)?;
+    let (read, first) = crate::reading::read_with_first_part(text, language)?;
+    let same = read.unit.as_deref() == Some(unit)
+        && read.amount.as_deref().and_then(parse_amount) == Some(whole);
+    same.then_some(first)
 }
 
 /// A line with a measure that adds to its amount folded in, and the amount
@@ -2000,9 +2042,11 @@ pub fn measured_line_of(
 ) -> Option<String> {
     // A measure that adds to the amount is measured with it, so `1 lb 8 oz`
     // is about 680 g and not the pound alone (#840).
-    let summed = amount
-        .zip(unit)
-        .and_then(|(amount, unit)| with_the_sum(text, written_in_language, amount, unit));
+    let summed = amount.zip(unit).and_then(|(amount, unit)| {
+        let first = first_part(text, written_in_language, amount, unit);
+        let amount = first.as_deref().unwrap_or(amount);
+        with_the_sum(text, written_in_language, amount, unit)
+    });
     let (text, amount) = match &summed {
         Some(summed) => (summed.text.as_str(), Some(summed.amount.as_str())),
         None => (text, amount),
@@ -2044,6 +2088,14 @@ pub fn readers_own_in_line(
     measures: Measures,
 ) -> Option<Restated> {
     let source = words::of(written_in_language).unit(unit)?;
+    // Only for a Reading of the whole (#872): the first part alone, stored
+    // before, is not the amount a restatement after both says.
+    let summed = first_part(text, written_in_language, amount, unit)
+        .and_then(|first| with_the_sum(text, written_in_language, &first, unit));
+    let (text, amount) = match &summed {
+        Some(summed) => (summed.text.as_str(), summed.amount.as_str()),
+        None => (text, amount),
+    };
     let at = amount_at(text, amount, Some(unit))?;
     let after = text[at + amount.len()..].trim_start();
     let rest = after.strip_prefix(whole_unit_word(after, unit, written_in_language))?;
@@ -3485,6 +3537,117 @@ mod tests {
             None,
             "already in the reader's measures"
         );
+    }
+
+    /// The line keeps every word the cook wrote and says the whole once,
+    /// whether its Reading holds the whole (#872) or, stored before, the
+    /// first part alone.
+    #[test]
+    fn a_reading_of_the_whole_is_scaled_once() {
+        for (text, unit, first, doubled) in [
+            (
+                "1 lb 8 oz ground beef, browned",
+                "lb",
+                "1",
+                "3 lb ground beef, browned",
+            ),
+            (
+                "1 cup plus 2 tablespoons flour, sifted",
+                "cup",
+                "1",
+                "2¼ cups flour, sifted",
+            ),
+            // The grams between the two keep them apart, so each is scaled.
+            (
+                "1 cup (120 g) plus 2 tablespoons (15 g) flour, sifted",
+                "cup",
+                "1",
+                "2 cups plus 4 tablespoons flour, sifted",
+            ),
+            (
+                "one cup plus 2 tablespoons flour, sifted",
+                "cup",
+                "1",
+                "2 cups plus 4 tablespoons flour, sifted",
+            ),
+        ] {
+            assert_eq!(
+                read_and_scaled(text, "en", 2.0, Measures::Us),
+                doubled,
+                "{text}"
+            );
+            assert_eq!(
+                scaled_line_in(
+                    text,
+                    "en",
+                    Some(first),
+                    Some(unit),
+                    None,
+                    2.0,
+                    Measures::Us,
+                    "en",
+                    None,
+                )
+                .as_deref(),
+                Some(doubled),
+                "{text}, read before"
+            );
+        }
+        // Set by hand to another amount, the figure is that one's.
+        assert_eq!(
+            scaled_line_in(
+                "1 lb 8 oz ground beef",
+                "en",
+                Some("2"),
+                Some("lb"),
+                Some("ground beef"),
+                2.0,
+                Measures::Us,
+                "en",
+                None,
+            ),
+            Some("4 lb ground beef".into())
+        );
+    }
+
+    /// The short line measures the whole where grams stand between the two
+    /// measures, and a restatement after them is the reader's own (#872).
+    #[test]
+    fn a_reading_of_the_whole_is_measured_whole() {
+        let short = |text: &str| {
+            let read = crate::reading::read_line(text, "en").unwrap();
+            measured_line_of(
+                text,
+                "en",
+                read.amount.as_deref(),
+                read.unit.as_deref(),
+                1.0,
+                Measures::Metric,
+                "en",
+                None,
+            )
+        };
+        assert_eq!(
+            short("1 cup (240 ml) plus 2 tablespoons (30 ml) milk"),
+            Some("about 270 ml".into())
+        );
+        assert_eq!(
+            short("1 cup plus 1 tbsp plus 1 tbsp milk"),
+            short("1 cup plus 2 tbsp milk"),
+            "in three parts"
+        );
+        let own = |amount: &str| {
+            readers_own_in_line(
+                "1 lb 8 oz (680 g) ground beef",
+                "en",
+                amount,
+                "lb",
+                Measures::Metric,
+            )
+            .map(|own| (own.amount, own.unit))
+        };
+        assert_eq!(own("1.5"), Some(("680".into(), "g".into())));
+        assert_eq!(own("1"), None, "the grams are not the first part's");
     }
 
     /// A line offering two amounts scales both (#840).
