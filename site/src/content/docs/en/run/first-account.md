@@ -142,8 +142,8 @@ Each person under **Everyone** in **Settings › People** opens to these:
 | Make them an Operator | **Make an Operator** | They run this Kamosu with you |
 | Stop them being one | **Stand down** | They are a cook again. Every Runner Key they made ends, and so does every recovery link and invite for a new account they made that nobody has used |
 | Send a new password link | **Recovery link**, on an account that is not disabled | A link, good once, where they choose a new password. Copy it and send it. Enable a disabled account first |
-| Stop them signing in | **Disable** | Their devices and keys stop at once, the Runner Keys they made among them. So do the recovery links, Kitchen invites and invites for a new account they made that nobody has used. The account stays, marked *disabled* |
-| Let them sign in again | **Enable**, on a disabled account | Their password and passkeys work again, and an Operator is one again. The devices, keys, Runner Keys, calendar link, recovery links, Kitchen invites and invites for a new account the disable stopped stay stopped |
+| Stop them signing in | **Disable** | Their devices and keys stop at once, the Runner Keys they made among them. So do the recovery links, Kitchen invites, Cookbook invites and invites for a new account they made that nobody has used. The account stays, marked *disabled* |
+| Let them sign in again | **Enable**, on a disabled account | Their password and passkeys work again, and an Operator is one again. The devices, keys, Runner Keys, calendar link, recovery links, Kitchen invites, Cookbook invites and invites for a new account the disable stopped stay stopped |
 | Close the account | **Delete** | The same, for good. Their name stays on every version they wrote |
 
 > [!NOTE]

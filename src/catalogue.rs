@@ -469,8 +469,9 @@ pub static OPERATIONS: LazyLock<Vec<Operation>> = LazyLock::new(|| {
             name: "disable_account",
             summary: "Disable an account so it can no longer obtain a Credential. \
                       Its Sessions, Access Keys, Runner Keys and Calendar Link \
-                      end, and so do the recovery links, Kitchen Invites and \
-                      Invites for a new account it made that nobody has used. \
+                      end, and so do the recovery links, Kitchen Invites, \
+                      Cookbook Invites and Invites for a new account it made \
+                      that nobody has used. \
                       All stay ended if it is enabled again.",
             permission: Permission::Operator,
             kind: Kind::Immediate,
@@ -489,7 +490,8 @@ pub static OPERATIONS: LazyLock<Vec<Operation>> = LazyLock::new(|| {
             summary: "Enable a disabled account again. Its password and \
                       passkeys sign in once more; the Sessions, Access Keys, \
                       Runner Keys, Calendar Link, recovery links and \
-                      Invites the disable ended stay ended.",
+                      Invites the disable ended stay ended, Kitchen and \
+                      Cookbook Invites among them.",
             permission: Permission::Operator,
             kind: Kind::Immediate,
             write: true,
@@ -1959,8 +1961,10 @@ pub static OPERATIONS: LazyLock<Vec<Operation>> = LazyLock::new(|| {
             summary: "Say yes or no to a Cookbook join that waits on you. Your \
                       Cookbook's `joins` lists each one. The last yes joins \
                       the two Cookbooks. A no from anybody writing either \
-                      calls it off and opens its Invite again; from the one \
-                      who accepted it, that takes the acceptance back.",
+                      calls it off and opens its Invite again, unless it is \
+                      the sender's own or the sender's account has ended; \
+                      from the one who accepted it, that takes the acceptance \
+                      back.",
             permission: Permission::Person,
             kind: Kind::Immediate,
             write: true,

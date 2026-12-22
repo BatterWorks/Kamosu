@@ -2790,6 +2790,19 @@ pub const MIGRATIONS: &[Migration] = &[
         "#,
         ..Migration::SQL_ONLY
     },
+    Migration {
+        version: 88,
+        description: "a Cookbook Invite ends with its maker's account (#912)",
+        sql: r#"
+        -- One whose maker's account ended before this release ends here, as
+        -- it would have then. One already accepted too, so that its join,
+        -- called off, does not open it again.
+        UPDATE cookbook_invites SET ended_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
+         WHERE ended_at IS NULL
+           AND created_by IN (SELECT id FROM people WHERE disabled = 1 OR deleted = 1);
+        "#,
+        ..Migration::SQL_ONLY
+    },
 ];
 
 /// Migration 41's Rust half: a correction carried forward by a later save.
@@ -3256,6 +3269,49 @@ mod tests {
             read("SELECT id FROM jobs WHERE error_reason = 'key_ended'"),
             ["j_key"]
         );
+    }
+
+    /// **Migration 88 ends the Cookbook Invites of an ended account** (#912),
+    /// one a waiting join has accepted among them. Everybody else's stay.
+    #[test]
+    fn migration_88_ends_the_cookbook_invites_of_an_ended_account() {
+        let dir = tempfile::tempdir().unwrap();
+        let before_88 = MIGRATIONS
+            .iter()
+            .position(|m| m.version == 88)
+            .expect("migration 88");
+        {
+            let old = Db::open_with_migrations(dir.path(), &MIGRATIONS[..before_88]).unwrap();
+            old.with_conn(|conn| {
+                conn.execute_batch(
+                    r#"
+                    INSERT INTO people (id, name, disabled, deleted) VALUES
+                      ('p_here', 'Stéphane', 0, 0), ('p_off', 'Camille', 1, 0),
+                      ('p_gone', 'Marie', 1, 1);
+                    INSERT INTO cookbooks (id, hand_id) VALUES ('c', 'h');
+                    INSERT INTO cookbook_invites
+                      (id, secret_hash, cookbook_id, created_by, used_at) VALUES
+                      ('ci_here', 'h1', 'c', 'p_here', NULL), ('ci_off', 'h2', 'c', 'p_off', NULL),
+                      ('ci_gone', 'h3', 'c', 'p_gone', NULL), ('ci_waits', 'h4', 'c', 'p_off', 'then');
+                    "#,
+                )
+                .map_err(|e| OpError::internal(e.to_string()))
+            })
+            .unwrap();
+        }
+        let live: Vec<String> = Db::open(dir.path())
+            .unwrap()
+            .with_conn(|conn| {
+                Ok(conn
+                    .prepare("SELECT id FROM cookbook_invites WHERE ended_at IS NULL")
+                    .unwrap()
+                    .query_map([], |row| row.get(0))
+                    .unwrap()
+                    .collect::<Result<_, _>>()
+                    .unwrap())
+            })
+            .unwrap();
+        assert_eq!(live, ["ci_here"]);
     }
 
     /// **Migration 87 reads who could see a Related Recipe off what is here**

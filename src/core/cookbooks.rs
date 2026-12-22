@@ -96,6 +96,12 @@ impl Core {
         let secret = generate_secret();
         let id = new_id("ci");
         self.db().with_conn(|conn| {
+            // A call let in just before their account ended finds it ended:
+            // `end_cookbook_invites_of` ran already, and would leave this one
+            // live (#912).
+            if !signs_in(conn, person_id)? {
+                return Err(OpError::unauthorized("this account has ended"));
+            }
             let cookbook_id = cookbook_of_person(conn, person_id)?;
             conn.execute(
                 "INSERT INTO cookbook_invites (id, secret_hash, cookbook_id, created_by) \
@@ -215,7 +221,8 @@ impl Core {
     /// Answer a join waiting on the caller (#135). A yes counts towards it,
     /// and the last yes it waited for joins the two Cookbooks there and then.
     /// A no from anybody writing either Cookbook calls it off and opens its
-    /// Invite again; from the one who accepted it, that is taking it back.
+    /// Invite again, where `end_join` lets it; from the one who accepted it,
+    /// that is taking it back.
     ///
     /// A join the caller's Cookbook is not part of is answered as though it
     /// were not here (ADR 0040).
@@ -953,6 +960,19 @@ pub(super) fn authors_of(conn: &Connection, cookbook_id: &str) -> Result<Vec<Str
         .map_err(|e| OpError::internal(format!("cannot list Co-authors: {e}")))
 }
 
+/// End the Cookbook Invites a Person made, for good, when their account ends
+/// (#912). One already accepted is among them: its join waits on as it did,
+/// but called off, it opens the Invite again only where that has not ended.
+pub(super) fn end_cookbook_invites_of(conn: &Connection, person_id: &str) -> Result<(), OpError> {
+    conn.execute(
+        "UPDATE cookbook_invites SET ended_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') \
+          WHERE created_by = ?1 AND ended_at IS NULL",
+        params![person_id],
+    )
+    .map_err(|e| OpError::internal(format!("cannot end their Cookbook Invites: {e}")))?;
+    Ok(())
+}
+
 fn no_such_cookbook_invite() -> OpError {
     OpError::unauthorized("this Invite does not name a live Cookbook invitation")
 }
@@ -1201,8 +1221,9 @@ pub(super) fn settle_joins_of(conn: &Connection, cookbook_id: &str) -> Result<()
 
 /// Call a waiting join off. Its Invite opens again, so the one who accepted
 /// it can open the same link once whatever stood in the way has gone (#135,
-/// answer 3). Where the no is the sender's own, the Invite ends instead:
-/// sending it was their yes, and they have taken it back.
+/// answer 3), unless its sender's account ended meanwhile (#912). Where the
+/// no is the sender's own, the Invite ends instead: sending it was their yes,
+/// and they have taken it back.
 fn end_join(conn: &Connection, join: &Join, refused_by: Option<&str>) -> Result<(), OpError> {
     conn.execute(
         "UPDATE cookbook_joins SET ended_at = strftime('%Y-%m-%dT%H:%M:%fZ','now'), refused_by = ?2 \

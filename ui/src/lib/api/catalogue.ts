@@ -86,7 +86,7 @@ export type MintInviteOutput = {
 	url: string | null;
 };
 
-/** Disable an account so it can no longer obtain a Credential. Its Sessions, Access Keys, Runner Keys and Calendar Link end, and so do the recovery links, Kitchen Invites and Invites for a new account it made that nobody has used. All stay ended if it is enabled again. */
+/** Disable an account so it can no longer obtain a Credential. Its Sessions, Access Keys, Runner Keys and Calendar Link end, and so do the recovery links, Kitchen Invites, Cookbook Invites and Invites for a new account it made that nobody has used. All stay ended if it is enabled again. */
 export type DisableAccountInput = {
 	name: string;
 };
@@ -95,7 +95,7 @@ export type DisableAccountOutput = {
 	disabled: boolean;
 };
 
-/** Enable a disabled account again. Its password and passkeys sign in once more; the Sessions, Access Keys, Runner Keys, Calendar Link, recovery links and Invites the disable ended stay ended. */
+/** Enable a disabled account again. Its password and passkeys sign in once more; the Sessions, Access Keys, Runner Keys, Calendar Link, recovery links and Invites the disable ended stay ended, Kitchen and Cookbook Invites among them. */
 export type EnableAccountInput = {
 	name: string;
 };
@@ -1059,7 +1059,7 @@ export type AcceptCookbookInviteOutput = {
 	recipe_count: number;
 };
 
-/** Say yes or no to a Cookbook join that waits on you. Your Cookbook's `joins` lists each one. The last yes joins the two Cookbooks. A no from anybody writing either calls it off and opens its Invite again; from the one who accepted it, that takes the acceptance back. */
+/** Say yes or no to a Cookbook join that waits on you. Your Cookbook's `joins` lists each one. The last yes joins the two Cookbooks. A no from anybody writing either calls it off and opens its Invite again, unless it is the sender's own or the sender's account has ended; from the one who accepted it, that takes the acceptance back. */
 export type AnswerCookbookJoinInput = {
 	join_id: string;
 	yes: boolean;
@@ -8049,7 +8049,7 @@ export const CATALOGUE = [
 	},
 	{
 		"name": "disable_account",
-		"summary": "Disable an account so it can no longer obtain a Credential. Its Sessions, Access Keys, Runner Keys and Calendar Link end, and so do the recovery links, Kitchen Invites and Invites for a new account it made that nobody has used. All stay ended if it is enabled again.",
+		"summary": "Disable an account so it can no longer obtain a Credential. Its Sessions, Access Keys, Runner Keys and Calendar Link end, and so do the recovery links, Kitchen Invites, Cookbook Invites and Invites for a new account it made that nobody has used. All stay ended if it is enabled again.",
 		"permission": "operator",
 		"kind": "immediate",
 		"input_schema": {
@@ -8079,7 +8079,7 @@ export const CATALOGUE = [
 	},
 	{
 		"name": "enable_account",
-		"summary": "Enable a disabled account again. Its password and passkeys sign in once more; the Sessions, Access Keys, Runner Keys, Calendar Link, recovery links and Invites the disable ended stay ended.",
+		"summary": "Enable a disabled account again. Its password and passkeys sign in once more; the Sessions, Access Keys, Runner Keys, Calendar Link, recovery links and Invites the disable ended stay ended, Kitchen and Cookbook Invites among them.",
 		"permission": "operator",
 		"kind": "immediate",
 		"input_schema": {
@@ -12279,7 +12279,7 @@ export const CATALOGUE = [
 	},
 	{
 		"name": "answer_cookbook_join",
-		"summary": "Say yes or no to a Cookbook join that waits on you. Your Cookbook's `joins` lists each one. The last yes joins the two Cookbooks. A no from anybody writing either calls it off and opens its Invite again; from the one who accepted it, that takes the acceptance back.",
+		"summary": "Say yes or no to a Cookbook join that waits on you. Your Cookbook's `joins` lists each one. The last yes joins the two Cookbooks. A no from anybody writing either calls it off and opens its Invite again, unless it is the sender's own or the sender's account has ended; from the one who accepted it, that takes the acceptance back.",
 		"permission": "person",
 		"kind": "immediate",
 		"input_schema": {
@@ -41878,9 +41878,9 @@ export interface KamosuClient {
 	listAccounts(input?: ListAccountsInput): Promise<Answer<'list_accounts'>>;
 	/** Mint a one-use Invite link for a new Person. */
 	mintInvite(input: MintInviteInput): Promise<Answer<'mint_invite'>>;
-	/** Disable an account so it can no longer obtain a Credential. Its Sessions, Access Keys, Runner Keys and Calendar Link end, and so do the recovery links, Kitchen Invites and Invites for a new account it made that nobody has used. All stay ended if it is enabled again. */
+	/** Disable an account so it can no longer obtain a Credential. Its Sessions, Access Keys, Runner Keys and Calendar Link end, and so do the recovery links, Kitchen Invites, Cookbook Invites and Invites for a new account it made that nobody has used. All stay ended if it is enabled again. */
 	disableAccount(input: DisableAccountInput): Promise<Answer<'disable_account'>>;
-	/** Enable a disabled account again. Its password and passkeys sign in once more; the Sessions, Access Keys, Runner Keys, Calendar Link, recovery links and Invites the disable ended stay ended. */
+	/** Enable a disabled account again. Its password and passkeys sign in once more; the Sessions, Access Keys, Runner Keys, Calendar Link, recovery links and Invites the disable ended stay ended, Kitchen and Cookbook Invites among them. */
 	enableAccount(input: EnableAccountInput): Promise<Answer<'enable_account'>>;
 	/** Delete an account while preserving its Hand in history. The Person's name is freed for somebody new to sign in with; what they wrote keeps their Hand and the name they had. Disabling an account keeps the name. */
 	deleteAccount(input: DeleteAccountInput): Promise<Answer<'delete_account'>>;
@@ -41990,7 +41990,7 @@ export interface KamosuClient {
 	readCookbookInvite(input: ReadCookbookInviteInput): Promise<Answer<'read_cookbook_invite'>>;
 	/** Open a Cookbook Invite to join the Cookbook it names. Your Cookbook joins that one, and every recipe in either becomes one Cookbook you all change. Where either Cookbook has other writers, the join waits until each of them says yes, and the answer is your own Cookbook with the join in `joins`. Spent on use. */
 	acceptCookbookInvite(input: AcceptCookbookInviteInput): Promise<Answer<'accept_cookbook_invite'>>;
-	/** Say yes or no to a Cookbook join that waits on you. Your Cookbook's `joins` lists each one. The last yes joins the two Cookbooks. A no from anybody writing either calls it off and opens its Invite again; from the one who accepted it, that takes the acceptance back. */
+	/** Say yes or no to a Cookbook join that waits on you. Your Cookbook's `joins` lists each one. The last yes joins the two Cookbooks. A no from anybody writing either calls it off and opens its Invite again, unless it is the sender's own or the sender's account has ended; from the one who accepted it, that takes the acceptance back. */
 	answerCookbookJoin(input: AnswerCookbookJoinInput): Promise<Answer<'answer_cookbook_join'>>;
 	/** Leave the Cookbook you write with others. You take your own Branch of every recipe in it with its whole history. Whoever started a recipe keeps the original; everyone else a copy. */
 	leaveCookbook(input?: LeaveCookbookInput): Promise<Answer<'leave_cookbook'>>;
