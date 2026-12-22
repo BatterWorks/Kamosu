@@ -933,7 +933,7 @@
   "report_agent_unsure": "Waar de AI-agent niet zeker van was",
   "report_agent_unused_foods": "Voedingsmiddelen die de correcties niet gebruikten",
   "report_arrived": "Binnengekomen",
-  "report_arrived_count": "{recipes} recepten · {photos} foto's",
+  "report_arrived_count": [{"declarations": ["input recipes", "input photos", "local recipesPlural = recipes: plural", "local photosPlural = photos: plural"], "selectors": ["recipesPlural", "photosPlural"], "match": {"recipesPlural=one, photosPlural=one": "{recipes} recept · {photos} foto", "recipesPlural=one, photosPlural=other": "{recipes} recept · {photos} foto's", "recipesPlural=other, photosPlural=one": "{recipes} recepten · {photos} foto", "recipesPlural=other, photosPlural=other": "{recipes} recepten · {photos} foto's"}}],
   "report_already_matched": "De AI-agent van Kamosu vergeleek {title} met de bron, en het klopte al.",
   "report_already_matched_row": "klopte al met de bron",
   "report_as_it_was": "{title} is zoals het was.",
