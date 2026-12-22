@@ -4710,6 +4710,97 @@ async fn a_kitchen_invite_ends_when_its_maker_leaves() {
     }
 }
 
+/// A new Cookbook Invite of this Person's, as opening it takes it.
+fn cookbook_invite(app: &support::TestApp, secret: &str) -> Value {
+    json!({ "secret": done(app, secret, "invite_to_cookbook", json!({}))["secret"] })
+}
+
+/// Neither reading a Cookbook Invite nor accepting it does anything.
+fn cookbook_invite_refused(app: &support::TestApp, who: &str, invite: &Value, case: &str) {
+    for opening in ["read_cookbook_invite", "accept_cookbook_invite"] {
+        let (status, answered) = app.post_op(opening, Some(who), &invite.to_string());
+        assert_eq!(status, 401, "{case}, {opening}: {answered}");
+    }
+}
+
+/// **A Cookbook Invite ends with its maker's account** (#912), disabled or
+/// deleted, and enabling it brings none back. A Co-author's own into the same
+/// Cookbook stays.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_cookbook_invite_ends_with_its_makers_account() {
+    for operation in ["disable_account", "delete_account"] {
+        let app = support::spawn_app();
+        let session = operators_session(&app);
+        let marie = joined_by_invite(&app, &session, "Marie", None);
+        let paul = joined_by_invite(&app, &session, "Paul", None);
+        let tom = joined_by_invite(&app, &session, "Tom", None);
+        done(
+            &app,
+            &paul,
+            "accept_cookbook_invite",
+            cookbook_invite(&app, &marie),
+        );
+        let (hers, his) = (cookbook_invite(&app, &marie), cookbook_invite(&app, &paul));
+        done(&app, &tom, "read_cookbook_invite", hers.clone());
+        let let_in = app.core.authenticate(Some(&marie)).expect("Marie");
+
+        done(&app, &session, operation, json!({ "name": "Marie" }));
+
+        // A call of hers let in just before makes no new one.
+        assert!(
+            app.core.invite_to_cookbook(&let_in.person_id).is_err(),
+            "{operation}"
+        );
+        cookbook_invite_refused(&app, &tom, &hers, operation);
+        if operation == "disable_account" {
+            done(&app, &session, "enable_account", json!({ "name": "Marie" }));
+            cookbook_invite_refused(&app, &tom, &hers, "enabled again");
+        }
+        done(&app, &tom, "read_cookbook_invite", his.clone());
+        done(&app, &tom, "accept_cookbook_invite", his);
+    }
+}
+
+/// **A join already accepted outlives its sender's account, and its Invite
+/// does not open again** (#912). A join called off reopens its Invite, and
+/// one whose maker's account ended meanwhile stays ended: whether a Co-author
+/// says no, or the account's end calls the join off itself.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_join_called_off_reopens_no_invite_of_an_ended_account() {
+    for operation in ["disable_account", "delete_account"] {
+        for maker_writes_alone in [false, true] {
+            let case = format!("{operation}, writing alone: {maker_writes_alone}");
+            let app = support::spawn_app();
+            let session = operators_session(&app);
+            let marie = joined_by_invite(&app, &session, "Marie", None);
+            let paul = joined_by_invite(&app, &session, "Paul", None);
+            let tom = joined_by_invite(&app, &session, "Tom", None);
+            // Paul is who the join waits for, on Marie's side or on Tom's.
+            let writes_with_paul = if maker_writes_alone { &tom } else { &marie };
+            let shared = cookbook_invite(&app, writes_with_paul);
+            done(&app, &paul, "accept_cookbook_invite", shared);
+            let hers = cookbook_invite(&app, &marie);
+            done(&app, &tom, "accept_cookbook_invite", hers.clone());
+            let joins = || done(&app, &paul, "get_cookbook", json!({}))["joins"].clone();
+            assert_eq!(joins().as_array().map(Vec::len), Some(1), "{case}");
+
+            done(&app, &session, operation, json!({ "name": "Marie" }));
+
+            if !maker_writes_alone {
+                let read = done(&app, &tom, "read_cookbook_invite", hers.clone());
+                assert_eq!(read["waiting"], json!(true), "{case}: {read}");
+                let no = json!({ "join_id": joins()[0]["join_id"], "yes": false });
+                done(&app, &paul, "answer_cookbook_join", no);
+            }
+            assert_eq!(joins(), json!([]), "{case}");
+            if operation == "disable_account" {
+                done(&app, &session, "enable_account", json!({ "name": "Marie" }));
+            }
+            cookbook_invite_refused(&app, &tom, &hers, &case);
+        }
+    }
+}
+
 /// **An Invite that makes an account fills a Kitchen only while its maker
 /// cooks there.** The account is made all the same. Once its maker's account
 /// ends, the Invite makes none (#897).

@@ -1180,6 +1180,9 @@ impl Core {
                 // And the Runner Keys and Kitchen Invites they made (#858).
                 let ended_runner_keys = Core::end_runner_keys_of(conn, &person_id)?;
                 end_kitchen_invites_of(conn, &person_id, None)?;
+                // And their Cookbook Invites (#912), before the joins below
+                // are settled, which may open one again.
+                end_cookbook_invites_of(conn, &person_id)?;
                 // A deleted account's passkeys are forgotten; a disabled one
                 // keeps them, and they sign in again once it is enabled (#370).
                 if deleted {

@@ -368,6 +368,7 @@ describe("This instance's pages", () => {
 		const sheet = await screen.findByRole('dialog');
 		expect(within(sheet).getByText('Delete Camille?')).toBeInTheDocument();
 		expect(within(sheet).getByText(/can't sign in any more/i)).toBeInTheDocument();
+		expect(sheet).toHaveTextContent(/keys, and Kitchen and Cookbook invites end at once/);
 		expect(within(sheet).getByText(/cannot be undone/i)).toBeInTheDocument();
 		expect(within(sheet).getByRole('button', { name: 'Disable' })).toBeInTheDocument();
 		expect(kamosu.calls.map((call) => call.operation)).not.toContain('delete_account');
@@ -713,6 +714,7 @@ describe("This instance's pages", () => {
 		await fireEvent.click(within(you).getByRole('button', { name: 'Disable' }));
 		const sheet = await screen.findByRole('dialog');
 		expect(within(sheet).getByText(/enable the account again/i)).toBeInTheDocument();
+		expect(sheet).toHaveTextContent(/keys, and Kitchen and Cookbook invites end at once/);
 	});
 
 	it('raises a Person to Operator and stands one down, by name', async () => {
