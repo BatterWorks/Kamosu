@@ -36,7 +36,7 @@
   "account_password_again": "Wachtwoord nogmaals",
   "account_password_mismatch": "De twee wachtwoorden zijn niet hetzelfde.",
   "account_password_too_short": "Je nieuwe wachtwoord heeft minstens {count} tekens nodig.",
-  "account_recover_blurb": "Deze link werkt één keer. Een nieuw wachtwoord instellen logt elk apparaat uit en beëindigt elke toegangssleutel die je hebt. Ben je Beheerder, dan vervallen ook je Runner-sleutels, en heeft de Runner een nieuwe nodig. Hier blijf je ingelogd.",
+  "account_recover_blurb": "Deze link werkt één keer. Een nieuw wachtwoord instellen logt elk apparaat uit en beëindigt elke toegangssleutel die je hebt. Ben je Beheerder, dan vervallen ook je Runner-sleutels en de herstellinks en accountuitnodigingen die je maakte, en heeft de Runner een nieuwe sleutel nodig. Hier blijf je ingelogd.",
   "account_recover_submit": "Nieuw wachtwoord instellen",
   "account_recover_title": "Kies een nieuw wachtwoord",
   "account_session_unknown_device": "Een browser",

@@ -27,7 +27,7 @@ impl Core {
 
     /// Mint a Runner Key. It belongs to the instance and to no Person: that
     /// an Operator asked is the Catalogue's declaration, checked in
-    /// `execute`. `by` is who did, for the Security Record (#371) and for a
+    /// `execute`, and asked again as the key is written (#913). `by` is who did, for the Security Record (#371) and for a
     /// recovery of their account (#378), its end, or their standing down
     /// (#858) to end it, and nobody for plumbing that mints one directly.
     pub fn mint_runner_key(
@@ -41,6 +41,7 @@ impl Core {
         let id = new_id("rk");
         let minted_by = by.map(|caller| caller.person_id.as_str());
         self.db().with_conn(|conn| {
+            ensure_maker_still_may(conn, by)?;
             conn.execute(
                 "INSERT INTO runner_keys (id, secret_hash, name, minted_by) \
                  VALUES (?1, ?2, ?3, ?4)",
@@ -145,8 +146,7 @@ impl Core {
     }
 
     /// Note the Runner Keys a recovery link ended in every Operator's record,
-    /// each as revoked by the recovered Person through the Session the link
-    /// opened, which no Caller holds yet.
+    /// each as revoked by the recovered Person.
     pub(super) fn note_runner_keys_recovery_ended(
         &self,
         person_id: &str,
@@ -154,14 +154,10 @@ impl Core {
         names: &[String],
     ) {
         for name in names {
-            let mut event = Event::instance("runner_key_revoked", None)
-                .naming(Some(Named {
-                    kind: "session",
-                    name: session_name.to_string(),
-                }))
-                .saying(json!({ "runner_key": name }));
-            event.by_id = Some(person_id.to_string());
-            self.note(event);
+            self.note(
+                Event::recovery("runner_key_revoked", person_id, session_name)
+                    .saying(json!({ "runner_key": name })),
+            );
         }
     }
 

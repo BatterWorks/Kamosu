@@ -113,7 +113,7 @@ export type DeleteAccountOutput = {
 	deleted: boolean;
 };
 
-/** Mint a recovery link for a Person who forgot their password. The link is spent on its one use, and ends any earlier one of theirs still unspent. Setting a password with it signs out everything the old one reached: Sessions, Access Keys, Runner Keys minted with it, and passkeys. */
+/** Mint a recovery link for a Person who forgot their password. The link is spent on its one use, and ends any earlier one of theirs still unspent. Setting a password with it signs out everything the old one reached: Sessions, Access Keys, Runner Keys minted with it, and passkeys. It also ends every Invite for a new account and every recovery link they made that is not yet used. */
 export type MintRecoveryLinkInput = {
 	name: string;
 };
@@ -8139,7 +8139,7 @@ export const CATALOGUE = [
 	},
 	{
 		"name": "mint_recovery_link",
-		"summary": "Mint a recovery link for a Person who forgot their password. The link is spent on its one use, and ends any earlier one of theirs still unspent. Setting a password with it signs out everything the old one reached: Sessions, Access Keys, Runner Keys minted with it, and passkeys.",
+		"summary": "Mint a recovery link for a Person who forgot their password. The link is spent on its one use, and ends any earlier one of theirs still unspent. Setting a password with it signs out everything the old one reached: Sessions, Access Keys, Runner Keys minted with it, and passkeys. It also ends every Invite for a new account and every recovery link they made that is not yet used.",
 		"permission": "operator",
 		"kind": "immediate",
 		"input_schema": {
@@ -41884,7 +41884,7 @@ export interface KamosuClient {
 	enableAccount(input: EnableAccountInput): Promise<Answer<'enable_account'>>;
 	/** Delete an account while preserving its Hand in history. The Person's name is freed for somebody new to sign in with; what they wrote keeps their Hand and the name they had. Disabling an account keeps the name. */
 	deleteAccount(input: DeleteAccountInput): Promise<Answer<'delete_account'>>;
-	/** Mint a recovery link for a Person who forgot their password. The link is spent on its one use, and ends any earlier one of theirs still unspent. Setting a password with it signs out everything the old one reached: Sessions, Access Keys, Runner Keys minted with it, and passkeys. */
+	/** Mint a recovery link for a Person who forgot their password. The link is spent on its one use, and ends any earlier one of theirs still unspent. Setting a password with it signs out everything the old one reached: Sessions, Access Keys, Runner Keys minted with it, and passkeys. It also ends every Invite for a new account and every recovery link they made that is not yet used. */
 	mintRecoveryLink(input: MintRecoveryLinkInput): Promise<Answer<'mint_recovery_link'>>;
 	/** List the live Invites and recovery links. Live is not yet spent, not revoked, and for a recovery link, its Person's account still open. Each by its id and when it was made, never its Secret. An Invite says whether it makes an Operator; a recovery link names whose account it opens. Kitchen and Cookbook Invites are not among them. */
 	listAccountLinks(input?: ListAccountLinksInput): Promise<Answer<'list_account_links'>>;

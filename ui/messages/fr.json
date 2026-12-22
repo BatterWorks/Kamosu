@@ -36,7 +36,7 @@
   "account_password_again": "Mot de passe, encore une fois",
   "account_password_mismatch": "Les deux mots de passe ne sont pas identiques.",
   "account_password_too_short": "Votre nouveau mot de passe doit contenir au moins {count} caractères.",
-  "account_recover_blurb": "Ce lien ne sert qu’une fois. Choisir votre nouveau mot de passe déconnecte tous vos appareils et met fin à vos clés d’accès. Si vous êtes Opérateur, vos clés de Runner s’arrêtent aussi : il faudra en donner une nouvelle au Runner. Vous restez connecté ici.",
+  "account_recover_blurb": "Ce lien ne sert qu’une fois. Choisir votre nouveau mot de passe déconnecte tous vos appareils et met fin à vos clés d’accès. Si vous êtes Opérateur, vos clés de Runner et les liens de récupération et invitations de compte que vous avez créés prennent fin aussi : il faudra donner une nouvelle clé au Runner. Vous restez connecté ici.",
   "account_recover_submit": "Définir le nouveau mot de passe",
   "account_recover_title": "Choisissez un nouveau mot de passe",
   "account_session_unknown_device": "Un navigateur",

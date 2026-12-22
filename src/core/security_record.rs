@@ -131,6 +131,17 @@ impl Event {
         }
     }
 
+    /// An event every Operator reads, done by a Person's recovery through the
+    /// Session its link opened, which no Caller holds yet.
+    pub fn recovery(event: &'static str, person_id: &str, session_name: &str) -> Event {
+        let mut event = Event::instance(event, None).naming(Some(Named {
+            kind: "session",
+            name: session_name.to_string(),
+        }));
+        event.by_id = Some(person_id.to_string());
+        event
+    }
+
     pub fn naming(mut self, credential: Option<Named>) -> Event {
         self.credential = credential;
         self

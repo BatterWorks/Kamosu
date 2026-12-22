@@ -4527,16 +4527,7 @@ fn joined_by_invite(
 
 /// The Session an Invite's newcomer signs in with.
 fn redeemed(app: &support::TestApp, invite: &Value, name: &str) -> String {
-    let joined = app.post_auth_response(
-        "/auth/invite",
-        &json!({
-            "link": invite["link"],
-            "name": name,
-            "password": "a password only its person knows",
-            "session_name": "their browser",
-        })
-        .to_string(),
-    );
+    let joined = link_used(app, &invite["link"], name);
     assert_eq!(joined.status, 200, "{}", joined.text());
     support::session_cookie_secret(&joined)
 }
@@ -4894,6 +4885,37 @@ async fn a_runner_key_ends_when_its_maker_does() {
     }
 }
 
+/// The link of an Invite this Operator makes.
+fn invite_made_by(app: &support::TestApp, secret: &str, is_operator: bool) -> Value {
+    let input = json!({ "is_operator": is_operator });
+    done(app, secret, "mint_invite", input)["link"].clone()
+}
+
+/// The recovery link this Operator makes for `name`.
+fn recovery_made_by(app: &support::TestApp, secret: &str, name: &str) -> Value {
+    done(app, secret, "mint_recovery_link", json!({ "name": name }))["link"].clone()
+}
+
+/// An Invite's or a recovery link used. `name` is what an Invite's newcomer
+/// calls themself.
+fn link_used(app: &support::TestApp, link: &Value, name: &str) -> kamosu::http_min::Response {
+    let mut body = json!({
+        "link": link,
+        "password": "a password only its person knows",
+        "session_name": "a browser",
+    });
+    let is_invite = link.as_str().expect("a link").starts_with("/invite/");
+    if is_invite {
+        body["name"] = json!(name);
+    }
+    let route = if is_invite {
+        "/auth/invite"
+    } else {
+        "/auth/recover"
+    };
+    app.post_auth_response(route, &body.to_string())
+}
+
 /// **The Invites and recovery links an Operator made end with their place**
 /// (#897), stood down, disabled or deleted, so none of them brings anybody
 /// back as an Operator. Every Operator's record names each, and another
@@ -4917,43 +4939,21 @@ async fn the_links_an_operator_made_end_when_they_do() {
             joined_by_invite(&app, &session, name, None);
         }
 
-        let invite = |secret: &str, is_operator: bool| {
-            done(
-                &app,
-                secret,
-                "mint_invite",
-                json!({ "is_operator": is_operator }),
-            )["link"]
-                .clone()
-        };
-        let recovery = |secret: &str, name: &str| {
-            done(&app, secret, "mint_recovery_link", json!({ "name": name }))["link"].clone()
-        };
-        let opens = |link: &Value, name: &str| {
-            let route = match link.as_str() {
-                Some(path) if path.starts_with("/invite/") => "/auth/invite",
-                _ => "/auth/recover",
-            };
-            let mut body = json!({
-                "link": link,
-                "password": "a password only its person knows",
-                "session_name": "a browser",
-            });
-            if route == "/auth/invite" {
-                body["name"] = json!(name);
-            }
-            app.post_auth(route, &body.to_string()).0
-        };
-
         // One of hers is spent already, which leaves nothing to end.
-        assert_eq!(opens(&invite(&marie, false), "Zoé"), 200);
+        assert_eq!(
+            link_used(&app, &invite_made_by(&app, &marie, false), "Zoé").status,
+            200
+        );
         let hers = [
-            invite(&marie, false),
-            invite(&marie, true),
-            recovery(&marie, "Tom"),
-            recovery(&marie, "Marie"),
+            invite_made_by(&app, &marie, false),
+            invite_made_by(&app, &marie, true),
+            recovery_made_by(&app, &marie, "Tom"),
+            recovery_made_by(&app, &marie, "Marie"),
         ];
-        let his = [invite(&session, true), recovery(&session, "Nadia")];
+        let his = [
+            invite_made_by(&app, &session, true),
+            recovery_made_by(&app, &session, "Nadia"),
+        ];
         let unrecorded = [
             json!(app.core.mint_invite(false).expect("an Invite")),
             json!(
@@ -4969,9 +4969,7 @@ async fn the_links_an_operator_made_end_when_they_do() {
 
         // A call of hers let in just before finds her an Operator no longer.
         assert!(
-            app.core
-                .mint_invite_with_id(&let_in.person_id, None, true)
-                .is_err(),
+            app.core.mint_invite_with_id(&let_in, None, true).is_err(),
             "{operation}"
         );
         assert!(
@@ -4980,7 +4978,11 @@ async fn the_links_an_operator_made_end_when_they_do() {
         );
 
         for link in &hers {
-            assert_eq!(opens(link, "Marie again"), 401, "{operation}: {link}");
+            assert_eq!(
+                link_used(&app, link, "Marie again").status,
+                401,
+                "{operation}: {link}"
+            );
         }
         let listed = done(&app, &session, "list_account_links", json!({}));
         assert_eq!(
@@ -4989,7 +4991,11 @@ async fn the_links_an_operator_made_end_when_they_do() {
             "{operation}: {listed}"
         );
         for (link, name) in his.iter().chain(&unrecorded).zip(["Léa", "", "Inès", ""]) {
-            assert_eq!(opens(link, name), 200, "{operation}: {link}");
+            assert_eq!(
+                link_used(&app, link, name).status,
+                200,
+                "{operation}: {link}"
+            );
         }
 
         let invites = recorded(&app, &session, "invite_revoked");
@@ -5013,6 +5019,101 @@ async fn the_links_an_operator_made_end_when_they_do() {
                 .all(|row| row["by"] == "Stéphane"),
             "{operation}: {invites:?} {recoveries:?}"
         );
+    }
+}
+
+/// **Recovering an Operator's account ends the Invites and recovery links it
+/// made** (#913), which whoever held the old password could come back through.
+/// Every Operator's record names each, as ended by the recovered Person
+/// through the Session the link opened, and another Operator's links stay.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_links_an_operator_made_end_when_their_account_is_recovered() {
+    let app = support::spawn_app();
+    let session = operators_session(&app);
+    let marie = joined_by_invite(&app, &session, "Marie", None);
+    let raise = json!({ "name": "Marie", "is_operator": true });
+    done(&app, &session, "set_operator", raise);
+    for name in ["Tom", "Nadia"] {
+        joined_by_invite(&app, &session, name, None);
+    }
+    let hers = [
+        invite_made_by(&app, &marie, false),
+        invite_made_by(&app, &marie, true),
+        recovery_made_by(&app, &marie, "Tom"),
+    ];
+    let his = [
+        invite_made_by(&app, &session, true),
+        recovery_made_by(&app, &session, "Nadia"),
+    ];
+
+    let let_in = app.core.authenticate(Some(&marie)).expect("Marie");
+
+    // Her own link, made by herself: spent, so no row says it was revoked.
+    let own = recovery_made_by(&app, &marie, "Marie");
+    let recovered = link_used(&app, &own, "");
+    assert_eq!(recovered.status, 200, "{}", recovered.text());
+
+    // A call let in on the old Session just before makes nothing just after,
+    // though she is still an Operator.
+    let core = &app.core;
+    assert!(core.mint_invite_with_id(&let_in, None, true).is_err());
+    assert!(core.mint_recovery_link(Some(&let_in), "Marie").is_err());
+    assert!(core.mint_runner_key(Some(&let_in), "a Runner").is_err());
+    let anew = support::session_cookie_secret(&recovered);
+    done(&app, &anew, "mint_runner_key", json!({ "name": "hers" }));
+
+    for link in &hers {
+        assert_eq!(link_used(&app, link, "Marie again").status, 401, "{link}");
+    }
+    for link in &his {
+        assert_eq!(link_used(&app, link, "Léa").status, 200, "{link}");
+    }
+
+    let invites = recorded(&app, &session, "invite_revoked");
+    let mut makes_operator: Vec<Option<bool>> = invites
+        .iter()
+        .map(|row| row["detail"]["operator"].as_bool())
+        .collect();
+    makes_operator.sort_unstable();
+    assert_eq!(makes_operator, [Some(false), Some(true)], "{invites:?}");
+    let recoveries = recorded(&app, &session, "recovery_link_revoked");
+    assert_eq!(recoveries.len(), 1, "{recoveries:?}");
+    assert_eq!(recoveries[0]["about"], "Tom", "{recoveries:?}");
+    for row in invites.iter().chain(&recoveries) {
+        assert_eq!(row["by"], "Marie", "{row}");
+        assert_eq!(row["credential"]["kind"], "session", "{row}");
+        assert_eq!(row["credential"]["name"], "a browser", "{row}");
+    }
+}
+
+/// **No Runner Key is made for somebody no longer an Operator** (#913): a
+/// call let in just before its maker is stood down, disabled or deleted finds
+/// them an Operator no longer, and leaves no key behind.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_runner_key_asked_for_just_before_its_maker_ends_is_refused() {
+    for (operation, input) in [
+        (
+            "set_operator",
+            json!({ "name": "Marie", "is_operator": false }),
+        ),
+        ("disable_account", json!({ "name": "Marie" })),
+        ("delete_account", json!({ "name": "Marie" })),
+    ] {
+        let app = support::spawn_app();
+        let session = operators_session(&app);
+        let marie = joined_by_invite(&app, &session, "Marie", None);
+        let raise = json!({ "name": "Marie", "is_operator": true });
+        done(&app, &session, "set_operator", raise);
+        let let_in = app.core.authenticate(Some(&marie)).expect("Marie");
+
+        done(&app, &session, operation, input);
+
+        let asked = app.core.mint_runner_key(Some(&let_in), "Marie's Runner");
+        assert!(asked.is_err(), "{operation}");
+        let keys = done(&app, &session, "list_runner_keys", json!({}));
+        assert_eq!(keys["runner_keys"], json!([]), "{operation}: {keys}");
+        let minted = recorded(&app, &session, "runner_key_minted");
+        assert!(minted.is_empty(), "{operation}: {minted:?}");
     }
 }
 

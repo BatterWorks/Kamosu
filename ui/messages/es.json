@@ -36,7 +36,7 @@
   "account_password_again": "Contraseña otra vez",
   "account_password_mismatch": "Las dos contraseñas no coinciden.",
   "account_password_too_short": "Tu nueva contraseña necesita al menos {count} caracteres.",
-  "account_recover_blurb": "Este enlace sirve una vez. Tu nueva contraseña cierra la sesión en todos tus dispositivos y termina tus claves de acceso. Si eres Operador, tus claves de Runner también terminan, así que el Runner necesitará una nueva. Aquí seguirás con la sesión iniciada.",
+  "account_recover_blurb": "Este enlace sirve una vez. Tu nueva contraseña cierra la sesión en todos tus dispositivos y termina tus claves de acceso. Si eres Operador, también terminan tus claves de Runner y los enlaces de recuperación e invitaciones de cuenta que creaste, así que el Runner necesitará una clave nueva. Aquí seguirás con la sesión iniciada.",
   "account_recover_submit": "Establecer nueva contraseña",
   "account_recover_title": "Elige una contraseña nueva",
   "account_session_unknown_device": "Un navegador",

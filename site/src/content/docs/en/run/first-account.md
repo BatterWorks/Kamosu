@@ -5,6 +5,7 @@ describes:
   - ui/src/routes/settings/people/
   - ui/src/routes/operator/
   - ui/src/routes/recover/
+  - src/core/accounts.rs
 sidebar:
   order: 3
 ---
@@ -154,7 +155,8 @@ Each person under **Everyone** in **Settings › People** opens to these:
 
 > [!NOTE]
 > Kamosu began noting who makes an invite for a new account or a recovery link in the release
-> after v0.7.0. One made before that does not end with its maker: look under
+> after v0.7.0. One made before that does not end with its maker, nor when
+> their account is recovered: look under
 > **Links not opened yet** and press **Revoke** on any you do not know.
 
 A recovery link, once used, signs that person out of every device, ends
@@ -167,6 +169,9 @@ holds too:
   one is refused. When no Runner Key is left, Kamosu works as one with no
   AI agent: **Add a recipe** no longer offers the AI agent's ways in, and
   photos, text and PDFs cannot be read.
+- **Every recovery link and invite for a new account the person made that
+  nobody has used ends**, since whoever held the old password could come back
+  through one. Kitchen invites and Cookbook invites they made stay.
 - **What their phone's Shortcut sent that was still waiting or being read
   is cancelled**, because the Shortcut's key ended with the rest. Kamosu
   cannot ask for it again.
@@ -184,6 +189,8 @@ Afterwards:
    sending. **Settings › Sent to the AI agent** lists what went to the
    AI agent, and says which of it stopped because the phone's key ended. A
    link Kamosu was reading by itself is not in that list.
+4. An Operator makes again the invites and recovery links people were still
+   waiting to open, and sends them.
 
 ### When you forgot your own password
 
@@ -205,7 +212,8 @@ first. Only the newest recovery link works.
 
 Choosing the new password does all that a recovery link does, above: your
 devices, keys, passkeys and Runner Keys end, and the Shortcut's waiting sends
-are cancelled. Follow *Afterwards* above for your own account.
+are cancelled. The recovery links and invites for a new account you made that
+nobody has used end too. Follow *Afterwards* above for your own account.
 
 ## What next
 
