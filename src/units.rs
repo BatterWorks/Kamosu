@@ -835,14 +835,17 @@ pub fn scaled_line_in(
         Some(summed) => (summed.text.as_str(), summed.amount.as_str()),
         None => (text, amount),
     };
-    let mut figure = figure_in(
-        written_in_language,
-        amount,
-        unit,
-        scale,
-        measures,
-        cup_weight_grams,
-    )?;
+    let figure_of = |amount: &str| {
+        figure_in(
+            written_in_language,
+            amount,
+            unit,
+            scale,
+            measures,
+            cup_weight_grams,
+        )
+    };
+    let mut figure = figure_of(amount)?;
     let number = figure.number(language);
     let english = written_in_language == "en";
     let now_plural = plural(figure.rounded_high(), written_in_language);
@@ -878,6 +881,14 @@ pub fn scaled_line_in(
         },
     };
     let Some(at) = amount_at(text, amount, unit) else {
+        // The Food follows the figure alone, so it says the whole of a
+        // measure in two parts, `Flour: one cup plus 2 tablespoons` (#904).
+        let figure = if summed.is_none() {
+            figure_of(whole)?
+        } else {
+            figure
+        };
+        let number = figure.number(language);
         let said = match target {
             Some(target) => format!("{number} {} {target}", figure.unit_word(language)),
             None => format!("{number} {}", figure.unit_word(language)),
@@ -1431,13 +1442,31 @@ pub(crate) fn added_on(rest: &str, language: &str, first: &Unit) -> Option<Added
 /// [`AddedOn`] (#872). Nothing where they size a container, `1 lb 8 oz jar`:
 /// that size stays as written (#708).
 pub(crate) fn all_added_on(rest: &str, language: &str, first: &Unit) -> Option<AddedOn> {
-    let mut all = added_on(rest, language, first)?;
-    while let Some(more) = added_on(&rest[all.end..], language, first) {
+    // A measure in brackets is added to by nothing past them, `Beef (1 lb 8
+    // oz)` (#904).
+    let measured = &rest[..closing_bracket(rest).unwrap_or(rest.len())];
+    let mut all = added_on(measured, language, first)?;
+    while let Some(more) = added_on(&measured[all.end..], language, first) {
         all.end += more.end;
         all.base += more.base;
     }
     let sizes_one = sizes_containers(first) && opens_with_a_container(&rest[all.end..], language);
     (!sizes_one).then_some(all)
+}
+
+/// Where the bracket `rest` starts inside of closes, or nothing where it
+/// starts inside none.
+fn closing_bracket(rest: &str) -> Option<usize> {
+    let mut open = 0;
+    rest.char_indices().find_map(|(at, c)| {
+        match c {
+            '(' | '[' | '{' => open += 1,
+            ')' | ']' | '}' if open == 0 => return Some(at),
+            ')' | ']' | '}' => open -= 1,
+            _ => {}
+        }
+        None
+    })
 }
 
 /// An amount and what adds to it, `added` in the base of its family, said in
@@ -3608,6 +3637,83 @@ mod tests {
             ),
             Some("4 lb ground beef".into())
         );
+    }
+
+    /// Written after the food, a colon or in brackets, a measure in two parts
+    /// is said whole and once, and the line keeps its food (#904).
+    #[test]
+    fn a_measure_in_two_parts_after_the_food_is_scaled_once() {
+        for (text, us, metric) in [
+            (
+                "Ground beef 1 lb 8 oz",
+                "Ground beef 3 lb",
+                "Ground beef about 1.35 kg",
+            ),
+            (
+                "Ground beef: 1lb 8oz",
+                "Ground beef: 3 lb",
+                "Ground beef: about 1.35 kg",
+            ),
+            ("Beef (1 lb 8 oz)", "Beef (3 lb)", "Beef (about 1.35 kg)"),
+            (
+                "Beef (1 lb 8 oz), diced",
+                "Beef (3 lb), diced",
+                "Beef (about 1.35 kg), diced",
+            ),
+            (
+                "Flour: 1 cup plus 2 tablespoons",
+                "Flour: 2¼ cups",
+                "Flour: about 530 ml",
+            ),
+            (
+                "Can crushed tomatoes (1 lb 8 oz)",
+                "Can crushed tomatoes (3 lb)",
+                "Can crushed tomatoes (about 1.35 kg)",
+            ),
+            // The amount is a word, which the line's figures do not hold.
+            (
+                "Flour: one cup plus 2 tablespoons",
+                "2¼ cups Flour",
+                "about 530 ml Flour",
+            ),
+        ] {
+            assert_eq!(read_and_scaled(text, "en", 2.0, Measures::Us), us, "{text}");
+            assert_eq!(
+                read_and_scaled(text, "en", 2.0, Measures::Metric),
+                metric,
+                "{text}"
+            );
+        }
+        assert_eq!(
+            read_and_scaled("Farine : 1 kg 500 g, tamisée", "fr", 2.0, Measures::Metric),
+            "Farine : 3 kg, tamisée"
+        );
+        assert_eq!(
+            read_and_scaled("Ground beef 680 g / 1 lb 8 oz", "en", 2.0, Measures::Us),
+            "Ground beef 3 lb"
+        );
+        for (text, short) in [
+            ("Ground beef 1 lb 8 oz", "about 680 g"),
+            ("Ground beef: 1 lb 8 oz", "about 680 g"),
+            ("Beef (1 lb 8 oz)", "about 680 g"),
+            ("Flour: 1 cup plus 2 tablespoons", "about 270 ml"),
+        ] {
+            let read = crate::reading::read_line(text, "en").unwrap();
+            let beside = |measures| {
+                measured_line_of(
+                    text,
+                    "en",
+                    read.amount.as_deref(),
+                    read.unit.as_deref(),
+                    1.0,
+                    measures,
+                    "en",
+                    None,
+                )
+            };
+            assert_eq!(beside(Measures::Metric).as_deref(), Some(short), "{text}");
+            assert_eq!(beside(Measures::Us), None, "{text}");
+        }
     }
 
     /// The short line measures the whole where grams stand between the two
