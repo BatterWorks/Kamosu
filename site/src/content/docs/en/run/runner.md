@@ -224,7 +224,10 @@ tail -1 ~/.config/kamosu-runner.env
 
 With **rootless Podman**, the fence and the Runner reach that address through
 Podman's `slirp4netns` network. On Debian and Ubuntu, install it first:
-`sudo apt-get install -y slirp4netns`.
+`sudo apt-get install -y slirp4netns`. Then check that the three will keep
+running once you log out: `loginctl show-user "$USER" -p Linger` must answer
+`Linger=yes`. If it answers `Linger=no`, run the first two commands under
+[With Podman](/en/run/install/#with-podman) on the install page.
 
 Then start the three in one go, the fence first, since the agent joins its
 network. **Change the two lines at the top** for your engine: `engine` is
