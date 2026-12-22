@@ -161,6 +161,7 @@ pub struct JobRecord {
     pub error: Option<String>,
     pub error_code: Option<i64>,
     /// Which refusal it failed with, where it has a name (`OpError::reason`).
+    /// On a cancelled Job, why, where its asker did not do it (`KEY_ENDED`).
     pub error_reason: Option<String>,
     pub created_at: String,
     pub updated_at: String,
@@ -1896,18 +1897,31 @@ fn map_record(row: &rusqlite::Row<'_>) -> rusqlite::Result<JobRecord> {
 /// calls a Runner: the one holding the Job is refused its next renewal and
 /// told why (`not_held`), and stops its agent then. A cancel is no try.
 pub fn cancel(core: &crate::core::Core, job_id: &str) -> Result<bool, OpError> {
+    cancel_because(core, job_id, None)
+}
+
+/// Why a Job was cancelled, in its `error_reason`: the key that asked for it
+/// ended (#864). A Job its asker cancelled has none.
+pub const KEY_ENDED: &str = "key_ended";
+
+/// Cancel a Job as `cancel` does, keeping why where its asker did not do it.
+fn cancel_because(
+    core: &crate::core::Core,
+    job_id: &str,
+    reason: Option<&str>,
+) -> Result<bool, OpError> {
     let failed = |e| OpError::internal(format!("cannot cancel Job: {e}"));
     core.db().with_conn(|conn| {
         // The Job and its hold go together or not at all.
         let tx = conn.unchecked_transaction().map_err(failed)?;
         let changed = tx
             .execute(
-                "UPDATE jobs SET status = 'cancelled',
+                "UPDATE jobs SET status = 'cancelled', error_reason = ?2,
                  updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
                  WHERE id = ?1
                    AND (status = 'queued'
                         OR (status = 'running' AND id IN (SELECT job_id FROM agent_jobs)))",
-                params![job_id],
+                params![job_id, reason],
             )
             .map_err(failed)?;
         if changed > 0 {
@@ -1960,7 +1974,7 @@ fn cancel_jobs_of_ended_keys(core: &crate::core::Core, person_id: &str) -> Resul
         .map_err(failed)
     })?;
     for job_id in standing {
-        cancel(core, &job_id)?;
+        cancel_because(core, &job_id, Some(KEY_ENDED))?;
     }
     Ok(())
 }

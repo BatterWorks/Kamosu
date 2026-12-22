@@ -32,6 +32,9 @@ struct SentRow {
     /// The agent said what it was handed holds no recipe, so `error` is
     /// its own words (#276).
     could_not_be_read: bool,
+    /// Which kind of key ended and took the Job with it, or none where the
+    /// cook stopped it, or it was not cancelled (#864).
+    ended_key: Option<String>,
 }
 
 impl Core {
@@ -50,10 +53,15 @@ impl Core {
                             json_extract(jobs.input, '$.source_kind'),
                             agent_jobs.link, agent_jobs.original, agent_jobs.original_pages,
                             agent_jobs.original_deleted_at IS NOT NULL, agent_jobs.branch_id,
-                            agent_jobs.outcome IS 'could_not_be_read'
+                            agent_jobs.outcome IS 'could_not_be_read',
+                            CASE WHEN jobs.status = 'cancelled' AND jobs.error_reason = '{}'
+                                 THEN CASE WHEN access_keys.add_only = 1
+                                           THEN 'add_only_key' ELSE 'access_key' END END
                        FROM jobs JOIN agent_jobs ON agent_jobs.job_id = jobs.id
+                       LEFT JOIN access_keys ON access_keys.id = jobs.access_key_id
                       WHERE jobs.person_id = ?1 AND jobs.operation = '{}'
                       ORDER BY jobs.created_at DESC, jobs.rowid DESC",
+                    jobs::KEY_ENDED,
                     jobs::AGENT_OPERATION
                 ))
                 .map_err(failed)?
@@ -71,6 +79,7 @@ impl Core {
                         original_deleted: row.get(9)?,
                         branch_id: row.get(10)?,
                         could_not_be_read: row.get(11)?,
+                        ended_key: row.get(12)?,
                     })
                 })
                 .map_err(failed)?
@@ -142,6 +151,13 @@ fn sent_row(
             }
             _ => {}
         }
+    } else if let (Some(_), Some(_), Some(branch_id)) = (&row.ended_key, &recipe, &row.branch_id) {
+        // Stopped with its key, not by the cook: the recipe it was for is
+        // read again where that would be answered (#864).
+        next.extend(
+            may_read_again(conn, caller, branch_id, has_runner, data_dir)
+                .then_some("read_recipe_again"),
+        );
     }
 
     // A recipe read again was read from what somebody handed over first,
@@ -172,6 +188,7 @@ fn sent_row(
         "recipe": recipe,
         "reason": failed.then_some(row.error).flatten(),
         "in_agents_words": in_agents_words,
+        "ended_key": row.ended_key,
         "next": next,
     }))
 }

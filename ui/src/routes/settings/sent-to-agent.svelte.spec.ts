@@ -42,6 +42,7 @@ function sent(more: Partial<Sent>): Sent {
 		recipe: null,
 		reason: null,
 		in_agents_words: false,
+		ended_key: null,
 		next: [],
 		...more,
 	};
@@ -193,6 +194,57 @@ describe('the list of everything sent to the AI agent (#463)', () => {
 		const gone = rowOf('A photo. Kamosu keeps one for 30 days only.');
 		expect(gone.querySelector('img')).toBeNull();
 		expect(within(gone).getByRole('link', { name: 'Orange drizzle cake' })).toBeInTheDocument();
+	});
+
+	it('says a key ended where that is what stopped a send, and what to do', async () => {
+		const recipe = { branch_id: 'b_pie', title: 'Plum pie' };
+		const { kamosu } = sentPage(
+			[
+				{ ...STOPPED, link: 'https://a.example/', ended_key: 'add_only_key' },
+				{ ...STOPPED, job_id: 'j_2', link: 'https://b.example/', ended_key: 'access_key' },
+				{
+					...STOPPED,
+					job_id: 'j_3',
+					link: 'https://c.example/',
+					ended_key: 'add_only_key',
+					recipe,
+					next: ['read_recipe_again'],
+				},
+				{
+					...STOPPED,
+					job_id: 'j_4',
+					link: 'https://d.example/',
+					ended_key: 'access_key',
+					recipe,
+				},
+			],
+			{ read_recipe_again: { job_id: 'j_read', branch_id: 'b_pie' } },
+		);
+
+		expect((await screen.findByText('a.example/')).closest('li')).toHaveTextContent(
+			"Stopped because your phone's key ended. Nothing arrived. Make a new setup code under Save from your phone, then share it again.",
+		);
+		expect(rowOf('b.example/')).toHaveTextContent(
+			'Stopped because the key that sent it ended. Nothing arrived.',
+		);
+		expect(rowOf('c.example/')).toHaveTextContent(
+			"Stopped because your phone's key ended. The recipe stays as it was: Plum pie",
+		);
+		expect(rowOf('d.example/')).toHaveTextContent(
+			'Stopped because the key that sent it ended. The recipe stays as it was: Plum pie',
+		);
+		expect(screen.queryByText(/You stopped it/)).not.toBeInTheDocument();
+
+		// Offered only where the Core says it would be answered.
+		expect(within(rowOf('d.example/')).queryByRole('button')).not.toBeInTheDocument();
+		await fireEvent.click(
+			within(rowOf('c.example/')).getByRole('button', { name: 'Read it again' }),
+		);
+		await vi.waitFor(() => expect(went).toHaveBeenCalledWith('/imports/j_read'));
+		expect(kamosu.calls).toContainEqual({
+			operation: 'read_recipe_again',
+			input: { branch_id: 'b_pie' },
+		});
 	});
 
 	it('shows only what did not work, or only what is still working', async () => {

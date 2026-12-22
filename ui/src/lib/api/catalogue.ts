@@ -2765,6 +2765,7 @@ export type ListAgentJobsOutput = {
 	jobs: {
 		created_at: string;
 		ended_at: string | null;
+		ended_key: "add_only_key" | "access_key" | null;
 		fills_in: boolean;
 		first_words: string | null;
 		in_agents_words: boolean;
@@ -21238,6 +21239,14 @@ export const CATALOGUE = [
 									"null"
 								]
 							},
+							"ended_key": {
+								"description": "Which key sent it, where it was cancelled because that key ended: a phone's Add-only key, or another. Null otherwise, and where Kamosu kept no reason.",
+								"enum": [
+									"add_only_key",
+									"access_key",
+									null
+								]
+							},
 							"fills_in": {
 								"description": "Kamosu read the link, then sent the agent to fill in the recipe it made.",
 								"type": "boolean"
@@ -21278,7 +21287,7 @@ export const CATALOGUE = [
 								]
 							},
 							"next": {
-								"description": "What can be done about a failure: `read_recipe_again`, `read_job_again` (`send_again`), `import_by_agent` with the link or another file (`send_link_again`, `choose_another`), or pasting its text.",
+								"description": "What can be done about a failure, or a recipe whose key ended: `read_recipe_again`, `read_job_again` (`send_again`), `import_by_agent` with the link or another file (`send_link_again`, `choose_another`), or pasting its text.",
 								"items": {
 									"enum": [
 										"read_recipe_again",
@@ -21359,6 +21368,7 @@ export const CATALOGUE = [
 							"recipe",
 							"reason",
 							"in_agents_words",
+							"ended_key",
 							"next"
 						],
 						"type": "object"

@@ -41,6 +41,7 @@
 	import { Online } from '#lib/offline/device.svelte.js';
 	import {
 		byDay,
+		howStopped,
 		kindOf,
 		shortLink,
 		shows,
@@ -232,6 +233,45 @@
 	>
 {/snippet}
 
+{#snippet whatNext(row: Sent)}
+	{#if row.next.length > 0}
+		<span class="mt-2 flex flex-wrap gap-2">
+			{#each row.next as next (next)}
+				{#if next === 'paste_instead'}
+					<!-- Opens the paste box under the row, which asks the server
+					     itself when its own button is pressed. -->
+					<button
+						type="button"
+						class={BUTTON}
+						aria-expanded={pasting === row.job_id}
+						onclick={() => NEXT[next].run(row)}>{NEXT[next].label(row)}</button
+					>
+				{:else}
+					<NeedsServer
+						label={NEXT[next].label(row)}
+						waiting={m.report_again_waits()}
+						disabled={acting !== undefined || adding.working !== null}
+						onclick={() => NEXT[next].run(row)}
+						shapeClass={BUTTON}
+						lookClass=""
+					/>
+				{/if}
+			{/each}
+		</span>
+	{/if}
+	{#if said?.jobId === row.job_id}
+		<p class="mt-2 text-read text-support" role="alert"><Refusal words={said.words} /></p>
+	{/if}
+	{#if pasting === row.job_id}
+		<div class="mt-3">
+			{#if row.link}
+				<p class="mb-2 text-read text-ink-2">{m.sent_paste_for({ link: shortLink(row.link) })}</p>
+			{/if}
+			<PasteForm {adding} />
+		</div>
+	{/if}
+{/snippet}
+
 {#snippet ending(row: Sent)}
 	{#if row.status === 'queued'}
 		<span class="mt-1 block text-read text-ink-2"><AgentTag at="waiting" /> {m.sent_waiting()}</span
@@ -249,10 +289,11 @@
 		{/if}
 	{:else if row.status === 'cancelled'}
 		{#if row.recipe}
-			{@render recipeLink(m.sent_stopped_kept(), row.recipe)}
+			{@render recipeLink(howStopped(row), row.recipe)}
 		{:else}
-			<span class="mt-1 block text-read text-ink-2">{m.sent_stopped()}</span>
+			<span class="mt-1 block text-read text-ink-2">{howStopped(row)}</span>
 		{/if}
+		{@render whatNext(row)}
 	{:else}
 		<span class="mt-[6px] block border-l-3 border-support bg-card px-3 py-1">
 			<span class="block text-read font-semibold text-support">{m.sent_failed()}</span>
@@ -267,42 +308,7 @@
 		{#if row.recipe}
 			{@render recipeLink(row.fills_in ? m.sent_stays_as_read() : m.sent_stays(), row.recipe)}
 		{/if}
-		{#if row.next.length > 0}
-			<span class="mt-2 flex flex-wrap gap-2">
-				{#each row.next as next (next)}
-					{#if next === 'paste_instead'}
-						<!-- Opens the paste box under the row, which asks the server
-						     itself when its own button is pressed. -->
-						<button
-							type="button"
-							class={BUTTON}
-							aria-expanded={pasting === row.job_id}
-							onclick={() => NEXT[next].run(row)}>{NEXT[next].label(row)}</button
-						>
-					{:else}
-						<NeedsServer
-							label={NEXT[next].label(row)}
-							waiting={m.report_again_waits()}
-							disabled={acting !== undefined || adding.working !== null}
-							onclick={() => NEXT[next].run(row)}
-							shapeClass={BUTTON}
-							lookClass=""
-						/>
-					{/if}
-				{/each}
-			</span>
-		{/if}
-		{#if said?.jobId === row.job_id}
-			<p class="mt-2 text-read text-support" role="alert"><Refusal words={said.words} /></p>
-		{/if}
-		{#if pasting === row.job_id}
-			<div class="mt-3">
-				{#if row.link}
-					<p class="mb-2 text-read text-ink-2">{m.sent_paste_for({ link: shortLink(row.link) })}</p>
-				{/if}
-				<PasteForm {adding} />
-			</div>
-		{/if}
+		{@render whatNext(row)}
 	{/if}
 {/snippet}
 

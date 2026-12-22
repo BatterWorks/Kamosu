@@ -43,6 +43,23 @@ export function kindOf(row: Sent): string {
 	}
 }
 
+/**
+ * How a send was stopped: by the cook, or because the key that sent it ended,
+ * and to share it again where a phone's did (#864). Words that end in a colon
+ * come before the recipe's name. What to do about a recipe is in `next`.
+ */
+export function howStopped(row: Sent): string {
+	switch (row.ended_key) {
+		case 'add_only_key':
+			return row.recipe ? m.sent_phone_key_ended_kept() : m.sent_phone_key_ended();
+		case 'access_key':
+			return row.recipe ? m.sent_key_ended_kept() : m.sent_key_ended();
+		// None, or a list the phone kept from before Kamosu said which.
+		default:
+			return row.recipe ? m.sent_stopped_kept() : m.sent_stopped();
+	}
+}
+
 /** A link as a person reads it: no scheme, no `www.`. */
 export const shortLink = (link: string): string =>
 	link.replace(/^https?:\/\//i, '').replace(/^www\./i, '');

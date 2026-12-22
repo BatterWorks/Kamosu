@@ -56848,6 +56848,152 @@ mod sharing_from_a_phone {
         }
     }
 
+    /// The list of sends says which key ended where that is what cancelled
+    /// one, the phone's or another, whether the cook ended it or a recovery
+    /// did. One the cook stopped names none (#864).
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn a_send_cancelled_with_its_key_says_which_key_ended() {
+        let app = support::spawn_app();
+        let (operator, _) = a_cook(&app);
+        a_runner(&app);
+        let marie = super::invited(&app, &operator, "Marie");
+        let handed = |key: &str, text: &str| {
+            let (status, asked) = app.post_op(
+                "import_by_agent",
+                Some(key),
+                &json!({ "text": text }).to_string(),
+            );
+            assert_eq!(status, 200, "{asked}");
+            asked["result"]["job_id"].as_str().unwrap().to_string()
+        };
+        let end = |key_id: &Value| {
+            let (status, ended) = app.post_op(
+                "revoke_access_key",
+                Some(&marie),
+                &json!({ "access_key_id": key_id }).to_string(),
+            );
+            assert_eq!(status, 200, "{ended}");
+        };
+        let ended_key_of = |session: &str, job_id: &str| {
+            let (status, listed) = app.post_op("list_agent_jobs", Some(session), "{}");
+            assert_eq!(status, 200, "{listed}");
+            let rows = listed["result"]["jobs"].as_array().unwrap().clone();
+            let row = rows.iter().find(|row| row["job_id"] == json!(job_id));
+            let row = row.unwrap_or_else(|| panic!("{job_id} is listed: {listed}"));
+            (row["status"].clone(), row["ended_key"].clone())
+        };
+
+        let (phone, phone_id) = add_only_key(&app, &marie, false);
+        let shared = add(&app, &phone, json!({ "text": "Lemon tart\n200 g flour" }));
+        let shared = shared["job_id"].as_str().unwrap().to_string();
+        let (_, agents) = mint(&app, &marie, json!({ "name": "an agent" }));
+        let agent = agents["result"]["secret"].as_str().unwrap();
+        let by_agent = handed(agent, "Plum cake\n3 eggs");
+        let stopped = handed(agent, "Pear tart\n2 pears");
+        assert_eq!(
+            ended_key_of(&marie, &shared),
+            (json!("queued"), Value::Null)
+        );
+
+        // Stopped by her before the key that sent it ended.
+        let (status, cancelled) = app.post_op(
+            "cancel_job",
+            Some(&marie),
+            &json!({ "job_id": stopped }).to_string(),
+        );
+        assert_eq!(status, 200, "{cancelled}");
+        end(&json!(phone_id));
+        end(&agents["result"]["id"]);
+        let was = |ended: Value| (json!("cancelled"), ended);
+        assert_eq!(ended_key_of(&marie, &shared), was(json!("add_only_key")));
+        assert_eq!(ended_key_of(&marie, &by_agent), was(json!("access_key")));
+        assert_eq!(ended_key_of(&marie, &stopped), was(Value::Null));
+
+        // A recovery ends the phone's key, and says the same.
+        let (phone, _) = add_only_key(&app, &marie, false);
+        let shared = add(&app, &phone, json!({ "text": "Fig tart\n4 figs" }));
+        let shared = shared["job_id"].as_str().unwrap().to_string();
+        let link = app.post_op("mint_recovery_link", Some(&operator), r#"{"name":"Marie"}"#);
+        let recovered = app.post_auth_response(
+            "/auth/recover",
+            &json!({
+                "link": link.1["result"]["link"],
+                "password": "a password nobody else has",
+                "session_name": "replacement browser",
+            })
+            .to_string(),
+        );
+        assert_eq!(recovered.status, 200, "{}", recovered.text());
+        let marie_again = support::session_cookie_secret(&recovered);
+        assert_eq!(
+            ended_key_of(&marie_again, &shared),
+            was(json!("add_only_key"))
+        );
+    }
+
+    /// A recipe whose reading was cancelled with its key is offered to be
+    /// read again only where Kamosu would do it: not once a Runner had it,
+    /// which was the recipe's one reading, nor with no Runner left (#864).
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn a_reading_cancelled_with_its_key_is_offered_again_only_where_it_would_be_done() {
+        let app = support::spawn_app();
+        let (cook, _) = a_cook(&app);
+        let runner = a_runner(&app);
+        let read_with_a_key_that_ends = |title: &str, taken: bool| {
+            let (status, made) = app.post_op(
+                "create_recipe",
+                Some(&cook),
+                &json!({
+                    "title": title,
+                    "source": { "text": "Video", "link": "https://video.example/tart" },
+                    "ingredients": [{ "kind": "ingredient", "text": "200 g flour" }],
+                })
+                .to_string(),
+            );
+            assert_eq!(status, 200, "{made}");
+            let (_, key) = mint(&app, &cook, json!({ "name": "an agent" }));
+            let (status, asked) = app.post_op(
+                "read_recipe_again",
+                key["result"]["secret"].as_str(),
+                &json!({ "branch_id": made["result"]["branch_id"] }).to_string(),
+            );
+            assert_eq!(status, 200, "{asked}");
+            let job_id = asked["result"]["job_id"].clone();
+            if taken {
+                assert_eq!(ask_for_work(&app, &runner)["job_id"], job_id);
+            }
+            let (status, ended) = app.post_op(
+                "revoke_access_key",
+                Some(&cook),
+                &json!({ "access_key_id": key["result"]["id"] }).to_string(),
+            );
+            assert_eq!(status, 200, "{ended}");
+            job_id
+        };
+        let next_of = |job_id: &Value| {
+            let (_, listed) = app.post_op("list_agent_jobs", Some(&cook), "{}");
+            let rows = listed["result"]["jobs"].as_array().unwrap().clone();
+            let row = rows.iter().find(|row| row["job_id"] == *job_id).unwrap();
+            assert_eq!(row["ended_key"], json!("access_key"), "{row}");
+            assert!(row["recipe"].is_object(), "{row}");
+            row["next"].clone()
+        };
+
+        let taken = read_with_a_key_that_ends("Pear tart", true);
+        let waiting = read_with_a_key_that_ends("Lemon tart", false);
+        assert_eq!(next_of(&waiting), json!(["read_recipe_again"]));
+        assert_eq!(next_of(&taken), json!([]));
+
+        let (_, keys) = app.post_op("list_runner_keys", Some(&cook), "{}");
+        let (status, ended) = app.post_op(
+            "revoke_runner_key",
+            Some(&cook),
+            &json!({ "runner_key_id": keys["result"]["runner_keys"][0]["id"] }).to_string(),
+        );
+        assert_eq!(status, 200, "{ended}");
+        assert_eq!(next_of(&waiting), json!([]));
+    }
+
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
     async fn with_an_agent_text_pictures_and_a_pdf_are_sent_and_said_so() {
         let app = support::spawn_app();

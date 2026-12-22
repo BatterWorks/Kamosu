@@ -77,6 +77,7 @@
 - Ending any key cancels what it had asked the AI agent to read and was not finished. Before, only a phone's Add-only key did. [#858]
 - A recipe no longer names a related recipe you could never see. Before, when someone you share a Cookbook with related one from another Kitchen of theirs, you were shown its title. One you could see when it was related, and no longer can, still shows its name. [#859]
 - An Operator's ordinary Access Key, asking again for a file the AI agent failed to read, can no longer have the recipe added to somebody else's Cookbook. Only an Operator signed in, or an Operator key, can. [#859]
+- **Settings › Sent to the AI agent** says when something stopped because the key that sent it ended, as after a recovery, and what to do: share it again from the phone, or have the recipe read again. Agents read which key as `ended_key` in `list_agent_jobs`. Before, it said you stopped it. [#864]
 
 [#830]: https://github.com/BatterWorks/Kamosu/issues/830
 [#832]: https://github.com/BatterWorks/Kamosu/issues/832
@@ -104,6 +105,7 @@
 [#857]: https://github.com/BatterWorks/Kamosu/issues/857
 [#858]: https://github.com/BatterWorks/Kamosu/issues/858
 [#859]: https://github.com/BatterWorks/Kamosu/issues/859
+[#864]: https://github.com/BatterWorks/Kamosu/issues/864
 [#881]: https://github.com/BatterWorks/Kamosu/pull/881
 [#883]: https://github.com/BatterWorks/Kamosu/issues/883
 

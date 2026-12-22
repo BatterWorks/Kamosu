@@ -176,8 +176,9 @@ Afterwards:
    what held the old one. Their passkeys are added again in
    **Settings › Signing in**.
 3. The person shares again from their phone what the Shortcut was still
-   sending. **Settings › Sent to the AI agent** lists each send and how it
-   ended.
+   sending. **Settings › Sent to the AI agent** lists what went to the
+   AI agent, and says which of it stopped because the phone's key ended. A
+   link Kamosu was reading by itself is not in that list.
 
 ### When you forgot your own password
 

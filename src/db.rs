@@ -2722,8 +2722,9 @@ pub const MIGRATIONS: &[Migration] = &[
         DELETE FROM job_keys
          WHERE runner_key_id IN (SELECT id FROM runner_keys WHERE revoked = 1);
 
-        -- and an agent's Job a key asked for that has been revoked since.
-        UPDATE jobs SET status = 'cancelled', updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
+        -- and an agent's Job a key asked for that has been revoked since,
+        -- saying so (`jobs::KEY_ENDED`, #864).
+        UPDATE jobs SET status = 'cancelled', error_reason = 'key_ended', updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
          WHERE status IN ('queued', 'running')
            AND id IN (SELECT job_id FROM agent_jobs)
            AND access_key_id IN (SELECT id FROM access_keys WHERE revoked = 1);
@@ -3250,6 +3251,11 @@ mod tests {
             ]
         );
         assert_eq!(read("SELECT job_id FROM job_keys"), ["j_here"]);
+        // Its cook reads that the key ended, not that they stopped it (#864).
+        assert_eq!(
+            read("SELECT id FROM jobs WHERE error_reason = 'key_ended'"),
+            ["j_key"]
+        );
     }
 
     /// **Migration 87 reads who could see a Related Recipe off what is here**
