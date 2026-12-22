@@ -1013,7 +1013,7 @@ async fn a_new_password_must_be_fifteen_characters() {
 
     let recovery = app
         .core
-        .mint_recovery_link("Stéphane")
+        .mint_recovery_link(None, "Stéphane")
         .expect("a recovery link");
     let (status, refused) = app.post_auth(
         "/auth/recover",
@@ -4711,7 +4711,8 @@ async fn a_kitchen_invite_ends_when_its_maker_leaves() {
 }
 
 /// **An Invite that makes an account fills a Kitchen only while its maker
-/// cooks there.** The account is made all the same.
+/// cooks there.** The account is made all the same. Once its maker's account
+/// ends, the Invite makes none (#897).
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn an_account_invite_joins_a_kitchen_only_while_its_maker_is_in_it() {
     let app = support::spawn_app();
@@ -4724,8 +4725,7 @@ async fn an_account_invite_joins_a_kitchen_only_while_its_maker_is_in_it() {
     let family = done(&app, &marie, "create_kitchen", json!({ "name": "Family" }))["id"].clone();
     let into_family = || done(&app, &marie, "mint_invite", json!({ "kitchen_id": family }));
     let while_there = into_family();
-    let (after_leaving, after_disabling) = (into_family(), into_family());
-    let after_deleting = into_family();
+    let after_leaving = into_family();
 
     let tom = redeemed(&app, &while_there, "Tom");
     assert_eq!(kitchens_of(&app, &tom), 1);
@@ -4733,35 +4733,6 @@ async fn an_account_invite_joins_a_kitchen_only_while_its_maker_is_in_it() {
     let leaves = json!({ "kitchen_id": family, "person_id": marie_id });
     done(&app, &marie, "remove_kitchen_member", leaves);
     assert_eq!(kitchens_of(&app, &redeemed(&app, &after_leaving, "Léa")), 0);
-
-    // In it again, and then her account is closed to her.
-    let back = done(
-        &app,
-        &tom,
-        "invite_to_kitchen",
-        json!({ "kitchen_id": family }),
-    );
-    done(
-        &app,
-        &marie,
-        "accept_kitchen_invite",
-        json!({ "secret": back["secret"] }),
-    );
-    done(
-        &app,
-        &session,
-        "disable_account",
-        json!({ "name": "Marie" }),
-    );
-    assert_eq!(
-        kitchens_of(&app, &redeemed(&app, &after_disabling, "Olga")),
-        0
-    );
-    done(&app, &session, "delete_account", json!({ "name": "Marie" }));
-    assert_eq!(
-        kitchens_of(&app, &redeemed(&app, &after_deleting, "Inès")),
-        0
-    );
 }
 
 /// **A Runner Key ends with its maker's place**, stood down, disabled or
@@ -4828,6 +4799,128 @@ async fn a_runner_key_ends_when_its_maker_does() {
         assert!(
             rows.iter().all(|row| row["by"] == "Stéphane"),
             "{operation}: {rows:?}"
+        );
+    }
+}
+
+/// **The Invites and recovery links an Operator made end with their place**
+/// (#897), stood down, disabled or deleted, so none of them brings anybody
+/// back as an Operator. Every Operator's record names each, and another
+/// Operator's links, and one nobody is recorded as making, stay.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_links_an_operator_made_end_when_they_do() {
+    for (operation, input) in [
+        (
+            "set_operator",
+            json!({ "name": "Marie", "is_operator": false }),
+        ),
+        ("disable_account", json!({ "name": "Marie" })),
+        ("delete_account", json!({ "name": "Marie" })),
+    ] {
+        let app = support::spawn_app();
+        let session = operators_session(&app);
+        let marie = joined_by_invite(&app, &session, "Marie", None);
+        let raise = json!({ "name": "Marie", "is_operator": true });
+        done(&app, &session, "set_operator", raise);
+        for name in ["Tom", "Nadia", "Olga"] {
+            joined_by_invite(&app, &session, name, None);
+        }
+
+        let invite = |secret: &str, is_operator: bool| {
+            done(
+                &app,
+                secret,
+                "mint_invite",
+                json!({ "is_operator": is_operator }),
+            )["link"]
+                .clone()
+        };
+        let recovery = |secret: &str, name: &str| {
+            done(&app, secret, "mint_recovery_link", json!({ "name": name }))["link"].clone()
+        };
+        let opens = |link: &Value, name: &str| {
+            let route = match link.as_str() {
+                Some(path) if path.starts_with("/invite/") => "/auth/invite",
+                _ => "/auth/recover",
+            };
+            let mut body = json!({
+                "link": link,
+                "password": "a password only its person knows",
+                "session_name": "a browser",
+            });
+            if route == "/auth/invite" {
+                body["name"] = json!(name);
+            }
+            app.post_auth(route, &body.to_string()).0
+        };
+
+        // One of hers is spent already, which leaves nothing to end.
+        assert_eq!(opens(&invite(&marie, false), "Zoé"), 200);
+        let hers = [
+            invite(&marie, false),
+            invite(&marie, true),
+            recovery(&marie, "Tom"),
+            recovery(&marie, "Marie"),
+        ];
+        let his = [invite(&session, true), recovery(&session, "Nadia")];
+        let unrecorded = [
+            json!(app.core.mint_invite(false).expect("an Invite")),
+            json!(
+                app.core
+                    .mint_recovery_link(None, "Olga")
+                    .expect("a recovery link")
+            ),
+        ];
+
+        let let_in = app.core.authenticate(Some(&marie)).expect("Marie");
+
+        done(&app, &session, operation, input);
+
+        // A call of hers let in just before finds her an Operator no longer.
+        assert!(
+            app.core
+                .mint_invite_with_id(&let_in.person_id, None, true)
+                .is_err(),
+            "{operation}"
+        );
+        assert!(
+            app.core.mint_recovery_link(Some(&let_in), "Tom").is_err(),
+            "{operation}"
+        );
+
+        for link in &hers {
+            assert_eq!(opens(link, "Marie again"), 401, "{operation}: {link}");
+        }
+        let listed = done(&app, &session, "list_account_links", json!({}));
+        assert_eq!(
+            listed["links"].as_array().map(Vec::len),
+            Some(4),
+            "{operation}: {listed}"
+        );
+        for (link, name) in his.iter().chain(&unrecorded).zip(["Léa", "", "Inès", ""]) {
+            assert_eq!(opens(link, name), 200, "{operation}: {link}");
+        }
+
+        let invites = recorded(&app, &session, "invite_revoked");
+        let mut makes_operator: Vec<&Value> = invites
+            .iter()
+            .map(|row| &row["detail"]["operator"])
+            .collect();
+        makes_operator.sort_by_key(|made| made.as_bool());
+        assert_eq!(makes_operator, [&json!(false), &json!(true)], "{operation}");
+        let recoveries = recorded(&app, &session, "recovery_link_revoked");
+        let mut whose: Vec<&str> = recoveries
+            .iter()
+            .filter_map(|row| row["about"].as_str())
+            .collect();
+        whose.sort_unstable();
+        assert_eq!(whose, ["Marie", "Tom"], "{operation}: {recoveries:?}");
+        assert!(
+            invites
+                .iter()
+                .chain(&recoveries)
+                .all(|row| row["by"] == "Stéphane"),
+            "{operation}: {invites:?} {recoveries:?}"
         );
     }
 }

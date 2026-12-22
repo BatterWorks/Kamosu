@@ -468,9 +468,10 @@ pub static OPERATIONS: LazyLock<Vec<Operation>> = LazyLock::new(|| {
         Operation {
             name: "disable_account",
             summary: "Disable an account so it can no longer obtain a Credential. \
-                      Its Sessions, Access Keys, Runner Keys, Calendar Link and \
-                      unopened Kitchen Invites end, and stay ended if it is \
-                      enabled again.",
+                      Its Sessions, Access Keys, Runner Keys and Calendar Link \
+                      end, and so do the recovery links, Kitchen Invites and \
+                      Invites for a new account it made that nobody has used. \
+                      All stay ended if it is enabled again.",
             permission: Permission::Operator,
             kind: Kind::Immediate,
             write: true,
@@ -487,8 +488,8 @@ pub static OPERATIONS: LazyLock<Vec<Operation>> = LazyLock::new(|| {
             name: "enable_account",
             summary: "Enable a disabled account again. Its password and \
                       passkeys sign in once more; the Sessions, Access Keys, \
-                      Runner Keys, Calendar Link and Kitchen Invites the \
-                      disable ended stay ended.",
+                      Runner Keys, Calendar Link, recovery links and \
+                      Invites the disable ended stay ended.",
             permission: Permission::Operator,
             kind: Kind::Immediate,
             write: true,
@@ -608,8 +609,9 @@ pub static OPERATIONS: LazyLock<Vec<Operation>> = LazyLock::new(|| {
                       last Operator cannot be demoted (ADR 0007): an instance \
                       with nobody to administer it can never get one back, so \
                       the refusal is the point rather than a nicety. Standing \
-                      one down ends the Runner Keys they minted, and those \
-                      minted before Kamosu kept who mints them.",
+                      one down ends the Runner Keys they minted, those \
+                      minted before Kamosu kept who mints them, and every \
+                      Invite and recovery link of theirs not yet used.",
             permission: Permission::Operator,
             kind: Kind::Immediate,
             write: true,

@@ -79,6 +79,9 @@
 		} catch (error) {
 			if (!(error instanceof OperationError)) throw error;
 			linksUnlisted = error.message;
+			// Nor as still waiting: an Operator who stood themself down is
+			// refused the list, and their links ended (#897).
+			links = [];
 		}
 	}
 
@@ -156,15 +159,20 @@
 			await kamosu.setOperator({ name: who, is_operator: true });
 		}, loadAccounts);
 
-	// Asked first: it ends the Runner Keys they made, which raising them again
-	// brings none of back (#858).
+	// Asked first: it ends the Runner Keys (#858) and the links (#897) they
+	// made, which raising them again brings none of back.
 	const standDown = (who: string) =>
 		acting.act(
 			async () => {
 				await kamosu.setOperator({ name: who, is_operator: false });
+				// The links just made here ended with their own place.
+				if (accounts.find((each) => each.name === who)?.is_you) {
+					invite = undefined;
+					recovery = undefined;
+				}
 			},
 			async () => {
-				await loadAccounts();
+				await Promise.all([loadAccounts(), loadLinks()]);
 				close();
 			},
 		);

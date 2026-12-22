@@ -140,10 +140,10 @@ Each person under **Everyone** in **Settings › People** opens to these:
 | To do this | Press | What happens |
 | --- | --- | --- |
 | Make them an Operator | **Make an Operator** | They run this Kamosu with you |
-| Stop them being one | **Stand down** | They are a cook again, and every Runner Key they made ends |
+| Stop them being one | **Stand down** | They are a cook again. Every Runner Key they made ends, and so does every recovery link and invite for a new account they made that nobody has used |
 | Send a new password link | **Recovery link**, on an account that is not disabled | A link, good once, where they choose a new password. Copy it and send it. Enable a disabled account first |
-| Stop them signing in | **Disable** | Their devices and keys stop at once, the Runner Keys they made and the Kitchen invites they sent among them, and the account stays, marked *disabled* |
-| Let them sign in again | **Enable**, on a disabled account | Their password and passkeys work again, and an Operator is one again. The devices, keys, Runner Keys, calendar link, recovery link and Kitchen invites the disable stopped stay stopped |
+| Stop them signing in | **Disable** | Their devices and keys stop at once, the Runner Keys they made among them. So do the recovery links, Kitchen invites and invites for a new account they made that nobody has used. The account stays, marked *disabled* |
+| Let them sign in again | **Enable**, on a disabled account | Their password and passkeys work again, and an Operator is one again. The devices, keys, Runner Keys, calendar link, recovery links, Kitchen invites and invites for a new account the disable stopped stay stopped |
 | Close the account | **Delete** | The same, for good. Their name stays on every version they wrote |
 
 > [!NOTE]
@@ -151,6 +151,11 @@ Each person under **Everyone** in **Settings › People** opens to these:
 > made before Kamosu noted who makes them, since it may be theirs. If the
 > Runner stops, make it a new key, as the first step under *Afterwards* below
 > says.
+
+> [!NOTE]
+> Kamosu began noting who makes an invite for a new account or a recovery link in the release
+> after v0.7.0. One made before that does not end with its maker: look under
+> **Links not opened yet** and press **Revoke** on any you do not know.
 
 A recovery link, once used, signs that person out of every device, ends
 their keys and removes their passkeys. Kamosu does this because whoever held

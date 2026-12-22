@@ -231,7 +231,7 @@ fn status(config: &Config) {
 /// Terminal recovery mints one Secret-bearing link and nothing password-shaped.
 fn recover(config: &Config, name: &str) {
     let core = Core::open(Arc::new(db::Db::open(&config.data_dir).expect("database")));
-    match core.mint_recovery_link(name) {
+    match core.mint_recovery_link(None, name) {
         Ok(link) => println!("{link}"),
         Err(error) => {
             eprintln!("{error}");

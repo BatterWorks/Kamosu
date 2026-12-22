@@ -739,7 +739,7 @@
   "operator_role_operator": "Administra este Kamosu",
   "operator_role_person": "Cocinero",
   "operator_stand_down": "Retirar el rol",
-  "operator_stand_down_consequence": "{who} vuelve a ser cocinero y ya no administra este Kamosu. Las claves de Runner que creó terminan al instante, así que un Runner que use una necesita una clave nueva.",
+  "operator_stand_down_consequence": "{who} vuelve a ser cocinero y ya no administra este Kamosu. Las claves de Runner, enlaces de recuperación e invitaciones de cuenta que creó terminan ya. Un Runner que use una necesita otra.",
   "operator_stand_down_title": "¿Retirar el rol de Operador a {who}?",
   "operator_sweep_consequence": "Cada Fotografía sin usar durante una semana se retira, con sus Copias de visualización. Una imagen que una receta muestra se conserva. Esto no se deshace.",
   "operator_sweep_title": "¿Retirar las Fotografías que nada usa?",

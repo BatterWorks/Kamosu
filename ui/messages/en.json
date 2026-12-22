@@ -739,7 +739,7 @@
   "operator_role_operator": "Runs this Kamosu",
   "operator_role_person": "Cook",
   "operator_stand_down": "Stand down",
-  "operator_stand_down_consequence": "{who} is a cook again and no longer runs this Kamosu. The Runner Keys they made end at once, so a Runner using one needs a new key.",
+  "operator_stand_down_consequence": "{who} is a cook again and no longer runs this Kamosu. Runner Keys, recovery links and new-account invites they made end at once. A Runner using one needs a new key.",
   "operator_stand_down_title": "Stand {who} down?",
   "operator_sweep_consequence": "Every Photograph unused for a week goes, with its Display Copies. A picture a recipe shows is kept. This cannot be undone.",
   "operator_sweep_title": "Sweep the Photographs nothing points at?",

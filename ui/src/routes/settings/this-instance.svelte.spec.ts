@@ -733,22 +733,56 @@ describe("This instance's pages", () => {
 		expect(within(you).getByRole('button', { name: 'Stand down' })).toBeInTheDocument();
 	});
 
-	it('says what standing an Operator down ends, and asks first (#858)', async () => {
+	it('says what standing an Operator down ends, and asks first (#858, #897)', async () => {
+		const account = { disabled: false, created_at: '2026-01-04T10:00:00Z' };
+		const { kamosu } = renderScreen(People, {
+			...quiet,
+			list_accounts: {
+				accounts: [
+					{ ...account, name: 'Stéphane', is_operator: true, is_you: true },
+					{ ...account, name: 'Camille', is_operator: true, is_you: false },
+				],
+			},
+			set_operator: { name: 'Camille', is_operator: false },
+			list_account_links: { links: [operatorInvite] },
+		});
+		expect(await screen.findByText('Operator Invite')).toBeInTheDocument();
+		const asked = () => kamosu.calls.filter((call) => call.operation === 'set_operator');
+
+		const row = await openPerson('Camille');
+		await fireEvent.click(within(row).getByRole('button', { name: 'Stand down' }));
+		const sheet = await screen.findByRole('dialog', { name: 'Stand Camille down?' });
+		expect(sheet).toHaveTextContent(
+			/Runner Keys, recovery links and new-account invites they made end at once/,
+		);
+		expect(asked()).toHaveLength(0);
+
+		// The links that ended leave the list.
+		kamosu.answer('list_account_links', { links: [] });
+		await fireEvent.click(within(sheet).getByRole('button', { name: 'Stand down' }));
+		expect(asked().map((call) => call.input)).toEqual([{ name: 'Camille', is_operator: false }]);
+		await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+		expect(screen.queryByText('Operator Invite')).toBeNull();
+	});
+
+	it('shows no link of an Operator who stood themself down (#897)', async () => {
 		const { kamosu } = renderScreen(People, {
 			...quiet,
 			set_operator: { name: 'Stéphane', is_operator: false },
+			mint_invite: { id: 'al_1', link: '/invite/8f2c1a94e07b', url: null },
+			list_account_links: { links: [operatorInvite] },
 		});
-		const asked = () => kamosu.calls.filter((call) => call.operation === 'set_operator');
+		await fireEvent.click(await screen.findByRole('button', { name: 'Make the invite link' }));
+		expect(await screen.findByText(/8f2c1a94e07b/)).toBeInTheDocument();
 
-		const you = await openPerson('Stéphane');
-		await fireEvent.click(within(you).getByRole('button', { name: 'Stand down' }));
+		const row = await openPerson('Stéphane');
+		await fireEvent.click(within(row).getByRole('button', { name: 'Stand down' }));
 		const sheet = await screen.findByRole('dialog', { name: 'Stand Stéphane down?' });
-		expect(sheet).toHaveTextContent(/Runner Keys they made end at once/);
-		expect(asked()).toHaveLength(0);
-
+		kamosu.answer('list_account_links', { refuse: 'unauthorized', message: 'not an Operator' });
 		await fireEvent.click(within(sheet).getByRole('button', { name: 'Stand down' }));
-		expect(asked().map((call) => call.input)).toEqual([{ name: 'Stéphane', is_operator: false }]);
 		await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+		expect(screen.queryByText('Operator Invite')).toBeNull();
+		expect(screen.queryByText(/8f2c1a94e07b/)).toBeNull();
 	});
 
 	it('mints an Invite that carries whether they arrive as an Operator', async () => {

@@ -86,7 +86,7 @@ export type MintInviteOutput = {
 	url: string | null;
 };
 
-/** Disable an account so it can no longer obtain a Credential. Its Sessions, Access Keys, Runner Keys, Calendar Link and unopened Kitchen Invites end, and stay ended if it is enabled again. */
+/** Disable an account so it can no longer obtain a Credential. Its Sessions, Access Keys, Runner Keys and Calendar Link end, and so do the recovery links, Kitchen Invites and Invites for a new account it made that nobody has used. All stay ended if it is enabled again. */
 export type DisableAccountInput = {
 	name: string;
 };
@@ -95,7 +95,7 @@ export type DisableAccountOutput = {
 	disabled: boolean;
 };
 
-/** Enable a disabled account again. Its password and passkeys sign in once more; the Sessions, Access Keys, Runner Keys, Calendar Link and Kitchen Invites the disable ended stay ended. */
+/** Enable a disabled account again. Its password and passkeys sign in once more; the Sessions, Access Keys, Runner Keys, Calendar Link, recovery links and Invites the disable ended stay ended. */
 export type EnableAccountInput = {
 	name: string;
 };
@@ -145,7 +145,7 @@ export type RevokeAccountLinkOutput = {
 	revoked: boolean;
 };
 
-/** Make a Person an Operator, or stop them being one. The last Operator cannot be demoted (ADR 0007): an instance with nobody to administer it can never get one back, so the refusal is the point rather than a nicety. Standing one down ends the Runner Keys they minted, and those minted before Kamosu kept who mints them. */
+/** Make a Person an Operator, or stop them being one. The last Operator cannot be demoted (ADR 0007): an instance with nobody to administer it can never get one back, so the refusal is the point rather than a nicety. Standing one down ends the Runner Keys they minted, those minted before Kamosu kept who mints them, and every Invite and recovery link of theirs not yet used. */
 export type SetOperatorInput = {
 	is_operator: boolean;
 	name: string;
@@ -8049,7 +8049,7 @@ export const CATALOGUE = [
 	},
 	{
 		"name": "disable_account",
-		"summary": "Disable an account so it can no longer obtain a Credential. Its Sessions, Access Keys, Runner Keys, Calendar Link and unopened Kitchen Invites end, and stay ended if it is enabled again.",
+		"summary": "Disable an account so it can no longer obtain a Credential. Its Sessions, Access Keys, Runner Keys and Calendar Link end, and so do the recovery links, Kitchen Invites and Invites for a new account it made that nobody has used. All stay ended if it is enabled again.",
 		"permission": "operator",
 		"kind": "immediate",
 		"input_schema": {
@@ -8079,7 +8079,7 @@ export const CATALOGUE = [
 	},
 	{
 		"name": "enable_account",
-		"summary": "Enable a disabled account again. Its password and passkeys sign in once more; the Sessions, Access Keys, Runner Keys, Calendar Link and Kitchen Invites the disable ended stay ended.",
+		"summary": "Enable a disabled account again. Its password and passkeys sign in once more; the Sessions, Access Keys, Runner Keys, Calendar Link, recovery links and Invites the disable ended stay ended.",
 		"permission": "operator",
 		"kind": "immediate",
 		"input_schema": {
@@ -8267,7 +8267,7 @@ export const CATALOGUE = [
 	},
 	{
 		"name": "set_operator",
-		"summary": "Make a Person an Operator, or stop them being one. The last Operator cannot be demoted (ADR 0007): an instance with nobody to administer it can never get one back, so the refusal is the point rather than a nicety. Standing one down ends the Runner Keys they minted, and those minted before Kamosu kept who mints them.",
+		"summary": "Make a Person an Operator, or stop them being one. The last Operator cannot be demoted (ADR 0007): an instance with nobody to administer it can never get one back, so the refusal is the point rather than a nicety. Standing one down ends the Runner Keys they minted, those minted before Kamosu kept who mints them, and every Invite and recovery link of theirs not yet used.",
 		"permission": "operator",
 		"kind": "immediate",
 		"input_schema": {
@@ -41878,9 +41878,9 @@ export interface KamosuClient {
 	listAccounts(input?: ListAccountsInput): Promise<Answer<'list_accounts'>>;
 	/** Mint a one-use Invite link for a new Person. */
 	mintInvite(input: MintInviteInput): Promise<Answer<'mint_invite'>>;
-	/** Disable an account so it can no longer obtain a Credential. Its Sessions, Access Keys, Runner Keys, Calendar Link and unopened Kitchen Invites end, and stay ended if it is enabled again. */
+	/** Disable an account so it can no longer obtain a Credential. Its Sessions, Access Keys, Runner Keys and Calendar Link end, and so do the recovery links, Kitchen Invites and Invites for a new account it made that nobody has used. All stay ended if it is enabled again. */
 	disableAccount(input: DisableAccountInput): Promise<Answer<'disable_account'>>;
-	/** Enable a disabled account again. Its password and passkeys sign in once more; the Sessions, Access Keys, Runner Keys, Calendar Link and Kitchen Invites the disable ended stay ended. */
+	/** Enable a disabled account again. Its password and passkeys sign in once more; the Sessions, Access Keys, Runner Keys, Calendar Link, recovery links and Invites the disable ended stay ended. */
 	enableAccount(input: EnableAccountInput): Promise<Answer<'enable_account'>>;
 	/** Delete an account while preserving its Hand in history. The Person's name is freed for somebody new to sign in with; what they wrote keeps their Hand and the name they had. Disabling an account keeps the name. */
 	deleteAccount(input: DeleteAccountInput): Promise<Answer<'delete_account'>>;
@@ -41890,7 +41890,7 @@ export interface KamosuClient {
 	listAccountLinks(input?: ListAccountLinksInput): Promise<Answer<'list_account_links'>>;
 	/** Revoke a live Invite or recovery link. Name it by the id list_account_links gives it. Nobody can spend it after. */
 	revokeAccountLink(input: RevokeAccountLinkInput): Promise<Answer<'revoke_account_link'>>;
-	/** Make a Person an Operator, or stop them being one. The last Operator cannot be demoted (ADR 0007): an instance with nobody to administer it can never get one back, so the refusal is the point rather than a nicety. Standing one down ends the Runner Keys they minted, and those minted before Kamosu kept who mints them. */
+	/** Make a Person an Operator, or stop them being one. The last Operator cannot be demoted (ADR 0007): an instance with nobody to administer it can never get one back, so the refusal is the point rather than a nicety. Standing one down ends the Runner Keys they minted, those minted before Kamosu kept who mints them, and every Invite and recovery link of theirs not yet used. */
 	setOperator(input: SetOperatorInput): Promise<Answer<'set_operator'>>;
 	/** Take away Photographs nothing has pointed at for a week. Their Display Copies go with them. Runs daily on its own; this asks for it now. */
 	sweepPhotographs(input?: SweepPhotographsInput): Promise<Answer<'sweep_photographs'>>;
