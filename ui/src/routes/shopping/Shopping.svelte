@@ -51,7 +51,15 @@
 	import Section from '#lib/shell/Section.svelte';
 	import Empty from '#lib/shell/Empty.svelte';
 	import { rereads } from '#lib/offline/device.svelte.js';
-	import { counts, isMultiplier, said, saidOf, same, stepped } from '#lib/how-much.js';
+	import {
+		counts,
+		isMultiplier,
+		said,
+		saidOf,
+		same,
+		stepped,
+		writtenCount,
+	} from '#lib/how-much.js';
 	import { useRoom } from '#lib/room.svelte.js';
 
 	const kamosu = useKamosu();
@@ -81,7 +89,7 @@
 	let sizing = $state<string | null>(null);
 	let sizeAmount = $state('');
 	let sizeNoun = $state('');
-	/** The entry being sized is a multiplier, which has no noun (#109). */
+	/** An amount typed with no noun is a multiplier for the entry being sized (#109). */
 	let sizingTimes = $state(false);
 	/** The list as text, once it has been copied, and how that went. */
 	let sent = $state<'no' | 'yes' | 'failed'>('no');
@@ -213,14 +221,24 @@
 		);
 	}
 
-	/** Open the Yield boxes on one chosen recipe, filled with what it says now. */
+	/**
+	 * Open the Yield boxes on one chosen recipe, filled with what it says now,
+	 * or empty where that is a Yield with no number in it.
+	 *
+	 * A recipe that states no Yield (#843), or one like `a dozen cookies`
+	 * (#877), has nothing to count from, so an amount typed alone is a
+	 * multiplier, as its page's chooser offers, and its own noun beside that
+	 * amount would scale nothing. One like `4–6 servings` keeps its noun in the
+	 * box: somebody typing 6 there means servings, never six times the recipe.
+	 */
 	function sizeUp(entry: Chosen) {
 		const wanted = entry.shopping_yield ?? entry.written_yield;
-		sizeAmount = wanted?.amount ?? '';
-		sizeNoun = wanted?.noun ?? '';
-		// A recipe that states no Yield has no noun to count in, so an amount
-		// typed alone is a multiplier, as its page's chooser offers (#843).
-		sizingTimes = isMultiplier(wanted) || entry.written_yield === null;
+		const written = entry.written_yield;
+		const uncounted = writtenCount(written) === null && !/\p{N}/u.test(written?.amount ?? '');
+		const shown = uncounted && wanted?.noun === written?.noun ? null : wanted;
+		sizeAmount = shown?.amount ?? '';
+		sizeNoun = shown?.noun ?? '';
+		sizingTimes = isMultiplier(wanted) || uncounted;
 		sizing = entry.branch_id;
 	}
 

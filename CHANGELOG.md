@@ -35,6 +35,7 @@
 - A step's timer reads every way of writing a time: `1 1/2 to 2 hours` and `1/2 to 3/4 hour` start at the lower end, `1 hour and 15 minutes`, `1 hr. 15 min.`, `1 hour, 15 minutes`, `1 heure et 15 minutes`, `1 hora y 15 minutos` and `1 uur en 15 minuten` are one time, and `1:30 hours` is an hour and a half. A temperature typed `180 ºC` converts in every language, and one read on a thermometer, for a syrup, frying oil or meat, converts to the degree: `118°C on a sugar thermometer` is about 244 °F. An oven stays on its dial's numbers, and a step with an oven and a thermometer offers both. Before, those timers started at the upper end, dropped the minutes or ran for 30 hours, `180 ºC` converted only in a Dutch recipe, and the syrup's 118 °C was offered as about 250 °F, the next sugar stage. [#842]
 - The Shopping List and the Meal Plan keep what you chose when a recipe's own amount is edited. A planned meal already sent to the list stays sent when the recipe is rewritten for another number of servings, and an amount chosen in the recipe's word keeps its share of the recipe when that word changes: 8 servings of a recipe for 4 servings becomes 8 people once it says 4 people. Before, editing the recipe's amount sent the same dinner to the list again, and after its word was edited the list said *8 servings* but bought for the recipe as written. [#843]
 - On the Shopping List, typing only *2* for a recipe that doesn't say how much it makes shops for twice the recipe. Before, the *2* was dropped. [#843]
+- On the Shopping List, typing *2* for a recipe that says how much it makes in words, such as *a dozen cookies*, shops for twice the recipe. Before, the list said *shopping for 2 cookies* and bought for the recipe as written. [#877]
 - A unit written once in the singular and once in the plural adds up on the Shopping List in every language, such as `1 gousse` and `2 gousses`, `1 box` and `2 boxes`, or `1 fles` and `2 flessen`. Before, the two amounts stood side by side. [#843]
 - Joining two Foods that disagree about what a cup weighs goes through: the confirmation offers both figures, Kamosu's own among them, and keeps the one you choose. Before, the join was refused, and where only Kamosu's own figures differed, such as for *icing sugar* and *sugar*, it went ahead and changed what a cup of one of them weighs without asking. [#844]
 - A recipe whose language is set to *unknown* reads its ingredients as the Foods your other recipes use, so they add up on the Shopping List, and a new ingredient takes a name in the language you read in. Before, each of its lines made a Food with no name, which added up with nothing. Upgrading joins each of those to the Food of the same name, or gives it its name. [#844]
@@ -108,6 +109,7 @@
 [#864]: https://github.com/BatterWorks/Kamosu/issues/864
 [#869]: https://github.com/BatterWorks/Kamosu/issues/869
 [#872]: https://github.com/BatterWorks/Kamosu/issues/872
+[#877]: https://github.com/BatterWorks/Kamosu/issues/877
 [#881]: https://github.com/BatterWorks/Kamosu/pull/881
 [#883]: https://github.com/BatterWorks/Kamosu/issues/883
 

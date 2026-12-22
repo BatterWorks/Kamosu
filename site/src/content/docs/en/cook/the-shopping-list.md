@@ -48,8 +48,9 @@ match, and the button now says what you chose, such as
 
 ![Change how much open under Bacon, pork and broccolini pasta: the boxes How many and Of what, with Save and Cancel](../pictures/the-shopping-list/how-much.png)
 
-A recipe that doesn't say how much it makes has nothing to count in: type
-only a number under **How many**, such as *2*, to shop for twice the recipe.
+A recipe that doesn't say how much it makes, or says it in words such as
+*a dozen cookies*, has no number to count from: type only a number under
+**How many**, such as *2*, to shop for twice the recipe.
 
 If the recipe is changed later to count in another word, such as *people*
 where it said *servings*, the list keeps the same share of it: 8 servings of a
