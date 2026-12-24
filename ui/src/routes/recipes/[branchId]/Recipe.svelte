@@ -264,7 +264,14 @@
 	let versions = $state<GetThreadOutput['branches']>([]);
 	/** Your own version, the one the others are marked against (#136). */
 	let yoursId = $state<string | undefined>();
-	let failed = $state(false);
+	/**
+	 * Which Branch the page last failed to read, until it reads one whole, the
+	 * Thread included. This screen is reused from one recipe to the next, so the
+	 * failure names the recipe it was about and says nothing of another (#929).
+	 * Until then `recipe` may be an older one, and the page draws none of it.
+	 */
+	let failedFor = $state<string | undefined>(undefined);
+	const failed = $derived(failedFor === branchId);
 	/**
 	 * The cookings of this dish, which the Thread already answers. Kept because
 	 * one of them may hold an As Cooked nobody has decided about yet (#58) —
@@ -726,6 +733,7 @@
 				// the screen learns the other versions of the recipe exist at all.
 				const thread = await kamosu.getThread({ branch_id: branchId });
 				if (!current) return;
+				failedFor = undefined;
 				attempts = thread.attempts;
 				lineageBranches = thread.branches;
 				// Every Copy and variation of it, and never a Translation: see
@@ -758,7 +766,10 @@
 				if (compared) divergent.side = 'theirs';
 			} catch (error) {
 				if (!(error instanceof OperationError)) throw error;
-				if (current) failed = true;
+				if (!current) return;
+				failedFor = asked;
+				// It goes with the page, and must not rise again when that is back.
+				more = false;
 			}
 		})();
 		return () => {
@@ -1038,7 +1049,7 @@
 	>
 		{#if failed}
 			<p class="px-gutter py-6 text-body text-support" role="alert">{m.recipe_failed()}</p>
-		{:else if !content}
+		{:else if !content || failedFor !== undefined}
 			<p class="px-gutter py-6 text-body text-ink-2">{m.loading()}</p>
 		{:else}
 			{#if versions.length > 1}
@@ -1746,7 +1757,7 @@
 </svelte:head>
 
 <!-- The rarer acts, behind More (#649), and deleting's confirmation, which it asks for. -->
-{#if more && recipe && !failed}
+{#if more && recipe && failedFor === undefined}
 	<MoreSheet
 		branchId={recipe.branch_id}
 		{paper}
@@ -1761,7 +1772,7 @@
 	/>
 {/if}
 <!-- Gone with the recipe when a read of it fails, as it went with the page (#188). -->
-{#if recipe?.writes && !failed}
+{#if recipe?.writes && failedFor === undefined}
 	<DeleteRecipe
 		bind:this={deleter}
 		{branchId}
