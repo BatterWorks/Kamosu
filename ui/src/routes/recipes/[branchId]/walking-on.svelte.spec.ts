@@ -18,6 +18,7 @@ import type { GetRecipeOutput, GetThreadOutput } from '#lib/api/catalogue.js';
 import { m } from '#lib/paraglide/messages.js';
 import { noteAdded, takeTakenOut } from '#lib/adding/added.js';
 import RecipeTestHarness from './RecipeTestHarness.svelte';
+import { heldBack } from '../../../testing/held-back';
 import { went } from '../../../testing/navigation';
 import { changedSince } from '../../../testing/changed-since';
 import {
@@ -59,13 +60,6 @@ const thread = (over: Partial<GetThreadOutput> = {}): GetThreadOutput => ({
 	attempts: [],
 	...over,
 });
-
-/** An answer the test lets go when it chooses. */
-function heldBack<T>() {
-	let release!: (value: T) => void;
-	const answer = new Promise<T>((resolve) => (release = resolve));
-	return { answer, release };
-}
 
 /** The page on the first recipe, with the second one's answer held back. */
 async function onTheFirst(over: Answers = {}, upload?: Uploader, first = FIRST_RECIPE) {

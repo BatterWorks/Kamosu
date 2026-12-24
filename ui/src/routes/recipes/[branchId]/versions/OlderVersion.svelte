@@ -47,6 +47,7 @@
 	button (V9), and a changed line says what the recipe has now.
 -->
 <script lang="ts">
+	import { onDestroy, untrack } from 'svelte';
 	import { goto } from '$app/navigation';
 	import { m } from '#lib/paraglide/messages.js';
 	import { getLocale } from '#lib/paraglide/runtime.js';
@@ -131,11 +132,14 @@
 					failed = true;
 					return;
 				}
+				// Read again, the rows may stand in other places than those open.
+				if (compared) marks.foldRows();
 				compared = answer;
 			})
 			.catch((error: unknown) => {
 				if (!(error instanceof OperationError)) throw error;
-				if (current) failed = true;
+				// A page read again after a save keeps what it shows (#940).
+				if (current && !compared) failed = true;
 			});
 		return () => {
 			current = false;
@@ -176,11 +180,33 @@
 				// The Main Photo is never marked in words: the page shows it.
 				return name === 'main_photo' ? '' : m.older_field_now({ what: WHAT[name](), value });
 			},
-			prose: (divergence, taken) => proseSince(when, divergence, taken),
+			prose: proseSince,
 		},
 	});
-	// The page is the older Version, which the rows call `theirs`.
-	marks.side = 'theirs';
+
+	/**
+	 * Counted each time a Version is opened here. The route keeps this screen
+	 * from one older Version to the next, which only the browser's history
+	 * leads to, so each starts it afresh: what was chosen, asked or read on
+	 * the last is not about this one (#940).
+	 */
+	let visit = 0;
+	onDestroy(() => (visit += 1));
+	let opened: string | undefined;
+	$effect(() => {
+		const here = `${branchId}/${versionId}`;
+		if (opened === here) return;
+		opened = here;
+		visit += 1;
+		untrack(() => {
+			compared = undefined;
+			failed = false;
+			cooking = 'idle';
+			using = null;
+			unfold.closeAll();
+			marks.reset();
+		});
+	});
 
 	const then = $derived(compared?.theirs);
 	const content = $derived(then?.content);
@@ -264,21 +290,35 @@
 	 * A dish has one cooking at a time, so where one is under way from
 	 * another Version the Core hands that one back. Going to it would open a
 	 * recipe other than the one the button named, so the page says so
-	 * and stays.
+	 * and stays. It says and opens nothing once the reader has gone
+	 * elsewhere (#940).
 	 */
 	async function cook() {
+		const asked = { branch_id: branchId, version_id: versionId };
+		const askedOn = visit;
 		cooking = 'starting';
 		try {
-			const started = await kamosu.startAttempt({ branch_id: branchId, version_id: versionId });
-			if (started.version_id !== versionId) {
+			const started = await kamosu.startAttempt(asked);
+			if (askedOn !== visit) return;
+			if (started.version_id !== asked.version_id) {
 				cooking = 'another';
 				return;
 			}
-			await navigate(`/cook/${branchId}`);
+			await navigate(`/cook/${asked.branch_id}`);
 		} catch (error) {
 			if (!(error instanceof OperationError)) throw error;
-			cooking = 'failed';
+			if (askedOn === visit) cooking = 'failed';
 		}
+	}
+
+	/**
+	 * An act on the whole Version landed on this Branch. Where the page has
+	 * gone to another Version meanwhile it stays there, and reads again what
+	 * is different in the recipe, which may be what moved (#940).
+	 */
+	function landed(on: string, stillHere: boolean) {
+		if (stillHere) void navigate(`/recipes/${on}`);
+		else reread += 1;
 	}
 </script>
 
@@ -651,7 +691,7 @@
 				{versionId}
 				{compared}
 				{when}
-				onDone={(landed) => void navigate(`/recipes/${landed}`)}
+				onDone={landed}
 				onClose={() => (using = null)}
 			/>
 		{/if}

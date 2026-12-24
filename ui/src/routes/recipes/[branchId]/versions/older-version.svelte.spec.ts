@@ -6,9 +6,11 @@
 
 import { describe, expect, it } from 'vitest';
 import { render, screen, fireEvent, waitFor, within } from '@testing-library/svelte';
-import { standIn, type Answers } from '#lib/api/stand-in.js';
+import { tick } from 'svelte';
+import { standIn, type Answered, type Answers } from '#lib/api/stand-in.js';
 import type { ChangedSinceOutput } from '#lib/api/catalogue.js';
 import OlderVersionTestHarness from './OlderVersionTestHarness.svelte';
+import { heldBack } from '../../../../testing/held-back';
 import { cookbookLabel, recipeAnswer } from '../../../../testing/recipes';
 
 type Side = ChangedSinceOutput['mine'];
@@ -763,5 +765,273 @@ describe('what is different in the recipe now, on an older version (#652)', () =
 			screen.getByRole('link', { name: 'See all versions' }),
 		])
 			expect(act).toHaveClass('second-button');
+	});
+});
+
+/**
+ * No link leads from one older Version to another, but the browser's history
+ * does, and the route keeps the screen it has (#940).
+ */
+describe('going straight from one older version to another (#940)', () => {
+	const EARLIER_THEN: Lines = [
+		{ kind: 'ingredient', text: '½ cup potato starch' },
+		NOW[1]!,
+		THEN[2]!,
+	];
+
+	/** The Version gone to: the same rows, its starch another amount. */
+	function earlier(): ChangedSinceOutput {
+		const answer = compared();
+		answer.version = { ...answer.version, version_id: 'v_earlier', name: 'First try' };
+		answer.theirs = side('v_earlier', EARLIER_THEN, STEPS_THEN);
+		answer.ingredients[0] = {
+			...answer.ingredients[0]!,
+			theirs: line('½ cup potato starch', 0),
+		};
+		return answer;
+	}
+
+	/** The page on `v_then`, and the way to another Version of the recipe. */
+	function onThePage(answers: Answers = {}) {
+		const went: string[] = [];
+		const kamosu = standIn({
+			changed_since: ({ version_id }) => (version_id === 'v_earlier' ? earlier() : compared()),
+			get_person: READER,
+			...answers,
+		});
+		const props = {
+			client: kamosu.client,
+			branchId: 'b_1',
+			versionId: 'v_then',
+			navigate: async (to: string) => void went.push(to),
+		};
+		const { rerender, unmount } = render(OlderVersionTestHarness, { props });
+		return {
+			kamosu,
+			went,
+			goTo: (versionId: string) => rerender({ ...props, versionId }),
+			leave: unmount,
+		};
+	}
+
+	/** Whatever a late answer sets off has happened once this is over. */
+	const settled = async () => {
+		await new Promise((resolve) => setTimeout(resolve, 0));
+		await tick();
+	};
+
+	const writeBack = async (text: string) => {
+		await fireEvent.click(await screen.findByText(text));
+		await fireEvent.click(
+			within(rowOf(text)).getByRole('button', { name: 'Write this line back into the recipe' }),
+		);
+	};
+	const openTheSheet = async () => {
+		await fireEvent.click(screen.getByRole('button', { name: 'Save a Version' }));
+		return within(await screen.findByRole('dialog'));
+	};
+	const UNSAVED = 'One line from this version is set to go into the recipe. Not saved.';
+
+	it('closes the save sheet, leaves the chosen lines behind, and marks as on a fresh opening', async () => {
+		const { goTo } = onThePage();
+		await fireEvent.click(await screen.findByText('1 Tbsp rice vinegar'));
+		await writeBack('Coat the chicken.');
+		await openTheSheet();
+
+		await goTo('v_earlier');
+		await screen.findByText('½ cup potato starch');
+
+		expect(screen.queryByRole('dialog')).toBeNull();
+		expect(screen.queryByText(UNSAVED)).toBeNull();
+		// No row is unfolded, and each says what the recipe has now.
+		expect(screen.queryByRole('button', { name: /into the recipe/ })).toBeNull();
+		expect(rowOf('½ cup potato starch')).toHaveTextContent('Now: 1 cup potato starch');
+		expect(rowOf('1 Tbsp rice vinegar')).toHaveTextContent('taken out since');
+
+		// Nor does either wait on the way back.
+		await goTo('v_then');
+		await screen.findByText('¾ cup potato starch');
+		expect(screen.queryByRole('dialog')).toBeNull();
+		expect(screen.queryByText(UNSAVED)).toBeNull();
+	});
+
+	it.each([
+		['landed', { ...SAVED, foods_created: [] }],
+		['failed', { refuse: 'internal', message: 'Kamosu could not be reached.' }],
+	] as const)('says nothing there of a save that %s late', async (_, answer) => {
+		const save = heldBack<Answered<'save_recipe_version'>>();
+		const { kamosu, goTo } = onThePage({ save_recipe_version: () => save.answer });
+		await writeBack('Coat the chicken.');
+		const sheet = await openTheSheet();
+		await fireEvent.click(sheet.getByRole('button', { name: 'Save a Version' }));
+		const sent = () => kamosu.calls.filter((call) => call.operation === 'save_recipe_version');
+		await expect.poll(() => sent().length).toBe(1);
+
+		await goTo('v_earlier');
+		await writeBack('½ cup potato starch');
+		const here = await openTheSheet();
+		await fireEvent.input(here.getByRole('textbox'), { target: { value: 'Less starch.' } });
+
+		save.release(answer as Answered<'save_recipe_version'>);
+		await settled();
+
+		// The save was the first Version's, and went to the recipe whole.
+		expect(sent()).toHaveLength(1);
+		expect(sent()[0]?.input).toMatchObject({
+			branch_id: 'b_1',
+			steps: [{ kind: 'step', text: 'Coat the chicken.', photo: 'p_coat' }, STEPS_NOW[1]],
+		});
+		expect(here.getByRole('textbox')).toHaveValue('Less starch.');
+		expect(here.getByRole('button', { name: 'Save a Version' })).toBeEnabled();
+		expect(screen.getByText(UNSAVED)).toBeInTheDocument();
+		expect(screen.queryByText('Saved. The recipe has those lines now.')).toBeNull();
+		expect(screen.queryByRole('alert')).toBeNull();
+	});
+
+	it('words a save by the version its lines are from, wherever the page is by then', async () => {
+		const read = heldBack<Answered<'changed_since'>>();
+		const next = heldBack<Answered<'changed_since'>>();
+		let opened = false;
+		const { kamosu, goTo } = onThePage({
+			changed_since: ({ version_id }) => {
+				if (version_id === 'v_earlier') return next.answer;
+				if (opened) return read.answer;
+				opened = true;
+				return compared();
+			},
+			save_recipe_version: { ...SAVED, foods_created: [] },
+		});
+		await writeBack('Coat the chicken.');
+		const sheet = await openTheSheet();
+		await fireEvent.click(sheet.getByRole('button', { name: 'Save a Version' }));
+
+		// Gone before the save has read the recipe as it stands.
+		await goTo('v_earlier');
+		read.release(compared());
+		await settled();
+
+		const sent = kamosu.calls.find((call) => call.operation === 'save_recipe_version');
+		expect(sent?.input).toMatchObject({
+			change_note:
+				'Put back the step that starts “Coat the chicken.” from the version of 14 Aug 2026.',
+		});
+	});
+
+	it('keeps the page where the recipe cannot be read again after a late save', async () => {
+		const save = heldBack<Answered<'save_recipe_version'>>();
+		let landed = false;
+		const { goTo } = onThePage({
+			changed_since: ({ version_id }) =>
+				landed ? { refuse: 'internal' } : version_id === 'v_earlier' ? earlier() : compared(),
+			save_recipe_version: () => save.answer,
+		});
+		await writeBack('Coat the chicken.');
+		const sheet = await openTheSheet();
+		await fireEvent.click(sheet.getByRole('button', { name: 'Save a Version' }));
+		await settled();
+		await goTo('v_earlier');
+		await writeBack('½ cup potato starch');
+
+		landed = true;
+		save.release({ ...SAVED, foods_created: [] });
+		await settled();
+
+		expect(screen.getByText(UNSAVED)).toBeInTheDocument();
+		expect(screen.queryByRole('alert')).toBeNull();
+	});
+
+	it('shows nothing of the last version while the next is read, nor that it could not be', async () => {
+		const next = heldBack<Answered<'changed_since'>>();
+		const { goTo } = onThePage({
+			changed_since: ({ version_id }) =>
+				version_id === 'v_earlier'
+					? next.answer
+					: version_id === 'v_gone'
+						? { refuse: 'not_found' }
+						: compared(),
+		});
+		await fireEvent.click(await screen.findByRole('button', { name: 'Put this version back' }));
+		await screen.findByRole('dialog');
+
+		await goTo('v_earlier');
+		// Its acts would be done to the Version nobody has seen yet.
+		expect(screen.queryByText('¾ cup potato starch')).toBeNull();
+		expect(screen.queryByRole('dialog')).toBeNull();
+		next.release(earlier());
+		await screen.findByText('½ cup potato starch');
+		expect(screen.queryByRole('dialog')).toBeNull();
+
+		await goTo('v_gone');
+		expect(await screen.findByRole('alert')).toHaveTextContent('This version could not be read.');
+		await goTo('v_then');
+		expect(await screen.findByText('¾ cup potato starch')).toBeInTheDocument();
+		expect(screen.queryByRole('alert')).toBeNull();
+	});
+
+	it('folds an open line when the recipe is read again under it', async () => {
+		const save = heldBack<Answered<'save_recipe_version'>>();
+		let landed = false;
+		const { goTo } = onThePage({
+			changed_since: ({ version_id }) => {
+				if (version_id !== 'v_earlier') return compared();
+				const answer = earlier();
+				// The save took the honey out, so the vinegar's row moves up a place.
+				if (landed) answer.ingredients.splice(1, 1);
+				return answer;
+			},
+			save_recipe_version: () => save.answer,
+		});
+		await writeBack('Coat the chicken.');
+		const sheet = await openTheSheet();
+		await fireEvent.click(sheet.getByRole('button', { name: 'Save a Version' }));
+		await settled();
+		await goTo('v_earlier');
+		await fireEvent.click(await screen.findByText('1 Tbsp rice vinegar'));
+		expect(screen.getByText('What happened')).toBeInTheDocument();
+
+		landed = true;
+		save.release({ ...SAVED, foods_created: [] });
+		await settled();
+
+		expect(screen.queryByText('What happened')).toBeNull();
+	});
+
+	it('opens no cooking once the reader has left the page', async () => {
+		const cooking = heldBack<Answered<'start_attempt'>>();
+		const { went, leave } = onThePage({ start_attempt: () => cooking.answer });
+		await fireEvent.click(await screen.findByRole('button', { name: 'Cook this version' }));
+		leave();
+		cooking.release(attempt('v_then'));
+		await settled();
+		expect(went).toEqual([]);
+	});
+
+	it('stays there when a version put back, or a cooking, answers late', async () => {
+		const back = heldBack<Answered<'put_back_version'>>();
+		const cooking = heldBack<Answered<'start_attempt'>>();
+		const { kamosu, went, goTo } = onThePage({
+			put_back_version: () => back.answer,
+			start_attempt: () => cooking.answer,
+		});
+		const asked = (operation: string) =>
+			kamosu.calls.filter((call) => call.operation === operation).length;
+		await fireEvent.click(await screen.findByRole('button', { name: 'Cook this version' }));
+		await fireEvent.click(screen.getByRole('button', { name: 'Put this version back' }));
+		await fireEvent.click(
+			within(await screen.findByRole('dialog')).getByRole('button', { name: 'Put it back' }),
+		);
+		await goTo('v_earlier');
+		await screen.findByText('½ cup potato starch');
+		const reads = asked('changed_since');
+
+		back.release({ ...SAVED, version_id: 'v_then' });
+		cooking.release(attempt('v_then'));
+		await settled();
+
+		expect(went).toEqual([]);
+		expect(screen.queryByRole('alert')).toBeNull();
+		expect(screen.getByRole('button', { name: 'Cook this version' })).toBeEnabled();
+		// The recipe has moved, so what is different in it now is read again.
+		expect(asked('changed_since')).toBe(reads + 1);
 	});
 });

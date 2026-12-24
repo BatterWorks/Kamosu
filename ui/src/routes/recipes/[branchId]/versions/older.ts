@@ -9,7 +9,8 @@
  * Nothing here names a Kitchen. Both recipes are one Branch, at two moments.
  */
 import { m } from '#lib/paraglide/messages.js';
-import type { DivergenceOutput } from '#lib/api/catalogue.js';
+import type { ChangedSinceOutput } from '#lib/api/catalogue.js';
+import { aDate } from '#lib/dates.js';
 import { proseOf, type Elsewhere, type Taken, type Words } from '../divergence';
 
 /** Where the recipe now has a line this Version has elsewhere (#337). */
@@ -64,13 +65,17 @@ export function sinceThen(writes: boolean): Words {
 	};
 }
 
-/** The *what changed* line a save from this page is prefilled with. */
+/**
+ * The *what changed* line a save from this page is prefilled with. Its date is
+ * the comparison's own: the page may show another Version by the time a save
+ * is worded (#940).
+ */
 export function proseSince(
-	when: string,
-	divergence: DivergenceOutput,
+	compared: ChangedSinceOutput,
 	taken: ReadonlyMap<string, Taken>,
 ): string {
-	return proseOf(divergence, taken, {
+	const when = aDate(compared.version.created_at);
+	return proseOf(compared, taken, {
 		took: (what) => m.older_prose_back({ what, when }),
 		tookOut: (what) => m.older_prose_out({ what, when }),
 	});

@@ -25,6 +25,7 @@
 </script>
 
 <script lang="ts">
+	import { onDestroy } from 'svelte';
 	import { m } from '#lib/paraglide/messages.js';
 	import Refusal from '#lib/Refusal.svelte';
 	import SheetFrame from '#lib/SheetFrame.svelte';
@@ -41,8 +42,12 @@
 		compared: ChangedSinceOutput;
 		/** When the Version was saved, as the page says it. */
 		when: string;
-		/** Where the act landed: the Branch the reader goes to now. */
-		onDone: (branchId: string) => void;
+		/**
+		 * Where the act landed: the Branch the reader goes to now. `stillHere`
+		 * is false where the page went elsewhere while it was on its way, which
+		 * took this sheet with it (#940).
+		 */
+		onDone: (branchId: string, stillHere: boolean) => void;
 		onClose: () => void;
 	}
 
@@ -54,6 +59,8 @@
 	let name = $state('');
 	let working = $state(false);
 	let refused = $state<string | null>(null);
+	let stillHere = true;
+	onDestroy(() => (stillHere = false));
 
 	/** The recipe as it stands is what each sentence names. */
 	const title = $derived(compared.mine.content.title);
@@ -92,24 +99,21 @@
 		if (working || (named && name.trim() === '')) return;
 		working = true;
 		refused = null;
+		// Held here: by the time this answers, the page may be on another.
+		const on = { branch_id: branchId, version_id: versionId };
 		try {
 			if (act === 'back') {
-				await kamosu.putBackVersion({ branch_id: branchId, version_id: versionId });
-				onDone(branchId);
+				await kamosu.putBackVersion(on);
+				onDone(on.branch_id, stillHere);
 			} else if (act === 'variation') {
-				const started = await kamosu.startVariation({
-					branch_id: branchId,
-					name: name.trim(),
-					version_id: versionId,
-				});
-				onDone(started.branch_id);
+				const started = await kamosu.startVariation({ ...on, name: name.trim() });
+				onDone(started.branch_id, stillHere);
 			} else {
 				const kept = await kamosu.keepVersionAsCopy({
-					branch_id: branchId,
-					version_id: versionId,
+					...on,
 					...(named ? { name: name.trim() } : {}),
 				});
-				onDone(kept.branch_id);
+				onDone(kept.branch_id, stillHere);
 			}
 		} catch (error) {
 			if (!(error instanceof OperationError)) throw error;

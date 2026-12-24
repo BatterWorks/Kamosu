@@ -103,6 +103,7 @@
 - A recipe is shown, and can be cooked from, when only its history could not be read, such as on a phone with no connection that kept the recipe alone. Its other versions, the comparison with yours, its translations and the offer to keep a cooking's changes come back once the history can be read. Before, the page said *This recipe could not be read.* in place of the recipe. A comparison also goes once there is no version of yours left to compare with, where it stayed with the words it was read with. [#936]
 - On a phone, the bar holding *Save a Version*, after you write someone's line into your recipe, stands on top of the tab bar at every text size, and the end of every page keeps its full space above it. Before, that bar covered the top of the icons of Home, Recipes, Plan, Shopping and Cooked. [#934]
 - An amount chosen on a recipe that is on your Shopping List reaches the list even when you open another recipe at once. Before, on a slow connection, the list kept the old amount and nothing said so. [#939]
+- Each older version of a recipe opens afresh when you jump from one to another in the browser's history. Before, the lines you had chosen to write back, and an open *Save a Version* sheet, followed you to the next version. A save that answered late said *Saved.* or that it had failed there, and dropped what you had chosen since. A cooking started, or a version put back, a moment before the jump no longer takes you away from the version you went to. [#940]
 
 [#830]: https://github.com/BatterWorks/Kamosu/issues/830
 [#832]: https://github.com/BatterWorks/Kamosu/issues/832
@@ -156,6 +157,7 @@
 [#936]: https://github.com/BatterWorks/Kamosu/issues/936
 [#937]: https://github.com/BatterWorks/Kamosu/issues/937
 [#939]: https://github.com/BatterWorks/Kamosu/issues/939
+[#940]: https://github.com/BatterWorks/Kamosu/issues/940
 
 ## v0.7.0 - 2026-12-04
 
