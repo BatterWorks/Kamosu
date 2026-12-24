@@ -68,11 +68,16 @@ export interface Marking {
 	toggle(key: string): void;
 	toggleMarks(): void;
 	carry(key: string, what: Taken | 'undo'): void;
+	/** Fold every marked row: the list is about to be laid from other rows. */
+	foldRows(): void;
 	/** Put back everything carried. */
 	undoAll(): void;
 	startSaving(): void;
 	save(): Promise<void>;
-	/** The page moved to another recipe: nothing marked on the last one follows. */
+	/**
+	 * The page moved to another recipe, or another older Version: nothing
+	 * marked on the last one follows.
+	 */
 	reset(): void;
 }
 
@@ -100,7 +105,7 @@ export function marking<Compared extends DivergenceOutput>(page: {
 	/**
 	 * What was carried was saved as a Version of `onto`, your recipe.
 	 * `stillHere` is false where the page called `reset` since the save was
-	 * asked for, having gone to another recipe (#930).
+	 * asked for, having gone elsewhere (#930, #940).
 	 */
 	onSaved: (onto: string, stillHere: boolean) => void;
 	/**
@@ -112,10 +117,12 @@ export function marking<Compared extends DivergenceOutput>(page: {
 	 */
 	older?: {
 		field(name: Field, value: string): string;
-		prose(divergence: DivergenceOutput, taken: ReadonlyMap<string, Taken>): string;
+		prose(divergence: Compared, taken: ReadonlyMap<string, Taken>): string;
 	};
 }): Marking {
-	let side = $state<Side>('mine');
+	/** An older Version's page always stands in the older one (#211). */
+	const opensOn: Side = page.older ? 'theirs' : 'mine';
+	let side = $state<Side>(opensOn);
 	let marks = $state(true);
 	let open = $state(new Set<string>());
 	let choices = $state.raw<readonly Choice[]>([]);
@@ -129,7 +136,7 @@ export function marking<Compared extends DivergenceOutput>(page: {
 	let written: string | undefined;
 	let saved = $state<'no' | 'yes' | 'failed'>('no');
 
-	/** Which recipe the page is on, counted: a save says nothing on the next one. */
+	/** What the page is on, counted: a save says nothing on the next one. */
 	let visit = 0;
 
 	/** Each chosen line, and where the comparison on the page now has it. */
@@ -259,6 +266,9 @@ export function marking<Compared extends DivergenceOutput>(page: {
 			if (choices.length === 0) written = undefined;
 			saved = 'no';
 		},
+		foldRows() {
+			open = new Set();
+		},
 		undoAll() {
 			choices = [];
 			stopped = undefined;
@@ -349,7 +359,7 @@ export function marking<Compared extends DivergenceOutput>(page: {
 			busy = false;
 			stopped = undefined;
 			written = undefined;
-			side = 'mine';
+			side = opensOn;
 			marks = true;
 			open = new Set();
 			choices = [];
