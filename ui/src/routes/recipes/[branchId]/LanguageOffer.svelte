@@ -78,16 +78,17 @@
 
 	async function accept() {
 		if (answered === 'saying') return;
+		const asked = branchId;
 		answered = 'saying';
 		failed = null;
 		try {
 			const landed = await kamosu.setRecipeLanguage({
-				branch_id: branchId,
+				branch_id: asked,
 				language: offered,
 			});
 			became = landed.language;
 			answered = 'said';
-			onSaid({ branch_id: landed.branch_id, language: landed.language });
+			if (branchId === asked) onSaid({ branch_id: landed.branch_id, language: landed.language });
 		} catch (error) {
 			if (!(error instanceof OperationError)) throw error;
 			failed = error.message;

@@ -168,13 +168,15 @@
 
 	async function promote() {
 		if (!pending) return;
+		const asked = branchId;
 		saving = true;
 		failed = undefined;
 		try {
 			const landed = await kamosu.promoteAsCooked({
 				attempt_id: pending.id,
-				branch_id: branchId,
+				branch_id: asked,
 			});
+			if (branchId !== asked) return;
 			if (landed.copied) {
 				await goto(`/recipes/${landed.branch_id}`);
 				return;

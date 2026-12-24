@@ -155,6 +155,8 @@
 	 */
 	async function create(word: string) {
 		if (working !== null) return;
+		// The page may go to another recipe while the word is made (#935).
+		const asked = branchId;
 		working = 'new';
 		refused = null;
 		try {
@@ -167,7 +169,7 @@
 				name: word,
 			});
 			const answer = await kamosu.setRecipeTag({
-				branch_id: branchId,
+				branch_id: asked,
 				tag_id: made.id,
 				carried: true,
 			});

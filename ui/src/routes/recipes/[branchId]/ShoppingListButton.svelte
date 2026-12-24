@@ -33,6 +33,11 @@
 		 */
 		onTheList: boolean | undefined;
 		/**
+		 * A recipe was found or put on the list. It names the recipe, since the
+		 * page may show another by the time the list answers (#935).
+		 */
+		onListed: (branchId: string, on: boolean) => void;
+		/**
 		 * It has just gone on the list from here, with how many of the list's
 		 * lines came from it, so the page can say what went. Counted off the
 		 * list's answer: a line naming another recipe puts that recipe's own
@@ -41,12 +46,16 @@
 		onAdded: (lines: number) => void;
 	}
 
-	let { branchId, scaledTo, onTheList = $bindable(), onAdded }: Props = $props();
+	let { branchId, scaledTo, onTheList, onListed, onAdded }: Props = $props();
 
 	const kamosu = useKamosu();
 	let adding = $state(false);
 
 	async function add() {
+		// The recipe and the amount as pressed: the page may go to another
+		// recipe while the list is read, and that one was not asked for (#935).
+		const asked = branchId;
+		const amount = scaledTo;
 		adding = true;
 		try {
 			// The list again, as the tap is made (#834): another device may have
@@ -54,17 +63,17 @@
 			// would move its amount, and Undo would take it off. Then nothing is
 			// added, and the button says it is on the list.
 			const now = await kamosu.getShoppingList({});
-			if (now.chosen.some((entry) => entry.branch_id === branchId)) {
-				onTheList = true;
+			if (now.chosen.some((entry) => entry.branch_id === asked)) {
+				onListed(asked, true);
 				return;
 			}
 			// At the amount on screen (#109): what the errands scaler is for.
 			const list = await kamosu.addToShoppingList(
-				scaledTo ? { branch_id: branchId, shopping_yield: scaledTo } : { branch_id: branchId },
+				amount ? { branch_id: asked, shopping_yield: amount } : { branch_id: asked },
 			);
-			onTheList = true;
+			onListed(asked, true);
 			onAdded(
-				list.rows.flatMap((row) => row.lines).filter((line) => line.branch_id === branchId).length,
+				list.rows.flatMap((row) => row.lines).filter((line) => line.branch_id === asked).length,
 			);
 		} catch (error: unknown) {
 			if (!(error instanceof OperationError)) throw error;

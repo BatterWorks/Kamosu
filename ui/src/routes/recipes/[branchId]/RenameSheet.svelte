@@ -59,11 +59,12 @@
 
 	async function send(next: string | null) {
 		if (working) return;
+		const asked = branchId;
 		working = true;
 		refused = null;
 		try {
-			await kamosu.renameBranch({ branch_id: branchId, name: next });
-			onRenamed();
+			await kamosu.renameBranch({ branch_id: asked, name: next });
+			if (branchId === asked) onRenamed();
 		} catch (error) {
 			if (!(error instanceof OperationError)) throw error;
 			refused = error.reached ? error.message : m.recipe_version_name_failed();

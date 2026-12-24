@@ -94,10 +94,13 @@
 	 * true sentence and a baffling one to be shown for pressing back.
 	 */
 	async function deleteRecipe() {
+		const asked = branchId;
 		deleting = true;
 		failed = undefined;
 		try {
-			await kamosu.deleteRecipe({ branch_id: branchId });
+			await kamosu.deleteRecipe({ branch_id: asked });
+			// The cook has gone to another recipe, which is still there to read.
+			if (branchId !== asked) return;
 			await goto('/recipes', { replace: true });
 		} catch (error: unknown) {
 			if (!(error instanceof OperationError)) throw error;
