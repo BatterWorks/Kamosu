@@ -569,8 +569,12 @@
    iOS Safari is the platform this project targets (ADR 0012). The tab bar sits
    on the home indicator unless it is told not to; `viewport-fit=cover` in
    app.html is what makes these insets non-zero. */
+:root {
+  --foot-safe: max(var(--spacing-2), env(safe-area-inset-bottom));
+}
+
 @utility pb-safe {
-  padding-bottom: max(var(--spacing-2), env(safe-area-inset-bottom));
+  padding-bottom: var(--foot-safe);
 }
 
 @utility pt-safe {
@@ -852,16 +856,17 @@
   bottom: var(--demo-strip-foot);
 }
 
-/* The phone's tab bar, as tall as it is drawn (#934): the one place its height
-   is written. `--tab-h` is a tab, which takes its height from here
-   (`PlaceLink.svelte`): the current place's 3px line, 6px, the 24px icon, 4px,
-   its word, which grows with the reader's text size, and 4px. `--tabbar-h` adds
-   what `pb-safe` keeps under the tabs. The bar was taken for `--spacing-12`,
-   48px, until then, and drawn at 66.5. A tab whose parts outgrow this sum fails
+/* The phone's tab bar, as tall as it is drawn (#934). `--tab-h` is a tab, which
+   is never lower than this (`PlaceLink.svelte`): the current place's 3px line,
+   6px, the 24px icon, 4px, its word, which grows with the reader's text size,
+   and 4px. `--tabbar-h` adds what `pb-safe` keeps under the tabs, and is what
+   everything that clears the bar reads. The bar was taken for `--spacing-12`,
+   48px, until then, and drawn at 66.5. Change a tab's height here, not by its
+   padding or icon alone: one whose parts outgrow this sum fails
    `navigation-fits.spec.ts`. */
 :root {
   --tab-h: calc(41px + var(--text-place) * var(--text-place--line-height));
-  --tabbar-h: calc(var(--tab-h) + max(var(--spacing-2), env(safe-area-inset-bottom)));
+  --tabbar-h: calc(var(--tab-h) + var(--foot-safe));
 }
 
 /* The room every screen leaves for the phone layout's tab bar, which is fixed

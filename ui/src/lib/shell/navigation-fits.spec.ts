@@ -3,7 +3,7 @@
  * every text size a reader can set (#600, #608, #655).
  *
  * The words grow with the reader's text size, and the bar, the rail and the
- * header do not. At the type unit's 1.35px top, in spaced capitals, "COOKED"
+ * header grow no wider. At the type unit's 1.35px top, in spaced capitals, "COOKED"
  * ran off a 360px phone and "SHOPPING" out of the 88px rail. Closing the words
  * up then set two side by side in the bar touching, "SHOPPINGCOOKED", so the
  * space between two words is held here too. At the ordinary size French
@@ -276,66 +276,68 @@ describe('the room kept for the tab bar', () => {
 	const carried = { taken: new Map([['line', {}]]) } as unknown as Marking;
 
 	for (const language of locales) {
-		it.each([
-			['a 360px phone', NARROWEST_PHONE],
-			['a 390px phone', SIZES.phone],
-			['a 402px phone', AUDIT_PHONES['phone-402']],
-		])(`is what the bar takes in ${language} on %s`, async (_, size) => {
-			const markup = markupIn(language, () => {
-				render(Screen, {
-					props: { title: 'Soba', children: raw('<p id="last" style="height: 1200px"></p>') },
-				});
-				render(Carrying, { props: { marking: carried, otherKitchen: 'Camille' } });
-				// Tall as a Demo's strip is, and drawn only when the page is a Demo's.
-				render(TabBar, {
-					props: { pathname: '/recipes', above: raw('<div id="strip" class="demo-strip"></div>') },
-				});
-			});
-			const page = await drawn(browser, markup, { size, lang: language });
-			const chrome = await page.context().newCDPSession(page);
-			try {
-				for (const homeIndicator of [0, 34]) {
-					await chrome.send('Emulation.setSafeAreaInsetsOverride', {
-						insets: { bottom: homeIndicator },
+		it.each([...Object.entries(PHONES), ['a 402px phone', AUDIT_PHONES['phone-402']] as const])(
+			`is what the bar takes in ${language} on %s`,
+			async (_, size) => {
+				const markup = markupIn(language, () => {
+					render(Screen, {
+						props: { title: 'Soba', children: raw('<p id="last" style="height: 1200px"></p>') },
 					});
-					for (const demo of [false, true]) {
-						const found = await page.evaluate(
-							([demo, textSizes]) => {
-								const root = document.documentElement;
-								root.classList.toggle('demo-strip-shown', demo);
-								document.getElementById('strip')!.style.display = demo ? '' : 'none';
-								return textSizes.map((textSize) => {
-									root.style.fontSize = textSize;
-									window.scrollTo(0, root.scrollHeight);
-									const bar = document.querySelector('nav')!.parentElement!;
-									const top = bar.getBoundingClientRect().top;
-									const foot = (el: Element) => el.getBoundingClientRect().bottom;
-									return {
-										textSize,
-										safeArea: parseFloat(
-											getComputedStyle(document.querySelector('nav')!).paddingBottom,
-										),
-										trayToBar: top - foot(document.querySelector('.bottom-tabbar')!),
-										pageToBar: top - foot(document.getElementById('last')!),
-									};
-								});
-							},
-							[demo, SIZES_READ] as const,
-						);
-						for (const { textSize, safeArea, trayToBar, pageToBar } of found) {
-							const where = `${textSize}, home indicator ${homeIndicator}, demo ${demo}`;
-							expect(safeArea, where).toBe(Math.max(8, homeIndicator));
-							// Chrome lays out in 64ths of a pixel, and a sum may round by one.
-							// It scrolls to a whole pixel, so the page's end may stand part of one off.
-							expect(Math.abs(trayToBar), `the tray, ${where}`).toBeLessThan(0.05);
-							expect(Math.abs(pageToBar - AIR), `the page's end, ${where}`).toBeLessThan(1);
+					render(Carrying, { props: { marking: carried, otherKitchen: 'Camille' } });
+					// Tall as a Demo's strip is, and drawn only when the page is a Demo's.
+					render(TabBar, {
+						props: {
+							pathname: '/recipes',
+							above: raw('<div id="strip" class="demo-strip"></div>'),
+						},
+					});
+				});
+				const page = await drawn(browser, markup, { size, lang: language });
+				const chrome = await page.context().newCDPSession(page);
+				try {
+					for (const homeIndicator of [0, 34]) {
+						await chrome.send('Emulation.setSafeAreaInsetsOverride', {
+							insets: { bottom: homeIndicator },
+						});
+						for (const demo of [false, true]) {
+							const found = await page.evaluate(
+								([demo, textSizes]) => {
+									const root = document.documentElement;
+									root.classList.toggle('demo-strip-shown', demo);
+									document.getElementById('strip')!.style.display = demo ? '' : 'none';
+									return textSizes.map((textSize) => {
+										root.style.fontSize = textSize;
+										window.scrollTo(0, root.scrollHeight);
+										const bar = document.querySelector('nav')!.parentElement!;
+										const top = bar.getBoundingClientRect().top;
+										const foot = (el: Element) => el.getBoundingClientRect().bottom;
+										return {
+											textSize,
+											safeArea: parseFloat(
+												getComputedStyle(document.querySelector('nav')!).paddingBottom,
+											),
+											trayToBar: top - foot(document.querySelector('.bottom-tabbar')!),
+											pageToBar: top - foot(document.getElementById('last')!),
+										};
+									});
+								},
+								[demo, SIZES_READ] as const,
+							);
+							for (const { textSize, safeArea, trayToBar, pageToBar } of found) {
+								const where = `${textSize}, home indicator ${homeIndicator}, demo ${demo}`;
+								expect(safeArea, where).toBe(Math.max(8, homeIndicator));
+								// Chrome lays out in 64ths of a pixel, and a sum may round by one.
+								// It scrolls to a whole pixel, so the page's end may stand part of one off.
+								expect(Math.abs(trayToBar), `the tray, ${where}`).toBeLessThan(0.05);
+								expect(Math.abs(pageToBar - AIR), `the page's end, ${where}`).toBeLessThan(1);
+							}
 						}
 					}
+				} finally {
+					await page.close();
 				}
-			} finally {
-				await page.close();
-			}
-		});
+			},
+		);
 	}
 });
 

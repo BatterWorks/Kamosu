@@ -12,8 +12,8 @@
 	The words were spaced capitals at 12 until #655 (tabs 2 of 1 December 2026,
 	the prototype's `A-2-en-home.html`): ordinary letters a size larger and
 	brighter are shorter, so they stay apart in every Language (G11, H5). The
-	look is `place-link` in `app.css`, and the bar's height `--tab-h` there, which
-	everything that clears the bar is worked out from (#934).
+	look is `place-link` in `app.css`. A tab's height is `--tab-h` there, from
+	which the bar's, `--tabbar-h`, is worked out for all that clears it (#934).
 -->
 <script lang="ts">
 	import type { Place } from './places';
