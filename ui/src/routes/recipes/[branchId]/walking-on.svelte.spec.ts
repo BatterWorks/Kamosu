@@ -3,13 +3,15 @@
  * connection (#935): the page is reused, so the first recipe stays on it until
  * the second has answered. Nothing pressed in the meantime may be done to the
  * second, which nobody has seen yet, and an act already on its way stays with
- * the recipe it was pressed on.
+ * the recipe it was pressed on. Nor may anything done on the first, or its
+ * name, be left on the second, one that cannot be read included (#937).
  */
 
 import { describe, expect, it, vi } from 'vitest';
 import { render, screen, fireEvent, within } from '@testing-library/svelte';
 import { tick } from 'svelte';
 import userEvent from '@testing-library/user-event';
+import { refreshed } from '#lib/offline/device.svelte.js';
 import { standIn, type Answered, type Answers } from '#lib/api/stand-in.js';
 import type { Uploader } from '#lib/api/upload.js';
 import type { GetRecipeOutput, GetThreadOutput } from '#lib/api/catalogue.js';
@@ -22,6 +24,7 @@ import {
 	PROMOTED,
 	diaryEntry,
 	recipeAnswer,
+	searchEntry,
 	threadBranch,
 	threadVersion,
 } from '../../../testing/recipes';
@@ -67,8 +70,12 @@ function heldBack<T>() {
 /** The page on the first recipe, with the second one's answer held back. */
 async function onTheFirst(over: Answers = {}, upload?: Uploader, first = FIRST_RECIPE) {
 	const second = heldBack<Answered<'get_recipe'>>();
+	let firstIsGone = false;
 	const kamosu = standIn({
-		get_recipe: ({ branch_id }) => (branch_id === FIRST ? first : second.answer),
+		get_recipe: ({ branch_id }) => {
+			if (branch_id !== FIRST) return second.answer;
+			return firstIsGone ? { refuse: 'not_found' } : first;
+		},
 		get_thread: thread(),
 		divergence: { refuse: 'not_found' },
 		list_attempts: { attempts: [] },
@@ -107,6 +114,22 @@ async function onTheFirst(over: Answers = {}, upload?: Uploader, first = FIRST_R
 			second.release(read);
 			await screen.findByRole('heading', { name: 'Tteokbokki' });
 			await tick();
+		},
+		/** The second recipe cannot be read, and the page says so in its place. */
+		async refuse() {
+			second.release({ refuse: 'internal' });
+			expect(await screen.findByText(m.recipe_failed())).toBeInTheDocument();
+		},
+		/** The first recipe is deleted elsewhere, and the phone, which kept it, hears so. */
+		async loseTheFirst() {
+			firstIsGone = true;
+			refreshed.set('get_recipe', (refreshed.get('get_recipe') ?? 0) + 1);
+			expect(await screen.findByText(m.recipe_failed())).toBeInTheDocument();
+		},
+		/** Back to the first recipe. */
+		async walkBack() {
+			await rerender({ client: kamosu.client, branchId: FIRST, upload });
+			await screen.findByRole('heading', { name: 'Miso Soup' });
 		},
 	};
 }
@@ -162,6 +185,50 @@ const cookedDifferently = (): GetThreadOutput['attempts'][number] => ({
 		measured: { ingredients: [], scaled_to: null },
 	},
 });
+
+/** A Tag as the Core answers one. */
+const tag = (id: string, name: string) => ({
+	id,
+	cookbook_id: 'c_1',
+	name,
+	language: 'en' as const,
+	language_fallback: false,
+	names: [{ language: 'en' as const, name }],
+	recipes: 1,
+	own_recipes: 1,
+});
+
+/** A Related Recipe as the Core answers one. */
+const related = (lineage_id: string, title: string) => ({
+	lineage_id,
+	branch_id: `b_of_${lineage_id}`,
+	title,
+	main_photo: null,
+	language: 'en',
+	language_fallback: false,
+});
+
+/** The acts in More that open a sheet over the page, and the name of each sheet that has one. */
+const SHEETS: [act: string, title: string | undefined][] = [
+	['Name this version', 'Name this version'],
+	['Translate this recipe', undefined],
+];
+
+/** The page on the first recipe, with one of its sheets open. */
+async function withItsSheetOpen(act: string, title: string | undefined) {
+	const versions = [threadVersion(FIRST, 'v_root'), threadVersion(SECOND, 'v_root')];
+	const page = await onTheFirst({ get_thread: thread({ versions }) });
+	await screen.findByText('This recipe, 2 versions');
+	await inMore(act);
+	await screen.findByRole('dialog', title ? { name: title } : {});
+	return page;
+}
+
+/** Keep a cooking's changes: the offer, then the save it opens. */
+async function keepTheChanges() {
+	await fireEvent.click(await screen.findByRole('button', { name: m.recipe_keep_as_version() }));
+	await fireEvent.click(await screen.findByRole('button', { name: m.recipe_save_as_version() }));
+}
 
 /** Save what the edit screen holds: its bar, then the sheet it opens. */
 async function saveTheEdit() {
@@ -224,17 +291,8 @@ describe('while the next recipe has not answered (#935)', () => {
 		expect(page.sent()).toEqual([]);
 	});
 
-	it.each([
-		['Name this version', 'Name this version'],
-		['Translate this recipe', undefined],
-	])('closes what “%s” opened, which would then act on it', async (act, title) => {
-		const versions = [threadVersion(FIRST, 'v_root'), threadVersion(SECOND, 'v_root')];
-		const page = await onTheFirst({
-			get_thread: thread({ versions }),
-		});
-		await screen.findByText('This recipe, 2 versions');
-		await inMore(act);
-		await screen.findByRole('dialog', title ? { name: title } : {});
+	it.each(SHEETS)('closes what “%s” opened, which would then act on it', async (act, title) => {
+		const page = await withItsSheetOpen(act, title);
 
 		await page.walkOn();
 		expect(screen.queryByRole('dialog')).toBeNull();
@@ -362,16 +420,7 @@ describe('while the next recipe has not answered (#935)', () => {
 	});
 
 	it('changes the Tags of the recipe on screen, and leaves the next one’s sheet closed', async () => {
-		const spicy = {
-			id: 't_spicy',
-			cookbook_id: 'c_1',
-			name: 'spicy',
-			language: 'en' as const,
-			language_fallback: false,
-			names: [{ language: 'en' as const, name: 'spicy' }],
-			recipes: 1,
-			own_recipes: 1,
-		};
+		const spicy = tag('t_spicy', 'spicy');
 		const page = await onTheFirst({
 			list_tags: { tags: [spicy] },
 			get_reading_preferences: { reading_language: 'en', reading_measures: 'metric' },
@@ -419,6 +468,121 @@ describe('what was opened or read for the last recipe (#935)', () => {
 		await page.land({ ...SECOND_RECIPE, lineage_id: 'l_2' });
 		expect(screen.queryByRole('button', { name: m.recipe_use_photo() })).toBeNull();
 	});
+});
+
+describe('what was done on the last recipe (#937)', () => {
+	it('shows the next recipe’s own Tags after one is added', async () => {
+		const spicy = tag('t_spicy', 'spicy');
+		const page = await onTheFirst({
+			list_tags: { tags: [spicy] },
+			get_reading_preferences: { reading_language: 'en', reading_measures: 'metric' },
+			set_recipe_tag: { tags: [spicy] },
+		} as Answers);
+		await fireEvent.click(await screen.findByRole('button', { name: 'Add a tag' }));
+		const sheet = within(await screen.findByRole('dialog'));
+		await fireEvent.click(await sheet.findByRole('switch', { name: /spicy/ }));
+		expect(await screen.findByRole('link', { name: /spicy/ })).toBeInTheDocument();
+
+		await page.walkOn();
+		await page.land({ ...SECOND_RECIPE, tags: [tag('t_quick', 'quick')] });
+		expect(screen.getByRole('link', { name: /quick/ })).toBeInTheDocument();
+		expect(screen.queryByRole('link', { name: /spicy/ })).toBeNull();
+	});
+
+	it('shows the next recipe’s own Related Recipes after one is added', async () => {
+		const naan = related('l_naan', 'Naan');
+		const page = await onTheFirst({
+			search_recipes: { query: null, closest: false, recipes: [searchEntry('naan', 'Naan')] },
+			set_related_recipe: { related_recipes: [naan] },
+		});
+		await fireEvent.click(await screen.findByRole('button', { name: m.related_add() }));
+		const sheet = within(await screen.findByRole('dialog'));
+		await fireEvent.click(await sheet.findByRole('switch', { name: /Naan/ }));
+		expect(await screen.findByRole('link', { name: /Naan/ })).toBeInTheDocument();
+
+		await page.walkOn();
+		await page.land({ ...SECOND_RECIPE, related_recipes: [related('l_kimchi', 'Kimchi')] });
+		expect(screen.getByRole('link', { name: /Kimchi/ })).toBeInTheDocument();
+		expect(screen.queryByRole('link', { name: /Naan/ })).toBeNull();
+	});
+
+	it('says nothing of a cooking kept in the last one, and makes its own offer', async () => {
+		const cooked = cookedDifferently();
+		const own = {
+			...cooked,
+			id: 'at_2',
+			version_id: 'v_2',
+			eaten_version_id: 'v_2',
+			as_cooked: { ...cooked.as_cooked!, version_id: 'v_cooked_2' },
+		};
+		const page = await onTheFirst({
+			get_thread: thread({ attempts: [cooked, own] }),
+			promote_as_cooked: PROMOTED,
+		});
+		await keepTheChanges();
+		expect(await screen.findByText(m.recipe_promoted())).toBeInTheDocument();
+		expect(screen.queryByText(m.recipe_cooked_differently())).toBeNull();
+
+		await page.walkOn();
+		const [head] = SECOND_RECIPE.versions;
+		await page.land({
+			...SECOND_RECIPE,
+			head_version_id: 'v_2',
+			versions: [{ ...head!, version_id: 'v_2' }],
+		});
+		expect(await screen.findByText(m.recipe_cooked_differently())).toBeInTheDocument();
+		expect(screen.queryByText(m.recipe_promoted())).toBeNull();
+		// Its own cooking is what it offers to keep, in itself.
+		await keepTheChanges();
+		await vi.waitFor(() =>
+			expect(page.sent().at(-1)).toEqual({
+				operation: 'promote_as_cooked',
+				input: { attempt_id: 'at_2', branch_id: SECOND },
+			}),
+		);
+	});
+
+	it('names the tab after the recipe on screen, and after none that cannot be read', async () => {
+		const page = await onTheFirst();
+		expect(document.title).toBe('Miso Soup · Kamosu');
+
+		await page.walkOn();
+		expect(document.title).toBe('Miso Soup · Kamosu');
+		await page.refuse();
+		expect(document.title).toBe('Kamosu');
+
+		await page.walkBack();
+		expect(document.title).toBe('Miso Soup · Kamosu');
+	});
+
+	it('leaves a recipe its own name on the tab when it can no longer be read', async () => {
+		const page = await onTheFirst();
+		await page.loseTheFirst();
+		expect(document.title).toBe('Miso Soup · Kamosu');
+	});
+
+	it.each(SHEETS)(
+		'closes what “%s” opened when its own recipe can no longer be read',
+		async (act, title) => {
+			const page = await withItsSheetOpen(act, title);
+			await page.loseTheFirst();
+			expect(screen.queryByRole('dialog')).toBeNull();
+		},
+	);
+
+	it.each(SHEETS)(
+		'closes what “%s” opened when the next recipe cannot be read',
+		async (act, title) => {
+			const page = await withItsSheetOpen(act, title);
+
+			await page.walkOn();
+			await page.refuse();
+			expect(screen.queryByRole('dialog')).toBeNull();
+			// Nor does it open again by itself on the way back.
+			await page.walkBack();
+			expect(screen.queryByRole('dialog')).toBeNull();
+		},
+	);
 });
 
 describe('an act on its way when the cook goes to the next recipe (#935)', () => {
@@ -560,8 +724,7 @@ describe('an act on its way when the cook goes to the next recipe (#935)', () =>
 			get_thread: thread({ attempts: [cookedDifferently()] }),
 			promote_as_cooked: () => kept.answer,
 		});
-		await fireEvent.click(await screen.findByRole('button', { name: m.recipe_keep_as_version() }));
-		await fireEvent.click(await screen.findByRole('button', { name: m.recipe_save_as_version() }));
+		await keepTheChanges();
 		await vi.waitFor(() => expect(page.sent()).toHaveLength(1));
 
 		await page.walkOn();
@@ -650,16 +813,7 @@ describe('an act on its way when the cook goes to the next recipe (#935)', () =>
 	});
 
 	it('puts a tag still being made on the recipe it was made for', async () => {
-		const weeknight = {
-			id: 't_new',
-			cookbook_id: 'c_1',
-			name: 'weeknight',
-			language: 'en',
-			language_fallback: false,
-			names: [{ language: 'en', name: 'weeknight' }],
-			recipes: 1,
-			own_recipes: 1,
-		};
+		const weeknight = tag('t_new', 'weeknight');
 		const made = heldBack<Answered<'create_tag'>>();
 		const page = await onTheFirst({
 			list_tags: { tags: [] },
@@ -675,7 +829,7 @@ describe('an act on its way when the cook goes to the next recipe (#935)', () =>
 
 		await page.walkOn();
 		await page.land();
-		made.release(weeknight as Answered<'create_tag'>);
+		made.release(weeknight);
 		await vi.waitFor(() => expect(page.sent()).toHaveLength(2));
 		expect(page.sent()[1]).toEqual({
 			operation: 'set_recipe_tag',
