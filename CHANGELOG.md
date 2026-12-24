@@ -102,6 +102,7 @@
 - When you go to a recipe that cannot be read, the browser's tab and history say only *Kamosu*, where they gave the name of the recipe you came from. The sheets that name a version and set a recipe's language close when a recipe cannot be read, where they stayed open over the message saying so. [#937]
 - A recipe is shown, and can be cooked from, when only its history could not be read, such as on a phone with no connection that kept the recipe alone. Its other versions, the comparison with yours, its translations and the offer to keep a cooking's changes come back once the history can be read. Before, the page said *This recipe could not be read.* in place of the recipe. A comparison also goes once there is no version of yours left to compare with, where it stayed with the words it was read with. [#936]
 - On a phone, the bar holding *Save a Version*, after you write someone's line into your recipe, stands on top of the tab bar at every text size, and the end of every page keeps its full space above it. Before, that bar covered the top of the icons of Home, Recipes, Plan, Shopping and Cooked. [#934]
+- An amount chosen on a recipe that is on your Shopping List reaches the list even when you open another recipe at once. Before, on a slow connection, the list kept the old amount and nothing said so. [#939]
 
 [#830]: https://github.com/BatterWorks/Kamosu/issues/830
 [#832]: https://github.com/BatterWorks/Kamosu/issues/832
@@ -154,6 +155,7 @@
 [#935]: https://github.com/BatterWorks/Kamosu/issues/935
 [#936]: https://github.com/BatterWorks/Kamosu/issues/936
 [#937]: https://github.com/BatterWorks/Kamosu/issues/937
+[#939]: https://github.com/BatterWorks/Kamosu/issues/939
 
 ## v0.7.0 - 2026-12-04
 

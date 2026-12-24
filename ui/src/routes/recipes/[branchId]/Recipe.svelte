@@ -590,33 +590,61 @@
 	 * it was, saying so — a scale is the Core's to work out.
 	 *
 	 * Where the recipe is on the Shopping List, the list follows: it is the
-	 * errand this scaler is for.
+	 * errand this scaler is for. It follows wherever the page is by the time the
+	 * read answers (#939), and another recipe's page shows nothing of it.
 	 */
 	async function chooseHowMuch(wanted: Wanted, alsoTheList = true) {
 		const asked = branchId;
 		const askedOn = visit;
+		const listedThen = onTheList;
+		const choice = (choiceCount += 1);
 		try {
 			const read = await kamosu.getRecipe({ branch_id: asked, wanted_yield: wanted });
-			if (askedOn !== visit) return;
-			recipe = read;
-			named = wanted;
-			// The read carries every correction made here since the last one,
-			// scaled — the overlay's lines were worked out at the old amount.
-			fixes.dropOverlay();
-			howMuchFailed = false;
+			if (alsoTheList) {
+				// A later choice for this recipe answered first, and stands.
+				if ((newestAnswered.get(asked) ?? 0) > choice) return;
+				newestAnswered.set(asked, choice);
+			}
+			if (askedOn === visit) {
+				recipe = read;
+				named = wanted;
+				// The read carries every correction made here since the last one,
+				// scaled — the overlay's lines were worked out at the old amount.
+				fixes.dropOverlay();
+				howMuchFailed = false;
+			}
 		} catch (error) {
 			if (!(error instanceof OperationError)) throw error;
 			// Said where it was asked, and not on the next recipe (#930).
 			if (askedOn === visit) howMuchFailed = true;
 			return;
 		}
-		if (alsoTheList && onTheList)
-			void kamosu
-				.setShoppingYield({ branch_id: asked, shopping_yield: wanted })
-				.catch((error: unknown) => {
-					if (!(error instanceof OperationError)) throw error;
-				});
+		if (!alsoTheList) return;
+		try {
+			// `onTheList` is about the recipe the page is on now, so once that is
+			// another, what counts is what was known when the amount was chosen. A
+			// list that had not answered yet is asked.
+			const listed =
+				(askedOn === visit ? onTheList : listedThen) ??
+				(await kamosu.getShoppingList({})).chosen.some((entry) => entry.branch_id === asked);
+			// Asking the list took a moment, in which another amount may have landed.
+			if (!listed || newestAnswered.get(asked) !== choice) return;
+			// The recipe was opened again meanwhile, at what the list held, so the
+			// page moves with the list. A planned amount is the Plan's to say (#486).
+			if (askedOn !== visit && asked === branchId && openAt === undefined) {
+				named = wanted;
+				fixes.dropOverlay();
+				reread += 1;
+			}
+			await kamosu.setShoppingYield({ branch_id: asked, shopping_yield: wanted });
+		} catch (error) {
+			if (!(error instanceof OperationError)) throw error;
+		}
 	}
+	/** Counts the amounts chosen here, so an older one is told from a newer. */
+	let choiceCount = 0;
+	/** The newest amount to have answered for each recipe, by its count. */
+	const newestAnswered = new Map<string, number>();
 
 	// ---- on the phone (#76) ---------------------------------------------
 
