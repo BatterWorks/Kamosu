@@ -39,6 +39,7 @@
 	import SheetFrame from '#lib/SheetFrame.svelte';
 	import { useKamosu } from '#lib/kamosu.js';
 	import { OperationError } from '#lib/api/client.js';
+	import { stillOnThePage } from './still-here';
 	import {
 		BRANCH_LANGUAGES,
 		WRITTEN_LANGUAGES,
@@ -64,8 +65,9 @@
 		 * A Language was said. Carries the Branch it landed on, because saying
 		 * this about a recipe another Kitchen writes is a Copy like any other
 		 * change (ADR 0020) and the answer then names a NEW Branch.
+		 * `stillHere` is false where this sheet was closed first (#946).
 		 */
-		onSaid: (landed: { branch_id: string; language: string }) => void;
+		onSaid: (landed: { branch_id: string; language: string }, stillHere: boolean) => void;
 		/** Translate into this Language — the page opens the writing screen on it. */
 		onTranslate: (language: WrittenLanguage) => void;
 		onClose: () => void;
@@ -74,6 +76,7 @@
 	let { branchId, language, inAFamily, taken, onSaid, onTranslate, onClose }: Props = $props();
 
 	const kamosu = useKamosu();
+	const stillHere = stillOnThePage();
 
 	/** Which row is being said right now, so a row cannot be double-tapped. */
 	let saying = $state<string | null>(null);
@@ -97,7 +100,8 @@
 		refused = null;
 		try {
 			const answer = await kamosu.setRecipeLanguage({ branch_id: asked, language: next });
-			if (branchId === asked) onSaid({ branch_id: answer.branch_id, language: answer.language });
+			if (branchId !== asked) return;
+			onSaid({ branch_id: answer.branch_id, language: answer.language }, stillHere());
 		} catch (error) {
 			if (!(error instanceof OperationError)) throw error;
 			refused = error.message;

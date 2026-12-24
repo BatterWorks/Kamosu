@@ -133,6 +133,7 @@
 	import PasteCheck from '#lib/PasteCheck.svelte';
 	import { drafted as splitPaste, readPasted } from '#lib/pasted.svelte.js';
 	import { joined, split } from '#lib/duration.js';
+	import { stillOnThePage } from './still-here';
 
 	type Content = GetRecipeOutput['versions'][number]['content'];
 	type Cooking = GetRecipeOutput['versions'][number]['cooking'];
@@ -220,18 +221,24 @@
 		 * uses could not be set (#456), for the reason `named` travels.
 		 * `corrected` is whether this save sent any Step's lines at all,
 		 * which is a change even where the Version is the one already held.
+		 *
+		 * `stillHere` is false where this screen was closed before the save
+		 * answered (#946): another edit may be open in its place.
 		 */
-		onSaved: (landed: {
-			branch_id: string;
-			version_id: string;
-			collapsed: boolean;
-			copied: boolean;
-			named: boolean;
-			stepped: boolean;
-			corrected: boolean;
-			language_offer: string | null;
-			varied?: string;
-		}) => void;
+		onSaved: (
+			landed: {
+				branch_id: string;
+				version_id: string;
+				collapsed: boolean;
+				copied: boolean;
+				named: boolean;
+				stepped: boolean;
+				corrected: boolean;
+				language_offer: string | null;
+				varied?: string;
+			},
+			stillHere: boolean,
+		) => void;
 	}
 
 	let {
@@ -273,6 +280,7 @@
 	const translating = $derived(translatingInto !== undefined);
 
 	const kamosu = useKamosu();
+	const stillHere = stillOnThePage();
 	const sendPhotograph = usePhotograph();
 	const uid = $props.id();
 	/** Ties the Cook box to the line beneath the strip that says what goes in it (#118). */
@@ -1399,16 +1407,19 @@
 			asking = false;
 			saving = false;
 			if (branchId !== draftOf) return;
-			onSaved({
-				branch_id: answered.branch_id,
-				version_id: landed,
-				collapsed: answered.collapsed,
-				copied: answered.copied,
-				named,
-				stepped,
-				corrected,
-				language_offer: answered.language_offer,
-			});
+			onSaved(
+				{
+					branch_id: answered.branch_id,
+					version_id: landed,
+					collapsed: answered.collapsed,
+					copied: answered.copied,
+					named,
+					stepped,
+					corrected,
+					language_offer: answered.language_offer,
+				},
+				stillHere(),
+			);
 		} catch (error) {
 			if (!(error instanceof OperationError)) throw error;
 			failed = error.message;
@@ -1454,17 +1465,20 @@
 		asking = false;
 		saving = false;
 		if (branchId !== draftOf) return;
-		onSaved({
-			branch_id: started.branch_id,
-			version_id: saved.version_id,
-			collapsed: false,
-			copied: true,
-			named,
-			stepped,
-			corrected,
-			language_offer: null,
-			varied: name,
-		});
+		onSaved(
+			{
+				branch_id: started.branch_id,
+				version_id: saved.version_id,
+				collapsed: false,
+				copied: true,
+				named,
+				stepped,
+				corrected,
+				language_offer: null,
+				varied: name,
+			},
+			stillHere(),
+		);
 	}
 
 	/**

@@ -28,6 +28,8 @@
 	/** The opener a sheet took over from the one it replaced, by its frame. */
 	const inherited = new WeakMap<Element, Opener>();
 	const openSheets = () => [...document.querySelectorAll('[role="dialog"][aria-modal="true"]')];
+	/** Whether any sheet is open over the page. */
+	export const aSheetIsOpen = () => openSheets().length > 0;
 </script>
 
 <script lang="ts">

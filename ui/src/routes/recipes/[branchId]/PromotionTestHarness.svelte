@@ -6,6 +6,7 @@
 <script lang="ts">
 	import type { GetRecipeOutput, GetThreadOutput, KamosuClient } from '#lib/api/catalogue.js';
 	import type { Whose } from '#lib/cookbook.js';
+	import { SvelteSet } from 'svelte/reactivity';
 	import Kamosu from '#lib/shell/Kamosu.svelte';
 	import Promotion from './Promotion.svelte';
 
@@ -38,6 +39,7 @@
 		whose={{ ...whose, writes }}
 		{attempts}
 		{versions}
+		keptOnCopy={new SvelteSet()}
 		promoted={() => {}}
 	/>
 </Kamosu>

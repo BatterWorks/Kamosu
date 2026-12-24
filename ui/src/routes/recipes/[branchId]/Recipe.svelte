@@ -93,6 +93,8 @@
 	page and an agent at the MCP door say exactly what this screen says.
 -->
 <script lang="ts" module>
+	import { SvelteSet } from 'svelte/reactivity';
+
 	/**
 	 * The Branch a Copy just landed on, so the page it opens can say so. It
 	 * lives on the module rather than on the component because the Copy
@@ -121,6 +123,27 @@
 		  }
 		| undefined
 	>(undefined);
+
+	/**
+	 * The recipe a change to which landed on the cook's own Copy after they had
+	 * opened something else, so they were not taken there (#946). It says so
+	 * where `wrote` is, once. On the module for the reason above: the answer may
+	 * come while they are on the cooking screen, with the page gone.
+	 */
+	let copiedAwayFrom = $state<string | undefined>(undefined);
+
+	/**
+	 * The cookings kept on a Copy, which `Promotion` offers no more: kept again,
+	 * each would start another Copy. On the module for the same reason.
+	 */
+	const keptOnCopy = new SvelteSet<string>();
+
+	/**
+	 * Counts the answers that came once the page that asked was gone. The cook
+	 * may be back on the recipe by then, on a page read before the answer, which
+	 * is read again (#946).
+	 */
+	let answeredLate = $state(0);
 </script>
 
 <script lang="ts">
@@ -155,7 +178,7 @@
 	// (#83) is made here, once, by a `.svelte.ts` module; a component drawn on
 	// the reading page holds only what may be forgotten when it goes.
 
-	import { untrack } from 'svelte';
+	import { onDestroy, untrack } from 'svelte';
 	import { goto } from '$app/navigation';
 	import { m } from '#lib/paraglide/messages.js';
 	import { useKamosu } from '#lib/kamosu.js';
@@ -173,6 +196,8 @@
 	import StepWords from '#lib/StepWords.svelte';
 	import Correcting from './Correcting.svelte';
 	import Writing from './Writing.svelte';
+	import { aSheetIsOpen } from '#lib/SheetFrame.svelte';
+	import { stillOnThePage } from './still-here';
 	import Promotion from './Promotion.svelte';
 	import Tags from './Tags.svelte';
 	import RelatedRecipes from './RelatedRecipes.svelte';
@@ -451,6 +476,13 @@
 		| undefined
 	>(undefined);
 
+	// Said once: gone when the cook leaves a page that said it, which one behind
+	// its edit screen has not. An answer that
+	// comes after that is for the next one.
+	onDestroy(() => {
+		if (copiedAwayFrom === saidFor && !writing) copiedAwayFrom = undefined;
+	});
+
 	/**
 	 * The Language sheet is open (#106) — where a recipe's Language is said by
 	 * hand and where a Translation is started. Both mint a Version, which is
@@ -489,62 +521,138 @@
 	const family = $derived(languageFamily(shownId, recipe, thread?.branches));
 
 	/**
-	 * **Go to the Branch a write landed on, if it is not this one** — true when
-	 * it navigated, so a caller can say what to do otherwise.
+	 * **Go to the Branch a write landed on, or read this one again** where it
+	 * landed here.
 	 *
-	 * Four different writes on this page can land somewhere else: a save that
-	 * Copied, a Translation, and either half of #106 acting on a recipe another
-	 * Kitchen writes. They are four Operations but one rule — staying here
+	 * Different writes on this page can land somewhere else: a save that
+	 * Copied, a Translation, a cooking kept, and either half of #106 acting on a
+	 * recipe another Kitchen writes. They are one rule, since staying here
 	 * would leave the cook reading a recipe that is no longer the one they
-	 * just changed — so it is written once.
+	 * just changed, so it is written once.
+	 *
+	 * The cook goes only where what asked is still in front of them (#946). An
+	 * answer that comes later takes them nowhere: this page is read again, and
+	 * shows the other version among its own.
 	 */
-	function follow(landedOn: string): boolean {
-		if (landedOn === branchId) return false;
-		void goto(`/recipes/${landedOn}`);
-		return true;
+	function goOrReadAgain(landedOn: string, mayLeave: boolean): void | Promise<void> {
+		if (landedOn !== branchId && mayLeave) return goto(`/recipes/${landedOn}`);
+		// This recipe has not changed, only the versions beside it. Read now, it
+		// may be compared with the new one, which draws every line afresh and
+		// loses what is typed in an open corrector.
+		if (landedOn !== branchId && pageHere()) readOnceCorrected();
+		else readAgain();
+	}
+
+	/** Read the recipe again, on whichever page shows it by now. */
+	function readAgain() {
+		if (pageHere()) reread += 1;
+		else answeredLate += 1;
+	}
+
+	/** Read it again, once no corrector is open: until then its line stays where it is. */
+	function readOnceCorrected() {
+		if (fixes.correcting !== null) rereadOwed = true;
+		else reread += 1;
+	}
+	/** A read held back until the corrector closes. */
+	let rereadOwed = false;
+	$effect(() => {
+		if (fixes.correcting !== null || !rereadOwed) return;
+		rereadOwed = false;
+		reread += 1;
+	});
+	let heard = answeredLate;
+	$effect(() => {
+		if (answeredLate === heard) return;
+		heard = answeredLate;
+		untrack(readOnceCorrected);
+	});
+
+	/**
+	 * `goOrReadAgain` for a change to a recipe the cook cannot change, which
+	 * starts their own Copy. Left on this page, they are told it went there.
+	 */
+	function followCopy(landedOn: string, mayLeave: boolean): void | Promise<void> {
+		if (landedOn !== branchId && !mayLeave) {
+			wrote = undefined;
+			copiedAwayFrom = branchId;
+		}
+		return goOrReadAgain(landedOn, mayLeave);
+	}
+
+	const pageHere = stillOnThePage();
+	/** Whether the cook is on this page, and not on its edit screen or another one. */
+	const onThisPage = () => pageHere() && !writing;
+	/**
+	 * Whether they also have nothing open on it that going elsewhere would
+	 * close: a sheet, a corrector, or lines taken from another version (#946).
+	 */
+	const nothingOpen = () =>
+		onThisPage() && !aSheetIsOpen() && fixes.correcting === null && divergent.taken.size === 0;
+
+	/** The recipe is deleted: goes to the library, or is read again, as one that is gone. */
+	function mayLeaveDeleted(): boolean {
+		if (onThisPage()) return true;
+		readAgain();
+		return false;
 	}
 
 	/**
 	 * **What a save that edited this recipe leaves behind** — the writing
 	 * screen's, and a cooking's picture promoted onto it (#110), which is an
 	 * ordinary edit making a Version and so ends the same two ways.
+	 *
+	 * `stillHere` is false where the screen or sheet that saved was gone when
+	 * the save answered (#946).
 	 */
-	function afterSave(landed: {
-		branch_id: string;
-		version_id: string;
-		collapsed: boolean;
-		copied: boolean;
-		named: boolean;
-		/** Absent where the save was not the writing screen's, which ticks nothing. */
-		stepped?: boolean;
-		/** Whether the save sent any Step's lines (#456): a change, even on the same Version. */
-		corrected?: boolean;
-		language_offer: string | null;
-		varied?: string;
-	}) {
-		// A save moves the head Version, and corrections are keyed by a line's
-		// index into the list that just changed underneath them.
-		fixes.forget();
-		// A Copy put the Version on a NEW Branch. Staying here would leave
-		// the cook reading the recipe they deliberately did not change, so
-		// the page follows the one they now hold.
-		if (landed.copied && landed.branch_id !== branchId) {
-			// Said on the page it lands on rather than this one, which is
-			// about to be left. `copied` is remembered across the
-			// navigation because a Copy is the one save whose outcome is
-			// not obvious from what is on screen afterwards: the recipe
-			// looks the same, and only the Kitchen it now sits in changed.
-			// The Language offer rides along for the same reason (#106).
-			copiedInto = {
-				branchId: landed.branch_id,
-				named: landed.named,
-				stepped: landed.stepped ?? true,
-				languageOffer: landed.language_offer,
-				varied: landed.varied,
-			};
-			follow(landed.branch_id);
+	function afterSave(
+		landed: {
+			branch_id: string;
+			version_id: string;
+			collapsed: boolean;
+			copied: boolean;
+			named: boolean;
+			/** Absent where the save was not the writing screen's, which ticks nothing. */
+			stepped?: boolean;
+			/** Whether the save sent any Step's lines (#456): a change, even on the same Version. */
+			corrected?: boolean;
+			language_offer: string | null;
+			varied?: string;
+		},
+		stillHere: boolean,
+	) {
+		// A Copy put the Version on a NEW Branch, and a Translation is one of its
+		// own. Staying here would leave the cook reading the recipe they
+		// deliberately did not change, so the page follows the one they now
+		// hold, unless they have opened something since.
+		if (landed.branch_id !== branchId) {
+			// Said on the page it lands on rather than this one. `copied` is
+			// remembered across the navigation because a Copy is the one save
+			// whose outcome is not obvious from what is on screen afterwards:
+			// the recipe looks the same, and only the Kitchen it now sits in
+			// changed.
+			// The Language offer rides along for the same reason (#106). A
+			// Translation answers no offer: it declared the Language it is in.
+			if (landed.copied) {
+				copiedInto = {
+					branchId: landed.branch_id,
+					named: landed.named,
+					stepped: landed.stepped ?? true,
+					languageOffer: landed.language_offer,
+					varied: landed.varied,
+				};
+			}
+			// A variation is not the cook's Copy of this, and the strip names it.
+			if (landed.copied && !landed.varied) void followCopy(landed.branch_id, stillHere);
+			else void goOrReadAgain(landed.branch_id, stillHere);
 			return;
 		}
+		// A save moves the head Version, and corrections are keyed by a line's
+		// index into the list that just changed underneath them. A corrector
+		// opened since the save closes too (#946): left open, it could write its
+		// Reading onto the line that took that place.
+		fixes.forget();
+		if (copiedAwayFrom === branchId) copiedAwayFrom = undefined;
 		// A save on a recipe the cook cannot change that answers the Version
 		// the page already held made nothing: the Core starts no Copy for
 		// content the recipe already holds (ADR 0041), so "Saved." would be
@@ -559,7 +667,7 @@
 				landed.version_id === recipe.head_version_id &&
 				!landed.corrected,
 		};
-		reread += 1;
+		readAgain();
 	}
 
 	/** Your own pictures of this dish (#110), read once per dish. */
@@ -669,10 +777,12 @@
 	let visit = 0;
 	$effect(() => {
 		if (saidFor !== branchId) {
+			const last = saidFor;
 			saidFor = branchId;
 			visit += 1;
 			untrack(() => {
 				wrote = undefined;
+				if (copiedAwayFrom === last && !writing) copiedAwayFrom = undefined;
 				named = undefined;
 				// A draft belongs to the recipe it was opened on (#549). The
 				// browser's Back button lands here too, and a writing screen
@@ -1088,21 +1198,10 @@
 			again={startedAgain !== undefined}
 			onStartAgain={startAgain}
 			onCancel={closeWriting}
-			onSaved={(landed) => {
-				const wasTranslating = translatingInto !== undefined;
-				closeWriting();
-				// A Translation is a Branch of its own, and the cook has just
-				// written it — so the page goes there, the way it follows a Copy.
-				// Staying here would leave them reading the recipe they translated
-				// with no sign the translation exists. It answers no offer: it
-				// declared the Language it is written in.
-				if (wasTranslating && landed.branch_id !== branchId) {
-					// Leaving: nothing keyed by this recipe's lines may follow.
-					fixes.forget();
-					follow(landed.branch_id);
-					return;
-				}
-				afterSave(landed);
+			onSaved={(landed, stillHere) => {
+				// Closed already, another edit may be open in its place (#946).
+				if (stillHere) closeWriting();
+				afterSave(landed, stillHere);
 			}}
 		/>
 	{/key}
@@ -1148,7 +1247,7 @@
 				     translation, a variation) takes the notice and its Undo with it,
 				     and one just added is not undone before it is there to see (#935). -->
 				{#if readHere}
-					<JustAdded {branchId} title={content.title} />
+					<JustAdded {branchId} title={content.title} mayLeave={mayLeaveDeleted} />
 				{/if}
 			{/if}
 
@@ -1285,6 +1384,10 @@
 						? m.write_saved_varied({ name: copiedInto.varied })
 						: m.write_saved_copied()}
 				</p>
+			{:else if copiedAwayFrom === branchId}
+				<p class="mx-gutter mt-4 text-read text-accent" role="status">
+					{m.cooked_promoted_copy()}
+				</p>
 			{:else if wrote?.nothingToCopy}
 				<p class="mx-gutter mt-4 text-read text-accent" role="status">
 					{m.write_saved_nothing_to_copy()}
@@ -1329,9 +1432,7 @@
 					{branchId}
 					filed={recipe.language}
 					offered={offeredLanguage}
-					onSaid={(landed) => {
-						if (!follow(landed.branch_id)) reread += 1;
-					}}
+					onSaid={(landed) => void followCopy(landed.branch_id, nothingOpen())}
 				/>
 			{/if}
 
@@ -1760,10 +1861,10 @@
 							<MyPictures
 								{branchId}
 								pictures={pictures.list}
-								onPromoted={(landed) => {
+								onPromoted={(landed, stillHere) => {
 									// Nothing to name: a promotion changes a photograph and
 									// no Ingredient Line, so no Component is left behind.
-									afterSave({ ...landed, named: true });
+									afterSave({ ...landed, named: true }, stillHere);
 								}}
 							/>
 						{/if}
@@ -1787,7 +1888,12 @@
 						whose={recipe}
 						{attempts}
 						versions={recipe.versions}
-						promoted={() => (reread += 1)}
+						{keptOnCopy}
+						promoted={(landed) => {
+							// The kept words may have moved the lines, as a save's may.
+							if (landed.branch_id === branchId) fixes.forget();
+							return followCopy(landed.branch_id, nothingOpen());
+						}}
 					/>
 				{/if}
 
@@ -1852,6 +1958,7 @@
 		{branchId}
 		title={recipe.versions.at(-1)?.content.title ?? ''}
 		cookings={recipe.cooked.count}
+		mayLeave={mayLeaveDeleted}
 	/>
 {/if}
 
@@ -1860,9 +1967,10 @@
 		{branchId}
 		name={recipe.name}
 		title={renameLabel}
-		onRenamed={() => {
-			renaming = false;
-			reread += 1;
+		onRenamed={(stillHere) => {
+			// Closed already, it may be open again with another name typed (#946).
+			if (stillHere) renaming = false;
+			readAgain();
 		}}
 		onClose={() => (renaming = false)}
 	/>
@@ -1880,12 +1988,12 @@
 		language={recipe.language}
 		inAFamily={family.inAFamily}
 		taken={family.taken}
-		onSaid={(landed) => {
-			sayingLanguage = false;
+		onSaid={(landed, stillHere) => {
+			if (stillHere) sayingLanguage = false;
 			// Saying this about a recipe another Kitchen writes is a Copy like
 			// any other change (ADR 0020), so the Version may have landed on a
 			// new Branch and the page follows the recipe the cook now holds.
-			if (!follow(landed.branch_id)) reread += 1;
+			void followCopy(landed.branch_id, stillHere);
 		}}
 		onTranslate={(into) => {
 			sayingLanguage = false;

@@ -4,7 +4,9 @@
  * the second has answered. Nothing pressed in the meantime may be done to the
  * second, which nobody has seen yet, and an act already on its way stays with
  * the recipe it was pressed on. Nor may anything done on the first, or its
- * name, be left on the second, one that cannot be read included (#937).
+ * name, be left on the second, one that cannot be read included (#937). And an
+ * answer that comes once what asked for it is gone closes nothing opened since
+ * and takes the cook nowhere, on the same recipe too (#946).
  */
 
 import { describe, expect, it, vi } from 'vitest';
@@ -88,7 +90,7 @@ async function onTheFirst(over: Answers = {}, upload?: Uploader, first = FIRST_R
 		get_shopping_list: { chosen: [], rows: [] },
 		...over,
 	});
-	const { rerender } = render(RecipeTestHarness, {
+	const { rerender, unmount } = render(RecipeTestHarness, {
 		props: { client: kamosu.client, branchId: FIRST, upload },
 	});
 	await screen.findByRole('heading', { name: 'Miso Soup' });
@@ -120,6 +122,11 @@ async function onTheFirst(over: Answers = {}, upload?: Uploader, first = FIRST_R
 			refreshed.set('get_recipe', (refreshed.get('get_recipe') ?? 0) + 1);
 			expect(await screen.findByText(m.recipe_failed())).toBeInTheDocument();
 		},
+		/**
+		 * The cook opens the cooking, Share or History screen of the first
+		 * recipe. The address names it still, so only the page being gone says so.
+		 */
+		leave: unmount,
 		/** Back to the first recipe. */
 		async walkBack() {
 			await rerender({ client: kamosu.client, branchId: FIRST, upload });
@@ -151,8 +158,10 @@ const inMore = async (name: string) => {
 };
 
 /** A cooking of the first recipe that changed a Step, not yet kept or left. */
-const cookedDifferently = (): GetThreadOutput['attempts'][number] => ({
-	id: 'at_1',
+// The page remembers a cooking kept on a Copy as long as it is loaded, so each
+// test that keeps one there names its own.
+const cookedDifferently = (id = 'at_1'): GetThreadOutput['attempts'][number] => ({
+	id,
 	lineage_id: 'l_1',
 	person_id: 'p_1',
 	version_id: 'v_1',
@@ -225,9 +234,9 @@ async function keepTheChanges() {
 }
 
 /** Save what the edit screen holds: its bar, then the sheet it opens. */
-async function saveTheEdit() {
+async function saveTheEdit(does: string | RegExp = /Save onto mine/) {
 	const saveOnto = async () =>
-		fireEvent.click((await screen.findAllByRole('button', { name: /Save onto mine/ })).at(-1)!);
+		fireEvent.click((await screen.findAllByRole('button', { name: does })).at(-1)!);
 	await saveOnto();
 	await saveOnto();
 }
@@ -715,7 +724,7 @@ describe('an act on its way when the cook goes to the next recipe (#935)', () =>
 	it('takes the cook nowhere when a cooking of the last recipe is kept as their Copy', async () => {
 		const kept = heldBack<Answered<'promote_as_cooked'>>();
 		const page = await onTheFirst({
-			get_thread: thread({ attempts: [cookedDifferently()] }),
+			get_thread: thread({ attempts: [cookedDifferently('at_last')] }),
 			promote_as_cooked: () => kept.answer,
 		});
 		await keepTheChanges();
@@ -869,6 +878,418 @@ describe('an act on its way when the cook goes to the next recipe (#935)', () =>
 		// The agent reads the first recipe, and the next one does not say it does.
 		await settle();
 		expect(screen.queryByRole('region', { name: m.agent_steps() })).toBeNull();
+	});
+});
+
+/** Type in the edit screen's title, as the cook goes on writing. */
+async function retitle(title: string) {
+	const box = await screen.findByDisplayValue('Miso Soup');
+	await fireEvent.input(box, { target: { value: title } });
+	return box;
+}
+
+/** Save the edit, then leave its screen by Cancel, which does not wait for the save. */
+async function saveThenCancel() {
+	await inMore('Edit this recipe');
+	await saveTheEdit();
+	await press(m.write_back());
+	await press('Cancel');
+	expect(screen.queryByRole('button', { name: 'Cancel' })).toBeNull();
+}
+
+/** A Copy or a Translation of the first recipe, as a save answers it. */
+const COPY = { ...PROMOTED, branch_id: 'b_3', copied: true, foods_created: [] };
+
+/** How often the page has asked for the first recipe. */
+const readsOf = (page: Awaited<ReturnType<typeof onTheFirst>>) =>
+	page.kamosu.calls.filter((call) => call.operation === 'get_recipe').length;
+
+describe('an answer that comes once what asked for it is gone (#946)', () => {
+	it.each([
+		['Cancel', async () => {}],
+		[
+			'another recipe',
+			async (page: Awaited<ReturnType<typeof onTheFirst>>) => {
+				await page.walkOn();
+				await page.land();
+				await page.walkBack();
+			},
+		],
+	])('leaves the edit screen opened again by way of %s, and its words', async (_, away) => {
+		const saved = heldBack<Answered<'save_recipe_version'>>();
+		const page = await onTheFirst({ save_recipe_version: () => saved.answer });
+		await saveThenCancel();
+		await vi.waitFor(() => expect(page.sent()).toHaveLength(1));
+		await away(page);
+		await inMore('Edit this recipe');
+		const title = await retitle('Miso Soup with clams');
+
+		const before = readsOf(page);
+		saved.release({ ...PROMOTED, foods_created: [] });
+		// The recipe is read again behind it.
+		await vi.waitFor(() => expect(readsOf(page)).toBeGreaterThan(before));
+		await settle();
+		expect(title).toBeInTheDocument();
+		expect(title).toHaveValue('Miso Soup with clams');
+	});
+
+	it('still says a save landed when its edit screen was closed first', async () => {
+		const saved = heldBack<Answered<'save_recipe_version'>>();
+		const page = await onTheFirst({ save_recipe_version: () => saved.answer });
+		await saveThenCancel();
+		await vi.waitFor(() => expect(page.sent()).toHaveLength(1));
+		saved.release({ ...PROMOTED, foods_created: [] });
+		expect(await screen.findByText('Saved.')).toBeInTheDocument();
+	});
+
+	it.each([
+		// Its lines may have moved, and it would correct whichever took its place.
+		['closes', 'on the recipe', { ...PROMOTED, foods_created: [] }, false],
+		['keeps', 'on a Copy', COPY, true],
+	])('%s a corrector opened since when the save lands %s', async (_, __, landed, stays) => {
+		const [head] = FIRST_RECIPE.versions;
+		const content = {
+			...head!.content,
+			ingredients: [{ kind: 'ingredient' as const, text: '200 g miso' }],
+		};
+		const saved = heldBack<Answered<'save_recipe_version'>>();
+		const page = await onTheFirst({ save_recipe_version: () => saved.answer }, undefined, {
+			...FIRST_RECIPE,
+			versions: [{ ...head!, content, readings: [null] }],
+		});
+		await saveThenCancel();
+		await vi.waitFor(() => expect(page.sent()).toHaveLength(1));
+		await fireEvent.click(await screen.findByRole('button', { name: '200 g miso' }));
+		const amount = await screen.findByLabelText(m.reading_amount());
+		await fireEvent.input(amount, { target: { value: '250' } });
+
+		const before = readsOf(page);
+		saved.release(landed);
+		await screen.findByText(stays ? m.cooked_promoted_copy() : 'Saved.');
+		await settle();
+		if (!stays) {
+			expect(screen.queryByLabelText(m.reading_amount())).toBeNull();
+			return;
+		}
+		expect(screen.getByLabelText(m.reading_amount())).toHaveValue('250');
+		// Read again, the recipe may be compared with the Copy, which draws its
+		// lines afresh. So it is read once the corrector closes.
+		expect(readsOf(page)).toBe(before);
+		await press('Cancel');
+		await vi.waitFor(() => expect(readsOf(page)).toBeGreaterThan(before));
+	});
+
+	it('reads the recipe again where the cook is back on it before the save lands', async () => {
+		const saved = heldBack<Answered<'save_recipe_version'>>();
+		const page = await onTheFirst({ save_recipe_version: () => saved.answer });
+		await inMore('Edit this recipe');
+		await saveTheEdit();
+		await vi.waitFor(() => expect(page.sent()).toHaveLength(1));
+		page.leave();
+		const back = await onTheFirst();
+		await settle();
+		const before = readsOf(back);
+		saved.release({ ...PROMOTED, foods_created: [] });
+		await vi.waitFor(() => expect(readsOf(back)).toBeGreaterThan(before));
+	});
+
+	it('announces no save of the original when a translation lands', async () => {
+		const translated = heldBack<Answered<'start_translation'>>();
+		const page = await onTheFirst({ start_translation: () => translated.answer });
+		await inMore('Translate this recipe');
+		const sheet = within(await screen.findByRole('dialog'));
+		await fireEvent.click(await sheet.findByRole('button', { name: 'Into French' }));
+		await saveTheEdit(m.write_translation_save());
+		await vi.waitFor(() => expect(page.sent()).toHaveLength(1));
+		await press(m.write_back());
+		await press('Cancel');
+
+		const before = readsOf(page);
+		translated.release({ ...FIRST_RECIPE, branch_id: 'b_fr', language: 'fr', foods_created: [] });
+		await vi.waitFor(() => expect(readsOf(page)).toBeGreaterThan(before));
+		await settle();
+		expect(screen.queryByText('Saved.')).toBeNull();
+		expect(went).not.toHaveBeenCalled();
+	});
+
+	it('leaves the sheet naming a version open when an earlier name lands', async () => {
+		const named = heldBack<Answered<'rename_branch'>>();
+		const versions = [threadVersion(FIRST, 'v_root'), threadVersion(SECOND, 'v_root')];
+		const page = await onTheFirst({
+			get_thread: thread({ versions }),
+			rename_branch: () => named.answer,
+		});
+		await screen.findByText('This recipe, 2 versions');
+		const typeAName = async (name: string) => {
+			await inMore('Name this version');
+			const box = await screen.findByLabelText(m.recipe_version_name_label());
+			await fireEvent.input(box, { target: { value: name } });
+			return box;
+		};
+		await typeAName('Red miso');
+		await press(m.recipe_version_name_save());
+		await vi.waitFor(() => expect(page.sent()).toHaveLength(1));
+		await press(m.recipe_version_name_cancel());
+		const box = await typeAName('White miso');
+
+		const before = readsOf(page);
+		named.release({ branch_id: FIRST, name: 'Red miso' } as Answered<'rename_branch'>);
+		await vi.waitFor(() => expect(readsOf(page)).toBeGreaterThan(before));
+		await settle();
+		expect(box).toBeInTheDocument();
+		expect(box).toHaveValue('White miso');
+	});
+
+	it.each([
+		['on it', FIRST],
+		['on a Copy of it', 'b_3'],
+	])('leaves the Language sheet open when an earlier Language lands %s', async (_, branch_id) => {
+		const said = heldBack<Answered<'set_recipe_language'>>();
+		const page = await onTheFirst({ set_recipe_language: () => said.answer });
+		await inMore('Translate this recipe');
+		const first = within(await screen.findByRole('dialog'));
+		await fireEvent.click(await first.findByRole('button', { name: /^French/ }));
+		await vi.waitFor(() => expect(page.sent()).toHaveLength(1));
+		await fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' });
+		await inMore('Translate this recipe');
+		const again = await screen.findByRole('dialog');
+
+		const before = readsOf(page);
+		said.release({ branch_id, language: 'fr', sequence: 2 });
+		await vi.waitFor(() => expect(readsOf(page)).toBeGreaterThan(before));
+		await settle();
+		expect(again).toBeInTheDocument();
+		expect(went).not.toHaveBeenCalled();
+	});
+
+	it('leaves the Plan sheet open when an earlier plan lands', async () => {
+		const planned = heldBack<Answered<'plan_recipe'>>();
+		const page = await onTheFirst({
+			get_meal_plan: { planned_meals: [] },
+			plan_recipe: () => planned.answer,
+		});
+		const plan = async () => {
+			await fireEvent.click(await screen.findByRole('button', { name: 'Plan' }));
+			return screen.findByRole('dialog');
+		};
+		const first = within(await plan());
+		await fireEvent.click(first.getByRole('radio', { name: /^Tomorrow · / }));
+		await fireEvent.click(first.getByRole('button', { name: /^Plan it/ }));
+		await vi.waitFor(() => expect(page.sent()).toHaveLength(1));
+		await press(m.plan_cancel());
+		const again = await plan();
+
+		planned.release({ planned_meal: null } as Answered<'plan_recipe'>);
+		await settle();
+		expect(again).toBeInTheDocument();
+	});
+
+	describe('takes nobody off a screen opened since', () => {
+		it('when a save lands on a Copy, after Cancel', async () => {
+			const saved = heldBack<Answered<'save_recipe_version'>>();
+			const page = await onTheFirst({ save_recipe_version: () => saved.answer });
+			await saveThenCancel();
+			await vi.waitFor(() => expect(page.sent()).toHaveLength(1));
+			await inMore('Edit this recipe');
+			const title = await retitle('Miso Soup with clams');
+			saved.release(COPY);
+			await settle();
+			expect(title).toHaveValue('Miso Soup with clams');
+			expect(title).toBeInTheDocument();
+			expect(went).not.toHaveBeenCalled();
+			// The original is not said to be saved, and says where the save went,
+			// though the cook left it from the edit screen, which does not say so.
+			page.leave();
+			await onTheFirst();
+			expect(await screen.findByText(m.cooked_promoted_copy())).toBeInTheDocument();
+			expect(screen.queryByText('Saved.')).toBeNull();
+		});
+
+		it('when a save lands on a Copy, from another screen of the recipe', async () => {
+			const saved = heldBack<Answered<'save_recipe_version'>>();
+			const page = await onTheFirst({ save_recipe_version: () => saved.answer });
+			await inMore('Edit this recipe');
+			await saveTheEdit();
+			await vi.waitFor(() => expect(page.sent()).toHaveLength(1));
+			page.leave();
+			saved.release(COPY);
+			await settle();
+			expect(went).not.toHaveBeenCalled();
+
+			// Back on the recipe, they are told where it went, once.
+			const back = await onTheFirst();
+			expect(screen.getByText(m.cooked_promoted_copy())).toBeInTheDocument();
+			back.leave();
+			await onTheFirst();
+			expect(screen.queryByText(m.cooked_promoted_copy())).toBeNull();
+		});
+
+		it('when a cooking is kept as their Copy, from another screen of the recipe', async () => {
+			const kept = heldBack<Answered<'promote_as_cooked'>>();
+			const get_thread = thread({ attempts: [cookedDifferently('at_away')] });
+			const page = await onTheFirst({ get_thread, promote_as_cooked: () => kept.answer });
+			await keepTheChanges();
+			await vi.waitFor(() => expect(page.sent()).toHaveLength(1));
+			page.leave();
+			kept.release({ ...PROMOTED, branch_id: 'b_3', copied: true });
+			await settle();
+			expect(went).not.toHaveBeenCalled();
+
+			// Back on the recipe, it is not offered again.
+			await onTheFirst({ get_thread });
+			await settle();
+			expect(screen.getByText(m.cooked_promoted_copy())).toBeInTheDocument();
+			expect(screen.queryByText(m.recipe_cooked_differently())).toBeNull();
+		});
+
+		it.each([
+			// Its lines may have moved, as after a save.
+			['on the recipe', PROMOTED, false],
+			['as their Copy', { ...PROMOTED, branch_id: 'b_3', copied: true }, true],
+		])('when a cooking is kept %s under an open corrector', async (_, landed, stays) => {
+			const [head] = FIRST_RECIPE.versions;
+			const ingredients = [{ kind: 'ingredient' as const, text: '200 g miso' }];
+			const versions = [{ ...head!, content: { ...head!.content, ingredients }, readings: [null] }];
+			const kept = heldBack<Answered<'promote_as_cooked'>>();
+			const page = await onTheFirst(
+				{
+					get_thread: thread({ attempts: [cookedDifferently('at_corrector')] }),
+					promote_as_cooked: () => kept.answer,
+				},
+				undefined,
+				{ ...FIRST_RECIPE, versions },
+			);
+			await keepTheChanges();
+			await vi.waitFor(() => expect(page.sent()).toHaveLength(1));
+			await fireEvent.click(await screen.findByRole('button', { name: '200 g miso' }));
+			await screen.findByLabelText(m.reading_amount());
+			kept.release(landed);
+			await settle();
+			expect(went).not.toHaveBeenCalled();
+			expect(screen.queryAllByLabelText(m.reading_amount())).toHaveLength(stays ? 1 : 0);
+		});
+
+		it('but leaves a deleted recipe that could not be read meanwhile', async () => {
+			const gone = heldBack<Answered<'delete_recipe'>>();
+			const page = await onTheFirst({ get_share_link: NO_LINK, delete_recipe: () => gone.answer });
+			await inMore('Delete this recipe');
+			await screen.findByRole('dialog', { name: 'Delete Miso Soup?' });
+			await press('Delete');
+			await page.loseTheFirst();
+			gone.release({ deleted: true });
+			await vi.waitFor(() => expect(went).toHaveBeenCalledWith('/recipes', { replace: true }));
+		});
+
+		it('when a cooking is kept as their Copy', async () => {
+			const kept = heldBack<Answered<'promote_as_cooked'>>();
+			const page = await onTheFirst({
+				get_thread: thread({ attempts: [cookedDifferently('at_edit')] }),
+				promote_as_cooked: () => kept.answer,
+			});
+			await keepTheChanges();
+			await vi.waitFor(() => expect(page.sent()).toHaveLength(1));
+			await inMore('Edit this recipe');
+			const title = await retitle('Miso Soup with clams');
+			kept.release({ ...PROMOTED, branch_id: 'b_3', copied: true });
+			await settle();
+			expect(title).toBeInTheDocument();
+			expect(went).not.toHaveBeenCalled();
+			// Kept already, it is not offered again, which would start a second Copy.
+			await press('Cancel');
+			expect(await screen.findByText(m.cooked_promoted_copy())).toBeInTheDocument();
+			expect(screen.queryByText(m.recipe_cooked_differently())).toBeNull();
+		});
+
+		it('when a cooking is kept as their Copy under a sheet opened since', async () => {
+			const kept = heldBack<Answered<'promote_as_cooked'>>();
+			const page = await onTheFirst({
+				get_thread: thread({ attempts: [cookedDifferently('at_sheet')] }),
+				promote_as_cooked: () => kept.answer,
+			});
+			await keepTheChanges();
+			await vi.waitFor(() => expect(page.sent()).toHaveLength(1));
+			await inMore('Translate this recipe');
+			const sheet = await screen.findByRole('dialog');
+			kept.release({ ...PROMOTED, branch_id: 'b_3', copied: true });
+			await settle();
+			expect(sheet).toBeInTheDocument();
+			expect(went).not.toHaveBeenCalled();
+			expect(screen.getByText(m.cooked_promoted_copy())).toBeInTheDocument();
+			expect(screen.queryByText(m.recipe_cooked_differently())).toBeNull();
+		});
+
+		it('when the Language offered after a save is accepted on a Copy', async () => {
+			const said = heldBack<Answered<'set_recipe_language'>>();
+			const page = await onTheFirst({
+				save_recipe_version: { ...PROMOTED, language_offer: 'fr', foods_created: [] },
+				set_recipe_language: () => said.answer,
+			});
+			await inMore('Edit this recipe');
+			await saveTheEdit();
+			const accept = m.recipe_language_offer_accept({ language: 'French' });
+			await fireEvent.click(await screen.findByRole('button', { name: accept }));
+			await vi.waitFor(() => expect(page.sent()).toHaveLength(2));
+			await inMore('Edit this recipe');
+			const title = await retitle('Miso Soup with clams');
+			said.release({ branch_id: 'b_3', language: 'fr', sequence: 1 });
+			await settle();
+			expect(title).toBeInTheDocument();
+			expect(went).not.toHaveBeenCalled();
+		});
+
+		it('when a cooking’s photo lands on a Copy', async () => {
+			const put = heldBack<Answered<'promote_attempt_photograph'>>();
+			const page = await onTheFirst({
+				list_attempts: { attempts: [diaryEntry({ photographs: ['p_first'] })] },
+				promote_attempt_photograph: () => put.answer,
+			});
+			await fireEvent.click(await screen.findByRole('button', { name: m.recipe_use_photo() }));
+			const sheet = within(await screen.findByRole('dialog'));
+			await fireEvent.click(await sheet.findByRole('button', { name: /The recipe's photo/ }));
+			await fireEvent.click(sheet.getByRole('button', { name: 'Use this photo' }));
+			await vi.waitFor(() => expect(page.sent()).toHaveLength(1));
+			page.leave();
+			put.release({ ...PROMOTED, branch_id: 'b_3', copied: true });
+			await settle();
+			expect(went).not.toHaveBeenCalled();
+		});
+
+		it('when the recipe is deleted', async () => {
+			const gone = heldBack<Answered<'delete_recipe'>>();
+			const page = await onTheFirst({ get_share_link: NO_LINK, delete_recipe: () => gone.answer });
+			await inMore('Delete this recipe');
+			await screen.findByRole('dialog', { name: 'Delete Miso Soup?' });
+			await press('Delete');
+			await vi.waitFor(() => expect(page.sent()).toHaveLength(1));
+			page.leave();
+			gone.release({ deleted: true });
+			await settle();
+			expect(went).not.toHaveBeenCalled();
+		});
+
+		it('when one just added is taken out again', async () => {
+			noteAdded(FIRST);
+			const gone = heldBack<Answered<'delete_recipe'>>();
+			let deleted = false;
+			const page = await onTheFirst({
+				get_recipe: () => (deleted ? { refuse: 'not_found' } : FIRST_RECIPE),
+				delete_recipe: () => gone.answer,
+			});
+			const said = await screen.findByRole('status', { name: 'Added to your recipes' });
+			await fireEvent.click(within(said).getByRole('button', { name: 'Undo' }));
+			await vi.waitFor(() => expect(page.sent()).toHaveLength(1));
+			await inMore('Edit this recipe');
+			const title = await retitle('Miso Soup with clams');
+			deleted = true;
+			gone.release({ deleted: true });
+			await settle();
+			expect(title).toBeInTheDocument();
+			expect(went).not.toHaveBeenCalled();
+			expect(takeTakenOut()).toBe(false);
+			// Behind it, the recipe no longer reads as if it were there.
+			await press('Cancel');
+			expect(await screen.findByText(m.recipe_failed())).toBeInTheDocument();
+		});
 	});
 });
 

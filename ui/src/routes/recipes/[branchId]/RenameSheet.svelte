@@ -29,6 +29,7 @@
 	import SheetFrame from '#lib/SheetFrame.svelte';
 	import { useKamosu } from '#lib/kamosu.js';
 	import { OperationError } from '#lib/api/client.js';
+	import { stillOnThePage } from './still-here';
 
 	interface Props {
 		branchId: string;
@@ -36,14 +37,18 @@
 		name: string | null;
 		/** What the line that opened it says, so the sheet is called what was tapped. */
 		title: string;
-		/** A name landed or was cleared; the page reads the recipe again. */
-		onRenamed: () => void;
+		/**
+		 * A name landed or was cleared; the page reads the recipe again.
+		 * `stillHere` is false where this sheet was closed first (#946).
+		 */
+		onRenamed: (stillHere: boolean) => void;
 		onClose: () => void;
 	}
 
 	let { branchId, name, title, onRenamed, onClose }: Props = $props();
 
 	const kamosu = useKamosu();
+	const stillHere = stillOnThePage();
 	const uid = $props.id();
 
 	/**
@@ -64,7 +69,7 @@
 		refused = null;
 		try {
 			await kamosu.renameBranch({ branch_id: asked, name: next });
-			if (branchId === asked) onRenamed();
+			if (branchId === asked) onRenamed(stillHere());
 		} catch (error) {
 			if (!(error instanceof OperationError)) throw error;
 			refused = error.reached ? error.message : m.recipe_version_name_failed();

@@ -76,6 +76,6 @@
 		{translatingInto}
 		{onCancel}
 		{onStartAgain}
-		{onSaved}
+		onSaved={(landed) => onSaved(landed)}
 	/>
 </Kamosu>

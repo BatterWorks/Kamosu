@@ -50,7 +50,7 @@
 			{language}
 			inAFamily={sheet.inAFamily}
 			taken={sheet.taken}
-			onSaid={said}
+			onSaid={(landed) => said(landed)}
 			onTranslate={translate}
 			onClose={() => {}}
 		/>

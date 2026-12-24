@@ -192,8 +192,8 @@
 		title={plans.title}
 		written={plans.written}
 		nouns={plans.nouns}
-		onPlanned={(where, wanted, id) => {
-			planning = false;
+		onPlanned={(where, wanted, id, stillHere) => {
+			if (stillHere) planning = false;
 			did({ kind: 'planned', where, wanted, id });
 		}}
 		onClose={() => (planning = false)}
