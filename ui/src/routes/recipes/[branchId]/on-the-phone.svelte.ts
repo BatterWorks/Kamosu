@@ -27,9 +27,14 @@ export interface OnThePhone {
 
 /**
  * `reread` is called when the page should read the recipe again: the phone
- * answered first and the server has since said something else.
+ * answered first and the server has since said something else, or Kamosu is
+ * back in reach and `partMissing` says the page lacks something it asked for.
  */
-export function onThePhone(branchId: () => string, reread: () => void): OnThePhone {
+export function onThePhone(
+	branchId: () => string,
+	reread: () => void,
+	partMissing: () => boolean,
+): OnThePhone {
 	const online = new Online();
 	const library = useLibrary();
 	const keptOn = $derived(standing.branchId === branchId() ? standing.keptAt : undefined);
@@ -61,6 +66,17 @@ export function onThePhone(branchId: () => string, reread: () => void): OnThePho
 			(refreshed.get('divergence') ?? 0);
 		if (seenRefreshes !== undefined && seen > seenRefreshes) untrack(reread);
 		seenRefreshes = seen;
+	});
+
+	// A read the phone kept no copy of fails with no network, and the worker
+	// says nothing of it later, having no copy to find changed (#936). `spell`
+	// counts a loss and a return that both land before this looks.
+	let caughtUp = untrack(() => (online.current ? online.spell : undefined));
+	$effect(() => {
+		const spell = online.spell;
+		if (!online.current || spell === caughtUp) return;
+		caughtUp = spell;
+		if (untrack(partMissing)) untrack(reread);
 	});
 
 	return {

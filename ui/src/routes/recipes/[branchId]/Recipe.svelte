@@ -263,18 +263,31 @@
 	const shownId = $derived(recipe?.branch_id ?? branchId);
 	let divergence = $state<DivergenceOutput | undefined>(undefined);
 	/**
-	 * Every version of this recipe the reader may see, for the switch (#131):
-	 * the Branches of the Lineage that share a history with this one, which is
-	 * every Copy and variation of it and never a Translation (see below).
+	 * The Thread of the recipe on screen, or undefined while it has not been
+	 * read: the recipe is shown without it (#936). Any Branch of a Lineage
+	 * answers the same Thread, so it stays while the page goes from one version
+	 * to another. It goes when a recipe of another Lineage lands, and when a
+	 * read of it is refused, until one succeeds.
 	 */
-	let versions = $state<GetThreadOutput['branches']>([]);
-	/** Your own version, the one the others are marked against (#136). */
-	let yoursId = $state<string | undefined>();
+	let thread = $state.raw<GetThreadOutput | undefined>(undefined);
 	/**
-	 * Which Branch the page last failed to read, until it reads one whole, the
-	 * Thread included. This screen is reused from one recipe to the next, so the
-	 * failure names the recipe it was about and says nothing of another (#929).
-	 * Until then `recipe` may be an older one, and the page draws none of it.
+	 * Every version of this recipe the reader may see, for the switch (#131):
+	 * every Copy and variation of it and never a Translation. See
+	 * `sharing-a-chain.ts` for why a Translation cannot be paired.
+	 */
+	const versions = $derived(thread ? sharingAChain(thread, shownId) : []);
+	/**
+	 * Your own version, the one the others are marked against (#131, screen
+	 * choice 1): the one in your own Cookbook that you wrote, unnamed or, once
+	 * named, kept longest (#136).
+	 */
+	const yoursId = $derived(yoursAmong(versions)?.branch_id);
+	/**
+	 * Which Branch the page last failed to read, until it reads one. This
+	 * screen is reused from one recipe to the next, so the failure names the
+	 * recipe it was about and says nothing of another (#929). Until then
+	 * `recipe` may be an older one, and the page draws none of it. A Thread that
+	 * could not be read is not a failure of the recipe (#936).
 	 */
 	let failedFor = $state<string | undefined>(undefined);
 	const failed = $derived(failedFor === branchId);
@@ -283,14 +296,7 @@
 	 * one of them may hold an As Cooked nobody has decided about yet (#58) —
 	 * the recipe screen is where Promotion is offered.
 	 */
-	let attempts = $state<GetThreadOutput['attempts']>([]);
-	/**
-	 * Every Branch of this Lineage the reader can reach, which the Thread
-	 * already answers and which this screen used to read for one fact and
-	 * throw away. It is what tells a recipe it exists in another Language
-	 * (#106, ADR 0006): see `language-family.ts`.
-	 */
-	let lineageBranches = $state<GetThreadOutput['branches']>([]);
+	const attempts = $derived(thread?.attempts ?? []);
 	/** Bumped after a Promotion, to read the recipe back with its new Version. */
 	let reread = $state(0);
 
@@ -326,6 +332,12 @@
 			reread += 1;
 		},
 	});
+
+	/** For a read the page does without where Kamosu refuses it or is out of reach. */
+	const undefinedWhereRefused = (error: unknown): undefined => {
+		if (!(error instanceof OperationError)) throw error;
+		return undefined;
+	};
 
 	/** Your own version laid over another, yours first: whichever page this is. */
 	const compareWithYours = (yours: string, other: string) =>
@@ -470,8 +482,11 @@
 	 */
 	let translatingInto = $state<WrittenLanguage | undefined>(undefined);
 
-	/** This recipe among the other Languages of its Lineage (#106). */
-	const family = $derived(languageFamily(branchId, recipe, lineageBranches));
+	/**
+	 * This recipe among the other Languages of its Lineage (#106, ADR 0006),
+	 * told from every Branch the Thread lists.
+	 */
+	const family = $derived(languageFamily(shownId, recipe, thread?.branches));
 
 	/**
 	 * **Go to the Branch a write landed on, if it is not this one** — true when
@@ -608,6 +623,7 @@
 	const phone = onThePhone(
 		() => branchId,
 		() => (reread += 1),
+		() => readHere && thread === undefined,
 	);
 
 	/** Which Branch Home has been told was opened: once per visit, not per read. */
@@ -696,6 +712,8 @@
 				if (!current) return;
 				recipe = read;
 				readFor = asked;
+				failedFor = undefined;
+				if (thread?.lineage_id !== read.lineage_id) thread = undefined;
 				// The page says scaling needs Kamosu only while it could not be
 				// read at the amount asked for (#838). Read as written in its
 				// place, it is not at that amount, so the amount is not named
@@ -749,33 +767,26 @@
 
 				// Any Branch of the Lineage answers the same Thread, so this is how
 				// the screen learns the other versions of the recipe exist at all.
-				const thread = await kamosu.getThread({ branch_id: branchId });
+				// Read on its own, so a refusal costs what the Thread holds and
+				// never the recipe (#936).
+				const answered = await kamosu
+					.getThread({ branch_id: branchId })
+					.catch(undefinedWhereRefused);
 				if (!current) return;
-				failedFor = undefined;
-				attempts = thread.attempts;
-				lineageBranches = thread.branches;
-				// Every Copy and variation of it, and never a Translation: see
-				// `sharing-a-chain.ts` for why a Translation cannot be paired.
-				versions = sharingAChain(thread, branchId);
-				// **Marks compare against your own** (#131, screen choice 1): the
-				// version in your own Cookbook that you wrote, unnamed or, once
-				// named, kept longest (#136). On it there is nothing to mark; on
-				// any other version the rows are read with yours as `mine`, and
-				// the page draws `theirs`. With none of your own there is
-				// nothing to compare against at all.
-				const yours = yoursAmong(versions);
-				yoursId = yours?.branch_id;
-				if (!yours || yours.branch_id === branchId) return;
+				thread = answered;
+				// **Marks compare against your own.** On your own version there is
+				// nothing to mark; on any other the rows are read with yours as
+				// `mine`, and the page draws `theirs`. With none of your own there
+				// is nothing to compare against at all. A comparison read earlier
+				// goes: its words are drawn in place of the recipe's own.
+				if (!yoursId || yoursId === branchId) {
+					divergence = undefined;
+					return;
+				}
 
-				// Read on its own, so a refusal costs the Divergence and never
-				// the recipe. Whatever the Core declines to pair, the cook is
-				// still holding a recipe they can read and cook from.
-				const compared = await compareWithYours(yours.branch_id, branchId).catch(
-					(error: unknown) => {
-						if (!(error instanceof OperationError)) throw error;
-						return undefined;
-					},
-				);
+				// Read on its own too. Whatever the Core declines to pair, the cook
+				// is still holding a recipe they can read and cook from.
+				const compared = await compareWithYours(yoursId, branchId).catch(undefinedWhereRefused);
 				// The page draws the comparison's words in place of the recipe's
 				// own, so one that answers after the page moved on would lay the
 				// last recipe over this one, edit screen included (#926).

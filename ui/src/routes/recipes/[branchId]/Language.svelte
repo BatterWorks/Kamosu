@@ -61,8 +61,11 @@
 		 * Language. Filtered here rather than by the caller so that the one rule
 		 * — a Branch in the SAME Language is a divergence and not another
 		 * Language — lives beside the sentence it governs.
+		 *
+		 * Undefined while the Thread has not been read (#936), and then nothing
+		 * is said that only it can tell.
 		 */
-		others: OtherBranch[];
+		others: OtherBranch[] | undefined;
 	}
 
 	let { language, translation, others }: Props = $props();
@@ -78,7 +81,7 @@
 	 */
 	const source = $derived(
 		translation?.source_branch_id
-			? (others.find((each) => each.branch_id === translation.source_branch_id) ?? null)
+			? (others?.find((each) => each.branch_id === translation.source_branch_id) ?? null)
 			: null,
 	);
 
@@ -106,7 +109,7 @@
 				// unanswerable, and the Core answers null rather than zero
 				// precisely so a screen cannot claim otherwise.
 				out.push({ key: 'translates', text: m.recipe_language_source_absent(), caveat: true });
-			} else {
+			} else if (others) {
 				// Here, but not on this reader's shelf. Its Language is unknown
 				// to this page — the Thread never listed it — so the sentence
 				// cannot name one, and does not pretend to.
@@ -117,8 +120,9 @@
 			// silence is what *nothing to do* looks like. Said in both cases
 			// where the Core answered a count, named where the source's
 			// Language is known and unnamed where it is not.
+			// Not while the Thread is unread: "it" would then name nothing.
 			const behind = translation.versions_behind;
-			if (behind !== null && behind > 0) {
+			if (others && behind !== null && behind > 0) {
 				const named = source ? languageName(source.language) : null;
 				out.push({
 					key: 'behind',
@@ -134,7 +138,7 @@
 			}
 		}
 
-		for (const other of others) {
+		for (const other of others ?? []) {
 			// A Branch in the same Language is a divergence — somebody else's
 			// copy of these words — and has nothing to do with Language. The
 			// Threshold above says what that is.

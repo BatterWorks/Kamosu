@@ -98,6 +98,7 @@
 - *This recipe could not be read.* is said only of the recipe it is about, and goes once that recipe can be read. Before, *Back* to the recipe you came from still said it, until you opened another screen or loaded the page afresh. [#929]
 - A save or a new amount that answers after you have opened another recipe leaves that one alone, and a *Save a Version* sheet left open closes. Before, the next recipe could say *Saved. Those lines are part of your recipe now.*, or that a save or a scaling had failed, though nothing was done to it. Lines you had since chosen there were dropped, a Reading you were correcting there closed, and the sheet opened again by itself on the next version compared with yours. [#930]
 - On a slow connection, going straight from one recipe to another no longer lets what you do on the first change the second. Until the second arrives, *More*, *Plan*, *Shopping list* and *Change amounts* wait, *Start cooking* and *Share* lead to the recipe you see, and a question left open, such as whether to delete, closes. A save, an upload or a tag already on its way goes to the recipe you made it for. Before, the page could ask to delete one recipe and delete the other, or save the first one's words over the second. [#935]
+- A recipe is shown, and can be cooked from, when only its history could not be read, such as on a phone with no connection that kept the recipe alone. Its other versions, the comparison with yours, its translations and the offer to keep a cooking's changes come back once the history can be read. Before, the page said *This recipe could not be read.* in place of the recipe. A comparison also goes once there is no version of yours left to compare with, where it stayed with the words it was read with. [#936]
 - On a phone, the bar holding *Save a Version*, after you write someone's line into your recipe, stands on top of the tab bar at every text size, and the end of every page keeps its full space above it. Before, that bar covered the top of the icons of Home, Recipes, Plan, Shopping and Cooked. [#934]
 
 [#830]: https://github.com/BatterWorks/Kamosu/issues/830
@@ -149,6 +150,7 @@
 [#930]: https://github.com/BatterWorks/Kamosu/issues/930
 [#934]: https://github.com/BatterWorks/Kamosu/issues/934
 [#935]: https://github.com/BatterWorks/Kamosu/issues/935
+[#936]: https://github.com/BatterWorks/Kamosu/issues/936
 
 ## v0.7.0 - 2026-12-04
 
