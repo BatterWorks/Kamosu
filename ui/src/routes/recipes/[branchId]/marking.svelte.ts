@@ -97,8 +97,12 @@ export function marking<Compared extends DivergenceOutput>(page: {
 	otherKitchen?: () => string;
 	/** The marks were put away or brought back. */
 	onToggled: () => void;
-	/** What was carried was saved as a Version. */
-	onSaved: () => void;
+	/**
+	 * What was carried was saved as a Version of `onto`, your recipe.
+	 * `stillHere` is false where the page called `reset` since the save was
+	 * asked for, having gone to another recipe (#930).
+	 */
+	onSaved: (onto: string, stillHere: boolean) => void;
 	/**
 	 * Given where the other recipe is an older Version of this same Branch
 	 * (#211), and left out for two Branches. It words the two things said
@@ -331,7 +335,7 @@ export function marking<Compared extends DivergenceOutput>(page: {
 					saving = false;
 					saved = 'yes';
 				}
-				page.onSaved();
+				page.onSaved(newer.mine.branch_id, here());
 			} catch (error) {
 				if (!(error instanceof OperationError)) throw error;
 				if (here()) saved = 'failed';

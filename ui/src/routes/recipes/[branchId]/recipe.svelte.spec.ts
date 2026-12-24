@@ -1191,6 +1191,147 @@ describe('a Divergence', () => {
 		expect(texts(sent(kamosu)[0])).toEqual(WHOLE);
 	});
 
+	describe('a save that answers after the page moved to another recipe (#930)', () => {
+		const LANDED = SAVED_ONTO_MINE.save_recipe_version as Answered<'save_recipe_version'>;
+
+		/** `answer` as another version of the dish has it, or another recipe of yours. */
+		const onBranch = (branch_id: string, answer: GetRecipeOutput): GetRecipeOutput => ({
+			...answer,
+			branch_id,
+		});
+		/**
+		 * A line carried from Marc's version and its save sent, then held until
+		 * `answer`. `hers` is a third version of the dish, with his words.
+		 */
+		async function savedAndWaiting() {
+			let answer!: (said: Answered<'save_recipe_version'>) => void;
+			let landed = false;
+			const held = new Promise<Answered<'save_recipe_version'>>((resolve) => (answer = resolve));
+			const thread = forked().get_thread as GetThreadOutput;
+			const page = renderRecipe(
+				onTheirs({
+					get_recipe: ({ branch_id }) =>
+						branch_id === 'theirs' || branch_id === 'hers'
+							? onBranch(branch_id, marcsRecipe())
+							: onBranch(branch_id, forked().get_recipe as GetRecipeOutput),
+					get_thread: ({ branch_id }) =>
+						branch_id === 'another'
+							? {
+									...thread,
+									branches: [{ ...MINE_IN_THREAD, branch_id: 'another' }],
+									versions: [occurrenceOf('another', 1, 'v_another', null)],
+								}
+							: {
+									...thread,
+									branches: [...thread.branches, { ...THEIRS_IN_THREAD, branch_id: 'hers' }],
+									versions: [
+										...thread.versions,
+										occurrenceOf('hers', 1, 'v_root', null),
+										occurrenceOf('hers', 2, 'v_theirs', 'v_root'),
+									],
+								},
+					divergence: ({ other_branch_id }) => {
+						const both = landed
+							? nowMine([...MY_INGREDIENTS.map((each) => each.text), '1 tsp gochugaru'], 'v_new')
+							: divergence();
+						return { ...both, theirs: { ...both.theirs, branch_id: other_branch_id } };
+					},
+					save_recipe_version: () => held,
+				}),
+				'theirs',
+			);
+			await compared();
+			await carryOver('1 tsp gochugaru');
+			await saveCarried();
+			await vi.waitFor(() => expect(sent(page.kamosu)).toHaveLength(1));
+			return {
+				...page,
+				reads: () => page.kamosu.calls.filter((call) => call.operation === 'get_recipe').length,
+				answer: async (said: Answered<'save_recipe_version'>) => {
+					landed = said === LANDED;
+					answer(said);
+					// Time for the page to do what it would with it.
+					await new Promise((resolve) => setTimeout(resolve, 0));
+					await tick();
+				},
+			};
+		}
+		it.each([
+			['landed', LANDED],
+			['failed', { refuse: 'internal' } as Answered<'save_recipe_version'>],
+		])('says nothing there, and keeps what was carried there, where it %s', async (_, said) => {
+			const { goTo, answer } = await savedAndWaiting();
+			await goTo('hers');
+			await compared();
+			await carryOver('¾ cup potato starch');
+			await fireEvent.click(screen.getByRole('button', { name: 'Save a Version' }));
+
+			await answer(said);
+
+			expect(screen.queryByText(/Those lines are part of your recipe now/)).toBeNull();
+			expect(screen.queryByText('That could not be saved.')).toBeNull();
+			expect(screen.getByText(/One line from Chez Marc/)).toBeInTheDocument();
+			expect(screen.getByRole('dialog', { name: 'Save a Version' })).toBeInTheDocument();
+		});
+
+		it('leaves a corrector open there, and does not read that recipe again', async () => {
+			const { goTo, answer, reads } = await savedAndWaiting();
+			await goTo('another');
+			await fireEvent.click(await screen.findByText('¼ cup brown sugar'));
+			await fireEvent.input(screen.getByLabelText(/What it is/i), {
+				target: { value: 'muscovado' },
+			});
+			const before = reads();
+
+			await answer(LANDED);
+
+			expect(screen.getByLabelText(/What it is/i)).toHaveValue('muscovado');
+			expect(reads()).toBe(before);
+		});
+
+		it('marks the line as yours on another version compared with the recipe it landed on', async () => {
+			const { goTo, answer } = await savedAndWaiting();
+			await goTo('hers');
+			await compared();
+			await carryOver('¾ cup potato starch');
+			const saved = () => screen.getByText('1 tsp gochugaru').closest('li');
+			expect(saved()).toHaveTextContent(/yours/i);
+
+			await answer(LANDED);
+
+			await vi.waitFor(() => expect(saved()).not.toHaveTextContent(/yours|Marc/i));
+			expect(screen.getByText(/One line from Chez Marc/)).toBeInTheDocument();
+		});
+
+		it('reads the recipe it landed on again, where that is the one on the page', async () => {
+			const { goTo, answer, reads } = await savedAndWaiting();
+			await goTo('mine');
+			await screen.findByText('¼ cup brown sugar');
+			const before = reads();
+
+			await answer(LANDED);
+
+			expect(reads()).toBe(before + 1);
+			expect(screen.queryByText(/Those lines are part of your recipe now/)).toBeNull();
+		});
+	});
+
+	it('leaves a save sheet left open behind, on the next version too (#930)', async () => {
+		const { goTo } = renderRecipe(onTheirs(), 'theirs');
+		await compared();
+		await carryOver('1 tsp gochugaru');
+		await fireEvent.click(screen.getByRole('button', { name: 'Save a Version' }));
+		expect(screen.getByRole('dialog', { name: 'Save a Version' })).toBeInTheDocument();
+
+		await goTo('mine');
+		await vi.waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+		await goTo('theirs');
+		await compared();
+
+		expect(screen.queryByRole('dialog')).toBeNull();
+		expect(screen.queryByText(/One line from Chez Marc/)).toBeNull();
+	});
+
 	it('draws a Step he moved where he put it, says where yours has it, and saves yours in your order (#337)', async () => {
 		const [a, b, c] = ['Marinate the chicken.', 'Coat it in starch.', 'Make the sauce.'];
 		const answers = onTheirs(SAVED_ONTO_MINE);
@@ -1942,6 +2083,36 @@ describe('the recipe screen', () => {
 		expect(screen.getByText('Amounts for 4 servings')).toBeInTheDocument();
 		expect(screen.queryByText('about 2.8 kg')).not.toBeInTheDocument();
 	});
+
+	it.each([
+		['the next recipe', ['another']],
+		['the same recipe opened again', ['another', 'mine']],
+	])(
+		'says nothing on %s of an amount that failed after the page moved on (#930)',
+		async (_, walk) => {
+			let fail!: (said: Answered<'get_recipe'>) => void;
+			const held = new Promise<Answered<'get_recipe'>>((resolve) => (fail = resolve));
+			const plain = solo().get_recipe as GetRecipeOutput;
+			const { kamosu, goTo } = scalable({
+				get_recipe: ({ branch_id, wanted_yield }) =>
+					wanted_yield ? held : { ...plain, branch_id },
+			});
+			await fireEvent.click(await screen.findByRole('button', { name: 'Change amounts' }));
+			await fireEvent.click(await screen.findByRole('radio', { name: 'Double 8 servings' }));
+			for (const branchId of walk) {
+				const answered = readOf(kamosu, branchId);
+				await goTo(branchId);
+				await answered;
+			}
+
+			fail({ refuse: 'internal', message: 'Kamosu could not be reached.' });
+			await new Promise((resolve) => setTimeout(resolve, 0));
+			await tick();
+
+			expect(screen.getByText('Amounts for 4 servings')).toBeInTheDocument();
+			expect(screen.queryByText('Scaling needs Kamosu to be reachable.')).toBeNull();
+		},
+	);
 
 	/**
 	 * THE NUTRITION FIGURE CLOSES THE INGREDIENTS (#84). That
