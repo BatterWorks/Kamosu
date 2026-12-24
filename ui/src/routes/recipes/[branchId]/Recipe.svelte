@@ -797,8 +797,10 @@
 				if (!(error instanceof OperationError)) throw error;
 				if (!current) return;
 				failedFor = asked;
-				// It goes with the page, and must not rise again when that is back.
+				// They go with the page, and must not rise again when that is back.
 				more = false;
+				renaming = false;
+				sayingLanguage = false;
 			}
 		})();
 		return () => {
@@ -817,6 +819,12 @@
 	const otherKitchen = $derived(divergence ? branchPlainName(divergence.theirs) : '');
 
 	const content = $derived(here?.content ?? recipe?.versions.at(-1)?.content);
+	/**
+	 * The recipe the tab names (#224): the one on screen, and never the last
+	 * one's where this one could not be read (#937). A recipe that was read,
+	 * and cannot be any more, keeps its own name there.
+	 */
+	const tabTitle = $derived(readHere || failedFor === undefined ? content?.title : undefined);
 	/** The Yield's noun for one and for many, for the head the page reads (#705). */
 	const yieldNouns = $derived(recipe?.versions.at(-1)?.yield_nouns);
 
@@ -1790,7 +1798,7 @@
 -->
 <!-- The tab, the history and a bookmark read the recipe's name (#224). -->
 <svelte:head>
-	<title>{content ? `${content.title} · ` : ''}{m.app_name()}</title>
+	<title>{tabTitle ? `${tabTitle} · ` : ''}{m.app_name()}</title>
 </svelte:head>
 
 <!-- The rarer acts, behind More (#649), and deleting's confirmation, which it asks for. -->
