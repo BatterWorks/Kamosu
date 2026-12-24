@@ -22,7 +22,7 @@ import userEvent from '@testing-library/user-event';
 import { standIn, type Answered, type Answers } from '#lib/api/stand-in.js';
 import { realFiles } from '#lib/api/files.js';
 import { OperationError, readEnvelope } from '#lib/api/client.js';
-import { refreshed } from '#lib/offline/device.svelte.js';
+import { reached, refreshed } from '#lib/offline/device.svelte.js';
 import { KEPT_HEADER } from '#lib/offline/reads.js';
 import type { DivergenceOutput, GetRecipeOutput, GetThreadOutput } from '#lib/api/catalogue.js';
 import RecipeTestHarness from './RecipeTestHarness.svelte';
@@ -368,6 +368,30 @@ function marcsRecipe(): GetRecipeOutput {
 	};
 }
 
+/** Your own *Lemon tart*, another dish altogether, with no other version. */
+function lemonTart(): GetRecipeOutput {
+	const mine = forked().get_recipe as GetRecipeOutput;
+	return {
+		...mine,
+		branch_id: 'another',
+		lineage_id: 'l_2',
+		versions: mine.versions.map((version) => ({
+			...version,
+			content: { ...version.content, title: 'Lemon tart' },
+		})),
+	};
+}
+
+/** Settles once the page has done what it would with every answer it has. */
+const settled = async () => {
+	await new Promise((resolve) => setTimeout(resolve, 0));
+	await tick();
+};
+
+/** The service worker says the server's answer to `operation` has changed since. */
+const answeredOtherwise = (operation: string) =>
+	refreshed.set(operation, (refreshed.get(operation) ?? 0) + 1);
+
 /**
  * Wait for the comparison with yours, which lands after his recipe does: his
  * words are on the page a moment before any mark is.
@@ -552,19 +576,6 @@ describe('a Divergence', () => {
 	});
 
 	describe('a comparison that answers after the page moved to another recipe (#926)', () => {
-		/** Your own *Lemon tart*, a recipe with no other version. */
-		function lemonTart(): GetRecipeOutput {
-			const mine = forked().get_recipe as GetRecipeOutput;
-			return {
-				...mine,
-				branch_id: 'another',
-				versions: mine.versions.map((version) => ({
-					...version,
-					content: { ...version.content, title: 'Lemon tart' },
-				})),
-			};
-		}
-
 		/**
 		 * Marc's version opened, then *Lemon tart* before its comparison has
 		 * arrived. `letItArrive` answers that one; any asked for after it is
@@ -598,9 +609,7 @@ describe('a Divergence', () => {
 
 			const letItArrive = async (said: Answered<'divergence'>) => {
 				arrive(said);
-				// Time for the page to do what it would with it.
-				await new Promise((resolve) => setTimeout(resolve, 0));
-				await tick();
+				await settled();
 			};
 			return { goTo, letItArrive };
 		}
@@ -5577,9 +5586,8 @@ describe('a recipe that could not be read (#929)', () => {
 		});
 		expect(await screen.findByRole('alert')).toHaveTextContent('This recipe could not be read.');
 
-		// The service worker says the server's answer has changed since.
 		there = true;
-		refreshed.set('get_recipe', (refreshed.get('get_recipe') ?? 0) + 1);
+		answeredOtherwise('get_recipe');
 
 		expect(
 			await screen.findByRole('heading', { name: 'Korean Fried Chicken' }),
@@ -5627,22 +5635,255 @@ describe('a recipe that could not be read (#929)', () => {
 		expect(screen.queryByRole('dialog', { name: 'More for this recipe' })).toBeNull();
 	});
 
-	it('goes on saying so while the recipe is read but its versions are not', async () => {
+	it('shows the recipe once it is read, though its Thread is refused (#936)', async () => {
 		const mine = forked().get_recipe as GetRecipeOutput;
 		let there = false;
-		const { kamosu } = renderRecipe({
+		renderRecipe({
 			...forked(),
 			get_recipe: () => (there ? mine : { refuse: 'not_found' }),
-			get_thread: () => new Promise<Answered<'get_thread'>>(() => {}),
+			get_thread: { refuse: 'not_found' },
 		});
 		await screen.findByRole('alert');
 
 		there = true;
-		refreshed.set('get_recipe', (refreshed.get('get_recipe') ?? 0) + 1);
-		await vi.waitFor(() =>
-			expect(kamosu.calls.map((call) => call.operation)).toContain('get_thread'),
+		answeredOtherwise('get_recipe');
+		expect(
+			await screen.findByRole('heading', { name: 'Korean Fried Chicken' }),
+		).toBeInTheDocument();
+		expect(screen.queryByRole('alert')).toBeNull();
+	});
+});
+
+describe('a recipe whose Thread could not be read (#936)', () => {
+	const STRIP = 'This recipe, 2 versions';
+	const thread = forked().get_thread as GetThreadOutput;
+
+	/** A cooking of `v_mine` that changed something, not yet kept or left. */
+	const cookedDifferently: GetThreadOutput['attempts'][number] = {
+		id: 'at_1',
+		lineage_id: 'l_1',
+		person_id: 'p_1',
+		version_id: 'v_mine',
+		eaten_version_id: 'v_mine',
+		person_name: 'Stéphane',
+		mine: true,
+		current_step_index: 0,
+		ticked_ingredients: [],
+		ticked_rests: [],
+		cooking_yield: null,
+		note: null,
+		rating: null,
+		finished_at: '2026-12-23T19:30:00.000Z',
+		resumable: false,
+		created_at: '2026-12-23T18:00:00.000Z',
+		last_action_at: '2026-12-23T19:30:00.000Z',
+		photographs: [],
+		as_cooked: {
+			version_id: 'v_cooked',
+			content: divergence().mine.content,
+			against: { ingredients: [], steps: [] },
+			promotion_declined: false,
+			readings: [],
+			measured: { ingredients: [], scaled_to: null },
+		},
+	};
+
+	/** The first recipe's Thread, holding one of each thing the page draws from it. */
+	const everything: GetThreadOutput = {
+		...thread,
+		branches: [
+			...thread.branches,
+			threadBranch('b_fr', { cookbook: MY_COOKBOOK, language: 'fr', head_version_id: 'v_fr' }),
+		],
+		attempts: [cookedDifferently],
+	};
+
+	const drawsNothingOfAThread = () => {
+		expect(screen.queryByText(STRIP)).toBeNull();
+		expect(screen.queryByRole('link', { name: 'Read it in French' })).toBeNull();
+		expect(screen.queryByText(m.recipe_cooked_differently())).toBeNull();
+	};
+
+	it.each<[string, () => Answered<'get_thread'>]>([
+		['refused', () => ({ refuse: 'not_found' })],
+		[
+			'unreachable',
+			() => {
+				throw new OperationError('get_thread', 'internal', 'Kamosu could not be reached.', {
+					reached: false,
+				});
+			},
+		],
+	])('shows the recipe, ready to cook, where the Thread is %s', async (_, get_thread) => {
+		renderRecipe(forked({ get_thread }));
+
+		expect(
+			await screen.findByRole('heading', { name: 'Korean Fried Chicken' }),
+		).toBeInTheDocument();
+		await settled();
+		expect(screen.queryByRole('alert')).toBeNull();
+		expect(screen.getByText('¼ cup brown sugar')).toBeInTheDocument();
+		expect(screen.getByRole('link', { name: 'Start cooking' })).toHaveAttribute(
+			'href',
+			'/cook/mine',
 		);
+		drawsNothingOfAThread();
+	});
+
+	it('shows none of the last recipe’s versions, cookings or Languages on this one', async () => {
+		let refuse!: (said: Answered<'get_thread'>) => void;
+		const held = new Promise<Answered<'get_thread'>>((resolve) => (refuse = resolve));
+		const mine = forked().get_recipe as GetRecipeOutput;
+		const { goTo } = renderRecipe({
+			...forked(),
+			get_recipe: ({ branch_id }) => (branch_id === 'another' ? lemonTart() : mine),
+			get_thread: ({ branch_id }) => (branch_id === 'another' ? held : everything),
+		});
+		expect(await screen.findByText(STRIP)).toBeInTheDocument();
+		expect(screen.getByRole('link', { name: 'Read it in French' })).toBeInTheDocument();
+		expect(screen.getByText(m.recipe_cooked_differently())).toBeInTheDocument();
+
+		await goTo('another');
+		await screen.findByRole('heading', { name: 'Lemon tart' });
+		// Before its own Thread has answered, and after it is refused.
+		drawsNothingOfAThread();
+		refuse({ refuse: 'not_found' });
+		await settled();
+		expect(screen.getByRole('heading', { name: 'Lemon tart' })).toBeInTheDocument();
+		drawsNothingOfAThread();
+	});
+
+	it('brings the rest in once a later read of the Thread succeeds', async () => {
+		let there = false;
+		renderRecipe(forked({ get_thread: () => (there ? everything : { refuse: 'not_found' }) }));
+		await screen.findByRole('heading', { name: 'Korean Fried Chicken' });
+		await settled();
+		drawsNothingOfAThread();
+
+		there = true;
+		answeredOtherwise('get_thread');
+		expect(await screen.findByText(STRIP)).toBeInTheDocument();
+		expect(screen.getByRole('link', { name: 'Read it in French' })).toBeInTheDocument();
+		expect(screen.getByText(m.recipe_cooked_differently())).toBeInTheDocument();
+	});
+
+	it('shows the recipe as it now reads, not the comparison read before it', async () => {
+		// The comparison's words are drawn in place of the recipe's own.
+		const his = marcsRecipe();
+		let changed = false;
+		renderRecipe(
+			onTheirs({
+				get_recipe: () =>
+					changed
+						? {
+								...his,
+								versions: his.versions.map((version) => ({
+									...version,
+									content: { ...version.content, title: 'Air-fried chicken' },
+								})),
+							}
+						: his,
+				get_thread: () => (changed ? { refuse: 'not_found' } : thread),
+			}),
+			'theirs',
+		);
+		await compared();
+
+		changed = true;
+		answeredOtherwise('get_recipe');
+		expect(await screen.findByRole('heading', { name: 'Air-fried chicken' })).toBeInTheDocument();
+		expect(screen.queryByText(/you and Chez Marc don’t share/)).toBeNull();
+	});
+
+	it('keeps the strip up on the way to another version of the same recipe', async () => {
+		const mine = forked().get_recipe as GetRecipeOutput;
+		const { goTo } = renderRecipe({
+			...forked(),
+			get_recipe: ({ branch_id }) => (branch_id === 'theirs' ? marcsRecipe() : mine),
+			get_thread: ({ branch_id }) =>
+				branch_id === 'theirs' ? new Promise<Answered<'get_thread'>>(() => {}) : thread,
+		});
+		await screen.findByText(STRIP);
+
+		await goTo('theirs');
+		await screen.findByText('¾ cup potato starch');
+		expect(screen.getByText(STRIP)).toBeInTheDocument();
+	});
+
+	it('says nothing of a Translation’s original', async () => {
+		// Only the Thread says whether the original is on this shelf.
+		const mine = forked().get_recipe as GetRecipeOutput;
+		renderRecipe(
+			forked({
+				get_recipe: {
+					...mine,
+					translation: {
+						translates_version_id: 'v_fr',
+						source_branch_id: 'b_fr',
+						versions_behind: 2,
+					},
+				},
+				get_thread: { refuse: 'not_found' },
+			}),
+		);
+		await screen.findByRole('heading', { name: 'Korean Fried Chicken' });
+		await settled();
+		expect(screen.queryByText(m.recipe_language_source_unseen())).toBeNull();
+		expect(screen.queryByText(m.recipe_language_behind_unseen({ count: 2 }))).toBeNull();
+	});
+
+	it.each([
+		['lost while the page is open', true],
+		['already lost when it opens', false],
+	])('reads the Thread again once Kamosu is back in reach, %s', async (_, there) => {
+		reached(there);
+		let back = false;
+		const { kamosu } = renderRecipe(
+			forked({
+				get_thread: () => {
+					if (back) return everything;
+					reached(false);
+					throw new OperationError('get_thread', 'internal', 'Kamosu could not be reached.', {
+						reached: false,
+					});
+				},
+			}),
+		);
+		await screen.findByRole('heading', { name: 'Korean Fried Chicken' });
+		await settled();
+		drawsNothingOfAThread();
+
+		back = true;
+		reached(true);
+		expect(await screen.findByText(STRIP)).toBeInTheDocument();
+
+		// With nothing missing, coming back into reach reads nothing again.
+		const reads = () => kamosu.calls.filter((call) => call.operation === 'get_thread').length;
+		const before = reads();
+		reached(false);
 		await tick();
-		expect(screen.getByRole('alert')).toHaveTextContent('This recipe could not be read.');
+		reached(true);
+		await settled();
+		expect(reads()).toBe(before);
+	});
+
+	it('drops the comparison once there is none of yours left to compare with', async () => {
+		let gone = false;
+		// Two of other people's versions, so the strip stays and could say it.
+		const noneOfYours = [
+			{ ...MINE_IN_THREAD, cookbook: cookbookLabel('c_luc', ['Luc']), mine: false },
+			THEIRS_IN_THREAD,
+		];
+		renderRecipe(
+			onTheirs({ get_thread: () => (gone ? { ...thread, branches: noneOfYours } : thread) }),
+			'theirs',
+		);
+		await compared();
+
+		gone = true;
+		answeredOtherwise('get_thread');
+		await vi.waitFor(() => expect(screen.queryByText(/you and Chez Marc don’t share/)).toBeNull());
+		expect(screen.getByText(STRIP)).toBeInTheDocument();
+		expect(screen.getByText('¾ cup potato starch')).toBeInTheDocument();
 	});
 });

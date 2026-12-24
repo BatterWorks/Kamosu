@@ -5,7 +5,7 @@
  * A Translation is an ordinary Branch, so there is nothing else to ask — no
  * Operation lists *this recipe's translations*, because there is no such
  * object to list. Everything here is read off the Thread's Branches, which the
- * recipe screen already holds.
+ * recipe screen holds once the Thread has been read (#936).
  *
  * Computed here rather than inside `Language.svelte` so that the component
  * takes plain facts and can be rendered in a test without a Thread.
@@ -15,8 +15,11 @@ import type { GetRecipeOutput, GetThreadOutput } from '#lib/api/catalogue.js';
 type Branch = GetThreadOutput['branches'][number];
 
 export interface LanguageFamily {
-	/** Every OTHER Branch of this Lineage, which is the whole of what the Language line reads. */
-	others: { branch_id: string; language: Branch['language'] }[];
+	/**
+	 * Every OTHER Branch of this Lineage, which is the whole of what the
+	 * Language line reads. Undefined while the Thread has not been read (#936).
+	 */
+	others: { branch_id: string; language: Branch['language'] }[] | undefined;
 	/**
 	 * Whether Unknown is barred here, **in the Core's own terms**: this recipe
 	 * translates something, or something translates it —
@@ -25,7 +28,8 @@ export interface LanguageFamily {
 	 * is a Divergence, and is not the rule being enforced.
 	 *
 	 * Where the two could still disagree — a Translation held by a Kitchen
-	 * this reader does not cook in is absent from the Thread — this errs
+	 * this reader does not cook in is absent from the Thread, or the Thread
+	 * has not been read (#936) — this errs
 	 * toward OFFERING, and the Core's refusal is then shown in its own words.
 	 * Wrongly offering costs a sentence; wrongly barring hides a choice behind
 	 * a reason that is not true.
@@ -43,10 +47,11 @@ export interface LanguageFamily {
 export function languageFamily(
 	branchId: string,
 	recipe: Pick<GetRecipeOutput, 'language' | 'translation'> | undefined,
-	branches: Branch[],
+	/** The Thread's Branches, or undefined while it has not been read. */
+	branches: Branch[] | undefined,
 ): LanguageFamily {
 	const others = branches
-		.filter((each) => each.branch_id !== branchId)
+		?.filter((each) => each.branch_id !== branchId)
 		.map((each) => ({ branch_id: each.branch_id, language: each.language }));
 	/*
 	 * The Branches that translate THIS one. A Translation names the Version it
@@ -55,7 +60,7 @@ export function languageFamily(
 	 * Languages are not necessarily a Translation and its source — one may be
 	 * a Divergence somebody relabelled.
 	 */
-	const translationsOfThis = branches.filter(
+	const translationsOfThis = (branches ?? []).filter(
 		(each) => each.branch_id !== branchId && each.translation?.source_branch_id === branchId,
 	);
 	return {
@@ -64,7 +69,7 @@ export function languageFamily(
 		taken: [
 			...(recipe ? [recipe.language] : []),
 			...translationsOfThis.map((each) => each.language),
-			...others
+			...(others ?? [])
 				.filter((each) => each.branch_id === recipe?.translation?.source_branch_id)
 				.map((each) => each.language),
 		],
