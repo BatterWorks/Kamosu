@@ -105,6 +105,7 @@
 - An amount chosen on a recipe that is on your Shopping List reaches the list even when you open another recipe at once. Before, on a slow connection, the list kept the old amount and nothing said so. [#939]
 - Each older version of a recipe opens afresh when you jump from one to another in the browser's history. Before, the lines you had chosen to write back, and an open *Save a Version* sheet, followed you to the next version. A save that answered late said *Saved.* or that it had failed there, and dropped what you had chosen since. A cooking started, or a version put back, a moment before the jump no longer takes you away from the version you went to. [#940]
 - On a slow connection, a save that lands after you left the edit screen no longer closes the one you opened since, or loses what you typed there. The same goes for the sheets that name a version, set the language or plan the recipe. A change that starts your own copy, a translation or a delete no longer takes you off a screen you opened meanwhile, such as the cooking screen, and the recipe says when the change went to your own copy. Before, the late answer closed whatever was open, and a translation said *Saved.* on the original. [#946]
+- An amount you choose on a recipe that is on your Shopping List stays on the page, however slow the connection. Before, an amount chosen as soon as the recipe opened could give way to the list's old one, while the list took the new one and nothing said so. [#950]
 
 [#830]: https://github.com/BatterWorks/Kamosu/issues/830
 [#832]: https://github.com/BatterWorks/Kamosu/issues/832
@@ -160,6 +161,7 @@
 [#939]: https://github.com/BatterWorks/Kamosu/issues/939
 [#940]: https://github.com/BatterWorks/Kamosu/issues/940
 [#946]: https://github.com/BatterWorks/Kamosu/issues/946
+[#950]: https://github.com/BatterWorks/Kamosu/issues/950
 
 ## v0.7.0 - 2026-12-04
 

@@ -406,8 +406,12 @@
 	let named = $state<Wanted | undefined>(undefined);
 	/** The picker is open under the ingredients' heading. */
 	let choosingHowMuch = $state(false);
-	/** The last change of how much could not be read — no network, usually. */
-	let howMuchFailed = $state(false);
+	/**
+	 * The page could not be read at another amount, with no network usually: one
+	 * the cook chose, or one it read for itself. A chosen one that failed is still
+	 * said once the page has moved to the Shopping List's amount (#950).
+	 */
+	let howMuchFailed = $state<'chosen' | 'read' | undefined>(undefined);
 
 	/** Printing a Sheet (#75), which outlives the reading page (see `sheet.svelte.ts`). */
 	const paper = sheet(kamosu, files, () => sharesFiles(device, SHEET));
@@ -701,33 +705,28 @@
 	 * errand this scaler is for. It follows wherever the page is by the time the
 	 * read answers (#939), and another recipe's page shows nothing of it.
 	 */
-	async function chooseHowMuch(wanted: Wanted, alsoTheList = true) {
+	async function chooseHowMuch(wanted: Wanted) {
 		const asked = branchId;
 		const askedOn = visit;
 		const listedThen = onTheList;
 		const choice = (choiceCount += 1);
 		try {
 			const read = await kamosu.getRecipe({ branch_id: asked, wanted_yield: wanted });
-			if (alsoTheList) {
-				// A later choice for this recipe answered first, and stands.
-				if ((newestAnswered.get(asked) ?? 0) > choice) return;
-				newestAnswered.set(asked, choice);
-			}
+			// A later choice for this recipe answered first, and stands.
+			if ((newestAnswered.get(asked) ?? 0) > choice) return;
+			newestAnswered.set(asked, choice);
 			if (askedOn === visit) {
-				recipe = read;
-				named = wanted;
-				// The read carries every correction made here since the last one,
-				// scaled — the overlay's lines were worked out at the old amount.
-				fixes.dropOverlay();
-				howMuchFailed = false;
+				putAt(read, wanted);
+				choicesShown += 1;
+				howMuchFailed = undefined;
 			}
 		} catch (error) {
 			if (!(error instanceof OperationError)) throw error;
-			// Said where it was asked, and not on the next recipe (#930).
-			if (askedOn === visit) howMuchFailed = true;
+			// Said where it was asked, and not on the next recipe (#930), nor over a
+			// later choice the page is already at (#950).
+			if (askedOn === visit && (newestAnswered.get(asked) ?? 0) < choice) howMuchFailed = 'chosen';
 			return;
 		}
-		if (!alsoTheList) return;
 		try {
 			// `onTheList` is about the recipe the page is on now, so once that is
 			// another, what counts is what was known when the amount was chosen. A
@@ -741,6 +740,7 @@
 			// page moves with the list. A planned amount is the Plan's to say (#486).
 			if (askedOn !== visit && asked === branchId && openAt === undefined) {
 				named = wanted;
+				choicesShown += 1;
 				fixes.dropOverlay();
 				reread += 1;
 			}
@@ -749,6 +749,39 @@
 			if (!(error instanceof OperationError)) throw error;
 		}
 	}
+
+	/**
+	 * Read the page at an amount nobody pressed: the Shopping List's, or its own
+	 * once more after a correction. **An amount the cook chose stands over it**
+	 * (#950): where one has landed since this was asked, this changes nothing,
+	 * whichever answers last. The list is told nothing.
+	 */
+	async function readAt(wanted: Wanted) {
+		const askedOn = visit;
+		const shownThen = choicesShown;
+		const overtaken = () => askedOn !== visit || choicesShown !== shownThen;
+		try {
+			const read = await kamosu.getRecipe({ branch_id: branchId, wanted_yield: wanted });
+			if (overtaken()) return;
+			putAt(read, wanted);
+			if (howMuchFailed === 'read') howMuchFailed = undefined;
+		} catch (error) {
+			if (!(error instanceof OperationError)) throw error;
+			if (!overtaken()) howMuchFailed ??= 'read';
+		}
+	}
+
+	/** Show the recipe as it was read at an amount. */
+	function putAt(read: GetRecipeOutput, wanted: Wanted) {
+		recipe = read;
+		named = wanted;
+		// The read carries every correction made here since the last one,
+		// scaled. The overlay's lines were worked out at the old amount.
+		fixes.dropOverlay();
+	}
+
+	/** Counts the chosen amounts the page was put at, so its own reads step back. */
+	let choicesShown = 0;
 	/** Counts the amounts chosen here, so an older one is told from a newer. */
 	let choiceCount = 0;
 	/** The newest amount to have answered for each recipe, by its count. */
@@ -799,7 +832,7 @@
 				divergence = undefined;
 				divergent.reset();
 				choosingHowMuch = false;
-				howMuchFailed = false;
+				howMuchFailed = undefined;
 				// A sheet asked for on the last recipe would act on this one (#935).
 				more = false;
 				renaming = false;
@@ -828,7 +861,8 @@
 				// written underneath somebody doing the errands (#109).
 				// A planned recipe opens at its planned Yield (#486), which the
 				// Plan's link names as the cooking's does (`toSearch`).
-				const at = untrack(() => named) ?? untrack(() => openAt);
+				const namedThen = untrack(() => named);
+				const at = namedThen ?? untrack(() => openAt);
 				/** Read as written in place of `at`, with no network. */
 				let fellBack = false;
 				const read = await kamosu
@@ -848,6 +882,12 @@
 						throw error;
 					});
 				if (!current) return;
+				// The page was put at another amount while this was read, so it is
+				// read again at that one (#950).
+				if (untrack(() => named) !== namedThen) {
+					reread += 1;
+					return;
+				}
 				recipe = read;
 				readFor = asked;
 				failedFor = undefined;
@@ -857,7 +897,7 @@
 				// place, it is not at that amount, so the amount is not named
 				// and the page's next read asks for it again. As written was
 				// what was asked, so it is named whichever way it was read.
-				if (at !== undefined && at !== null) howMuchFailed = fellBack;
+				if (at !== undefined && at !== null) howMuchFailed = fellBack ? 'read' : undefined;
 				if (at !== undefined && (!fellBack || at === null) && untrack(() => named) === undefined)
 					named = at;
 
@@ -899,7 +939,7 @@
 							untrack(() => named) === undefined &&
 							!same(entry.shopping_yield, onScreen)
 						)
-							void chooseHowMuch(entry.shopping_yield, false);
+							void readAt(entry.shopping_yield);
 					})
 					.catch(() => {});
 
@@ -1107,7 +1147,7 @@
 		} else if (named !== undefined) {
 			// `set_reading` words the corrected line at the amount a cooking is
 			// at, and knows nothing of this page's: read it again at this one.
-			void chooseHowMuch(named, false);
+			void readAt(named);
 		}
 	}
 </script>
@@ -1636,7 +1676,7 @@
 									scaledTo={pageScaledTo}
 									bind:choosing={choosingHowMuch}
 									waiting={!readHere}
-									failed={howMuchFailed}
+									failed={howMuchFailed !== undefined}
 									onchoose={(chosen) => void chooseHowMuch(chosen)}
 								/>
 							{/if}

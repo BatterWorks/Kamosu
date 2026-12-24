@@ -2090,6 +2090,17 @@ describe('the recipe screen', () => {
 		);
 	});
 
+	const choose = async (name: string) => {
+		await fireEvent.click(await screen.findByRole('button', { name: 'Change amounts' }));
+		await fireEvent.click(await screen.findByRole('radio', { name }));
+	};
+	/** Each amount the Shopping List was told, in order. */
+	const toldTheList = (kamosu: ReturnType<typeof standIn>) =>
+		kamosu.calls
+			.filter((call) => call.operation === 'set_shopping_yield')
+			.map((call) => call.input);
+	const twelve = { branch_id: 'mine', shopping_yield: { amount: '12', noun: 'servings' } };
+
 	describe('an amount chosen on a recipe the page then leaves (#939)', () => {
 		/** The page on *mine*, whose read at twelve servings waits to be let go. */
 		function holdingBack(extra: Answers = {}, on: Parameters<typeof renderRecipe>[2] = {}) {
@@ -2127,20 +2138,12 @@ describe('the recipe screen', () => {
 				await answered;
 				await tick();
 			};
-			const choose = async (name: string) => {
-				await fireEvent.click(await screen.findByRole('button', { name: 'Change amounts' }));
-				await fireEvent.click(await screen.findByRole('radio', { name }));
-			};
-			const told = () =>
-				kamosu.calls
-					.filter((call) => call.operation === 'set_shopping_yield')
-					.map((call) => call.input);
-			return { letGo, walkTo, choose, told };
+			const told = () => toldTheList(kamosu);
+			return { letGo, walkTo, told };
 		}
-		const twelve = { branch_id: 'mine', shopping_yield: { amount: '12', noun: 'servings' } };
 
 		it('reaches the list, and shows nothing on the next recipe', async () => {
-			const { letGo, walkTo, choose, told } = holdingBack();
+			const { letGo, walkTo, told } = holdingBack();
 			expect(await screen.findByText('Amounts for 8 servings')).toBeInTheDocument();
 			await choose('Triple 12 servings');
 			await walkTo('another');
@@ -2155,7 +2158,7 @@ describe('the recipe screen', () => {
 
 		it('reaches the list when the page had not yet learnt the recipe is on it', async () => {
 			let first = true;
-			const { letGo, walkTo, choose, told } = holdingBack({
+			const { letGo, walkTo, told } = holdingBack({
 				get_shopping_list: () => {
 					if (!first) return listedAtEight;
 					first = false;
@@ -2169,7 +2172,7 @@ describe('the recipe screen', () => {
 		});
 
 		it('puts no recipe on the list that is not on it', async () => {
-			const { letGo, walkTo, choose, told } = holdingBack({
+			const { letGo, walkTo, told } = holdingBack({
 				get_shopping_list: { chosen: [], rows: [] },
 			});
 			await choose('Triple 12 servings');
@@ -2180,7 +2183,7 @@ describe('the recipe screen', () => {
 		});
 
 		it('changes nothing on the list where the recipe could not be read', async () => {
-			const { letGo, walkTo, choose, told } = holdingBack();
+			const { letGo, walkTo, told } = holdingBack();
 			expect(await screen.findByText('Amounts for 8 servings')).toBeInTheDocument();
 			await choose('Triple 12 servings');
 			await walkTo('another');
@@ -2191,7 +2194,7 @@ describe('the recipe screen', () => {
 
 		it('reaches the list when the page, still open, had not learnt the recipe is on it', async () => {
 			let first = true;
-			const { letGo, choose, told } = holdingBack({
+			const { letGo, told } = holdingBack({
 				get_shopping_list: () => {
 					if (!first) return listedAtEight;
 					first = false;
@@ -2205,7 +2208,7 @@ describe('the recipe screen', () => {
 		});
 
 		it('moves the page with the list where the same recipe was opened again', async () => {
-			const { letGo, walkTo, choose, told } = holdingBack();
+			const { letGo, walkTo, told } = holdingBack();
 			expect(await screen.findByText('Amounts for 8 servings')).toBeInTheDocument();
 			await choose('Triple 12 servings');
 			await walkTo('another');
@@ -2217,7 +2220,7 @@ describe('the recipe screen', () => {
 		});
 
 		it('leaves a planned amount where it is', async () => {
-			const { letGo, walkTo, choose, told } = holdingBack({}, { openAt: null });
+			const { letGo, walkTo, told } = holdingBack({}, { openAt: null });
 			expect(await screen.findByText('Amounts for 4 servings')).toBeInTheDocument();
 			await vi.waitFor(() =>
 				expect(screen.getByRole('link', { name: /list/i })).toBeInTheDocument(),
@@ -2233,7 +2236,7 @@ describe('the recipe screen', () => {
 
 		it('leaves alone an amount the recipe went on the list at since', async () => {
 			let list: GetShoppingListOutput = { chosen: [], rows: [] };
-			const { letGo, walkTo, choose, told } = holdingBack({
+			const { letGo, walkTo, told } = holdingBack({
 				get_shopping_list: () => list,
 				add_to_shopping_list: () => (list = listedAtEight),
 			});
@@ -2252,7 +2255,7 @@ describe('the recipe screen', () => {
 		it('lets an amount chosen while the list is being asked stand', async () => {
 			let asked = 0;
 			let answerTheList!: (said: GetShoppingListOutput) => void;
-			const { letGo, walkTo, choose, told } = holdingBack({
+			const { letGo, walkTo, told } = holdingBack({
 				get_shopping_list: () => {
 					asked += 1;
 					// Not when the page first asks, and only later for the amount.
@@ -2276,7 +2279,7 @@ describe('the recipe screen', () => {
 		});
 
 		it('never takes the list back from an amount chosen since', async () => {
-			const { letGo, walkTo, choose, told } = holdingBack();
+			const { letGo, walkTo, told } = holdingBack();
 			expect(await screen.findByText('Amounts for 8 servings')).toBeInTheDocument();
 			await choose('Triple 12 servings');
 			await walkTo('another');
@@ -2286,6 +2289,174 @@ describe('the recipe screen', () => {
 			letGo();
 			await settled();
 			expect(told()).toHaveLength(1);
+		});
+	});
+
+	describe('an amount chosen while the page is being read (#950)', () => {
+		/**
+		 * The page on *mine*, on the list at eight servings. The list answers when
+		 * told to, and so does each read at an amount, oldest first.
+		 */
+		function holdingEveryRead() {
+			const plain = solo().get_recipe as GetRecipeOutput;
+			const waiting: { amount: string; answer: (refused?: boolean) => void }[] = [];
+			let answerTheList!: (said: GetShoppingListOutput) => void;
+			const { kamosu } = scalable({
+				get_shopping_list: () => new Promise((resolve) => (answerTheList = resolve)),
+				get_recipe: ({ wanted_yield }) => {
+					if (wanted_yield === undefined) return plain;
+					return new Promise((resolve) =>
+						waiting.push({
+							amount: wanted_yield?.amount ?? 'as written',
+							answer: (refused) =>
+								resolve(
+									refused
+										? { refuse: 'internal', message: 'Kamosu could not be reached.' }
+										: {
+												...plain,
+												versions: [{ ...plain.versions[0], scaled_to: wanted_yield }],
+											},
+								),
+						}),
+					);
+				},
+				set_reading: ({ line_index }) => ({
+					line_index,
+					reading: plain.versions[0].readings[line_index],
+					measured: null,
+				}),
+			});
+			/** Say that `line` holds another amount than Kamosu read. */
+			const correct = async (line: string, amount: string) => {
+				await fireEvent.click(await screen.findByText(line));
+				await fireEvent.input(screen.getByLabelText(/^Amount$/i), { target: { value: amount } });
+				await fireEvent.click(screen.getByRole('button', { name: /Save the Reading/i }));
+				await settled();
+			};
+			/** The oldest read at `amount` still waiting answers, or cannot. */
+			const land = async (amount: string, refused = false) => {
+				const next = () => waiting.findIndex((read) => read.amount === amount);
+				await vi.waitFor(() => expect(next()).toBeGreaterThanOrEqual(0));
+				waiting.splice(next(), 1)[0].answer(refused);
+				await settled();
+			};
+			const listAnswers = async (amount = '8') => {
+				await vi.waitFor(() => expect(answerTheList).toBeDefined());
+				const shopping_yield = { amount, noun: 'servings' };
+				answerTheList({ chosen: [{ ...listedAtEight.chosen[0], shopping_yield }], rows: [] });
+				await settled();
+			};
+			const told = () => toldTheList(kamosu);
+			return { land, listAnswers, told, correct };
+		}
+
+		it('stands, and the list takes it, when the list’s own read lands last', async () => {
+			const { land, listAnswers, told } = holdingEveryRead();
+			await choose('Triple 12 servings');
+			await listAnswers();
+			await land('12');
+			await land('8');
+			expect(screen.getByText('Amounts for 12 servings')).toBeInTheDocument();
+			expect(told()).toEqual([twelve]);
+		});
+
+		it('stands when it was chosen while the list’s amount was being read', async () => {
+			const { land, listAnswers, told } = holdingEveryRead();
+			await listAnswers();
+			await choose('Triple 12 servings');
+			await land('12');
+			await land('8');
+			expect(screen.getByText('Amounts for 12 servings')).toBeInTheDocument();
+			expect(told()).toEqual([twelve]);
+		});
+
+		it('stands, and nothing says otherwise, when the list’s amount could not be read', async () => {
+			const { land, listAnswers } = holdingEveryRead();
+			await choose('Triple 12 servings');
+			await listAnswers();
+			await land('12');
+			await land('8', true);
+			expect(screen.getByText('Amounts for 12 servings')).toBeInTheDocument();
+			expect(screen.queryByText('Scaling needs Kamosu to be reachable.')).toBeNull();
+		});
+
+		it.each([
+			['before', ['12', '8']],
+			['after', ['8', '12']],
+		])(
+			'leaves the page at the list’s amount, saying so, when it failed %s that was read',
+			async (_, order) => {
+				const { land, listAnswers, told } = holdingEveryRead();
+				await choose('Triple 12 servings');
+				await listAnswers();
+				for (const amount of order) await land(amount, amount === '12');
+				expect(screen.getByText('Amounts for 8 servings')).toBeInTheDocument();
+				expect(screen.getByText('Scaling needs Kamosu to be reachable.')).toBeInTheDocument();
+				expect(told()).toEqual([]);
+			},
+		);
+
+		it('stands when the page was being read again at the amount before it', async () => {
+			const { land, listAnswers, told } = holdingEveryRead();
+			await listAnswers();
+			await land('8');
+			expect(screen.getByText('Amounts for 8 servings')).toBeInTheDocument();
+			answeredOtherwise('get_recipe');
+			await settled();
+			await choose('Triple 12 servings');
+			await land('12');
+			await land('8');
+			// What had changed is read again, at the amount chosen.
+			await land('12');
+			expect(screen.getByText('Amounts for 12 servings')).toBeInTheDocument();
+			expect(told()).toEqual([twelve]);
+		});
+
+		it('leaves the page at the list’s amount, saying so, when it failed before the list answered', async () => {
+			const { land, listAnswers, told } = holdingEveryRead();
+			await choose('Triple 12 servings');
+			await land('12', true);
+			await listAnswers();
+			await land('8');
+			expect(screen.getByText('Amounts for 8 servings')).toBeInTheDocument();
+			expect(screen.getByText('Scaling needs Kamosu to be reachable.')).toBeInTheDocument();
+			expect(told()).toEqual([]);
+		});
+
+		it('stands, and nothing says otherwise, when an earlier choice fails after it', async () => {
+			const { land, listAnswers, told } = holdingEveryRead();
+			await listAnswers();
+			await land('8');
+			await choose('Triple 12 servings');
+			await fireEvent.click(screen.getByRole('radio', { name: 'As written 4 servings' }));
+			await land('as written');
+			await land('12', true);
+			expect(screen.getByText('Amounts for 4 servings')).toBeInTheDocument();
+			expect(screen.queryByText('Scaling needs Kamosu to be reachable.')).toBeNull();
+			expect(told()).toEqual([{ branch_id: 'mine', shopping_yield: null }]);
+		});
+
+		it('leaves the page at the list’s newest amount where nothing was chosen', async () => {
+			const { land, listAnswers } = holdingEveryRead();
+			await listAnswers();
+			answeredOtherwise('get_recipe');
+			await settled();
+			await listAnswers('6');
+			await land('8');
+			await land('6');
+			expect(screen.getByText('Amounts for 6 servings')).toBeInTheDocument();
+		});
+
+		it('says scaling failed no longer than the page’s own reads do', async () => {
+			const { land, listAnswers, correct } = holdingEveryRead();
+			await listAnswers();
+			await land('8');
+			await correct('1.4 kg whole chicken', '1500');
+			await correct('3 tbsp Ketchup', '5');
+			await land('8', true);
+			expect(screen.getByText('Scaling needs Kamosu to be reachable.')).toBeInTheDocument();
+			await land('8');
+			expect(screen.queryByText('Scaling needs Kamosu to be reachable.')).toBeNull();
 		});
 	});
 
