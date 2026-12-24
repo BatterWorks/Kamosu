@@ -19,10 +19,10 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, render, screen, fireEvent, within } from '@testing-library/svelte';
 import { tick, type ComponentProps } from 'svelte';
 import userEvent from '@testing-library/user-event';
-import { standIn, type Answers } from '#lib/api/stand-in.js';
+import { standIn, type Answered, type Answers } from '#lib/api/stand-in.js';
 import { realFiles } from '#lib/api/files.js';
 import { OperationError } from '#lib/api/client.js';
-import type { DivergenceOutput, GetRecipeOutput } from '#lib/api/catalogue.js';
+import type { DivergenceOutput, GetRecipeOutput, GetThreadOutput } from '#lib/api/catalogue.js';
 import RecipeTestHarness from './RecipeTestHarness.svelte';
 import MoreSheet from './MoreSheet.svelte';
 import { went } from '../../../testing/navigation';
@@ -547,6 +547,86 @@ describe('a Divergence', () => {
 		expect(await screen.findByText(/Tap another version to read it/)).toBeInTheDocument();
 		expect(onClassic.kamosu.calls.map((call) => call.operation)).not.toContain('divergence');
 		expect(screen.getByRole('link', { name: /Classic/ })).toHaveTextContent('your Cookbook');
+	});
+
+	describe('a comparison that answers after the page moved to another recipe (#926)', () => {
+		/** Your own *Lemon tart*, a recipe with no other version. */
+		function lemonTart(): GetRecipeOutput {
+			const mine = forked().get_recipe as GetRecipeOutput;
+			return {
+				...mine,
+				branch_id: 'another',
+				versions: mine.versions.map((version) => ({
+					...version,
+					content: { ...version.content, title: 'Lemon tart' },
+				})),
+			};
+		}
+
+		/**
+		 * Marc's version opened, then *Lemon tart* before its comparison has
+		 * arrived. `letItArrive` answers that one; any asked for after it is
+		 * answered at once.
+		 */
+		async function onToTheTart() {
+			let asks = 0;
+			let arrive!: (said: Answered<'divergence'>) => void;
+			const held = new Promise<Answered<'divergence'>>((resolve) => (arrive = resolve));
+			const thread = forked().get_thread as GetThreadOutput;
+			const { kamosu, goTo } = renderRecipe(
+				onTheirs({
+					get_recipe: ({ branch_id }) => (branch_id === 'another' ? lemonTart() : marcsRecipe()),
+					get_thread: ({ branch_id }) =>
+						branch_id === 'another'
+							? {
+									...thread,
+									branches: [{ ...MINE_IN_THREAD, branch_id: 'another' }],
+									versions: [occurrenceOf('another', 1, 'v_tart', null)],
+								}
+							: thread,
+					divergence: () => (asks++ === 0 ? held : divergence()),
+				}),
+				'theirs',
+			);
+			await vi.waitFor(() =>
+				expect(kamosu.calls.map((call) => call.operation)).toContain('divergence'),
+			);
+			await goTo('another');
+			await screen.findByRole('heading', { name: 'Lemon tart' });
+
+			const letItArrive = async (said: Answered<'divergence'>) => {
+				arrive(said);
+				// Time for the page to do what it would with it.
+				await new Promise((resolve) => setTimeout(resolve, 0));
+				await tick();
+			};
+			return { goTo, letItArrive };
+		}
+
+		it('leaves the recipe you went to as it is, its marks and edit screen too', async () => {
+			const { letItArrive } = await onToTheTart();
+
+			await letItArrive(divergence());
+
+			expect(screen.getByRole('heading', { name: 'Lemon tart' })).toBeInTheDocument();
+			expect(screen.queryByRole('heading', { name: 'Korean Fried Chicken' })).toBeNull();
+			expect(screen.queryByText(/you and Chez Marc don’t share/)).toBeNull();
+			await fireEvent.click(await inMore('Edit this recipe'));
+			expect(await screen.findByDisplayValue('Lemon tart')).toBeInTheDocument();
+			expect(screen.queryByDisplayValue('Korean Fried Chicken')).toBeNull();
+		});
+
+		it('keeps the marks of the version you went to when the late one is a refusal', async () => {
+			// Back on Marc's version, its second comparison is drawn before the
+			// first one is refused.
+			const { goTo, letItArrive } = await onToTheTart();
+			await goTo('theirs');
+			await compared();
+
+			await letItArrive({ refuse: 'not_found' });
+
+			expect(screen.getByText(/you and Chez Marc don’t share/)).toBeInTheDocument();
+		});
 	});
 
 	it('marks nothing where you have no version of your own to compare with', async () => {
