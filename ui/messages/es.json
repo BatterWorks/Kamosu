@@ -986,6 +986,7 @@
   "report_unreadable_pasted_text": "Tu texto",
   "report_unreadable_pdf": "Tu PDF",
   "report_unknown_units": [{"declarations": ["input count", "input titles", "local countPlural = count: plural"], "selectors": ["countPlural"], "match": {"countPlural=one": "{count} línea de ingredientes usa una unidad que Kamosu no conoce y conserva la palabra de la antigua app: {titles}.", "countPlural=other": "{count} líneas de ingredientes usan una unidad que Kamosu no conoce y conservan la palabra de la antigua app: {titles}."}}],
+  "report_long_tags": [{"declarations": ["input count", "input most", "input titles", "local countPlural = count: plural"], "selectors": ["countPlural"], "match": {"countPlural=one": "{count} etiqueta de más de {most} caracteres no llegó con {titles}.", "countPlural=other": "{count} etiquetas de más de {most} caracteres no llegaron con {titles}."}}],
   "report_unreadable_photos": "{title} llegó sin su foto, que no se pudo leer.",
   "report_unreadable_picture": "Tu imagen",
   "report_unreadable_unnamed": "Una receta",

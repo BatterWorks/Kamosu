@@ -46,6 +46,7 @@
 	import ListRow from '#lib/ListRow.svelte';
 	import SheetFrame from '#lib/SheetFrame.svelte';
 	import { useKamosu } from '#lib/kamosu.js';
+	import { longest } from '#lib/longest.js';
 	import { OperationError } from '#lib/api/client.js';
 	import {
 		byWord,
@@ -305,6 +306,7 @@
 							id="{uid}-name"
 							data-sheet-focus
 							bind:value={typed}
+							maxlength={longest('rename_tag', 'name')}
 							class="mt-1 min-h-12 w-full rounded-sm border border-accent bg-card px-2 font-display text-title font-semibold text-ink"
 						/>
 						<p class="mt-2 text-read text-ink">
@@ -382,6 +384,7 @@
 								<input
 									id="{uid}-added"
 									bind:value={added}
+									maxlength={longest('rename_tag', 'name')}
 									class="min-h-12 min-w-0 flex-1 rounded-sm border border-rule bg-card px-2 text-body text-ink"
 								/>
 								<button type="submit" class="second-button" disabled={busy}>

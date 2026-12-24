@@ -109,6 +109,7 @@ pub use sharing::*;
 pub use sheets::*;
 use shelves::*;
 pub use shopping_list::Holds;
+pub use tags::LONGEST_TAG_NAME;
 use tags::*;
 use translation::*;
 

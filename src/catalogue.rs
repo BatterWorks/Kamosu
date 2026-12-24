@@ -2027,7 +2027,7 @@ pub static OPERATIONS: LazyLock<Vec<Operation>> = LazyLock::new(|| {
             add_only_key: false,
             in_demo: InDemo::Refused,
             job_lane: JobLane::ByCaller,
-            input_schema: json!({ "type": "object", "properties": { "language": { "enum": ["en", "fr", "es", "nl"] }, "name": { "type": "string" }, "kitchen_id": ignored_kitchen_id(), "cookbook_id": landing_cookbook_id() }, "required": ["language", "name"], "additionalProperties": false }),
+            input_schema: json!({ "type": "object", "properties": { "language": { "enum": ["en", "fr", "es", "nl"] }, "name": tag_name(), "kitchen_id": ignored_kitchen_id(), "cookbook_id": landing_cookbook_id() }, "required": ["language", "name"], "additionalProperties": false }),
             output_schema: tag_schema(),
             handler: crate::operations::create_tag,
         },
@@ -2075,7 +2075,7 @@ pub static OPERATIONS: LazyLock<Vec<Operation>> = LazyLock::new(|| {
             add_only_key: false,
             in_demo: InDemo::Refused,
             job_lane: JobLane::ByCaller,
-            input_schema: json!({ "type": "object", "properties": { "tag_id": { "type": "string" }, "language": { "enum": ["en", "fr", "es", "nl"] }, "name": { "type": "string" } }, "required": ["tag_id", "language", "name"], "additionalProperties": false }),
+            input_schema: json!({ "type": "object", "properties": { "tag_id": { "type": "string" }, "language": { "enum": ["en", "fr", "es", "nl"] }, "name": tag_name() }, "required": ["tag_id", "language", "name"], "additionalProperties": false }),
             output_schema: tag_schema(),
             handler: crate::operations::rename_tag,
         },
@@ -7509,6 +7509,11 @@ fn as_operator() -> Value {
     })
 }
 
+/// The name a caller gives a Tag, held to a length (#956).
+fn tag_name() -> Value {
+    json!({ "type": "string", "maxLength": crate::core::LONGEST_TAG_NAME })
+}
+
 /// The Cookbook a create or an Import lands in, where it is not the caller's
 /// own (#302).
 fn landing_cookbook_id() -> Value {
@@ -8055,7 +8060,9 @@ fn import_report_schema() -> Value {
                                  for, each kept on its line as the app's own word; \
                                  `meal_plan_timeline` are entries the app wrote on the \
                                  recipe's timeline from its meal plan, which say it was \
-                                 planned rather than cooked.",
+                                 planned rather than cooked; \
+                                 `long_tags` are tags with no name as short as create_tag \
+                                 takes, which this import did not file the recipe under.",
                 "items": {
                     "type": "object",
                     "properties": {
@@ -8067,7 +8074,7 @@ fn import_report_schema() -> Value {
                                 "site_icon", "extra_photos", "unreadable_photos",
                                 "attached_files", "ratings", "favourites", "comments",
                                 "photos_not_downloaded", "nutrition", "unknown_units",
-                                "meal_plan_timeline"
+                                "meal_plan_timeline", "long_tags"
                             ],
                         },
                         "count": { "type": "integer" },

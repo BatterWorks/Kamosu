@@ -1425,6 +1425,7 @@ describe('the settings screen', () => {
 		expect(sheet.getByText('The new name shows on all 12 recipes at once.')).toBeInTheDocument();
 		const field = sheet.getByRole('textbox', { name: 'Tag name' });
 		expect(field).toHaveValue('dessert');
+		expect(field).toHaveAttribute('maxlength', '200');
 		await fireEvent.input(field, { target: { value: 'desserts' } });
 		await fireEvent.click(sheet.getByRole('button', { name: 'Save the name' }));
 
@@ -1506,9 +1507,9 @@ describe('the settings screen', () => {
 		});
 
 		const sheet = within(await openTag(/mijoté/));
-		await fireEvent.input(sheet.getByRole('textbox', { name: 'Name it in Spanish' }), {
-			target: { value: 'guisado' },
-		});
+		const field = sheet.getByRole('textbox', { name: 'Name it in Spanish' });
+		expect(field).toHaveAttribute('maxlength', '200');
+		await fireEvent.input(field, { target: { value: 'guisado' } });
 		await fireEvent.click(sheet.getByRole('button', { name: 'Add the name' }));
 
 		expect(kamosu.calls).toContainEqual({

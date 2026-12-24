@@ -126,6 +126,17 @@ describe('a recipe’s tags', () => {
 		expect(asked).not.toContain('save_recipe_version');
 	});
 
+	it('stops at the longest name a tag takes (#956)', async () => {
+		draw([], { list_tags: { tags: [] } });
+
+		await fireEvent.click(screen.getByRole('button', { name: 'Add a tag' }));
+
+		expect(await screen.findByPlaceholderText('Search tags, or type a new one')).toHaveAttribute(
+			'maxlength',
+			'200',
+		);
+	});
+
 	it('does not offer to make a word the Cookbook already holds in another Language', async () => {
 		// A Cookbook holding *goûter* in French must not be given a second one
 		// when somebody types it while reading English (ADR 0006).

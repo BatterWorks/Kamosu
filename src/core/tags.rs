@@ -3,6 +3,21 @@
 
 use super::*;
 
+/// The most characters a Tag's name may hold (#956). A Tag is "weeknight" or
+/// "too spicy", far short of this. Its name is stored whole, sent back with
+/// every list of Tags, and folded while the database is held, so without a
+/// limit one name held up everybody else. The Catalogue declares it on every
+/// Operation that names a Tag, and [`tag_name_fits`] holds what arrives in a
+/// file to the same.
+pub const LONGEST_TAG_NAME: usize = 200;
+
+/// Whether a Tag's name from an Import or a Bundle is one Kamosu keeps. A
+/// longer one is left out and the recipe lands without it: cut short, it would
+/// file the recipe under a word nobody wrote.
+pub(super) fn tag_name_fits(name: &str) -> bool {
+    name.chars().count() <= LONGEST_TAG_NAME
+}
+
 impl Core {
     /// Create a Tag in the caller's own Cookbook, named in one Language. Tags
     /// belong to the Cookbook, with its recipes (#131, question 3), so any of
@@ -366,6 +381,10 @@ pub(super) fn tag_id_for_word(
 /// Language it arrived in. `None` when there is no name to file by. A Bundle's
 /// tags, a Crouton library's (#128), and a Branch copied from another
 /// Cookbook's all land through here.
+///
+/// A name from outside this instance is held to [`tag_name_fits`] before it
+/// comes here. One already stored here is not, so a copy keeps every Tag of
+/// the recipe it was made from.
 pub(super) fn arriving_tag(
     conn: &rusqlite::Connection,
     cookbook_id: &str,

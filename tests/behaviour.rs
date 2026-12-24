@@ -42160,6 +42160,43 @@ async fn a_bundle_carries_every_name_a_food_has_in_a_language() {
     );
 }
 
+/// A carried Tag's name past what `create_tag` takes is left out. Its other
+/// names still file the recipe, and only a Tag with none left is counted in
+/// the Report, its recipe landing without it (#956).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_bundles_over_long_tag_is_left_out_and_its_recipe_still_lands() {
+    let there = support::spawn_app();
+    let (_, sender) = someone(&there, "Stéphane");
+    let tart = written(&there, &sender, "Tarte aux pommes");
+    let over = "é".repeat(201);
+    let bundle = with_sidecar(&bundle_of(&there, &sender, &tart), |sidecar| {
+        sidecar["branches"][0]["tags"] = json!([
+            { "names": { "en": over } },
+            { "names": { "en": "Baking", "fr": over } },
+        ]);
+    });
+
+    let here = support::spawn_app();
+    let key = a_receiver(&here);
+    let report = receive(&here, &key, &bundle);
+    let landed = landed_as(&report, &tart);
+    let (_, listed) = here.post_op("list_tags", Some(&key), "{}");
+    let tags = listed["result"]["tags"].as_array().unwrap();
+    assert_eq!(tags.len(), 1, "{listed}");
+    assert_eq!(
+        tags[0]["names"],
+        json!([{ "language": "en", "name": "Baking" }])
+    );
+    assert_eq!(tags[0]["own_recipes"], json!(1));
+    assert_eq!(
+        report["left_out"],
+        json!([{
+            "foreign_id": tart, "branch_id": landed, "title": "Tarte aux pommes",
+            "what": "long_tags", "count": 1,
+        }])
+    );
+}
+
 /// A Bundle sent as its own bytes rather than base64 inside the body (#93).
 ///
 /// This is the way a browser sends one: `import_crouton` already took the pair
@@ -42666,6 +42703,42 @@ mod crouton {
         assert!(
             arrived_titled(&report, "DAL").get("tags").is_none(),
             "{report}"
+        );
+    }
+
+    /// A Tag's name past what `create_tag` takes is left out and named in the
+    /// Report, and the recipe lands with its other Tags (#956).
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn an_over_long_tag_is_left_out_and_its_recipe_still_lands() {
+        let app = support::spawn_app();
+        let (_, key) = a_person(&app);
+        let (fits, over) = ("é".repeat(200), "é".repeat(201));
+
+        let report = import_crouton(
+            &app,
+            &key,
+            &an_export(&[(
+                "Dal.crumb",
+                crumb(json!({
+                    "uuid": "DAL", "name": "Dal",
+                    "tags": [
+                        { "uuid": "A9179A12-0001", "name": "Vegan" },
+                        { "uuid": "A9179A12-0002", "name": over },
+                        { "uuid": "A9179A12-0003", "name": fits },
+                    ],
+                })),
+            )]),
+        );
+
+        let dal = branch_of(&report, "DAL");
+        assert_eq!(tag_names(&app, &key, &dal), ["Vegan", fits.as_str()]);
+        assert_eq!(cookbook_tags(&app, &key).len(), 2);
+        assert_eq!(
+            report["left_out"],
+            json!([{
+                "foreign_id": "DAL", "branch_id": dal, "title": "Dal",
+                "what": "long_tags", "count": 1,
+            }])
         );
     }
 
@@ -59287,6 +59360,98 @@ mod what_one_request_may_cost {
             "note",
             10_000,
         );
+    }
+
+    /// A Tag's name is stored whole and sent back with every list of Tags, and
+    /// folded while the database is held (#956).
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn an_over_long_tag_name_is_refused_at_both_doors() {
+        let app = support::spawn_app();
+        let (_, key) = someone(&app, "Stéphane");
+        let weeknight = tag_in(&app, &key, "en", "weeknight");
+
+        refused_at_both_doors(
+            &app,
+            &key,
+            "create_tag",
+            |name| json!({ "language": "en", "name": name }),
+            "name",
+            200,
+        );
+        refused_at_both_doors(
+            &app,
+            &key,
+            "rename_tag",
+            |name| json!({ "tag_id": weeknight, "language": "fr", "name": name }),
+            "name",
+            200,
+        );
+    }
+
+    /// A Tag stored before the limit is nobody's to lose: it is still read,
+    /// renamed, merged either way round and deleted (#956).
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_tag_stored_past_the_limit_can_still_be_tidied() {
+        let app = support::spawn_app();
+        let (_, key) = someone(&app, "Stéphane");
+        let tart = written(&app, &key, "Tarte aux pommes");
+        let long = "x".repeat(5_000);
+        let stored_long = |start: &str| -> String {
+            let tag_id = tag_in(&app, &key, "en", start);
+            let name = format!("{start}{long}");
+            app.core
+                .db()
+                .with_conn(|conn| {
+                    conn.execute(
+                        "UPDATE tag_names SET name = ?1, name_folded = ?1 WHERE tag_id = ?2",
+                        rusqlite::params![name, tag_id],
+                    )
+                    .unwrap();
+                    Ok(())
+                })
+                .unwrap();
+            file_under(&app, &key, &tart, &tag_id, true);
+            tag_id
+        };
+        let ok = |operation: &str, input: Value| -> Value {
+            let (status, answered) = app.post_op(operation, Some(&key), &input.to_string());
+            assert_eq!(status, 200, "{operation}: {answered}");
+            answered["result"].clone()
+        };
+
+        let renamed = stored_long("a");
+        let listed = ok("list_tags", json!({}));
+        assert_eq!(listed["tags"][0]["name"], json!(format!("a{long}")));
+        // A copy made here keeps it, as it keeps every Tag of its recipe.
+        let copy = ok(
+            "start_variation",
+            json!({ "branch_id": tart, "name": "With almonds" }),
+        );
+        let read = ok("get_recipe", json!({ "branch_id": copy["branch_id"] }));
+        assert_eq!(read["tags"][0]["id"], json!(renamed), "{copy}");
+        let short = ok(
+            "rename_tag",
+            json!({ "tag_id": renamed, "language": "en", "name": "dessert" }),
+        );
+        assert_eq!(short["name"], json!("dessert"));
+
+        let merged = stored_long("b");
+        let kept = ok(
+            "merge_tags",
+            json!({ "keep_tag_id": renamed, "merge_tag_id": merged }),
+        );
+        assert_eq!(kept["name"], json!("dessert"));
+
+        let keeps = stored_long("c");
+        let kept = ok(
+            "merge_tags",
+            json!({ "keep_tag_id": keeps, "merge_tag_id": renamed }),
+        );
+        assert_eq!(kept["name"], json!(format!("c{long}")));
+        assert_eq!(kept["own_recipes"], json!(1));
+
+        ok("delete_tag", json!({ "tag_id": keeps }));
+        assert_eq!(ok("list_tags", json!({}))["tags"], json!([]));
     }
 }
 

@@ -7,6 +7,8 @@ describe('longest', () => {
 		expect(longest('plan_words', 'words')).toBe(2000);
 		expect(longest('set_planned_words', 'words')).toBe(2000);
 		expect(longest('edit_attempt', 'note')).toBe(10000);
+		expect(longest('create_tag', 'name')).toBe(200);
+		expect(longest('rename_tag', 'name')).toBe(200);
 	});
 
 	it('says nothing of a field with no limit', () => {

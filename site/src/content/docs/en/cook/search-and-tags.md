@@ -67,7 +67,7 @@ you have neither written nor cooked.
 A tag is your own word for a recipe, such as *weeknight* or *too spicy*. Open
 the recipe and scroll to **Tags**, then tap **Add a tag**. Tap a tag you
 already use, or type a new word and tick **Create the tag**, with your word.
-Tap **Done**.
+Tap **Done**. A tag holds up to 200 characters.
 
 ![Add a tag open on a recipe: the box Search tags, or type a new one, then Baking, Dessert, Drinks and the other tags with their counts, and Done](../pictures/search-and-tags/add-tag.png)
 
