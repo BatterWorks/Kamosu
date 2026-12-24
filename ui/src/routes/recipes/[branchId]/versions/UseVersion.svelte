@@ -25,7 +25,6 @@
 </script>
 
 <script lang="ts">
-	import { onDestroy } from 'svelte';
 	import { m } from '#lib/paraglide/messages.js';
 	import Refusal from '#lib/Refusal.svelte';
 	import SheetFrame from '#lib/SheetFrame.svelte';
@@ -33,6 +32,7 @@
 	import { OperationError } from '#lib/api/client.js';
 	import type { ChangedSinceOutput } from '#lib/api/catalogue.js';
 	import { joinedNames } from '#lib/cookbook.js';
+	import { stillOnThePage } from '../still-here';
 
 	interface Props {
 		act: Act;
@@ -59,8 +59,7 @@
 	let name = $state('');
 	let working = $state(false);
 	let refused = $state<string | null>(null);
-	let stillHere = true;
-	onDestroy(() => (stillHere = false));
+	const stillHere = stillOnThePage();
 
 	/** The recipe as it stands is what each sentence names. */
 	const title = $derived(compared.mine.content.title);
@@ -104,16 +103,16 @@
 		try {
 			if (act === 'back') {
 				await kamosu.putBackVersion(on);
-				onDone(on.branch_id, stillHere);
+				onDone(on.branch_id, stillHere());
 			} else if (act === 'variation') {
 				const started = await kamosu.startVariation({ ...on, name: name.trim() });
-				onDone(started.branch_id, stillHere);
+				onDone(started.branch_id, stillHere());
 			} else {
 				const kept = await kamosu.keepVersionAsCopy({
 					...on,
 					...(named ? { name: name.trim() } : {}),
 				});
-				onDone(kept.branch_id, stillHere);
+				onDone(kept.branch_id, stillHere());
 			}
 		} catch (error) {
 			if (!(error instanceof OperationError)) throw error;

@@ -87,8 +87,10 @@
 				language: offered,
 			});
 			became = landed.language;
-			answered = 'said';
-			if (branchId === asked) onSaid({ branch_id: landed.branch_id, language: landed.language });
+			// On a Copy, this recipe is still filed as it was.
+			answered = landed.branch_id === asked ? 'said' : 'left';
+			if (branchId !== asked) return;
+			onSaid({ branch_id: landed.branch_id, language: landed.language });
 		} catch (error) {
 			if (!(error instanceof OperationError)) throw error;
 			failed = error.message;

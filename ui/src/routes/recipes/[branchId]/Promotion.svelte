@@ -55,7 +55,7 @@
 	import { m } from '#lib/paraglide/messages.js';
 	import { useKamosu } from '#lib/kamosu.js';
 	import { OperationError } from '#lib/api/client.js';
-	import { goto } from '$app/navigation';
+	import type { SvelteSet } from 'svelte/reactivity';
 	import type { GetRecipeOutput, GetThreadOutput } from '#lib/api/catalogue.js';
 	import NeedsServer from '#lib/offline/NeedsServer.svelte';
 	import NoticeCard from '#lib/NoticeCard.svelte';
@@ -75,11 +75,20 @@
 		attempts: Attempt[];
 		/** This Branch's chain, which says what has already been kept. */
 		versions: GetRecipeOutput['versions'];
-		/** Re-read the recipe once a Version has joined it. */
-		promoted: () => void;
+		/**
+		 * The cookings kept on a Copy from this page. This Branch's chain does
+		 * not show them, and offered again they would start a second Copy. The
+		 * page holds them, since the offer goes while the edit screen is open.
+		 */
+		keptOnCopy: SvelteSet<string>;
+		/**
+		 * Kept, on this Branch or on the cook's own Copy. The page reads the
+		 * recipe again, or goes to the Copy, which this waits for.
+		 */
+		promoted: (landed: { branch_id: string }) => void | Promise<void>;
 	}
 
-	let { branchId, whose, attempts, versions, promoted }: Props = $props();
+	let { branchId, whose, attempts, versions, keptOnCopy, promoted }: Props = $props();
 
 	const kamosu = useKamosu();
 
@@ -120,6 +129,7 @@
 					attempt.as_cooked &&
 					!attempt.as_cooked.promotion_declined &&
 					!declinedHere.has(attempt.id) &&
+					!keptOnCopy.has(attempt.id) &&
 					!kept.has(attempt.as_cooked.version_id),
 			)
 			.sort((a, b) => b.created_at.localeCompare(a.created_at))
@@ -169,21 +179,21 @@
 	async function promote() {
 		if (!pending) return;
 		const asked = branchId;
+		const cooking = pending.id;
 		saving = true;
 		failed = undefined;
 		try {
 			const landed = await kamosu.promoteAsCooked({
-				attempt_id: pending.id,
+				attempt_id: cooking,
 				branch_id: asked,
 			});
+			if (landed.copied) keptOnCopy.add(cooking);
 			if (branchId !== asked) return;
-			if (landed.copied) {
-				await goto(`/recipes/${landed.branch_id}`);
-				return;
-			}
-			saved = true;
+			// Closed on a Copy too: another cooking may be the one offered now, and
+			// keeping it is a tap of its own.
 			opened = false;
-			promoted();
+			if (!landed.copied) saved = true;
+			await promoted(landed);
 		} catch (error) {
 			if (!(error instanceof OperationError)) throw error;
 			failed = demoRefusalOr(error, m.recipe_promote_failed());

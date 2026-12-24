@@ -27,6 +27,7 @@
 	import { planItFor } from '#lib/plan-where.js';
 	import type { Wanted, Written, YieldNouns } from '#lib/how-much.js';
 	import type { Where } from '#lib/plan-days.js';
+	import { stillOnThePage } from './still-here';
 
 	interface Props {
 		branchId: string;
@@ -36,15 +37,22 @@
 		nouns?: YieldNouns;
 		/**
 		 * Planned: where, at what, and the Planned Meal it made, which Undo
-		 * takes off again. Null where the write answered none.
+		 * takes off again. Null where the write answered none. `stillHere` is
+		 * false where this sheet was closed first (#946).
 		 */
-		onPlanned: (where: Where, wanted: Wanted, plannedMealId: string | null) => void;
+		onPlanned: (
+			where: Where,
+			wanted: Wanted,
+			plannedMealId: string | null,
+			stillHere: boolean,
+		) => void;
 		onClose: () => void;
 	}
 
 	let { branchId, title, written, nouns, onPlanned, onClose }: Props = $props();
 
 	const kamosu = useKamosu();
+	const stillHere = stillOnThePage();
 	const uid = $props.id();
 
 	let chosen = $state<Where | null>(null);
@@ -61,7 +69,7 @@
 				...chosen,
 				...(wanted ? { planned_yield: wanted } : {}),
 			});
-			onPlanned(chosen, wanted, answer.planned_meal?.planned_meal_id ?? null);
+			onPlanned(chosen, wanted, answer.planned_meal?.planned_meal_id ?? null, stillHere());
 		} catch (error: unknown) {
 			if (!(error instanceof OperationError)) throw error;
 			failed = true;

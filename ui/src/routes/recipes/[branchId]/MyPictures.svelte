@@ -10,15 +10,19 @@
 	import NeedsServer from '#lib/offline/NeedsServer.svelte';
 	import AttemptPhoto from '#lib/offline/AttemptPhoto.svelte';
 	import PhotoToRecipe, { type Offered } from '#lib/PhotoToRecipe.svelte';
-	import type { ComponentProps } from 'svelte';
+	import type { PromoteAttemptPhotographOutput } from '#lib/api/catalogue.js';
+	import { stillOnThePage } from './still-here';
 
 	interface Props {
 		branchId: string;
 		pictures: Offered[];
-		onPromoted: ComponentProps<typeof PhotoToRecipe>['onPromoted'];
+		/** `stillHere` is false where the row and its sheet had left the page first (#946). */
+		onPromoted: (landed: PromoteAttemptPhotographOutput, stillHere: boolean) => void;
 	}
 
 	let { branchId, pictures, onPromoted }: Props = $props();
+
+	const stillHere = stillOnThePage();
 
 	/** The recipe a picture is being put on, while the sheet is open. */
 	let promotingOn = $state<string | undefined>(undefined);
@@ -51,7 +55,7 @@
 		{pictures}
 		onPromoted={(landed) => {
 			// Not told to the page once it is on another recipe (#935).
-			if (promotingOn === branchId) onPromoted(landed);
+			if (promotingOn === branchId) onPromoted(landed, stillHere());
 			promotingOn = undefined;
 		}}
 		onClose={() => (promotingOn = undefined)}

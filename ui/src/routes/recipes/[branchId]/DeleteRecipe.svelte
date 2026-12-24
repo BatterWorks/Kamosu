@@ -37,9 +37,14 @@
 		title: string;
 		/** How many times the household cooked it, across the whole Lineage. */
 		cookings: number;
+		/**
+		 * Asked once it is deleted: whether the cook goes to the library. Not
+		 * from the edit screen, or another screen of the recipe (#946).
+		 */
+		mayLeave: () => boolean;
 	}
 
-	let { branchId, title, cookings }: Props = $props();
+	let { branchId, title, cookings, mayLeave }: Props = $props();
 
 	const kamosu = useKamosu();
 
@@ -101,6 +106,7 @@
 			await kamosu.deleteRecipe({ branch_id: asked });
 			// The cook has gone to another recipe, which is still there to read.
 			if (branchId !== asked) return;
+			if (!mayLeave()) return;
 			await goto('/recipes', { replace: true });
 		} catch (error: unknown) {
 			if (!(error instanceof OperationError)) throw error;
