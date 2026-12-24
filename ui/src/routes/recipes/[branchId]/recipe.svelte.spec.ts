@@ -22,6 +22,7 @@ import userEvent from '@testing-library/user-event';
 import { standIn, type Answered, type Answers } from '#lib/api/stand-in.js';
 import { realFiles } from '#lib/api/files.js';
 import { OperationError, readEnvelope } from '#lib/api/client.js';
+import { refreshed } from '#lib/offline/device.svelte.js';
 import { KEPT_HEADER } from '#lib/offline/reads.js';
 import type { DivergenceOutput, GetRecipeOutput, GetThreadOutput } from '#lib/api/catalogue.js';
 import RecipeTestHarness from './RecipeTestHarness.svelte';
@@ -5375,5 +5376,104 @@ describe('a recipe just added from a web page (#650)', () => {
 		// Recipes, once, says the recipe was taken out.
 		expect(takeTakenOut()).toBe(true);
 		expect(takeTakenOut()).toBe(false);
+	});
+});
+
+describe('a recipe that could not be read (#929)', () => {
+	it('leaves that behind when the cook goes back to one that can', async () => {
+		const mine = forked().get_recipe as GetRecipeOutput;
+		const { goTo } = renderRecipe({
+			...forked(),
+			get_recipe: ({ branch_id }) => (branch_id === 'another' ? { refuse: 'not_found' } : mine),
+		});
+		await screen.findByRole('heading', { name: 'Korean Fried Chicken' });
+
+		await goTo('another');
+		expect(await screen.findByRole('alert')).toHaveTextContent('This recipe could not be read.');
+		expect(screen.queryByRole('heading', { name: 'Korean Fried Chicken' })).toBeNull();
+
+		await goTo('mine');
+		expect(
+			await screen.findByRole('heading', { name: 'Korean Fried Chicken' }),
+		).toBeInTheDocument();
+		expect(screen.queryByRole('alert')).toBeNull();
+	});
+
+	it('shows the recipe once a later read of it succeeds', async () => {
+		const mine = forked().get_recipe as GetRecipeOutput;
+		let there = false;
+		renderRecipe({
+			...forked(),
+			get_recipe: () => (there ? mine : { refuse: 'not_found' }),
+		});
+		expect(await screen.findByRole('alert')).toHaveTextContent('This recipe could not be read.');
+
+		// The service worker says the server's answer has changed since.
+		there = true;
+		refreshed.set('get_recipe', (refreshed.get('get_recipe') ?? 0) + 1);
+
+		expect(
+			await screen.findByRole('heading', { name: 'Korean Fried Chicken' }),
+		).toBeInTheDocument();
+		expect(screen.queryByRole('alert')).toBeNull();
+	});
+
+	it('draws nothing of the last recipe on the way from it to a third', async () => {
+		// The page still holds the first recipe. Drawn under the third one's
+		// address, its acts would be done on the third.
+		const mine = forked().get_recipe as GetRecipeOutput;
+		const { goTo } = renderRecipe({
+			...forked(),
+			get_recipe: ({ branch_id }) =>
+				branch_id === 'mine'
+					? mine
+					: branch_id === 'another'
+						? { refuse: 'not_found' }
+						: new Promise<Answered<'get_recipe'>>(() => {}),
+		});
+		await screen.findByRole('heading', { name: 'Korean Fried Chicken' });
+		await goTo('another');
+		await screen.findByRole('alert');
+
+		await goTo('theirs');
+		await tick();
+		expect(screen.queryByRole('alert')).toBeNull();
+		expect(screen.getByText('Loading…')).toBeInTheDocument();
+		expect(screen.queryByRole('heading', { name: 'Korean Fried Chicken' })).toBeNull();
+		expect(screen.queryByRole('button', { name: 'More' })).toBeNull();
+	});
+
+	it('keeps More closed once the cook is back from it', async () => {
+		const mine = forked().get_recipe as GetRecipeOutput;
+		const { goTo } = renderRecipe({
+			...forked(),
+			get_recipe: ({ branch_id }) => (branch_id === 'another' ? { refuse: 'not_found' } : mine),
+		});
+		await inMore('Edit this recipe');
+		await goTo('another');
+		await screen.findByRole('alert');
+
+		await goTo('mine');
+		await screen.findByRole('heading', { name: 'Korean Fried Chicken' });
+		expect(screen.queryByRole('dialog', { name: 'More for this recipe' })).toBeNull();
+	});
+
+	it('goes on saying so while the recipe is read but its versions are not', async () => {
+		const mine = forked().get_recipe as GetRecipeOutput;
+		let there = false;
+		const { kamosu } = renderRecipe({
+			...forked(),
+			get_recipe: () => (there ? mine : { refuse: 'not_found' }),
+			get_thread: () => new Promise<Answered<'get_thread'>>(() => {}),
+		});
+		await screen.findByRole('alert');
+
+		there = true;
+		refreshed.set('get_recipe', (refreshed.get('get_recipe') ?? 0) + 1);
+		await vi.waitFor(() =>
+			expect(kamosu.calls.map((call) => call.operation)).toContain('get_thread'),
+		);
+		await tick();
+		expect(screen.getByRole('alert')).toHaveTextContent('This recipe could not be read.');
 	});
 });
