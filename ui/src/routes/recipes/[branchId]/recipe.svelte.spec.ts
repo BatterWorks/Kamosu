@@ -21,7 +21,8 @@ import { tick, type ComponentProps } from 'svelte';
 import userEvent from '@testing-library/user-event';
 import { standIn, type Answered, type Answers } from '#lib/api/stand-in.js';
 import { realFiles } from '#lib/api/files.js';
-import { OperationError } from '#lib/api/client.js';
+import { OperationError, readEnvelope } from '#lib/api/client.js';
+import { KEPT_HEADER } from '#lib/offline/reads.js';
 import type { DivergenceOutput, GetRecipeOutput, GetThreadOutput } from '#lib/api/catalogue.js';
 import RecipeTestHarness from './RecipeTestHarness.svelte';
 import MoreSheet from './MoreSheet.svelte';
@@ -788,6 +789,405 @@ describe('a Divergence', () => {
 			'1 Tbsp rice vinegar',
 		]);
 		expect(input.change_note).toBe('Took ¾ cup potato starch from Chez Marc.');
+	});
+
+	/**
+	 * The comparison once your ingredients read as `texts`, saved as `head`:
+	 * his list stays as it is, and each of his lines yours holds pairs as the same.
+	 */
+	function nowMine(texts: string[], head: string): DivergenceOutput {
+		// Its own copy: the fixtures' lines are shared with every other answer.
+		const answer = structuredClone(divergence()) as unknown as DivergenceOutput;
+		const row = (mine: number | null, theirs: number | null, state: string, place: number) => ({
+			kind: 'ingredient',
+			state,
+			from_branch_point: theirs !== 2,
+			place: { mine: place, theirs: place },
+			mine: mine === null ? null : line(texts[mine]!, mine),
+			theirs: theirs === null ? null : line(THEIR_INGREDIENTS[theirs]!.text, theirs),
+		});
+		const rows = texts.map((text, index) => {
+			const same = THEIR_INGREDIENTS.findIndex((each) => each.text === text);
+			if (same >= 0) return row(index, same, 'same', index);
+			return /starch/.test(text)
+				? row(index, 0, 'changed', index)
+				: row(index, null, 'only-mine', index);
+		});
+		THEIR_INGREDIENTS.forEach((_, index) => {
+			if (!rows.some((each) => each.theirs?.index === index))
+				rows.push(row(null, index, 'only-theirs', rows.length));
+		});
+		answer.ingredients = rows as DivergenceOutput['ingredients'];
+		answer.mine.head_version_id = head;
+		answer.mine.content.ingredients = texts.map((text) => ({ kind: 'ingredient', text }));
+		answer.mine.readings = texts.map(() => null);
+		answer.mine.measured.ingredients = texts.map(() => null);
+		return answer;
+	}
+	/** Tap one of his lines and carry it across. */
+	async function carryOver(text: string, act: RegExp = /Write this into mine/i) {
+		await fireEvent.click(await screen.findByText(text));
+		await fireEvent.click(screen.getByRole('button', { name: act }));
+	}
+	/** Open the save sheet and save. */
+	async function saveCarried() {
+		await fireEvent.click(screen.getByRole('button', { name: 'Save a Version' }));
+		const sheet = within(await screen.findByRole('dialog', { name: 'Save a Version' }));
+		await fireEvent.click(sheet.getByRole('button', { name: 'Save a Version' }));
+	}
+	type Sent = { change_note?: string; base_version_id?: string; ingredients: { text: string }[] };
+	const sent = (kamosu: ReturnType<typeof standIn>) =>
+		kamosu.calls
+			.filter((call) => call.operation === 'save_recipe_version')
+			.map((call) => call.input as Sent);
+	const texts = (input: Sent | undefined) => input?.ingredients.map((each) => each.text);
+	/** A recipe that is really saved: each save becomes the comparison's `mine`. */
+	function savedForReal() {
+		let mine = MY_INGREDIENTS.map((each) => each.text);
+		let saves = 0;
+		return {
+			/** A save made on another device. */
+			elsewhere(to: string[]) {
+				mine = to;
+				saves += 1;
+			},
+			answers: {
+				divergence: () => nowMine(mine, saves === 0 ? 'v_mine' : `v_mine_${saves}`),
+				save_recipe_version: (input) => {
+					mine = input.ingredients!.map((each) => each.text);
+					saves += 1;
+					return {
+						...(SAVED_ONTO_MINE.save_recipe_version as object),
+						version_id: `v_mine_${saves}`,
+					} as never;
+				},
+			} as Answers,
+		};
+	}
+	const STARCH = '1 cup potato starch (or corn starch)';
+	const CHANGED = /One of the two recipes changed, so nothing is saved yet/;
+
+	it('keeps the line the first save carried when a second is saved (#928)', async () => {
+		const { answers } = savedForReal();
+		const { kamosu } = renderRecipe(onTheirs(answers), 'theirs');
+		await compared();
+
+		await carryOver('¾ cup potato starch');
+		await saveCarried();
+		await screen.findByText(/Those lines are part of your recipe now/);
+
+		// The marks follow: his starch is yours now, so it is not one of them.
+		await vi.waitFor(() =>
+			expect(screen.getByText('¾ cup potato starch').closest('li')).not.toHaveTextContent(
+				/yours|Marc/i,
+			),
+		);
+		await carryOver('1 tsp gochugaru');
+		await saveCarried();
+		await vi.waitFor(() => expect(sent(kamosu)).toHaveLength(2));
+
+		expect(texts(sent(kamosu)[1])).toEqual([
+			'¾ cup potato starch',
+			'¼ cup honey',
+			'¼ cup brown sugar',
+			'1 Tbsp rice vinegar',
+			'1 tsp gochugaru',
+		]);
+	});
+
+	it('leaves a change made elsewhere in your recipe, and saves the chosen line onto it (#928)', async () => {
+		const real = savedForReal();
+		const { kamosu } = renderRecipe(onTheirs(real.answers), 'theirs');
+		await compared();
+		await carryOver('1 tsp gochugaru');
+
+		// Another device adds a line above, takes one out, and rewords a third.
+		real.elsewhere([
+			'2 cloves garlic',
+			'2 cups potato starch',
+			'¼ cup honey',
+			'1 Tbsp rice vinegar',
+		]);
+		await saveCarried();
+		await screen.findByText(/Those lines are part of your recipe now/);
+
+		expect(sent(kamosu)).toHaveLength(1);
+		expect(texts(sent(kamosu)[0])).toEqual([
+			'2 cloves garlic',
+			'2 cups potato starch',
+			'¼ cup honey',
+			'1 Tbsp rice vinegar',
+			'1 tsp gochugaru',
+		]);
+		// Saved from the Version it was built on, so it folds into no other's.
+		expect(sent(kamosu)[0]?.base_version_id).toBe('v_mine_1');
+	});
+
+	it('asks before replacing a line of yours that changed elsewhere (#928)', async () => {
+		const real = savedForReal();
+		const { kamosu } = renderRecipe(onTheirs(real.answers), 'theirs');
+		await compared();
+		await carryOver('¾ cup potato starch');
+		await carryOver('1 tsp gochugaru');
+
+		real.elsewhere(['2 cups potato starch', '¼ cup honey']);
+		await saveCarried();
+
+		expect(await screen.findByRole('alert')).toHaveTextContent(CHANGED);
+		expect(sent(kamosu)).toHaveLength(0);
+		// What it would replace is on the page, and both lines are still chosen.
+		expect(screen.getByText('2 cups potato starch')).toBeInTheDocument();
+		expect(screen.getByText(/2 lines from Chez Marc/)).toBeInTheDocument();
+
+		await saveCarried();
+		await vi.waitFor(() => expect(sent(kamosu)).toHaveLength(1));
+		expect(texts(sent(kamosu)[0])).toEqual([
+			'¾ cup potato starch',
+			'¼ cup honey',
+			'1 tsp gochugaru',
+		]);
+		expect(screen.queryByText(CHANGED)).toBeNull();
+	});
+
+	it('shows the line it would replace where the marks were put away, and keeps the note typed (#928)', async () => {
+		const real = savedForReal();
+		const { kamosu } = renderRecipe(onTheirs(real.answers), 'theirs');
+		await compared();
+		await carryOver('¾ cup potato starch');
+		await fireEvent.click(screen.getByRole('button', { name: /Hide/i }));
+
+		real.elsewhere(['2 cups potato starch', '¼ cup honey']);
+		await fireEvent.click(screen.getByRole('button', { name: 'Save a Version' }));
+		await fireEvent.input(screen.getByLabelText(/What changed/i), {
+			target: { value: 'Less starch, as Marc does' },
+		});
+		await fireEvent.click(
+			within(screen.getByRole('dialog')).getByRole('button', { name: 'Save a Version' }),
+		);
+		expect(await screen.findByRole('alert')).toHaveTextContent(CHANGED);
+		expect(screen.getByText('2 cups potato starch')).toBeInTheDocument();
+
+		await saveCarried();
+		await vi.waitFor(() => expect(sent(kamosu)).toHaveLength(1));
+		expect(sent(kamosu)[0]?.change_note).toBe('Less starch, as Marc does');
+	});
+
+	it('names a chosen line that is no longer there, and still carries the others (#928)', async () => {
+		const real = savedForReal();
+		const { kamosu } = renderRecipe(onTheirs(real.answers), 'theirs');
+		await compared();
+		await carryOver('¼ cup brown sugar', /Take it out of mine as well/i);
+		await carryOver('1 tsp gochugaru');
+
+		real.elsewhere([STARCH, '¼ cup honey', '¼ cup dark sugar']);
+		await saveCarried();
+
+		const said = await screen.findByRole('alert');
+		expect(said).toHaveTextContent(CHANGED);
+		expect(said).toHaveTextContent('so no longer chosen: ¼ cup brown sugar.');
+		expect(said).toHaveTextContent('Check the lines you chose, then save again.');
+		expect(sent(kamosu)).toHaveLength(0);
+
+		await saveCarried();
+		await vi.waitFor(() => expect(sent(kamosu)).toHaveLength(1));
+		expect(texts(sent(kamosu)[0])).toEqual([
+			STARCH,
+			'¼ cup honey',
+			'¼ cup dark sugar',
+			'1 tsp gochugaru',
+		]);
+		expect(sent(kamosu)[0]?.change_note).toBe('Took 1 tsp gochugaru from Chez Marc.');
+	});
+
+	it('says so in the bar where no chosen line is left, with nothing to save (#928)', async () => {
+		const real = savedForReal();
+		const { kamosu } = renderRecipe(onTheirs(real.answers), 'theirs');
+		await compared();
+		await carryOver('¼ cup brown sugar', /Take it out of mine as well/i);
+
+		real.elsewhere([STARCH, '¼ cup honey', '¼ cup dark sugar', '1 Tbsp rice vinegar']);
+		await saveCarried();
+
+		const said = await screen.findByRole('alert');
+		expect(said).toHaveTextContent('so no longer chosen: ¼ cup brown sugar.');
+		expect(said).not.toHaveTextContent('save again');
+		expect(screen.queryByRole('button', { name: 'Save a Version' })).toBeNull();
+		await fireEvent.click(screen.getByRole('button', { name: 'Close' }));
+		expect(screen.queryByRole('alert')).toBeNull();
+		expect(sent(kamosu)).toHaveLength(0);
+	});
+
+	it('asks again where he reworded the line you chose (#928)', async () => {
+		const real = savedForReal();
+		const answer = nowMine(
+			MY_INGREDIENTS.map((each) => each.text),
+			'v_mine',
+		);
+		const { kamosu } = renderRecipe(onTheirs(real.answers), 'theirs');
+		await compared();
+		await carryOver('1 tsp gochugaru');
+
+		answer.theirs.head_version_id = 'v_theirs_1';
+		answer.theirs.content.ingredients[2]!.text = '2 tsp gochugaru';
+		answer.ingredients.at(-1)!.theirs!.text = '2 tsp gochugaru';
+		kamosu.answer('divergence', answer);
+		await saveCarried();
+
+		expect(await screen.findByRole('alert')).toHaveTextContent(
+			'so no longer chosen: 1 tsp gochugaru.',
+		);
+		expect(screen.getByText('2 tsp gochugaru')).toBeInTheDocument();
+		expect(sent(kamosu)).toHaveLength(0);
+	});
+
+	it('saves nothing from a comparison the phone kept, the server having failed (#928)', async () => {
+		const real = savedForReal();
+		const { kamosu } = renderRecipe(onTheirs(real.answers), 'theirs');
+		await compared();
+		await carryOver('1 tsp gochugaru');
+
+		// The service worker hands over its copy where the server went wrong.
+		kamosu.client.divergence = async () =>
+			(await readEnvelope(
+				'divergence',
+				new Response(JSON.stringify({ ok: true, result: divergence() }), {
+					headers: { [KEPT_HEADER]: '1' },
+				}),
+			)) as DivergenceOutput;
+		await saveCarried();
+
+		expect(await screen.findByRole('alert')).toHaveTextContent('That could not be saved.');
+		expect(sent(kamosu)).toHaveLength(0);
+		// Said in the sheet, which is still open with the line still chosen.
+		expect(screen.getByRole('dialog', { name: 'Save a Version' })).toContainElement(
+			screen.getByRole('alert'),
+		);
+
+		// Pressed again, the old failure goes while the new save is on its way.
+		kamosu.client.divergence = () => new Promise(() => {});
+		await fireEvent.click(
+			within(screen.getByRole('dialog')).getByRole('button', { name: 'Save a Version' }),
+		);
+		expect(screen.queryByRole('alert')).toBeNull();
+	});
+
+	it('forgets the note typed for a line put back since (#928)', async () => {
+		const real = savedForReal();
+		renderRecipe(onTheirs(real.answers), 'theirs');
+		await compared();
+		await carryOver('¾ cup potato starch');
+		real.elsewhere(['2 cups potato starch', '¼ cup honey']);
+		await fireEvent.click(screen.getByRole('button', { name: 'Save a Version' }));
+		await fireEvent.input(screen.getByLabelText(/What changed/i), {
+			target: { value: 'Less starch, as Marc does' },
+		});
+		await fireEvent.click(
+			within(screen.getByRole('dialog')).getByRole('button', { name: 'Save a Version' }),
+		);
+		await screen.findByRole('alert');
+
+		const row = screen.getByText('¾ cup potato starch').closest('li') as HTMLElement;
+		await fireEvent.click(within(row).getByRole('button', { name: /Put mine back/i }));
+		await fireEvent.click(screen.getByText('¾ cup potato starch'));
+		await carryOver('1 tsp gochugaru');
+		await fireEvent.click(screen.getByRole('button', { name: 'Save a Version' }));
+		expect(screen.getByLabelText(/What changed/i)).toHaveValue(
+			'Took 1 tsp gochugaru from Chez Marc.',
+		);
+	});
+
+	it('saves nothing twice where another device already wrote the line in (#928)', async () => {
+		const real = savedForReal();
+		const { kamosu } = renderRecipe(onTheirs(real.answers), 'theirs');
+		await compared();
+		await carryOver('1 tsp gochugaru');
+
+		real.elsewhere([STARCH, '¼ cup honey', '1 tsp gochugaru']);
+		await saveCarried();
+
+		await screen.findByText(/Those lines are part of your recipe now/);
+		expect(sent(kamosu)).toHaveLength(0);
+	});
+
+	it('says in History only what the save wrote (#928)', async () => {
+		const real = savedForReal();
+		const { kamosu } = renderRecipe(onTheirs(real.answers), 'theirs');
+		await compared();
+		await carryOver('¾ cup potato starch');
+		await carryOver('1 tsp gochugaru');
+
+		real.elsewhere([STARCH, '¼ cup honey', '1 tsp gochugaru']);
+		await saveCarried();
+
+		await vi.waitFor(() => expect(sent(kamosu)).toHaveLength(1));
+		expect(sent(kamosu)[0]?.change_note).toBe('Took ¾ cup potato starch from Chez Marc.');
+	});
+
+	/** Press Save, and hold the read before it until `release`. */
+	async function heldSave() {
+		const real = savedForReal();
+		let release = () => {};
+		const held = new Promise<void>((resolve) => (release = resolve));
+		let asks = 0;
+		const read = real.answers.divergence as () => DivergenceOutput;
+		const page = renderRecipe(
+			onTheirs({
+				...real.answers,
+				divergence: async () => {
+					asks += 1;
+					if (asks > 1) await held;
+					return read();
+				},
+			}),
+			'theirs',
+		);
+		await compared();
+		await carryOver('1 tsp gochugaru');
+		// Another device puts a line at the top and takes one out.
+		real.elsewhere(['2 cloves garlic', STARCH, '¼ cup honey', '1 Tbsp rice vinegar']);
+		await saveCarried();
+		await vi.waitFor(() => expect(asks).toBe(2));
+		return { ...page, release };
+	}
+	/** What that save has to send, whatever became of the page. */
+	const WHOLE = [
+		'2 cloves garlic',
+		STARCH,
+		'¼ cup honey',
+		'1 Tbsp rice vinegar',
+		'1 tsp gochugaru',
+	];
+
+	it('keeps the sheet up, busy, until the save has landed (#928)', async () => {
+		const { kamosu, release } = await heldSave();
+		const sheet = within(screen.getByRole('dialog', { name: 'Save a Version' }));
+		expect(sheet.getByRole('button', { name: 'Saving…' })).toHaveAttribute('aria-busy', 'true');
+		await fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape' });
+		expect(screen.getByRole('dialog', { name: 'Save a Version' })).toBeInTheDocument();
+		release();
+		await vi.waitFor(() => expect(sent(kamosu)).toHaveLength(1));
+	});
+
+	it('finishes a save the page was moved away from, and lays nothing on the next recipe (#928)', async () => {
+		const { kamosu, goTo, release } = await heldSave();
+		await goTo('mine');
+		release();
+		await vi.waitFor(() => expect(sent(kamosu)).toHaveLength(1));
+
+		expect(sent(kamosu)[0]).toMatchObject({ branch_id: 'mine' });
+		expect(texts(sent(kamosu)[0])).toEqual(WHOLE);
+		await tick();
+		expect(screen.queryByRole('dialog')).toBeNull();
+		expect(screen.queryByText(/Those lines are part of your recipe now/)).toBeNull();
+		expect(screen.queryByText(/you and Chez Marc don’t share/)).toBeNull();
+	});
+
+	it('sends the right lines where the screen was left before the save went (#928)', async () => {
+		const { kamosu, release } = await heldSave();
+		cleanup();
+		release();
+		await vi.waitFor(() => expect(sent(kamosu)).toHaveLength(1));
+		expect(texts(sent(kamosu)[0])).toEqual(WHOLE);
 	});
 
 	it('draws a Step he moved where he put it, says where yours has it, and saves yours in your order (#337)', async () => {

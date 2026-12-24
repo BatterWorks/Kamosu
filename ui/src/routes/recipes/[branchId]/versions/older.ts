@@ -59,6 +59,7 @@ export function sinceThen(writes: boolean): Words {
 		},
 		nothingToCarry: null,
 		unsaved: (count) => (count === 1 ? m.older_unsaved_one() : m.older_unsaved({ count })),
+		changed: m.older_recipe_changed(),
 		saveHint: m.older_save_hint(),
 	};
 }
@@ -67,7 +68,7 @@ export function sinceThen(writes: boolean): Words {
 export function proseSince(
 	when: string,
 	divergence: DivergenceOutput,
-	taken: Map<string, Taken>,
+	taken: ReadonlyMap<string, Taken>,
 ): string {
 	return proseOf(divergence, taken, {
 		took: (what) => m.older_prose_back({ what, when }),

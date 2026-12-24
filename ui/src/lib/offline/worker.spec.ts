@@ -169,6 +169,10 @@ describe('what the phone keeps', () => {
 		// never answered from a copy older than the list the screen shows.
 		expect(policyFor('get_shopping_list')).toBe('server-first');
 		expect(policyFor('shopping_list_as_text')).toBe('never');
+		// #211, #928: a line carried across is saved as the whole recipe, built
+		// from the comparison, so a kept one would undo a change made since.
+		expect(policyFor('changed_since')).toBe('server-first');
+		expect(policyFor('divergence')).toBe('server-first');
 		expect(policyFor('get_job')).toBe('never');
 		expect(policyFor('promote_as_cooked')).toBeUndefined();
 	});

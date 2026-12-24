@@ -10,12 +10,28 @@
  * Nothing here pairs anything: which line is which is read against the Branch
  * Point by the `divergence` Operation, which the recipe screen reads and
  * hands in.
+ *
+ * A save sends the whole recipe, so it is built from a comparison read just
+ * before it, never from the one the page opened with (#928): the lines chosen
+ * are then the only ones it changes. Where a chosen line's own row changed in
+ * the meantime, the page shows it and saves nothing until asked again.
  */
 import { m } from '#lib/paraglide/messages.js';
-import { OperationError } from '#lib/api/client.js';
+import { answeredByThePhone, OperationError } from '#lib/api/client.js';
 import type { DivergenceOutput, KamosuClient } from '#lib/api/catalogue.js';
 import { timeText } from '#lib/duration.js';
-import { draftVersion, fieldText, prose, type Side, type Taken } from './divergence';
+import {
+	choose,
+	draftVersion,
+	fieldText,
+	find,
+	prose,
+	shortly,
+	type Choice,
+	type Found,
+	type Side,
+	type Taken,
+} from './divergence';
 
 type Field = keyof DivergenceOutput['fields'];
 
@@ -36,6 +52,13 @@ export interface Marking {
 	readonly taken: ReadonlyMap<string, Taken>;
 	/** The sheet saving what was carried is open. */
 	saving: boolean;
+	/** That save is on its way, and the sheet stays until it has landed. */
+	readonly busy: boolean;
+	/**
+	 * The last save stopped, since a recipe changed under a chosen line (#928).
+	 * `gone` names the lines that could not be found again, chosen no more.
+	 */
+	readonly stopped: { gone: string[] } | undefined;
 	/** What that save says changed, prefilled from what was carried. */
 	changeNote: string;
 	readonly saved: 'no' | 'yes' | 'failed';
@@ -53,9 +76,20 @@ export interface Marking {
 	reset(): void;
 }
 
-export function marking(page: {
+/** The rows chosen lines are on, and what each is carried as. */
+function rowsOf(found: { choice: Choice; at: Found }[]): Map<string, Taken> {
+	return new Map(
+		found.flatMap(({ choice, at }) => (at.state === 'row' ? [[at.key, choice.what] as const] : [])),
+	);
+}
+
+export function marking<Compared extends DivergenceOutput>(page: {
 	kamosu: KamosuClient;
-	divergence: () => DivergenceOutput | undefined;
+	divergence: () => Compared | undefined;
+	/** Read this comparison again. */
+	read: (on: Compared) => Promise<Compared>;
+	/** Draw this newer comparison in place of the one on the page. */
+	lay: (newer: Compared) => void;
 	/**
 	 * Whose the other version is, named plainly for the marks' own sentences.
 	 * Left out where the other recipe is nobody else's (`older`).
@@ -74,16 +108,35 @@ export function marking(page: {
 	 */
 	older?: {
 		field(name: Field, value: string): string;
-		prose(divergence: DivergenceOutput, taken: Map<string, Taken>): string;
+		prose(divergence: DivergenceOutput, taken: ReadonlyMap<string, Taken>): string;
 	};
 }): Marking {
 	let side = $state<Side>('mine');
 	let marks = $state(true);
 	let open = $state(new Set<string>());
-	let taken = $state(new Map<string, Taken>());
+	let choices = $state.raw<readonly Choice[]>([]);
 	let saving = $state(false);
+	let busy = $state(false);
+	let stopped = $state.raw<{ gone: string[] } | undefined>(undefined);
 	let changeNote = $state('');
+	/** What the note was prefilled with, to tell what the cook wrote from it. */
+	let prefilled = '';
+	/** The cook's own note from a save that stopped, for the next one. */
+	let written: string | undefined;
 	let saved = $state<'no' | 'yes' | 'failed'>('no');
+
+	/** Which recipe the page is on, counted: a save says nothing on the next one. */
+	let visit = 0;
+
+	/** Each chosen line, and where the comparison on the page now has it. */
+	const placed = $derived.by(() => {
+		const divergence = page.divergence();
+		if (!divergence) return [];
+		return choices.map((choice) => ({ choice, at: find(divergence, choice) }));
+	});
+	const taken = $derived(rowsOf(placed));
+	const said = (divergence: Compared, rows: ReadonlyMap<string, Taken>) =>
+		(page.older?.prose ?? prose)(divergence, rows);
 
 	const shown = $derived(Boolean(page.divergence()) && marks);
 	const unshared = $derived.by(() => {
@@ -127,7 +180,13 @@ export function marking(page: {
 			return saving;
 		},
 		set saving(value) {
-			saving = value;
+			if (!busy) saving = value;
+		},
+		get busy() {
+			return busy;
+		},
+		get stopped() {
+			return stopped;
 		},
 		get changeNote() {
 			return changeNote;
@@ -184,42 +243,112 @@ export function marking(page: {
 			page.onToggled();
 		},
 		carry(key, what) {
-			const next = new Map(taken);
-			if (what === 'undo') next.delete(key);
-			else next.set(key, what);
-			taken = next;
+			const divergence = page.divergence();
+			if (!divergence) return;
+			const others = placed
+				.filter(({ at }) => at.state !== 'row' || at.key !== key)
+				.map(({ choice }) => choice);
+			const chosen = what === 'undo' ? null : choose(divergence, key, what);
+			choices = chosen ? [...others, chosen] : others;
+			stopped = undefined;
+			// A note typed for lines all put back since is about none to come.
+			if (choices.length === 0) written = undefined;
 			saved = 'no';
 		},
 		undoAll() {
-			taken = new Map();
+			choices = [];
+			stopped = undefined;
+			written = undefined;
 		},
 		startSaving() {
 			const divergence = page.divergence();
 			if (!divergence) return;
-			changeNote = (page.older?.prose ?? prose)(divergence, taken);
+			prefilled = said(divergence, taken);
+			changeNote = written ?? prefilled;
+			saved = 'no';
 			saving = true;
 		},
 		async save() {
-			const divergence = page.divergence();
-			if (!divergence) return;
+			const on = page.divergence();
+			if (!on || busy) return;
+			// Everything the save needs is held here: the page may be left
+			// while it is on its way, and what the page works out stops with it.
+			const chosen = choices;
+			const own = changeNote === prefilled ? undefined : changeNote;
+			const asked = visit;
+			const here = () => asked === visit;
+			busy = true;
+			saved = 'no';
 			try {
-				await page.kamosu.saveRecipeVersion(
-					draftVersion(divergence, taken, changeNote, page.older !== undefined),
+				const newer = await page.read(on);
+				if (answeredByThePhone(newer)) {
+					if (here()) saved = 'failed';
+					return;
+				}
+				const found = chosen.map((choice) => ({ choice, at: find(newer, choice) }));
+				const now = page.divergence();
+				if (
+					here() &&
+					(newer.mine.head_version_id !== now?.mine.head_version_id ||
+						newer.theirs.head_version_id !== now.theirs.head_version_id)
+				) {
+					page.lay(newer);
+					open = new Set();
+				}
+				const rows = rowsOf(found);
+				const moved = found.flatMap(({ at }) =>
+					at.state === 'row' && !at.settled ? [at.key] : [],
 				);
-				taken = new Map();
-				saving = false;
-				saved = 'yes';
+				const gone = found.flatMap(({ choice, at }) =>
+					at.state === 'gone' ? [shortly({ ...choice, isStep: choice.kind === 'step' })] : [],
+				);
+				if (moved.length > 0 || gone.length > 0) {
+					if (!here()) return;
+					// Chosen over what the page shows now, so the next save goes through.
+					choices = [...rows].flatMap(([key, what]) => choose(newer, key, what) ?? []);
+					stopped = { gone };
+					written = own;
+					saving = false;
+					// Shown and unfolded, so the line it would replace is read beside it.
+					if (!marks) {
+						marks = true;
+						page.onToggled();
+					}
+					open = new Set(moved);
+					return;
+				}
+				// None is left where another device wrote every one of them in.
+				if (rows.size > 0) {
+					await page.kamosu.saveRecipeVersion(
+						draftVersion(newer, rows, own ?? said(newer, rows), page.older !== undefined),
+					);
+				}
+				if (here()) {
+					choices = [];
+					open = new Set();
+					stopped = undefined;
+					written = undefined;
+					saving = false;
+					saved = 'yes';
+				}
 				page.onSaved();
 			} catch (error) {
 				if (!(error instanceof OperationError)) throw error;
-				saved = 'failed';
+				if (here()) saved = 'failed';
+			} finally {
+				if (here()) busy = false;
 			}
 		},
 		reset() {
+			visit += 1;
+			saving = false;
+			busy = false;
+			stopped = undefined;
+			written = undefined;
 			side = 'mine';
 			marks = true;
 			open = new Set();
-			taken = new Map();
+			choices = [];
 			changeNote = '';
 			saved = 'no';
 		},

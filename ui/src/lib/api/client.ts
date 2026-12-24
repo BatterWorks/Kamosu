@@ -15,6 +15,7 @@
 import { CATALOGUE, METHOD_NAMES, type KamosuClient, type OperationName } from './catalogue';
 import { wentWrong } from '../mistake.svelte';
 import { OperationError, type ErrorKind } from './refusal';
+import { KEPT_HEADER } from '../offline/reads';
 
 // A refusal's own declaration lives next door so that the module saying what a
 // *mistake* is can name it without the two importing each other in a circle
@@ -86,6 +87,16 @@ export function httpTransport(options: TransportOptions = {}): Transport {
 	};
 }
 
+/** The answers read here that the phone kept, for as long as a screen holds one. */
+const keptAnswers = new WeakSet<object>();
+
+/**
+ * Whether an answer is a copy the phone kept, given in place of the server's:
+ * out of reach, or gone wrong. A save that sends a whole recipe built from an
+ * answer asks this first (#928), since the copy may be behind.
+ */
+export const answeredByThePhone = (answer: object): boolean => keptAnswers.has(answer);
+
 /**
  * The answer inside the envelope every Door route answers with — an
  * Operation's, or an out-of-band upload's (ADR 0001) — or the refusal it
@@ -112,7 +123,10 @@ export async function readEnvelope(operation: string, response: Response): Promi
 			{ retryAfterSeconds: envelope.error?.retry_after_seconds, reason: envelope.error?.reason },
 		);
 	}
-	return envelope.result;
+	const { result } = envelope;
+	if (response.headers.has(KEPT_HEADER) && typeof result === 'object' && result !== null)
+		keptAnswers.add(result);
+	return result;
 }
 
 /**

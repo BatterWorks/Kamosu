@@ -83,6 +83,9 @@ const EXCEPTIONS: Partial<Record<OperationName, Policy>> = {
 	// Version this answer holds, so a kept answer from before an edit would
 	// save over that edit.
 	changed_since: 'server-first',
+	// Somebody's version against yours (#928), for the same reason: a line
+	// carried from it is saved as your whole recipe, built from this answer.
+	divergence: 'server-first',
 	// Which Kitchens you cook in, and whose Cookbooks each sees. Settings shows
 	// it beside the buttons that change it, and a kept answer is wrong at
 	// exactly the moment it matters: a Kitchen joined or left on another

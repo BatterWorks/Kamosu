@@ -23,28 +23,46 @@
 	const say = $derived(words ?? between(otherKitchen));
 </script>
 
-{#if marking.taken.size > 0}
+{#if marking.taken.size > 0 || marking.stopped}
 	<div
 		class="fixed inset-x-0 bottom-tabbar z-30 mx-auto max-w-2xl border-t border-on-accent/25 bg-accent px-gutter py-3 text-on-accent"
 	>
-		<p class="mb-2 text-read">
-			{say.unsaved(marking.taken.size)}
-		</p>
-		<div class="flex gap-2">
-			<!-- Saving a Version is editing the recipe: it waits for the server,
+		<!-- Said here and not on the page, where it could be out of sight (#928). -->
+		{#if marking.stopped}
+			<div class="mb-2 text-body wrap-anywhere" role="alert">
+				<p>{say.changed}</p>
+				{#if marking.stopped.gone.length > 0}
+					<p>{m.divergence_lines_gone({ lines: marking.stopped.gone.join(', ') })}</p>
+				{/if}
+				{#if marking.taken.size > 0}
+					<p>{m.divergence_check_lines()}</p>
+				{/if}
+			</div>
+		{/if}
+		{#if marking.taken.size > 0}
+			<p class="mb-2 text-read">
+				{say.unsaved(marking.taken.size)}
+			</p>
+			<div class="flex gap-2">
+				<!-- Saving a Version is editing the recipe: it waits for the server,
 			     and what was carried across stays carried until then (#76). -->
-			<NeedsServer
-				label={m.divergence_save()}
-				waiting={m.offline_waits_save()}
-				onclick={marking.startSaving}
-				shapeClass="second-button flex-1"
-				lookClass=""
-				idleClass="text-ink-2 opacity-55"
-			/>
-			<button type="button" onclick={marking.undoAll} class="quiet-button shrink-0 text-support">
-				{m.divergence_undo()}
+				<NeedsServer
+					label={m.divergence_save()}
+					waiting={m.offline_waits_save()}
+					onclick={marking.startSaving}
+					shapeClass="second-button flex-1"
+					lookClass=""
+					idleClass="text-ink-2 opacity-55"
+				/>
+				<button type="button" onclick={marking.undoAll} class="quiet-button shrink-0 text-support">
+					{m.divergence_undo()}
+				</button>
+			</div>
+		{:else}
+			<button type="button" onclick={marking.undoAll} class="second-button w-full">
+				{m.plus_close()}
 			</button>
-		</div>
+		{/if}
 	</div>
 {/if}
 
@@ -67,16 +85,21 @@
 		<p class="mt-2 text-read text-ink-2">
 			{say.saveHint}
 		</p>
+		{#if marking.saved === 'failed'}
+			<p class="mt-4 text-body text-support" role="alert">{m.divergence_save_failed()}</p>
+		{/if}
 		<NeedsServer
-			label={m.divergence_save()}
+			label={marking.busy ? m.write_saving() : m.divergence_save()}
 			waiting={m.offline_waits_save()}
 			onclick={marking.save}
+			busy={marking.busy}
 			shapeClass="mt-4 main-button w-full"
 			lookClass=""
 			idleClass=""
 		/>
 		<button
 			type="button"
+			disabled={marking.busy}
 			onclick={() => (marking.saving = false)}
 			class="mt-2 second-button w-full"
 		>
