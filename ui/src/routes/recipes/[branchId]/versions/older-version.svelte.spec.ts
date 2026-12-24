@@ -501,8 +501,53 @@ describe('an older Version, opened as a recipe page (#211)', () => {
 				{ kind: 'step', text: 'Deep fry at 175 C until golden.', photo: null },
 			],
 		});
-		// The recipe has moved, so the two are read again.
-		expect(kamosu.calls.filter((call) => call.operation === 'changed_since')).toHaveLength(2);
+		// Read just before the save, and again once the recipe has moved.
+		expect(kamosu.calls.filter((call) => call.operation === 'changed_since')).toHaveLength(3);
+	});
+
+	it('keeps a change made elsewhere since the page opened, and asks before replacing one (#928)', async () => {
+		const { kamosu } = renderOlder({ save_recipe_version: { ...SAVED, foods_created: [] } });
+		const save = async () => {
+			await fireEvent.click(screen.getByRole('button', { name: 'Save a Version' }));
+			await fireEvent.click(
+				within(await screen.findByRole('dialog')).getByRole('button', { name: 'Save a Version' }),
+			);
+		};
+		const sent = () => kamosu.calls.filter((call) => call.operation === 'save_recipe_version');
+		await fireEvent.click(await screen.findByText('Coat the chicken.'));
+		await fireEvent.click(
+			screen.getByRole('button', { name: 'Write this line back into the recipe' }),
+		);
+
+		// Another device rewords the honey, and the very Step chosen here.
+		const newer = compared();
+		newer.mine = side(
+			'v_newer',
+			[NOW[0]!, { kind: 'ingredient', text: '½ cup honey' }, NOW[2]!],
+			[{ kind: 'step', text: 'Coat it and rest it overnight.', photo: 'p_night' }, STEPS_NOW[1]!],
+		);
+		newer.ingredients[1] = {
+			...newer.ingredients[1]!,
+			state: 'changed',
+			mine: line('½ cup honey', 1),
+		};
+		newer.steps[0] = { ...newer.steps[0]!, mine: step('Coat it and rest it overnight.', 0) };
+		kamosu.answer('changed_since', newer);
+		await save();
+
+		expect(await screen.findByRole('alert')).toHaveTextContent(
+			'The recipe changed, so nothing is saved yet.',
+		);
+		expect(sent()).toHaveLength(0);
+		expect(rowOf('Coat the chicken.')).toHaveTextContent('Coat it and rest it overnight.');
+
+		await save();
+		await screen.findByText('Saved. The recipe has those lines now.');
+		expect(sent()[0]?.input).toMatchObject({
+			base_version_id: 'v_newer',
+			ingredients: [NOW[0], { kind: 'ingredient', text: '½ cup honey' }, NOW[2]],
+			steps: [{ kind: 'step', text: 'Coat the chicken.', photo: 'p_night' }, STEPS_NOW[1]],
+		});
 	});
 
 	it('offers nothing back on a recipe the reader does not write', async () => {

@@ -94,6 +94,7 @@
 - The Import Report counts one recipe as *1 recipe* and one photo as *1 photo*, in every language. Before, it said *1 recipes*. [#891]
 - On the cooking screen, an ingredient used in part on one step and finished on a later one, such as `1 cup sugar, divided`, reads as *The rest: sugar* on the later step, with a tick of its own. Before, the later step showed the whole cup, already ticked. Agents read which lines a step takes the rest of as `rest` in `get_recipe`, and tick them with `ticked_rests` in `advance_attempt`. [#845]
 - Opening another recipe before the comparison of someone's version with yours has arrived shows the recipe you opened. Before, the first recipe's title, ingredients and steps were laid over it when the comparison came, and editing from there put them onto the second recipe. [#926]
+- Writing lines from another version into your recipe changes those lines and nothing else. Before, a second save on the same page took out the line the first had written in, and any save there undid what was changed in your recipe, on another device or by a Co-author, since the page opened. Where a line you chose, or the one it replaces, has itself changed, Kamosu now says so and asks you to save again. The same goes for lines put back from an older version. [#928]
 
 [#830]: https://github.com/BatterWorks/Kamosu/issues/830
 [#832]: https://github.com/BatterWorks/Kamosu/issues/832
@@ -139,6 +140,7 @@
 [#919]: https://github.com/BatterWorks/Kamosu/issues/919
 [#921]: https://github.com/BatterWorks/Kamosu/issues/921
 [#926]: https://github.com/BatterWorks/Kamosu/issues/926
+[#928]: https://github.com/BatterWorks/Kamosu/issues/928
 
 ## v0.7.0 - 2026-12-04
 

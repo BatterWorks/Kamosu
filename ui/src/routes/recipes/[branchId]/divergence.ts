@@ -201,6 +201,8 @@ export interface Words {
 	nothingToCarry: string | null;
 	/** The bar that holds what was carried and is not saved. */
 	unsaved(count: number): string;
+	/** Said where a save stopped, since a recipe changed under a chosen line (#928). */
+	changed: string;
 	/** Under the *what changed* field of the save. */
 	saveHint: string;
 	/**
@@ -234,6 +236,7 @@ export function between(kitchen: string): Words {
 			count === 1
 				? m.divergence_unsaved_one({ kitchen })
 				: m.divergence_unsaved({ count, kitchen }),
+		changed: m.divergence_recipe_changed(),
 		saveHint: m.divergence_save_hint({ kitchen }),
 	};
 }
@@ -336,7 +339,7 @@ export function fieldText(value: unknown): string {
 export function draftList(
 	rows: Row[],
 	list: ListName,
-	taken: Map<string, Taken>,
+	taken: ReadonlyMap<string, Taken>,
 	/** Your own lines, so a Step you keep keeps its Photograph. */
 	ownSteps: { photo: string | null }[] = [],
 	/**
@@ -378,10 +381,89 @@ export function draftList(
 	return out;
 }
 
+/**
+ * One line somebody chose to carry, known by its own words rather than by the
+ * row it was tapped on: the comparison is read again under it, and a row's
+ * index means another line once either recipe has moved (#928).
+ */
+export interface Choice {
+	list: ListName;
+	what: Taken;
+	/** The line carried: theirs written into yours, or yours taken out. */
+	kind: Row['kind'];
+	text: string;
+	/** Which of its recipe's lines with those same words, and how many there were. */
+	nth: number;
+	of: number;
+	/** Your line on that row when it was chosen: what the save replaces. */
+	own: string | null;
+}
+
+/** The recipe a chosen line is a line of. */
+const sideOf = (what: Taken): Side => (what === 'write' ? 'theirs' : 'mine');
+
+/** The rows holding a line with these words, in the order its recipe reads. */
+function holding(rows: Row[], side: Side, kind: Row['kind'], text: string) {
+	return rows
+		.map((row, index) => ({ row, index }))
+		.filter(({ row }) => row.kind === kind && row[side]?.text === text)
+		.sort((a, b) => a.row[side]!.index - b.row[side]!.index);
+}
+
+/** Your line on a row, its Photograph included, as something to compare. */
+function ownLine(divergence: DivergenceOutput, list: ListName, row: Row): string | null {
+	if (!row.mine) return null;
+	const photo =
+		list === 'steps' ? (divergence.mine.content.steps[row.mine.index]?.photo ?? null) : null;
+	return JSON.stringify([row.mine.text, photo]);
+}
+
+/** The line on the row called `key`, chosen to be carried. */
+export function choose(divergence: DivergenceOutput, key: string, what: Taken): Choice | null {
+	const [list, index] = key.split(':') as [ListName, string];
+	const row = divergence[list][Number(index)];
+	const line = row?.[sideOf(what)];
+	if (!row || !line) return null;
+	const alike = holding(divergence[list], sideOf(what), row.kind, line.text);
+	return {
+		list,
+		what,
+		kind: row.kind,
+		text: line.text,
+		nth: alike.findIndex((each) => each.row === row),
+		of: alike.length,
+		own: ownLine(divergence, list, row),
+	};
+}
+
+/** Where a chosen line is in a comparison read since it was chosen. */
+export type Found =
+	/** On this row. `settled` where your line there is still the one it was chosen over. */
+	| { state: 'row'; key: string; settled: boolean }
+	/** Your recipe has come to hold it by itself. */
+	| { state: 'there' }
+	/** Its recipe no longer holds those words, or as many times. */
+	| { state: 'gone' };
+
+export function find(divergence: DivergenceOutput, choice: Choice): Found {
+	const alike = holding(divergence[choice.list], sideOf(choice.what), choice.kind, choice.text);
+	const at = alike[choice.nth];
+	if (!at || alike.length !== choice.of) return { state: 'gone' };
+	if (choice.what === 'write' && (at.row.state === 'same' || at.row.state === 'moved'))
+		return { state: 'there' };
+	// They have the line again, so there is no removal of theirs to follow.
+	if (choice.what === 'remove' && at.row.theirs) return { state: 'gone' };
+	return {
+		state: 'row',
+		key: rowKey(choice.list, at.index),
+		settled: ownLine(divergence, choice.list, at.row) === choice.own,
+	};
+}
+
 /** Everything a save needs: your whole recipe as it now reads. */
 export function draftVersion(
 	divergence: DivergenceOutput,
-	taken: Map<string, Taken>,
+	taken: ReadonlyMap<string, Taken>,
 	changeNote: string,
 	/** `theirs` is an older Version of this same Branch (#211): see `draftList`. */
 	sameBranch = false,
@@ -416,6 +498,9 @@ export function draftVersion(
 			photo: string | null;
 		}[],
 		change_note: changeNote,
+		// The Version these lines were written onto. A change landing between
+		// the read and this save then stays in the History (ADR 0004, #536).
+		base_version_id: divergence.mine.head_version_id,
 	};
 }
 
@@ -440,8 +525,19 @@ interface Carried {
 	isStep: boolean;
 }
 
+/** A line named in a sentence: a Step by its opening words, a long line cut short. */
+export const shortly = ({ text, isStep }: Pick<Carried, 'text' | 'isStep'>): string =>
+	isStep
+		? m.divergence_prose_step({ opening: openingOf(text) })
+		: text.length > 42
+			? `${text.slice(0, 39).trimEnd()}…`
+			: text;
+
 /** The lines carried across, in the order they sit in the recipe. */
-export function carried(divergence: DivergenceOutput, taken: Map<string, Taken>): Carried[] {
+export function carried(
+	divergence: DivergenceOutput,
+	taken: ReadonlyMap<string, Taken>,
+): Carried[] {
 	const out: Carried[] = [];
 	const walk = (rows: Row[], list: ListName) =>
 		rows.forEach((row, index) => {
@@ -463,7 +559,7 @@ export function carried(divergence: DivergenceOutput, taken: Map<string, Taken>)
  * sentence would still mean something, which is the whole reason it is a
  * sentence (ADR 0004).
  */
-export function prose(divergence: DivergenceOutput, taken: Map<string, Taken>): string {
+export function prose(divergence: DivergenceOutput, taken: ReadonlyMap<string, Taken>): string {
 	const kitchen = branchPlainName(divergence.theirs);
 	return proseOf(divergence, taken, {
 		took: (what) => m.divergence_prose_took({ what, kitchen }),
@@ -478,16 +574,10 @@ export function prose(divergence: DivergenceOutput, taken: Map<string, Taken>): 
  */
 export function proseOf(
 	divergence: DivergenceOutput,
-	taken: Map<string, Taken>,
+	taken: ReadonlyMap<string, Taken>,
 	wording: { took: (what: string) => string; tookOut: (what: string) => string },
 ): string {
 	const items = carried(divergence, taken);
-	const say = (item: Carried) =>
-		item.isStep
-			? m.divergence_prose_step({ opening: openingOf(item.text) })
-			: item.text.length > 42
-				? `${item.text.slice(0, 39).trimEnd()}…`
-				: item.text;
 	const join = (parts: string[]) =>
 		parts.length === 1
 			? parts[0]
@@ -496,8 +586,8 @@ export function proseOf(
 					last: parts.at(-1) ?? '',
 				});
 
-	const wrote = items.filter((item) => item.kind === 'write').map(say);
-	const removed = items.filter((item) => item.kind === 'remove').map(say);
+	const wrote = items.filter((item) => item.kind === 'write').map(shortly);
+	const removed = items.filter((item) => item.kind === 'remove').map(shortly);
 
 	const sentences: string[] = [];
 	if (wrote.length) sentences.push(wording.took(join(wrote)));

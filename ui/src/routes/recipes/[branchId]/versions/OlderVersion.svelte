@@ -159,6 +159,14 @@
 	const marks = marking({
 		kamosu,
 		divergence: () => compared,
+		read: ({ theirs }) =>
+			kamosu.changedSince({ branch_id: theirs.branch_id, version_id: theirs.head_version_id }),
+		lay: (newer) => {
+			// The page may show another Version by now.
+			if (newer.version.version_id !== versionId) return;
+			compared = newer;
+			unfold.closeAll();
+		},
 		// The list is rebuilt from a different set of rows.
 		onToggled: () => unfold.closeAll(),
 		onSaved: () => (reread += 1),
@@ -633,10 +641,6 @@
 		{#if marks.saved === 'yes'}
 			<p class="mx-gutter mt-4 text-read text-accent" role="status">
 				{m.older_saved_as_version()}
-			</p>
-		{:else if marks.saved === 'failed'}
-			<p class="mx-gutter mt-4 text-read text-support" role="alert">
-				{m.divergence_save_failed()}
 			</p>
 		{/if}
 

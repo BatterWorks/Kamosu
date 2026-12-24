@@ -285,6 +285,16 @@
 	const divergent = marking({
 		kamosu,
 		divergence: () => divergence,
+		read: (on) => compareWithYours(on.mine.branch_id, on.theirs.branch_id),
+		lay: (newer) => {
+			divergence = newer;
+			// Both are keyed by a line's index, as below.
+			fixes.forget();
+			unfold.closeAll();
+			// The rest of the page still holds the Version before, which a
+			// Reading corrected here is counted against.
+			reread += 1;
+		},
 		otherKitchen: () => otherKitchen,
 		// The list is rebuilt from a different set of rows, so nothing keyed by
 		// a line's index or path may stay open.
@@ -293,9 +303,17 @@
 			unfold.closeAll();
 		},
 		// A new Version can move a line's index, and corrections are keyed by
-		// index. None survives the save.
-		onSaved: () => fixes.forget(),
+		// index. None survives the save. Your recipe has moved, so the two are
+		// read again (#928).
+		onSaved: () => {
+			fixes.forget();
+			reread += 1;
+		},
 	});
+
+	/** Your own version laid over another, yours first: whichever page this is. */
+	const compareWithYours = (yours: string, other: string) =>
+		kamosu.divergence({ branch_id: yours, other_branch_id: other });
 
 	/**
 	 * Whether this recipe is on the reader's own Shopping List (#73).
@@ -726,12 +744,12 @@
 				// Read on its own, so a refusal costs the Divergence and never
 				// the recipe. Whatever the Core declines to pair, the cook is
 				// still holding a recipe they can read and cook from.
-				const compared = await kamosu
-					.divergence({ branch_id: yours.branch_id, other_branch_id: branchId })
-					.catch((error: unknown) => {
+				const compared = await compareWithYours(yours.branch_id, branchId).catch(
+					(error: unknown) => {
 						if (!(error instanceof OperationError)) throw error;
 						return undefined;
-					});
+					},
+				);
 				// The page draws the comparison's words in place of the recipe's
 				// own, so one that answers after the page moved on would lay the
 				// last recipe over this one, edit screen included (#926).
@@ -1670,10 +1688,6 @@
 
 				{#if divergent.saved === 'yes'}
 					<p class="mx-gutter mt-4 text-read text-accent" role="status">{m.divergence_saved()}</p>
-				{:else if divergent.saved === 'failed'}
-					<p class="mx-gutter mt-4 text-read text-support" role="alert">
-						{m.divergence_save_failed()}
-					</p>
 				{/if}
 
 				<!--
