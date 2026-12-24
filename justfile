@@ -190,7 +190,8 @@ dev-status:
             echo "${what}: not running"
         fi
     done
-    size="$(du -sb "{{target_dir}}" 2>/dev/null | cut -f1 || echo 0)"
+    size="$(du -sb "{{target_dir}}" 2>/dev/null | cut -f1 || true)"
+    size="${size:-0}"
     human="$(numfmt --to=iec --suffix=B "${size}" 2>/dev/null || echo "${size} bytes")"
     echo "cargo target directory: {{target_dir}} (${human})"
     just _warn-cache-size
@@ -240,7 +241,11 @@ dev-clean:
 _warn-cache-size:
     #!/usr/bin/env bash
     set -euo pipefail
-    size="$(du -sb "{{target_dir}}" 2>/dev/null | cut -f1 || echo 0)"
+    # du can print a size and still fail when a file vanishes mid-count, and
+    # under pipefail that failure must not add a second line: keep what it
+    # printed, and only where it printed nothing (no folder) is the size 0.
+    size="$(du -sb "{{target_dir}}" 2>/dev/null | cut -f1 || true)"
+    size="${size:-0}"
     if (( size >= {{build_cache_limit_bytes}} )); then
         human="$(numfmt --to=iec --suffix=B "${size}" 2>/dev/null || echo "${size} bytes")"
         limit_human="$(numfmt --to=iec --suffix=B {{build_cache_limit_bytes}} 2>/dev/null || echo '{{build_cache_limit_bytes}} bytes')"
