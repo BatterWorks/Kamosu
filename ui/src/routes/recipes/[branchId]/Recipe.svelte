@@ -309,11 +309,14 @@
 			fixes.close();
 			unfold.closeAll();
 		},
-		// A new Version can move a line's index, and corrections are keyed by
-		// index. None survives the save. Your recipe has moved, so the two are
-		// read again (#928).
-		onSaved: () => {
-			fixes.forget();
+		// Your recipe has moved, so what shows it is read again (#928). A save
+		// that answers after the page went to another recipe reads that one
+		// again only where it is yours, or is compared with yours (#930).
+		onSaved: (onto, stillHere) => {
+			if (onto !== branchId && onto !== yoursId) return;
+			// A new Version can move a line's index, and corrections are keyed
+			// by index. Another version's own lines have not moved.
+			if (stillHere || onto === branchId) fixes.forget();
 			reread += 1;
 		},
 	});
@@ -570,9 +573,10 @@
 	 */
 	async function chooseHowMuch(wanted: Wanted, alsoTheList = true) {
 		const asked = branchId;
+		const askedOn = visit;
 		try {
 			const read = await kamosu.getRecipe({ branch_id: asked, wanted_yield: wanted });
-			if (asked !== branchId) return;
+			if (askedOn !== visit) return;
 			recipe = read;
 			named = wanted;
 			// The read carries every correction made here since the last one,
@@ -581,7 +585,8 @@
 			howMuchFailed = false;
 		} catch (error) {
 			if (!(error instanceof OperationError)) throw error;
-			howMuchFailed = true;
+			// Said where it was asked, and not on the next recipe (#930).
+			if (askedOn === visit) howMuchFailed = true;
 			return;
 		}
 		if (alsoTheList && onTheList)
@@ -610,9 +615,12 @@
 	 * not be marked* is an alert about a defect that is not there.
 	 */
 	let saidFor: string | undefined;
+	/** Counted each time a recipe is opened here, the same one again included. */
+	let visit = 0;
 	$effect(() => {
 		if (saidFor !== branchId) {
 			saidFor = branchId;
+			visit += 1;
 			untrack(() => {
 				wrote = undefined;
 				named = undefined;
