@@ -12,7 +12,8 @@
 	The words were spaced capitals at 12 until #655 (tabs 2 of 1 December 2026,
 	the prototype's `A-2-en-home.html`): ordinary letters a size larger and
 	brighter are shorter, so they stay apart in every Language (G11, H5). The
-	look is `place-link` in `app.css`.
+	look is `place-link` in `app.css`, and the bar's height `--tab-h` there, which
+	everything that clears the bar is worked out from (#934).
 -->
 <script lang="ts">
 	import type { Place } from './places';
@@ -32,7 +33,7 @@
 	aria-current={current ? 'page' : undefined}
 	class="place-link {edge === 'left'
 		? 'min-h-[68px] border-l-3'
-		: 'min-h-[56px] border-t-3 pt-[6px] pb-1'}"
+		: 'min-h-(--tab-h) border-t-3 pt-[6px] pb-1'}"
 >
 	<svg
 		viewBox="0 0 24 24"

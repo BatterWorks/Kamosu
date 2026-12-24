@@ -852,12 +852,24 @@
   bottom: var(--demo-strip-foot);
 }
 
+/* The phone's tab bar, as tall as it is drawn (#934): the one place its height
+   is written. `--tab-h` is a tab, which takes its height from here
+   (`PlaceLink.svelte`): the current place's 3px line, 6px, the 24px icon, 4px,
+   its word, which grows with the reader's text size, and 4px. `--tabbar-h` adds
+   what `pb-safe` keeps under the tabs. The bar was taken for `--spacing-12`,
+   48px, until then, and drawn at 66.5. A tab whose parts outgrow this sum fails
+   `navigation-fits.spec.ts`. */
+:root {
+  --tab-h: calc(41px + var(--text-place) * var(--text-place--line-height));
+  --tabbar-h: calc(var(--tab-h) + max(var(--spacing-2), env(safe-area-inset-bottom)));
+}
+
 /* The room every screen leaves for the phone layout's tab bar, which is fixed
-   over it: the bar's own height, its safe-area padding, and a step of air. Named once so a
+   over it: the bar's own height and a step of air. Named once so a
    screen never guesses a number, and so changing the bar changes every screen.
    A Demo's strip adds its own height on either layout (#407). */
 @utility pb-tabbar {
-  padding-bottom: calc(var(--spacing-12) + var(--spacing-8) + env(safe-area-inset-bottom) + var(--demo-strip-h));
+  padding-bottom: calc(var(--tabbar-h) + var(--spacing-8) + var(--demo-strip-h));
 
   /* No page draws a tab bar on the wide layout (#194), so only the air stays. */
   @variant wide {
@@ -866,12 +878,12 @@
 }
 
 /* Where anything fixed to the bottom of a screen has to sit to clear the tab
-   bar rather than be covered by it: the bar's own height and its safe-area
-   padding, without the step of air `pb-tabbar` adds. The unsaved tray on a
+   bar rather than be covered by it, or cover it: the bar's own height, without
+   the step of air `pb-tabbar` adds. The unsaved tray on a
    Divergence is the first of these, and it is the reason this exists — at
    `bottom-0` the tab bar swallowed its Save button entirely. */
 @utility bottom-tabbar {
-  bottom: calc(var(--spacing-12) + env(safe-area-inset-bottom) + var(--demo-strip-h));
+  bottom: calc(var(--tabbar-h) + var(--demo-strip-h));
 
   /* With no tab bar to clear on the wide layout (#194), that is the bottom,
      or the top of a Demo's strip (#407). */
