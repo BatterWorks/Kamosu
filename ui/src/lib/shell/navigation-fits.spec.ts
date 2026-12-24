@@ -3,7 +3,7 @@
  * every text size a reader can set (#600, #608, #655).
  *
  * The words grow with the reader's text size, and the bar, the rail and the
- * header do not. At the type unit's 1.35px top, in spaced capitals, "COOKED"
+ * header grow no wider. At the type unit's 1.35px top, in spaced capitals, "COOKED"
  * ran off a 360px phone and "SHOPPING" out of the 88px rail. Closing the words
  * up then set two side by side in the bar touching, "SHOPPINGCOOKED", so the
  * space between two words is held here too. At the ordinary size French
@@ -13,13 +13,20 @@
  * The bar, the rail and the header are drawn here as the tests draw them, in
  * each Language, and measured in Chrome (`src/testing/chrome.ts`) with the
  * root at each size from 16px to 21.6px, 16 × 1.35.
+ *
+ * The room kept clear of the bar is held here too: what is fixed to the foot
+ * of a phone screen, and the end of every page, against the bar itself (#934).
  */
 
 import type { Browser } from 'playwright';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { createRawSnippet } from 'svelte';
 import { cleanup, render } from '@testing-library/svelte';
 import { getLocale, locales, setLocale, type Locale } from '#lib/paraglide/runtime.js';
+import Carrying from '../../routes/recipes/[branchId]/Carrying.svelte';
+import type { Marking } from '../../routes/recipes/[branchId]/marking.svelte';
 import Header from './Header.svelte';
+import Screen from './Screen.svelte';
 import TabBar from './TabBar.svelte';
 import Sidebar from './Sidebar.svelte';
 import { CHROME_HOOK_MS, drawn, startChrome } from '../../testing/chrome';
@@ -252,6 +259,86 @@ describe('the header at every text size', () => {
 			await page.close();
 		}
 	});
+});
+
+/**
+ * The stylesheet took the bar for 48px high while it was drawn at 66.5, so the
+ * tray of unsaved lines covered the top of its icons, and the end of every
+ * page stood 13.5px above it in place of 32 (#934).
+ */
+describe('the room kept for the tab bar', () => {
+	/** `--spacing-8`, the step of air between a page's end and the bar. */
+	const AIR = 32;
+	/** The ordinary text size, the middle one and the largest: the bar grows evenly between. */
+	const SIZES_READ = [0, 0.5, 1].map((at) => TEXT_SIZES[at * (TEXT_SIZES.length - 1)]);
+	const raw = (html: string) => createRawSnippet(() => ({ render: () => html }));
+	/** One line carried across and not saved, which is when the tray stands. */
+	const carried = { taken: new Map([['line', {}]]) } as unknown as Marking;
+
+	for (const language of locales) {
+		it.each([...Object.entries(PHONES), ['a 402px phone', AUDIT_PHONES['phone-402']] as const])(
+			`is what the bar takes in ${language} on %s`,
+			async (_, size) => {
+				const markup = markupIn(language, () => {
+					render(Screen, {
+						props: { title: 'Soba', children: raw('<p id="last" style="height: 1200px"></p>') },
+					});
+					render(Carrying, { props: { marking: carried, otherKitchen: 'Camille' } });
+					// Tall as a Demo's strip is, and drawn only when the page is a Demo's.
+					render(TabBar, {
+						props: {
+							pathname: '/recipes',
+							above: raw('<div id="strip" class="demo-strip"></div>'),
+						},
+					});
+				});
+				const page = await drawn(browser, markup, { size, lang: language });
+				const chrome = await page.context().newCDPSession(page);
+				try {
+					for (const homeIndicator of [0, 34]) {
+						await chrome.send('Emulation.setSafeAreaInsetsOverride', {
+							insets: { bottom: homeIndicator },
+						});
+						for (const demo of [false, true]) {
+							const found = await page.evaluate(
+								([demo, textSizes]) => {
+									const root = document.documentElement;
+									root.classList.toggle('demo-strip-shown', demo);
+									document.getElementById('strip')!.style.display = demo ? '' : 'none';
+									return textSizes.map((textSize) => {
+										root.style.fontSize = textSize;
+										window.scrollTo(0, root.scrollHeight);
+										const bar = document.querySelector('nav')!.parentElement!;
+										const top = bar.getBoundingClientRect().top;
+										const foot = (el: Element) => el.getBoundingClientRect().bottom;
+										return {
+											textSize,
+											safeArea: parseFloat(
+												getComputedStyle(document.querySelector('nav')!).paddingBottom,
+											),
+											trayToBar: top - foot(document.querySelector('.bottom-tabbar')!),
+											pageToBar: top - foot(document.getElementById('last')!),
+										};
+									});
+								},
+								[demo, SIZES_READ] as const,
+							);
+							for (const { textSize, safeArea, trayToBar, pageToBar } of found) {
+								const where = `${textSize}, home indicator ${homeIndicator}, demo ${demo}`;
+								expect(safeArea, where).toBe(Math.max(8, homeIndicator));
+								// Chrome lays out in 64ths of a pixel, and a sum may round by one.
+								// It scrolls to a whole pixel, so the page's end may stand part of one off.
+								expect(Math.abs(trayToBar), `the tray, ${where}`).toBeLessThan(0.05);
+								expect(Math.abs(pageToBar - AIR), `the page's end, ${where}`).toBeLessThan(1);
+							}
+						}
+					}
+				} finally {
+					await page.close();
+				}
+			},
+		);
+	}
 });
 
 /** The contrast of two opaque colours as Chrome writes them, WCAG's ratio. */
