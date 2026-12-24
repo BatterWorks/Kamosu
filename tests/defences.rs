@@ -4144,10 +4144,18 @@ async fn a_strangers_body_is_small_and_a_members_is_not() {
     let (status, refused) = app.post_auth("/auth/login", &padded.to_string());
     assert_ne!(status, 413, "{refused}");
 
-    // A member's megabyte reaches the Operation, whose own check refuses it.
-    let padded = json!({ "language": "en", "name": "x".repeat(1024 * 1024) }).to_string();
-    let (status, answered) = app.post_op("create_tag", Some(&key), &padded);
-    assert_ne!(status, 413, "{answered}");
+    // A member's megabyte reaches the Operation, whose own answer comes back:
+    // it knows no such Cookbook. Asked of the member's own, it would take the
+    // name and fold its case three times over, a second's work in a test
+    // build and past the client's wait on a busy machine (#943).
+    let padded = json!({
+        "language": "en",
+        "name": "x".repeat(1024 * 1024),
+        "cookbook_id": "c_nobodys",
+    });
+    let (status, answered) = app.post_op("create_tag", Some(&key), &padded.to_string());
+    assert_eq!(status, 404, "{answered}");
+    assert_eq!(answered["error"]["kind"], "not_found", "{answered}");
 
     // The MCP door holds a stranger to the same.
     let refused = send_raw(
