@@ -21,12 +21,20 @@
 	import { useKamosu } from '#lib/kamosu.js';
 	import { OperationError } from '#lib/api/client.js';
 	import type { Wanted } from '#lib/how-much.js';
+	import { noteAmount } from '#lib/listed-amounts.js';
 	import ActIcon from './ActIcon.svelte';
 
 	interface Props {
 		branchId: string;
 		/** What the page is scaled to, or null where it is as written. */
 		scaledTo: Wanted;
+		/**
+		 * When the recipe was opened, in the order of `listed-amounts.ts`. The
+		 * amount added is the one on screen, so it stands over any chosen before
+		 * that, and one chosen here since and still being read comes after it
+		 * (#951). Asked at the press, since the page may be opened again.
+		 */
+		openedAt: () => number;
 		/**
 		 * Whether the recipe is on the list, or undefined until that is known:
 		 * the button adds only once it knows the recipe is off it (#834).
@@ -46,7 +54,7 @@
 		onAdded: (lines: number) => void;
 	}
 
-	let { branchId, scaledTo, onTheList, onListed, onAdded }: Props = $props();
+	let { branchId, scaledTo, openedAt, onTheList, onListed, onAdded }: Props = $props();
 
 	const kamosu = useKamosu();
 	let adding = $state(false);
@@ -56,6 +64,7 @@
 		// recipe while the list is read, and that one was not asked for (#935).
 		const asked = branchId;
 		const amount = scaledTo;
+		const opened = openedAt();
 		adding = true;
 		try {
 			// The list again, as the tap is made (#834): another device may have
@@ -68,8 +77,12 @@
 				return;
 			}
 			// At the amount on screen (#109): what the errands scaler is for.
-			const list = await kamosu.addToShoppingList(
-				amount ? { branch_id: asked, shopping_yield: amount } : { branch_id: asked },
+			const list = await noteAmount(
+				asked,
+				kamosu.addToShoppingList(
+					amount ? { branch_id: asked, shopping_yield: amount } : { branch_id: asked },
+				),
+				opened,
 			);
 			onListed(asked, true);
 			onAdded(

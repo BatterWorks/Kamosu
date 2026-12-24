@@ -51,6 +51,7 @@
 	import Section from '#lib/shell/Section.svelte';
 	import Empty from '#lib/shell/Empty.svelte';
 	import { rereads } from '#lib/offline/device.svelte.js';
+	import { noteAmount } from '#lib/listed-amounts.js';
 	import {
 		counts,
 		isMultiplier,
@@ -186,6 +187,10 @@
 		void act(() => kamosu.addLooseItem({ text }));
 	}
 
+	/** Set how much of a recipe is shopped for, over one chosen before and still on its way (#951). */
+	const setAmount = (branch_id: string, shopping_yield: Chosen['shopping_yield']) =>
+		noteAmount(branch_id, kamosu.setShoppingYield({ branch_id, shopping_yield }));
+
 	/**
 	 * One serving more or fewer of a chosen recipe, from − and + on the wide
 	 * layout (#202). The step is worked out where the recipe page's is, and
@@ -200,9 +205,7 @@
 		// The answer replaces the whole list, this with it.
 		const before = entry.shopping_yield;
 		entry.shopping_yield = next;
-		void act(() =>
-			kamosu.setShoppingYield({ branch_id: entry.branch_id, shopping_yield: next }),
-		).then((done) => {
+		void act(() => setAmount(entry.branch_id, next)).then((done) => {
 			if (!done && same(entry.shopping_yield, next)) entry.shopping_yield = before;
 		});
 	}
@@ -258,7 +261,7 @@
 		// back to as written.
 		const kept =
 			amount && noun ? { amount, noun } : amount && sizingTimes ? { amount, noun: '' } : null;
-		void act(() => kamosu.setShoppingYield({ branch_id, shopping_yield: kept }));
+		void act(() => setAmount(branch_id, kept));
 	}
 
 	/**

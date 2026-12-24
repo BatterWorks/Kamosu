@@ -227,6 +227,7 @@
 	import { thisDevice, type Device } from '#lib/offline/device.svelte.js';
 	import { SHEET, sharesFiles, useFiles } from '#lib/api/files.js';
 	import { same, toSearch, type Wanted } from '#lib/how-much.js';
+	import { nextInOrder, sendUnlessNewer } from '#lib/listed-amounts.js';
 	import { takePaste, type PastedDraft } from '#lib/pasted.svelte.js';
 	import {
 		between,
@@ -709,7 +710,7 @@
 		const asked = branchId;
 		const askedOn = visit;
 		const listedThen = onTheList;
-		const choice = (choiceCount += 1);
+		const choice = nextInOrder();
 		try {
 			const read = await kamosu.getRecipe({ branch_id: asked, wanted_yield: wanted });
 			// A later choice for this recipe answered first, and stands.
@@ -734,17 +735,21 @@
 			const listed =
 				(askedOn === visit ? onTheList : listedThen) ??
 				(await kamosu.getShoppingList({})).chosen.some((entry) => entry.branch_id === asked);
-			// Asking the list took a moment, in which another amount may have landed.
-			if (!listed || newestAnswered.get(asked) !== choice) return;
-			// The recipe was opened again meanwhile, at what the list held, so the
-			// page moves with the list. A planned amount is the Plan's to say (#486).
-			if (askedOn !== visit && asked === branchId && openAt === undefined) {
-				named = wanted;
-				choicesShown += 1;
-				fixes.dropOverlay();
-				reread += 1;
-			}
-			await kamosu.setShoppingYield({ branch_id: asked, shopping_yield: wanted });
+			if (!listed) return;
+			// One set since, on the list or on this recipe opened again, stands (#951).
+			await sendUnlessNewer(asked, choice, () => {
+				// A later choice here may have been read meanwhile, and sends its own.
+				if (newestAnswered.get(asked) !== choice) return;
+				// The recipe was opened again meanwhile, at what the list held, so the
+				// page moves with the list. A planned amount is the Plan's to say (#486).
+				if (askedOn !== visit && asked === branchId && openAt === undefined) {
+					named = wanted;
+					choicesShown += 1;
+					fixes.dropOverlay();
+					reread += 1;
+				}
+				return kamosu.setShoppingYield({ branch_id: asked, shopping_yield: wanted });
+			});
 		} catch (error) {
 			if (!(error instanceof OperationError)) throw error;
 		}
@@ -782,9 +787,7 @@
 
 	/** Counts the chosen amounts the page was put at, so its own reads step back. */
 	let choicesShown = 0;
-	/** Counts the amounts chosen here, so an older one is told from a newer. */
-	let choiceCount = 0;
-	/** The newest amount to have answered for each recipe, by its count. */
+	/** The newest amount to have answered for each recipe, by its place in the order. */
 	const newestAnswered = new Map<string, number>();
 
 	// ---- on the phone (#76) ---------------------------------------------
@@ -806,13 +809,16 @@
 	 * not be marked* is an alert about a defect that is not there.
 	 */
 	let saidFor: string | undefined;
-	/** Counted each time a recipe is opened here, the same one again included. */
+	/**
+	 * Another each time a recipe is opened here, the same one again included, and
+	 * its place among the amounts chosen before and since (`listed-amounts.ts`).
+	 */
 	let visit = 0;
 	$effect(() => {
 		if (saidFor !== branchId) {
 			const last = saidFor;
 			saidFor = branchId;
-			visit += 1;
+			visit = nextInOrder();
 			untrack(() => {
 				wrote = undefined;
 				if (copiedAwayFrom === last && !writing) copiedAwayFrom = undefined;
@@ -1404,6 +1410,7 @@
 							}
 						: null}
 					scaledTo={pageScaledTo}
+					openedAt={() => visit}
 					{onTheList}
 					onListed={(of, on) => {
 						if (of === branchId) onTheList = on;

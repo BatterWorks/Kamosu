@@ -31,9 +31,12 @@ import type {
 	GetThreadOutput,
 } from '#lib/api/catalogue.js';
 import RecipeTestHarness from './RecipeTestHarness.svelte';
+import ShoppingPage from '../../shopping/+page.svelte';
+import Harness from '../../../testing/Harness.svelte';
 import MoreSheet from './MoreSheet.svelte';
 import { went } from '../../../testing/navigation';
 import { changedSince } from '../../../testing/changed-since';
+import { heldBack } from '../../../testing/held-back';
 import { outlivingTheWait, withTheClockFaked } from '../../../testing/jobs';
 import { cookbookLabel, threadBranch, writtenByMe } from '../../../testing/recipes';
 import { holdPaste, takePaste } from '#lib/pasted.svelte.js';
@@ -2289,6 +2292,163 @@ describe('the recipe screen', () => {
 			letGo();
 			await settled();
 			expect(told()).toHaveLength(1);
+		});
+	});
+
+	describe('an amount that reaches the list after one set since (#951)', () => {
+		const six = { branch_id: 'mine', shopping_yield: { amount: '6', noun: 'servings' } };
+
+		/**
+		 * *Triple* chosen on *mine*, on the list at eight servings, on a page then
+		 * left for another. Its read answers when let go.
+		 */
+		async function leftBeforeItAnswered(extra: Answers = {}) {
+			const plain = solo().get_recipe as GetRecipeOutput;
+			const twelveServings = heldBack<void>();
+			const { kamosu } = scalable({
+				get_shopping_list: listedAtEight,
+				get_reading_preferences: { reading_language: 'en', reading_measures: 'us' },
+				get_recipe: async ({ branch_id, wanted_yield }) => {
+					if (wanted_yield?.amount === '12') await twelveServings.answer;
+					const scaled_to = wanted_yield ?? null;
+					return { ...plain, branch_id, versions: [{ ...plain.versions[0], scaled_to }] };
+				},
+				...extra,
+			});
+			expect(await screen.findByText('Amounts for 8 servings')).toBeInTheDocument();
+			await choose('Triple 12 servings');
+			cleanup();
+			return {
+				kamosu,
+				told: () => toldTheList(kamosu),
+				letGo: async () => {
+					twelveServings.release();
+					await settled();
+				},
+				openTheList: () =>
+					render(Harness, { props: { component: ShoppingPage, client: kamosu.client } }),
+				openTheRecipe: (branchId = 'mine') =>
+					render(RecipeTestHarness, { props: { client: kamosu.client, branchId } }),
+			};
+		}
+
+		/** Set *mine* to an amount of servings on the Shopping List. */
+		async function setOnTheList(amount: string) {
+			await fireEvent.click(
+				await screen.findByRole('button', { name: 'How much of Korean Fried Chicken' }),
+			);
+			await fireEvent.input(screen.getByLabelText('How many'), { target: { value: amount } });
+			await fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+		}
+
+		it('leaves the one set on the Shopping List', async () => {
+			const { letGo, openTheList, told } = await leftBeforeItAnswered();
+			openTheList();
+			await setOnTheList('6');
+			await letGo();
+			expect(told()).toEqual([six]);
+		});
+
+		it('waits for one still on its way from the Shopping List, and gives way to it', async () => {
+			const onItsWay = heldBack<GetShoppingListOutput>();
+			const { letGo, openTheList, told } = await leftBeforeItAnswered({
+				set_shopping_yield: () => onItsWay.answer,
+			});
+			openTheList();
+			await setOnTheList('6');
+			await letGo();
+			expect(told()).toEqual([six]);
+			onItsWay.release(listedAtEight);
+			await settled();
+			expect(told()).toEqual([six]);
+		});
+
+		it('still reaches the list where the one set since was refused', async () => {
+			const { letGo, openTheList, told } = await leftBeforeItAnswered({
+				set_shopping_yield: ({ shopping_yield }) =>
+					shopping_yield?.amount === '6' ? { refuse: 'busy' } : listedAtEight,
+			});
+			openTheList();
+			await setOnTheList('6');
+			await letGo();
+			expect(told()).toEqual([six, twelve]);
+		});
+
+		it('leaves the one chosen on the recipe opened again', async () => {
+			const { letGo, openTheRecipe, told } = await leftBeforeItAnswered();
+			openTheRecipe();
+			expect(await screen.findByText('Amounts for 8 servings')).toBeInTheDocument();
+			await choose('As written 4 servings');
+			await vi.waitFor(() => expect(told()).toHaveLength(1));
+			await letGo();
+			expect(told()).toEqual([{ branch_id: 'mine', shopping_yield: null }]);
+		});
+
+		it('leaves the later of two that waited on the same change', async () => {
+			const onItsWay = heldBack<Answered<'set_shopping_yield'>>();
+			const { letGo, openTheList, openTheRecipe, told } = await leftBeforeItAnswered({
+				set_shopping_yield: ({ shopping_yield }) =>
+					shopping_yield?.amount === '6' ? onItsWay.answer : listedAtEight,
+			});
+			openTheList();
+			await setOnTheList('6');
+			cleanup();
+			openTheRecipe();
+			expect(await screen.findByText('Amounts for 8 servings')).toBeInTheDocument();
+			await choose('As written 4 servings');
+			expect(await screen.findByText('Amounts for 4 servings')).toBeInTheDocument();
+			await letGo();
+			onItsWay.release({ refuse: 'busy' });
+			await settled();
+			expect(told()).toEqual([six, { branch_id: 'mine', shopping_yield: null }]);
+		});
+
+		it('reaches the list whatever else was added to it meanwhile', async () => {
+			const { kamosu, letGo, openTheRecipe, told } = await leftBeforeItAnswered();
+			openTheRecipe('another');
+			const button = await screen.findByRole('button', { name: 'Shopping list' });
+			await vi.waitFor(() => expect(button).toBeEnabled());
+			await fireEvent.click(button);
+			await vi.waitFor(() =>
+				expect(kamosu.calls.map((call) => call.operation)).toContain('add_to_shopping_list'),
+			);
+			await letGo();
+			expect(told()).toEqual([twelve]);
+		});
+
+		it('leaves the one the recipe was taken off and put back at', async () => {
+			let list = listedAtEight;
+			const { letGo, openTheRecipe, told } = await leftBeforeItAnswered({
+				get_shopping_list: () => list,
+				add_to_shopping_list: () => (list = listedAtEight),
+			});
+			list = { chosen: [], rows: [] };
+			openTheRecipe();
+			const button = await screen.findByRole('button', { name: 'Shopping list' });
+			await vi.waitFor(() => expect(button).toBeEnabled());
+			await fireEvent.click(button);
+			await vi.waitFor(() => expect(list).toBe(listedAtEight));
+			await letGo();
+			expect(told()).toEqual([]);
+		});
+
+		it('follows an amount chosen here before the recipe was put on the list here', async () => {
+			const plain = solo().get_recipe as GetRecipeOutput;
+			const twelveServings = heldBack<GetRecipeOutput>();
+			const { kamosu } = scalable({
+				get_recipe: ({ wanted_yield }) => (wanted_yield ? twelveServings.answer : plain),
+			});
+			const button = await screen.findByRole('button', { name: 'Shopping list' });
+			await vi.waitFor(() => expect(button).toBeEnabled());
+			await choose('Triple 12 servings');
+			await fireEvent.click(button);
+			await screen.findByRole('link', { name: 'On the list' });
+			twelveServings.release({
+				...plain,
+				versions: [{ ...plain.versions[0], scaled_to: { amount: '12', noun: 'servings' } }],
+			});
+			expect(await screen.findByText('Amounts for 12 servings')).toBeInTheDocument();
+			await vi.waitFor(() => expect(toldTheList(kamosu)).toEqual([twelve]));
 		});
 	});
 

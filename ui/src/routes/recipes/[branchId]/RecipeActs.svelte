@@ -45,6 +45,8 @@
 		 */
 		plans: Plans | null;
 		scaledTo: Wanted;
+		/** When the recipe was opened, for the Shopping List button (#951). */
+		openedAt: () => number;
 		/** Whether the recipe is on the list, or undefined until that is known. */
 		onTheList: boolean | undefined;
 		/** A recipe, by name, went on the list or came off it. */
@@ -52,7 +54,7 @@
 		onMore: () => void;
 	}
 
-	let { branchId, plans, scaledTo, onTheList, onListed, onMore }: Props = $props();
+	let { branchId, plans, scaledTo, openedAt, onTheList, onListed, onMore }: Props = $props();
 
 	const kamosu = useKamosu();
 
@@ -123,6 +125,7 @@
 	<ShoppingListButton
 		{branchId}
 		{scaledTo}
+		{openedAt}
 		{onTheList}
 		{onListed}
 		onAdded={(lines) => did({ kind: 'listed', lines })}
