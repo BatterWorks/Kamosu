@@ -726,13 +726,18 @@
 				// Read on its own, so a refusal costs the Divergence and never
 				// the recipe. Whatever the Core declines to pair, the cook is
 				// still holding a recipe they can read and cook from.
-				divergence = await kamosu
+				const compared = await kamosu
 					.divergence({ branch_id: yours.branch_id, other_branch_id: branchId })
 					.catch((error: unknown) => {
 						if (!(error instanceof OperationError)) throw error;
 						return undefined;
 					});
-				if (current && divergence) divergent.side = 'theirs';
+				// The page draws the comparison's words in place of the recipe's
+				// own, so one that answers after the page moved on would lay the
+				// last recipe over this one, edit screen included (#926).
+				if (!current) return;
+				divergence = compared;
+				if (compared) divergent.side = 'theirs';
 			} catch (error) {
 				if (!(error instanceof OperationError)) throw error;
 				if (current) failed = true;
