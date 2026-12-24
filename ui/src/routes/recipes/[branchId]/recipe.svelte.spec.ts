@@ -2856,8 +2856,8 @@ describe('the recipe screen', () => {
 		expect(await screen.findAllByRole('button', { name: /Save onto mine/ })).not.toHaveLength(0);
 
 		// The recipe walked to has not answered yet, so the last one is still
-		// on screen. Its Edit button must not open the last recipe's words
-		// under the new recipe's name.
+		// on screen. Its Edit must not open the last recipe's words under the
+		// new recipe's name, so More, which holds it, waits (#935).
 		const read = kamosu.client.getRecipe.bind(kamosu.client);
 		kamosu.client.getRecipe = ((input) =>
 			input.branch_id === 'another'
@@ -2867,9 +2867,7 @@ describe('the recipe screen', () => {
 		await tick();
 		expect(screen.queryByRole('button', { name: /Save onto/ })).toBeNull();
 
-		await fireEvent.click(await inMore('Edit this recipe'));
-		await tick();
-		expect(screen.queryByRole('button', { name: /Save onto/ })).toBeNull();
+		expect(screen.getByRole('button', { name: 'More' })).toBeDisabled();
 		expect(kamosu.calls.map((call) => call.operation)).not.toContain('save_recipe_version');
 	});
 

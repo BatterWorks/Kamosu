@@ -35,20 +35,24 @@
 	type Plans = { branchId: string; title: string; written: Written; nouns?: YieldNouns };
 
 	interface Props {
+		/** The recipe on screen, which Share leads to and the Shopping List takes. */
 		branchId: string;
 		/**
 		 * What Plan plans, once the page has read this recipe, and null until
 		 * then: walking to another recipe holds the last one's words while the
-		 * next is read, and the sheet must name the recipe it plans.
+		 * next is read, and the sheet must name the recipe it plans. More waits
+		 * with it, since what it opens acts on the recipe too (#935).
 		 */
 		plans: Plans | null;
 		scaledTo: Wanted;
 		/** Whether the recipe is on the list, or undefined until that is known. */
 		onTheList: boolean | undefined;
+		/** A recipe, by name, went on the list or came off it. */
+		onListed: (branchId: string, on: boolean) => void;
 		onMore: () => void;
 	}
 
-	let { branchId, plans, scaledTo, onTheList = $bindable(), onMore }: Props = $props();
+	let { branchId, plans, scaledTo, onTheList, onListed, onMore }: Props = $props();
 
 	const kamosu = useKamosu();
 
@@ -79,6 +83,7 @@
 	async function undo() {
 		const act = last;
 		if (!act || undoing) return;
+		const asked = branchId;
 		undoing = true;
 		undoFailed = false;
 		try {
@@ -88,8 +93,8 @@
 				// device knows: the button adds only after reading the list
 				// again and finding it off (#834). With no network that read
 				// is the list the phone last kept.
-				await kamosu.removeFromShoppingList({ branch_id: branchId });
-				onTheList = false;
+				await kamosu.removeFromShoppingList({ branch_id: asked });
+				onListed(asked, false);
 				undone = { kind: 'unlisted' };
 			} else if (act.kind === 'planned' && act.id) {
 				await kamosu.removePlannedMeal({ planned_meal_id: act.id });
@@ -118,13 +123,20 @@
 	<ShoppingListButton
 		{branchId}
 		{scaledTo}
-		bind:onTheList
+		{onTheList}
+		{onListed}
 		onAdded={(lines) => did({ kind: 'listed', lines })}
 	/>
 	<a href="/recipes/{branchId}/share" class="second-button act-stack">
 		<ActIcon name="share" />{m.recipe_act_share()}
 	</a>
-	<button type="button" class="second-button act-stack" aria-haspopup="dialog" onclick={onMore}>
+	<button
+		type="button"
+		class="second-button act-stack"
+		aria-haspopup="dialog"
+		disabled={plans === null}
+		onclick={onMore}
+	>
 		<ActIcon name="more" />{m.recipe_act_more()}
 	</button>
 </div>

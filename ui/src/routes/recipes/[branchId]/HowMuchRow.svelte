@@ -17,6 +17,8 @@
 		scaledTo: Wanted;
 		/** The picker is open. */
 		choosing: boolean;
+		/** The next recipe is being read, and an amount chosen now would be its (#935). */
+		waiting: boolean;
 		/** The last change of how much could not be read — no network, usually. */
 		failed: boolean;
 		onchoose: (wanted: Wanted) => void;
@@ -24,7 +26,15 @@
 		nouns?: YieldNouns;
 	}
 
-	let { written, scaledTo, choosing = $bindable(), failed, onchoose, nouns }: Props = $props();
+	let {
+		written,
+		scaledTo,
+		choosing = $bindable(),
+		waiting,
+		failed,
+		onchoose,
+		nouns,
+	}: Props = $props();
 </script>
 
 <div class="mb-2">
@@ -38,8 +48,9 @@
 		</p>
 		<button
 			type="button"
-			class="tap-out h-8 shrink-0 text-read text-accent underline"
+			class="tap-out h-8 shrink-0 text-read text-accent underline disabled:text-ink-2"
 			aria-expanded={choosing}
+			disabled={waiting}
 			onclick={() => (choosing = !choosing)}
 		>
 			{choosing ? m.recipe_how_much_done() : m.recipe_how_much_change()}

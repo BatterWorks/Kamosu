@@ -92,11 +92,12 @@
 
 	async function say(next: BranchLanguage) {
 		if (saying !== null || next === language) return;
+		const asked = branchId;
 		saying = next;
 		refused = null;
 		try {
-			const answer = await kamosu.setRecipeLanguage({ branch_id: branchId, language: next });
-			onSaid({ branch_id: answer.branch_id, language: answer.language });
+			const answer = await kamosu.setRecipeLanguage({ branch_id: asked, language: next });
+			if (branchId === asked) onSaid({ branch_id: answer.branch_id, language: answer.language });
 		} catch (error) {
 			if (!(error instanceof OperationError)) throw error;
 			refused = error.message;

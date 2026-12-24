@@ -78,15 +78,6 @@
 	let sending = $state(false);
 	let said = $state<string | undefined>(undefined);
 
-	// Another recipe opened: start again.
-	$effect(() => {
-		void branchId;
-		step = 'rest';
-		chosen = null;
-		pasted = '';
-		said = undefined;
-	});
-
 	const offered = $derived(
 		answer !== undefined && (answer.can_read_again || answer.reason === 'needs_the_file'),
 	);
@@ -159,15 +150,18 @@
 	}
 
 	async function send() {
+		// Photos take a while to upload, and the page may go to another recipe
+		// meanwhile, which they are not of (#935).
+		const asking = branchId;
 		sending = true;
 		said = undefined;
 		try {
 			const handed = step === 'pasting' ? { text: pasted } : chosen ? await handOver(chosen) : {};
-			const answered = await kamosu.readRecipeAgain({ branch_id: branchId, ...handed });
+			const answered = await kamosu.readRecipeAgain({ branch_id: asking, ...handed });
 			step = 'rest';
 			chosen = null;
 			pasted = '';
-			asked(answered.job_id);
+			if (branchId === asking) asked(answered.job_id);
 		} catch (error) {
 			if (!(error instanceof OperationError)) throw error;
 			said = error.message;

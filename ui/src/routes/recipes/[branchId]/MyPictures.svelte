@@ -20,7 +20,8 @@
 
 	let { branchId, pictures, onPromoted }: Props = $props();
 
-	let promoting = $state(false);
+	/** The recipe a picture is being put on, while the sheet is open. */
+	let promotingOn = $state<string | undefined>(undefined);
 </script>
 
 {#if pictures.length > 0}
@@ -36,7 +37,7 @@
 		<NeedsServer
 			label={m.recipe_use_photo()}
 			waiting={m.offline_waits_edit()}
-			onclick={() => (promoting = true)}
+			onclick={() => (promotingOn = branchId)}
 			shapeClass="second-button mt-2 w-full"
 			lookClass=""
 			idleClass="text-ink-2 opacity-55"
@@ -44,14 +45,15 @@
 	</div>
 {/if}
 
-{#if promoting}
+{#if promotingOn !== undefined}
 	<PhotoToRecipe
 		{branchId}
 		{pictures}
 		onPromoted={(landed) => {
-			promoting = false;
-			onPromoted(landed);
+			// Not told to the page once it is on another recipe (#935).
+			if (promotingOn === branchId) onPromoted(landed);
+			promotingOn = undefined;
 		}}
-		onClose={() => (promoting = false)}
+		onClose={() => (promotingOn = undefined)}
 	/>
 {/if}

@@ -33,10 +33,13 @@
 	let refused = $state<string | undefined>(undefined);
 
 	async function undo() {
+		const asked = branchId;
 		undoing = true;
 		refused = undefined;
 		try {
-			await kamosu.deleteRecipe({ branch_id: branchId });
+			await kamosu.deleteRecipe({ branch_id: asked });
+			// Said on the library this goes to, so only when it goes there.
+			if (branchId !== asked) return;
 			noteTakenOut();
 			await goto('/recipes', { replace: true });
 		} catch (error) {

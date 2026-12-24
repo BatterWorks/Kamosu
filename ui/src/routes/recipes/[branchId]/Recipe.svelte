@@ -250,11 +250,17 @@
 	/**
 	 * Which Branch `recipe` was read for. This screen is reused across
 	 * `/recipes/A` → `/recipes/B`, and A stays on it until B's read answers, so
-	 * anything that writes onto `branchId` waits until the two agree (#549).
+	 * anything that writes onto `branchId` waits until the two agree (#549),
+	 * and a link leads to the recipe on screen, `shownId` (#935). An act that
+	 * answers after the page has gone to another recipe tells the page nothing:
+	 * each panel compares its `branchId`, which is the page's now, with the one
+	 * it was pressed on.
 	 */
 	let readFor = $state<string | undefined>(undefined);
 	/** Whether what is on screen is the recipe `branchId` names, not the last one. */
 	const readHere = $derived(recipe !== undefined && readFor === branchId);
+	/** The recipe whose words are on screen, which is the last one's until the next answers. */
+	const shownId = $derived(recipe?.branch_id ?? branchId);
 	let divergence = $state<DivergenceOutput | undefined>(undefined);
 	/**
 	 * Every version of this recipe the reader may see, for the switch (#131):
@@ -640,6 +646,10 @@
 				divergent.reset();
 				choosingHowMuch = false;
 				howMuchFailed = false;
+				// A sheet asked for on the last recipe would act on this one (#935).
+				more = false;
+				renaming = false;
+				sayingLanguage = false;
 				// Whether the last recipe was on the list says nothing of this
 				// one, and Add waits until this one's read says (#834).
 				onTheList = undefined;
@@ -1087,11 +1097,12 @@
 					back={parentOf(`/recipes/${branchId}`)}
 				/>
 				<!-- Just added from a web page: said here, under the photograph, with Undo
-				     (#650). Keyed on the recipe, so walking on to another one (a
-				     translation, a variation) takes the notice and its Undo with it. -->
-				{#key branchId}
+				     (#650). Only on that recipe, so walking on to another one (a
+				     translation, a variation) takes the notice and its Undo with it,
+				     and one just added is not undone before it is there to see (#935). -->
+				{#if readHere}
 					<JustAdded {branchId} title={content.title} />
-				{/key}
+				{/if}
 			{/if}
 
 			<!--
@@ -1159,7 +1170,7 @@
 			already In Progress is handed back rather than doubled — so there is
 			nothing here to press twice by mistake.
 		-->
-			{#if agentJob}
+			{#if agentJob && readHere}
 				{@const jobId = agentJob.id}
 				{#key jobId}
 					<AgentWork
@@ -1191,13 +1202,13 @@
 				this side by side (#486) and the grid of acts at the foot (#220).
 			-->
 			<div class="mx-gutter mt-4">
-				<a href="/cook/{branchId}{toSearch(pageScaledTo)}" class="main-button w-full">
+				<a href="/cook/{shownId}{toSearch(pageScaledTo)}" class="main-button w-full">
 					{m.recipe_cook_this()}
 				</a>
 			</div>
 			{#key branchId}
 				<RecipeActs
-					{branchId}
+					branchId={shownId}
 					plans={readHere && recipe
 						? {
 								branchId: recipe.branch_id,
@@ -1207,7 +1218,10 @@
 							}
 						: null}
 					scaledTo={pageScaledTo}
-					bind:onTheList
+					{onTheList}
+					onListed={(of, on) => {
+						if (of === branchId) onTheList = on;
+					}}
 					onMore={() => (more = true)}
 				/>
 			{/key}
@@ -1263,9 +1277,9 @@
 		declining ends it, and `wrote` being cleared when the page moves to
 		another recipe ends it too.
 	-->
-			{#if recipe && offeredLanguage}
+			{#if recipe && readHere && offeredLanguage}
 				<LanguageOffer
-					branchId={recipe.branch_id}
+					{branchId}
 					filed={recipe.language}
 					offered={offeredLanguage}
 					onSaid={(landed) => {
@@ -1473,6 +1487,7 @@
 									nouns={yieldNouns}
 									scaledTo={pageScaledTo}
 									bind:choosing={choosingHowMuch}
+									waiting={!readHere}
 									failed={howMuchFailed}
 									onchoose={(chosen) => void chooseHowMuch(chosen)}
 								/>
@@ -1680,28 +1695,31 @@
 					recipe that has no second Branch at all — the row is simply there.
 				-->
 				{#if recipe}
-					<Tags branchId={recipe.branch_id} writes={recipe.writes} tags={recipe.tags} />
-				{/if}
-
-				{#if recipe}
-					<RelatedRecipes
-						branchId={recipe.branch_id}
-						writes={recipe.writes}
-						related={recipe.related_recipes}
-					/>
-				{/if}
-
-				{#if recipe}
-					<Cooked cooked={recipe.cooked} {branchId}>
-						<MyPictures
-							{branchId}
-							pictures={pictures.list}
-							onPromoted={(landed) => {
-								// Nothing to name: a promotion changes a photograph and
-								// no Ingredient Line, so no Component is left behind.
-								afterSave({ ...landed, named: true });
-							}}
+					<!-- Made again for each recipe: a sheet left open on the last one
+					     holds that one's ticks, and would act on this one (#935). -->
+					{#key recipe.branch_id}
+						<Tags branchId={recipe.branch_id} writes={recipe.writes} tags={recipe.tags} />
+						<RelatedRecipes
+							branchId={recipe.branch_id}
+							writes={recipe.writes}
+							related={recipe.related_recipes}
 						/>
+					{/key}
+				{/if}
+
+				{#if recipe}
+					<Cooked cooked={recipe.cooked} branchId={recipe.branch_id}>
+						{#if readHere}
+							<MyPictures
+								{branchId}
+								pictures={pictures.list}
+								onPromoted={(landed) => {
+									// Nothing to name: a promotion changes a photograph and
+									// no Ingredient Line, so no Component is left behind.
+									afterSave({ ...landed, named: true });
+								}}
+							/>
+						{/if}
 					</Cooked>
 				{/if}
 
@@ -1716,7 +1734,7 @@
 			A recipe nobody cooked differently carries nothing here — which is
 			every recipe, nearly always.
 		-->
-				{#if recipe}
+				{#if recipe && readHere}
 					<Promotion
 						{branchId}
 						whose={recipe}
@@ -1732,7 +1750,7 @@
 			may have it read again, and not while an agent's Job stands on it,
 			which the card above Cook this already says.
 		-->
-				{#if recipe && !jobStands}
+				{#if recipe && readHere && !jobStands}
 					<ReadAgain
 						{branchId}
 						asOf={reread}
@@ -1765,7 +1783,7 @@
 </svelte:head>
 
 <!-- The rarer acts, behind More (#649), and deleting's confirmation, which it asks for. -->
-{#if more && recipe && failedFor === undefined}
+{#if more && recipe && readHere && failedFor === undefined}
 	<MoreSheet
 		branchId={recipe.branch_id}
 		{paper}
@@ -1779,8 +1797,9 @@
 		onClose={() => (more = false)}
 	/>
 {/if}
-<!-- Gone with the recipe when a read of it fails, as it went with the page (#188). -->
-{#if recipe?.writes && failedFor === undefined}
+<!-- Gone with the recipe when a read of it fails, as it went with the page (#188),
+     and when the page goes to another, which is not the one it names (#935). -->
+{#if recipe?.writes && readHere && failedFor === undefined}
 	<DeleteRecipe
 		bind:this={deleter}
 		{branchId}
@@ -1789,9 +1808,9 @@
 	/>
 {/if}
 
-{#if renaming && recipe}
+{#if renaming && recipe && readHere}
 	<RenameSheet
-		branchId={recipe.branch_id}
+		{branchId}
 		name={recipe.name}
 		title={renameLabel}
 		onRenamed={() => {
@@ -1808,9 +1827,9 @@
 	`RelatedSheet` are — going to another screen and coming back loses the
 	place you were standing in.
 -->
-{#if sayingLanguage && recipe}
+{#if sayingLanguage && recipe && readHere}
 	<LanguageSheet
-		branchId={recipe.branch_id}
+		{branchId}
 		language={recipe.language}
 		inAFamily={family.inAFamily}
 		taken={family.taken}

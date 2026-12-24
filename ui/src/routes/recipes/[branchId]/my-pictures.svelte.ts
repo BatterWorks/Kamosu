@@ -29,6 +29,8 @@ export function myPictures(kamosu: KamosuClient, dish: () => string | undefined)
 	const lineage = $derived(dish());
 
 	$effect(() => {
+		// Another dish's pictures are not to be offered on this one (#935).
+		list = [];
 		if (!lineage) return;
 		let current = true;
 		kamosu

@@ -256,6 +256,13 @@
 	 */
 	const openedFrom = untrack(() => baseVersionId);
 
+	/**
+	 * The recipe the draft is of, read once for the same reason (#935). The page
+	 * may go to another recipe while a save is on its way, and `branchId` with
+	 * it: these words are not that one's, and neither is what the save answers.
+	 */
+	const draftOf = untrack(() => branchId);
+
 	/** The words each list was seeded with, by place (#852). */
 	const seededWith = untrack(() => ({
 		ingredients: content.ingredients.map((line) => line.text),
@@ -1222,7 +1229,7 @@
 		const noun = yieldNoun.trim();
 		const figure = kcal(calories);
 		return {
-			branch_id: branchId,
+			branch_id: draftOf,
 			title: title.trim(),
 			// A field holding nothing is no part of the fingerprint (ADR 0038),
 			// so nothing here has to invent a default to keep ids still.
@@ -1272,7 +1279,7 @@
 		if (translating) return false;
 		let since: ChangedSinceOutput;
 		try {
-			since = await kamosu.changedSince({ branch_id: branchId, version_id: openedFrom });
+			since = await kamosu.changedSince({ branch_id: draftOf, version_id: openedFrom });
 		} catch (error) {
 			// The Core has no record of the Version this opened on, from a copy
 			// the phone kept from long ago. There is nothing to lay the recipe
@@ -1334,6 +1341,8 @@
 		// A variation is named, since nothing else tells the two apart: the
 		// button waits for one (ADR 0041).
 		if (beside && variationName.trim() === '') return;
+		// As pressed: the page forgets it when the cook goes to another recipe.
+		const into = translatingInto;
 		saving = true;
 		failed = undefined;
 		try {
@@ -1355,13 +1364,13 @@
 			// the source it renders; editing writes a Version on this Branch.
 			// Neither is a mode of the other, which is why the answers differ in
 			// shape and are read apart rather than merged (#106, ADR 0006).
-			const answered = translatingInto
+			const answered = into
 				? {
 						// The Version these words render, so a change saved to the
 						// original meanwhile is one this is behind (#850).
 						...(await kamosu.startTranslation({
 							...common,
-							language: translatingInto,
+							language: into,
 							translates_version_id: openedFrom,
 						})),
 						// A Translation's first Version is its own first Version:
@@ -1389,6 +1398,7 @@
 			const stepped = corrected ? await stepUsesSent(answered.branch_id, landed) : true;
 			asking = false;
 			saving = false;
+			if (branchId !== draftOf) return;
 			onSaved({
 				branch_id: answered.branch_id,
 				version_id: landed,
@@ -1417,7 +1427,7 @@
 	 */
 	async function startVariation() {
 		const name = variationName.trim();
-		const started = await kamosu.startVariation({ branch_id: branchId, name });
+		const started = await kamosu.startVariation({ branch_id: draftOf, name });
 		// Saved whether or not anything changed: the Core mints nothing for
 		// content its head already holds, so an unchanged draft costs nothing.
 		const saved = await kamosu.saveRecipeVersion({ ...drafted(), branch_id: started.branch_id });
@@ -1443,6 +1453,7 @@
 		const stepped = corrected ? await stepUsesSent(started.branch_id, saved.version_id) : true;
 		asking = false;
 		saving = false;
+		if (branchId !== draftOf) return;
 		onSaved({
 			branch_id: started.branch_id,
 			version_id: saved.version_id,
