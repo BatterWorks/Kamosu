@@ -92,5 +92,16 @@ export const whereStands = (where: Where): string => capitalised(whereSaid(where
 export const mealName = (meal: { words: string | null; title: string | null }): string =>
 	meal.words ?? meal.title ?? '';
 
+/** A meal as a refusal names it once its sheet has gone (#993): with its recipe, where one opens. */
+export const actedOn = (meal: {
+	branch_id: string | null;
+	gone: boolean;
+	words: string | null;
+	title: string | null;
+}): { branchId: string | undefined; title: string } => ({
+	branchId: meal.gone ? undefined : (meal.branch_id ?? undefined),
+	title: mealName(meal),
+});
+
 const capitalised = (text: string): string =>
 	text.replace(/^\p{L}/u, (first) => first.toUpperCase());

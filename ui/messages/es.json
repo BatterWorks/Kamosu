@@ -2236,5 +2236,15 @@
   "unsaid_open_changes": "Abrir mis cambios",
   "unsaid_see_changed": "Ver qué ha cambiado",
   "unsaid_drop_changes": "Descartar mis cambios",
-  "unsaid_open_recipe": "Abrir la receta"
+  "unsaid_open_recipe": "Abrir la receta",
+  "unsaid_amount": "La cantidad de {title} en tu lista de la compra no se ha cambiado",
+  "unsaid_list_kept_amount": "Tu lista de la compra ha conservado la cantidad que tenía.",
+  "unsaid_cooking": "Tu plato {title} no se ha cambiado",
+  "unsaid_cooking_photo": "La foto no se ha añadido a tu plato {title}",
+  "unsaid_cooking_deleted": "Tu plato {title} no se ha eliminado",
+  "unsaid_moved": "{title} no se ha movido en tu plan",
+  "unsaid_plan_changed": "{title} no se ha cambiado en tu plan",
+  "unsaid_sent": "Tu plan no se ha enviado a tu lista de la compra",
+  "unsaid_stopped_unnamed": "El agente de IA no se ha detenido",
+  "unsaid_copy_words": "Copiar lo que he escrito"
 }

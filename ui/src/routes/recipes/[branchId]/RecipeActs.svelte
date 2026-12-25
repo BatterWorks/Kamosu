@@ -26,6 +26,7 @@
 	import { said, type Wanted, type Written, type YieldNouns } from '#lib/how-much.js';
 	import { weekOfWhere, type Where } from '#lib/plan-days.js';
 	import { plannedFor, takenOffFor } from '#lib/plan-where.js';
+	import Refusal from '#lib/Refusal.svelte';
 	import ActIcon from './ActIcon.svelte';
 	import PlanThis from './PlanThis.svelte';
 	import ShoppingListButton from './ShoppingListButton.svelte';
@@ -85,10 +86,14 @@
 	/** Undo was refused: said under the card, which stays, until the next act. */
 	let undoFailed = $state(false);
 
+	/** Why Shopping list did not put it there: said under the row until the next act (#993). */
+	let notListed = $state<string | undefined>(undefined);
+
 	/** A new act from the row: what it did replaces whatever was said before. */
 	function did(act: Said) {
 		last = act;
 		undoFailed = false;
+		notListed = undefined;
 	}
 
 	async function undo() {
@@ -99,6 +104,7 @@
 		takingBack = act;
 		undoing = true;
 		undoFailed = false;
+		notListed = undefined;
 		try {
 			let undone: Said | null = null;
 			if (act.kind === 'listed') {
@@ -143,6 +149,7 @@
 		{onTheList}
 		{onListed}
 		onAdded={(lines) => did({ kind: 'listed', lines })}
+		onRefused={(why) => (notListed = why)}
 	/>
 	<a href="/recipes/{branchId}/share" class="second-button act-stack">
 		<ActIcon name="share" />{m.recipe_act_share()}
@@ -183,6 +190,11 @@
 	<p class="mx-gutter mt-3 text-read text-accent" role="status">{words}</p>
 {/snippet}
 
+{#if notListed !== undefined && !onTheList}
+	<p class="mx-gutter mt-3 text-read text-support" role="alert">
+		{m.unsaid_listed({ title: plans?.title ?? '' })}. <Refusal words={notListed} />
+	</p>
+{/if}
 {#if last?.kind === 'listed' && onTheList}
 	{@render happened(
 		m.recipe_added_to_list({ count: last.lines }),

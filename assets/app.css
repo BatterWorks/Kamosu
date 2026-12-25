@@ -1286,6 +1286,9 @@
   .h-full {
     height: 100%;
   }
+  .max-h-12 {
+    max-height: var(--spacing-12);
+  }
   .max-h-\[28vh\] {
     max-height: 28vh;
   }
@@ -2516,6 +2519,10 @@
   .select-none {
     -webkit-user-select: none;
     user-select: none;
+  }
+  .select-text {
+    -webkit-user-select: text;
+    user-select: text;
   }
   .\[--demo-strip-rule\:var\(--color-cook-rule\)\] {
     --demo-strip-rule: var(--color-cook-rule);

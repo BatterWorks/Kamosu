@@ -8,6 +8,7 @@
 -->
 <script lang="ts">
 	import { m } from '#lib/paraglide/messages.js';
+	import Refusal from '#lib/Refusal.svelte';
 	import HowMuch from '#lib/HowMuch.svelte';
 	import { said, type Wanted, type Written, type YieldNouns } from '#lib/how-much.js';
 
@@ -21,6 +22,8 @@
 		waiting: boolean;
 		/** The last change of how much could not be read — no network, usually. */
 		failed: boolean;
+		/** Why the Shopping List did not take the amount on screen, where it refused it (#993). */
+		listRefusal: string | undefined;
 		onchoose: (wanted: Wanted) => void;
 		/** The noun for one and for many, from the Core (#705). */
 		nouns?: YieldNouns;
@@ -32,6 +35,7 @@
 		choosing = $bindable(),
 		waiting,
 		failed,
+		listRefusal,
 		onchoose,
 		nouns,
 	}: Props = $props();
@@ -63,5 +67,11 @@
 	{/if}
 	{#if failed}
 		<p class="mt-2 text-read text-support" role="alert">{m.recipe_how_much_offline()}</p>
+	{/if}
+	{#if listRefusal !== undefined}
+		<p class="mt-2 text-read text-support" role="alert">
+			{m.unsaid_list_kept_amount()}
+			<Refusal words={listRefusal} />
+		</p>
 	{/if}
 </div>

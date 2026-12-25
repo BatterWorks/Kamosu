@@ -58,9 +58,15 @@
 		 * lines on the list, never itself (#50).
 		 */
 		onAdded: (lines: number) => void;
+		/**
+		 * Why it did not go on the list, for the page to say while the cook is
+		 * still on it (#993), and nothing as the button is pressed again.
+		 */
+		onRefused: (why: string | undefined) => void;
 	}
 
-	let { branchId, title, scaledTo, openedAt, onTheList, onListed, onAdded }: Props = $props();
+	let { branchId, title, scaledTo, openedAt, onTheList, onListed, onAdded, onRefused }: Props =
+		$props();
 
 	const kamosu = useKamosu();
 	const elsewhere = refusedElsewhere(() => ({ branchId, title }));
@@ -74,6 +80,7 @@
 		const opened = openedAt();
 		const sayElsewhere = elsewhere();
 		adding = true;
+		onRefused(undefined);
 		try {
 			// At the amount on screen (#109): what the errands scaler is for.
 			const pressed = await putOnTheList(asked, amount, {
@@ -101,7 +108,7 @@
 				);
 		} catch (error: unknown) {
 			if (!(error instanceof OperationError)) throw error;
-			sayElsewhere(m.unsaid_listed, error.message);
+			if (!sayElsewhere(m.unsaid_listed, error.message)) onRefused(error.message);
 		} finally {
 			adding = false;
 		}

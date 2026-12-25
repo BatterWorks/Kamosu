@@ -14,9 +14,13 @@
  */
 
 import { describe, expect, it, vi } from 'vitest';
-import { fireEvent, screen, waitFor, within } from '@testing-library/svelte';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
 import Page from './+page.svelte';
+import Unsaid from '#lib/Unsaid.svelte';
 import { renderScreen } from '../../testing/render';
+import { goesOn, saidThere } from '../../testing/gone-on';
+import { heldBack } from '../../testing/held-back';
+import { setOff } from '../../testing/navigating.svelte';
 import type {
 	GetMealPlanInput,
 	GetMealPlanOutput,
@@ -1192,5 +1196,245 @@ describe('what was cooked (#489)', () => {
 		expect(recipeRow('Katsu Curry')).not.toHaveTextContent('Cooked');
 		expect(screen.getByText('Katsu Curry')).not.toHaveClass('text-ink-2');
 		expect(recipeRow('Ceviche')).toHaveTextContent('Cooked');
+	});
+});
+
+describe('a change to the plan refused once the cook has gone on (#993)', () => {
+	const LEFTOVERS = { branch_id: null, words: 'Leftovers', title: null, written_yield: null };
+	const onPlan = {
+		'a recipe': { of: meal(), name: 'Katsu Curry' },
+		'written words': {
+			of: meal({ ...LEFTOVERS, planned_yield: null, yield_nouns: null }),
+			name: 'Leftovers',
+		},
+	};
+
+	const press = async (name: string | RegExp) =>
+		fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name }));
+	const change = async () =>
+		fireEvent.click((await screen.findAllByRole('button', { name: 'Change' }))[0]!);
+	const toNextWeek = async (act: string, does: RegExp) => {
+		await change();
+		await press(act);
+		await fireEvent.click(await screen.findByRole('radio', { name: /^Any day next week/ }));
+		await press(does);
+	};
+	const write = async () => {
+		await fireEvent.click(await screen.findByRole('button', { name: 'Add to any day this week' }));
+		await fireEvent.input(screen.getByRole('textbox'), { target: { value: 'Eating out' } });
+		await press(/^Put it on/);
+	};
+	const send = async () => {
+		await fireEvent.click(await screen.findByRole('button', { name: m.plan_send() }));
+		await fireEvent.click(await screen.findByRole('button', { name: /^This week/ }));
+		await press(/^Send/);
+	};
+
+	interface Act {
+		operation: string;
+		on?: keyof typeof onPlan;
+		press: () => Promise<unknown>;
+		said: string;
+	}
+	const ACTS: Record<string, Act> = {
+		'a move': {
+			operation: 'move_planned_meal',
+			press: () => toNextWeek('Move', /^Move it to/),
+			said: 'Katsu Curry was not moved on your plan',
+		},
+		'a move of written words': {
+			operation: 'move_planned_meal',
+			on: 'written words',
+			press: () => toNextWeek('Move', /^Move it to/),
+			said: 'Leftovers was not moved on your plan',
+		},
+		'planning it again': {
+			operation: 'plan_recipe',
+			press: () => toNextWeek('Plan again', /^Plan it again/),
+			said: 'Katsu Curry was not planned',
+		},
+		'an amount': {
+			operation: 'set_planned_yield',
+			press: async () => {
+				await change();
+				await fireEvent.click(await screen.findByRole('radio', { name: /^Double/ }));
+			},
+			said: 'Katsu Curry was not changed on your plan',
+		},
+		'a place in its day': {
+			operation: 'move_planned_meal',
+			press: async () => {
+				await change();
+				await press(/Later/);
+			},
+			said: 'Katsu Curry was not moved on your plan',
+		},
+		'taking it off': {
+			operation: 'remove_planned_meal',
+			press: async () => {
+				await change();
+				await press(m.plan_take_off());
+			},
+			said: 'Katsu Curry was not taken off your plan',
+		},
+		'other words': {
+			operation: 'set_planned_words',
+			on: 'written words',
+			press: async () => {
+				await change();
+				await fireEvent.input(screen.getByRole('textbox'), { target: { value: 'Eating out' } });
+				await press(m.plan_done());
+			},
+			said: 'Leftovers was not changed on your plan',
+		},
+		'words on a day': {
+			operation: 'plan_words',
+			press: write,
+			said: 'Eating out was not planned',
+		},
+		'a send': {
+			operation: 'send_to_shopping_list',
+			press: send,
+			said: 'Your plan was not sent to your shopping list',
+		},
+	};
+
+	/** An act pressed, and its answer held back. */
+	async function pressed(act: Act) {
+		const answer = heldBack<never>();
+		const { kamosu } = renderScreen(Page, {
+			get_meal_plan: weekOf([
+				onPlan[act.on ?? 'a recipe'].of,
+				meal({ planned_meal_id: 'pm_0000000000000002', position: 1, title: 'Ceviche' }),
+			]),
+			[act.operation]: () => answer.answer,
+		});
+		await act.press();
+		await waitFor(() =>
+			expect(kamosu.calls.some((call) => call.operation === act.operation)).toBe(true),
+		);
+		return () => answer.release({ refuse: 'internal' } as never);
+	}
+	const saysIt = async (act: Act) => {
+		const said = await saidThere(act.said);
+		expect(said).toHaveTextContent("That didn't save");
+		expect(screen.getAllByRole('alert')).toHaveLength(1);
+		const recipe = within(said).queryByRole('button', { name: 'Open the recipe' });
+		// A recipe can be opened. Words, and a whole week, cannot.
+		expect(recipe !== null).toBe(act.said.startsWith('Katsu Curry'));
+	};
+
+	it.each(Object.keys(ACTS))('says %s on the next page', async (name) => {
+		const refuse = await pressed(ACTS[name]!);
+		goesOn();
+		refuse();
+		await saysIt(ACTS[name]!);
+	});
+
+	it.each(Object.keys(ACTS))('says %s on the Plan, once its sheet is closed', async (name) => {
+		const refuse = await pressed(ACTS[name]!);
+		render(Unsaid, { props: { pathname: '/plan' } });
+		await fireEvent.keyDown(await screen.findByRole('dialog'), { key: 'Escape' });
+		refuse();
+		await saysIt(ACTS[name]!);
+	});
+
+	it.each(Object.keys(ACTS))('says %s while the next page is still being fetched', async (name) => {
+		const refuse = await pressed(ACTS[name]!);
+		setOff('/plan', '/shopping');
+		refuse();
+		await screen.findByRole('alert');
+		goesOn();
+		await saysIt(ACTS[name]!);
+	});
+
+	it('gives the words changed on a meal to copy', async () => {
+		const refuse = await pressed(ACTS['other words']!);
+		goesOn();
+		refuse();
+		const said = await saidThere('Leftovers was not changed on your plan');
+		expect(said).toHaveTextContent('Eating out');
+		expect(within(said).getByRole('button', { name: 'Copy what I wrote' })).toBeInTheDocument();
+	});
+
+	it('offers no way to a recipe that can no longer be read', async () => {
+		const answer = heldBack<never>();
+		renderScreen(Page, {
+			get_meal_plan: weekOf([meal({ gone: true })]),
+			remove_planned_meal: () => answer.answer,
+		});
+		await fireEvent.click(await screen.findByRole('button', { name: m.plan_remove() }));
+		await press(m.plan_take_off());
+		goesOn();
+		answer.release({ refuse: 'internal' } as never);
+		const said = await saidThere('Katsu Curry was not taken off your plan');
+		expect(within(said).queryByRole('button', { name: 'Open the recipe' })).toBeNull();
+	});
+
+	it('says nothing of an amount a later one has taken the place of', async () => {
+		const answer = heldBack<never>();
+		const { kamosu } = renderScreen(Page, {
+			get_meal_plan: weekOf([meal()]),
+			set_planned_yield: () => answer.answer,
+		});
+		await change();
+		await fireEvent.click(await screen.findByRole('radio', { name: /^Double/ }));
+		kamosu.answer('set_planned_yield', { planned_meal: asWritten(meal()) });
+		await fireEvent.click(await screen.findByRole('radio', { name: /^Triple/ }));
+		goesOn();
+		answer.release({ refuse: 'internal' } as never);
+		await new Promise((wake) => setTimeout(wake, 20));
+		expect(screen.queryByRole('alert')).toBeNull();
+	});
+
+	it('says nothing of an amount a later one took the place of in the sheet opened again', async () => {
+		const answer = heldBack<never>();
+		const { kamosu } = renderScreen(Page, {
+			get_meal_plan: weekOf([meal()]),
+			set_planned_yield: () => answer.answer,
+		});
+		await change();
+		await fireEvent.click(await screen.findByRole('radio', { name: /^Double/ }));
+		await fireEvent.keyDown(await screen.findByRole('dialog'), { key: 'Escape' });
+		await change();
+		kamosu.answer('set_planned_yield', { planned_meal: asWritten(meal()) });
+		await fireEvent.click(await screen.findByRole('radio', { name: /^Triple/ }));
+		goesOn();
+		answer.release({ refuse: 'internal' } as never);
+		await new Promise((wake) => setTimeout(wake, 20));
+		expect(screen.queryByRole('alert')).toBeNull();
+	});
+
+	/** Drag the Katsu Curry to Saturday, on the wide layout. */
+	async function drag() {
+		const answer = heldBack<never>();
+		renderScreen(
+			Page,
+			{ get_meal_plan: weekOf([meal()]), move_planned_meal: () => answer.answer },
+			undefined,
+			'wide',
+		);
+		const katsu = await screen.findByRole('link', { name: /Katsu Curry/ });
+		const saturday = screen.getByRole('group', { name: aPlannedDay(addDays(monday, 5)) });
+		await fireEvent.dragStart(katsu.closest('li') as HTMLElement);
+		await fireEvent.dragOver(saturday);
+		await fireEvent.drop(saturday);
+		return () => answer.release({ refuse: 'internal' } as never);
+	}
+	const MOVED = { operation: '', press: async () => {}, said: ACTS['a move']!.said };
+
+	it('says a drag on the next page', async () => {
+		const refuse = await drag();
+		goesOn();
+		refuse();
+		await saysIt(MOVED);
+	});
+
+	it('says a drag on the card, not under another week', async () => {
+		const refuse = await drag();
+		render(Unsaid, { props: { pathname: '/plan' } });
+		await fireEvent.click(screen.getByRole('button', { name: 'The week after' }));
+		refuse();
+		await saysIt(MOVED);
 	});
 });

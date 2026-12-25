@@ -236,7 +236,12 @@
 	import { thisDevice, type Device } from '#lib/offline/device.svelte.js';
 	import { SHEET, sharesFiles, useFiles } from '#lib/api/files.js';
 	import { same, sendable, toSearch, type Wanted } from '#lib/how-much.js';
-	import { nextInOrder, onTheListSince, setUnlessNewer } from '#lib/listed-amounts.js';
+	import {
+		overtakenSince,
+		nextInOrder,
+		onTheListSince,
+		setUnlessNewer,
+	} from '#lib/listed-amounts.js';
 	import { takePaste, type PastedDraft } from '#lib/pasted.svelte.js';
 	import {
 		between,
@@ -441,6 +446,12 @@
 	 */
 	let howMuchFailed = $state<'chosen' | 'read' | undefined>(undefined);
 
+	/**
+	 * Why the Shopping List did not take the amount on screen (#993), until
+	 * another is chosen that it can be asked to take.
+	 */
+	let listRefusal = $state<string | undefined>(undefined);
+
 	/** Printing a Sheet (#75), which outlives the reading page (see `sheet.svelte.ts`). */
 	const paper = sheet(kamosu, files, () => sharesFiles(device, SHEET));
 
@@ -624,6 +635,13 @@
 	const passing = saidInPassing();
 	/** For a line corrected here: this page goes on standing when its box is closed. */
 	const lineElsewhere = refusedElsewhere(() => ({ branchId, title: content?.title }));
+	/** For an amount the Shopping List is asked to follow. */
+	const amountElsewhere = refusedElsewhere(() => ({
+		branchId,
+		title: content?.title,
+		// The amount is drawn on neither the edit screen nor a comparison.
+		leaving: writing || divergence !== undefined,
+	}));
 	/** Whether the cook is on this page, and not on its edit screen or another one. */
 	const onThisPage = () => pageHere() && !writing;
 	/**
@@ -748,6 +766,9 @@
 		const listedThen = onTheList;
 		const choice = nextInOrder();
 		const moment = thisMoment();
+		const sayElsewhere = amountElsewhere();
+		/** The recipe is on the list, and the list is being asked. */
+		let listAsked = false;
 		try {
 			const read = await kamosu.getRecipe({ branch_id: asked, wanted_yield: wanted });
 			// A later choice for this recipe answered first, and stands.
@@ -757,6 +778,7 @@
 				putAt(read, wanted, moment);
 				choicesShown += 1;
 				howMuchFailed = undefined;
+				listRefusal = undefined;
 				workOutCorrected(read);
 			}
 		} catch (error) {
@@ -778,6 +800,7 @@
 					(await kamosu.getShoppingList({})).chosen.some((entry) => entry.branch_id === asked);
 				if (!listed) return;
 			}
+			listAsked = true;
 			// One set since, on the list or on this recipe opened again, stands
 			// (#951), and a planned meal sent since is added to this one (#964).
 			await setUnlessNewer(asked, choice, wanted, (shopping_yield, beside) => {
@@ -794,6 +817,16 @@
 			});
 		} catch (error) {
 			if (!(error instanceof OperationError)) throw error;
+			// A list that could not be read may not hold the recipe, and a later
+			// amount, chosen here or set on the list, says for itself (#993).
+			if (!listAsked || (await overtakenSince(asked, choice))) return;
+			if (newestAnswered.get(asked) !== choice) return;
+			// Taken off on another device: the button offers to put it on again.
+			if (error.kind === 'not_found') {
+				if (askedOn === visit) onTheList = false;
+				return;
+			}
+			if (!sayElsewhere(m.unsaid_amount, error.message)) listRefusal = error.message;
 		}
 	}
 
@@ -893,6 +926,7 @@
 				passing.gone();
 				choosingHowMuch = false;
 				howMuchFailed = undefined;
+				listRefusal = undefined;
 				// A sheet asked for on the last recipe would act on this one (#935).
 				more = false;
 				renaming = false;
@@ -1554,7 +1588,10 @@
 					openedAt={() => visit}
 					{onTheList}
 					onListed={(of, on) => {
-						if (of === branchId) onTheList = on;
+						if (of !== branchId) return;
+						onTheList = on;
+						// Put on, it is on at the amount on screen.
+						listRefusal = undefined;
 					}}
 					onMore={() => (more = true)}
 				/>
@@ -1835,6 +1872,7 @@
 									bind:choosing={choosingHowMuch}
 									waiting={!readHere}
 									failed={howMuchFailed !== undefined}
+									{listRefusal}
 									onchoose={(chosen) => void chooseHowMuch(chosen)}
 								/>
 							{/if}

@@ -25,6 +25,7 @@
 	import { weekInline } from '#lib/plan-where.js';
 	import { noteSend } from '#lib/listed-amounts.js';
 	import { mintHex } from '#lib/offline/outbox.js';
+	import { refusedElsewhere } from '#lib/unsaid.svelte.js';
 	import { TICK, amountOf, factorOf, sentOf } from '#lib/plan-sent.js';
 
 	type Meal = GetMealPlanOutput['planned_meals'][number];
@@ -40,6 +41,8 @@
 	let { onSent, onClose }: Props = $props();
 
 	const kamosu = useKamosu();
+	/** Days of the plan and no one recipe: what is said elsewhere names none (#993). */
+	const elsewhere = refusedElsewhere(() => ({ title: '' }));
 	const uid = $props.id();
 	const now = today();
 	const thisMonday = mondayOf(now);
@@ -132,6 +135,7 @@
 	async function send() {
 		if (chosen.length === 0 || working) return;
 		working = true;
+		const sayElsewhere = elsewhere();
 		const ticked = (kind: string) =>
 			chosen.filter((key) => key.startsWith(`${kind}:`)).map((key) => key.slice(kind.length + 1));
 		// Named, so that sending it again is sending it once, and an amount
@@ -151,7 +155,7 @@
 			);
 		} catch (error: unknown) {
 			if (!(error instanceof OperationError)) throw error;
-			failed = true;
+			failed = !sayElsewhere(m.unsaid_sent, m.plan_write_failed());
 		} finally {
 			working = false;
 		}

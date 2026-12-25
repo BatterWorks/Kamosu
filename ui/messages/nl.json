@@ -2236,5 +2236,15 @@
   "unsaid_open_changes": "Mijn wijzigingen openen",
   "unsaid_see_changed": "Bekijk wat er veranderd is",
   "unsaid_drop_changes": "Mijn wijzigingen weggooien",
-  "unsaid_open_recipe": "Het recept openen"
+  "unsaid_open_recipe": "Het recept openen",
+  "unsaid_amount": "De hoeveelheid van {title} op je boodschappenlijst is niet gewijzigd",
+  "unsaid_list_kept_amount": "Je boodschappenlijst heeft de oude hoeveelheid gehouden.",
+  "unsaid_cooking": "Je kookbeurt van {title} is niet gewijzigd",
+  "unsaid_cooking_photo": "De foto is niet aan je kookbeurt van {title} toegevoegd",
+  "unsaid_cooking_deleted": "Je kookbeurt van {title} is niet verwijderd",
+  "unsaid_moved": "{title} is niet verplaatst op de planning",
+  "unsaid_plan_changed": "{title} is niet gewijzigd op de planning",
+  "unsaid_sent": "Je planning is niet naar je boodschappenlijst gestuurd",
+  "unsaid_stopped_unnamed": "De AI-agent is niet gestopt",
+  "unsaid_copy_words": "Kopieer wat ik heb getypt"
 }

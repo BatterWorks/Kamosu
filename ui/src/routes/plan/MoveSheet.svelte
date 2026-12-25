@@ -20,7 +20,8 @@
 	import type { GetMealPlanOutput } from '#lib/api/catalogue.js';
 	import { saidOf } from '#lib/how-much.js';
 	import { whereOf, type Where } from '#lib/plan-days.js';
-	import { mealName, moveItTo, planAgainFor, whereSaid } from '#lib/plan-where.js';
+	import { refusedElsewhere } from '#lib/unsaid.svelte.js';
+	import { actedOn, mealName, moveItTo, planAgainFor, whereSaid } from '#lib/plan-where.js';
 
 	type Meal = GetMealPlanOutput['planned_meals'][number];
 
@@ -35,6 +36,7 @@
 
 	let { meal, again, onChosen, onClose }: Props = $props();
 
+	const elsewhere = refusedElsewhere(() => ({ ...actedOn(meal), place: meal.planned_meal_id }));
 	const uid = $props.id();
 	let chosen = $state<Where | null>(null);
 	let working = $state(false);
@@ -48,11 +50,13 @@
 	async function go() {
 		if (!chosen || working) return;
 		working = true;
+		const sayElsewhere = elsewhere();
+		const what = again ? m.unsaid_planned : m.unsaid_moved;
 		try {
 			await onChosen(chosen);
 		} catch (error: unknown) {
 			if (!(error instanceof OperationError)) throw error;
-			failed = true;
+			failed = !sayElsewhere(what, m.plan_write_failed());
 		} finally {
 			working = false;
 		}

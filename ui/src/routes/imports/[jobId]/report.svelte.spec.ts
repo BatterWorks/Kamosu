@@ -21,6 +21,9 @@ import ReportTestHarness from './ReportTestHarness.svelte';
 import { standIn, type Answers } from '#lib/api/stand-in.js';
 import type { GetJobOutput, ImportCroutonOutput } from '#lib/api/catalogue.js';
 import { recipeAnswer } from '../../../testing/recipes';
+import { goesOn, saidThere } from '../../../testing/gone-on';
+import { heldBack } from '../../../testing/held-back';
+import { setOff } from '../../../testing/navigating.svelte';
 import { went } from '../../../testing/navigation';
 
 const side = (branch: string, title: string, over: Record<string, unknown> = {}) => ({
@@ -1284,6 +1287,68 @@ describe('the Import Report while an agent waits or reads', () => {
 		await new Promise((wake) => setTimeout(wake, 50));
 		expect(screen.queryByRole('alert')).toBeNull();
 		expect(screen.getByText(m.agent_stopped_nothing())).toBeInTheDocument();
+	});
+
+	/** Stop the agent, and hold back what Kamosu says to it (#993). */
+	async function stopHeldBack(answers: Answers) {
+		const stopped = heldBack<never>();
+		const kamosu = open({
+			...answers,
+			runner_status: HEARD,
+			cancel_job: () => stopped.answer,
+		});
+		await fireEvent.click(await screen.findByRole('button', { name: m.agent_stop() }));
+		await fireEvent.click(screen.getByRole('button', { name: m.agent_stop_yes() }));
+		await vi.waitFor(() =>
+			expect(kamosu.calls.some((call) => call.operation === 'cancel_job')).toBe(true),
+		);
+		return () => stopped.release({ refuse: 'internal', message: 'The disk is full.' } as never);
+	}
+	const ON_A_RECIPE: Answers = {
+		get_job: (input) =>
+			input.job_id === 'j_agent'
+				? agentJob('running')
+				: job({ operation: 'import_web_link', result: waitingReport('running') }),
+		get_recipe_job: { job: { id: 'j_agent', status: 'running', yours: true } },
+	};
+
+	it.each([false, true])(
+		'says a stop refused after leaving, naming the recipe (still being fetched: %s)',
+		async (fetching) => {
+			const refuse = await stopHeldBack(ON_A_RECIPE);
+			if (fetching) {
+				setOff('/imports/j_1', '/recipes');
+				refuse();
+				await screen.findByRole('alert');
+				goesOn();
+			} else {
+				goesOn();
+				refuse();
+			}
+			const said = await saidThere(`The AI agent reading ${TART} was not stopped`);
+			expect(said).toHaveTextContent('The disk is full.');
+			went.mockClear();
+			await fireEvent.click(within(said).getByRole('button', { name: 'Open the recipe' }));
+			expect(went).toHaveBeenCalledWith('/recipes/b_tart');
+		},
+	);
+
+	it('says a stop refused after leaving where there is no recipe yet', async () => {
+		const own = report({
+			source_kind: 'pasted_text',
+			arrived: [],
+			left_out: [],
+			related_candidates: [],
+			agent_jobs: [{ job_id: 'j_1', branch_id: null, status: 'queued' }],
+		});
+		const refuse = await stopHeldBack({
+			get_job: job({ operation: 'read_by_agent', status: 'queued', result: own }),
+		});
+		goesOn();
+		refuse();
+		const said = await saidThere('The AI agent was not stopped');
+		expect(said).toHaveTextContent('The disk is full.');
+		expect(within(said).queryByRole('button', { name: 'Open the recipe' })).toBeNull();
 	});
 
 	it("offers no stopping on a Co-author's Report of a Job the other Co-author asked for", async () => {
