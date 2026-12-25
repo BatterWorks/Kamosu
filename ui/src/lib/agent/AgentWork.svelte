@@ -26,6 +26,7 @@
 	import Refusal from '#lib/Refusal.svelte';
 	import { useKamosu } from '#lib/kamosu.js';
 	import { OperationError } from '#lib/api/client.js';
+	import { refusedElsewhere } from '#lib/unsaid.svelte.js';
 	import { aTime } from '#lib/dates.js';
 	import { asksWhetherAdministering } from '#lib/operator/administering.js';
 	import type { GetJobOutput } from '#lib/api/catalogue.js';
@@ -41,6 +42,8 @@
 		 * Replay in a Demo says it is sped up (#406).
 		 */
 		saying?: Saying;
+		/** The recipe it reads, on that recipe's page: a refusal said elsewhere names it (#945). */
+		recipe?: { branchId: string; title: string };
 		/** Whether a recipe is there to stay as the agent left it, once stopped. */
 		hasRecipe?: boolean;
 		/** The card's ground: a card on the page, or the page's ground inside a card. */
@@ -65,6 +68,7 @@
 	let {
 		jobId,
 		mine,
+		recipe,
 		saying = 'leave',
 		hasRecipe = true,
 		panel = 'bg-card',
@@ -74,6 +78,10 @@
 	}: Props = $props();
 
 	const kamosu = useKamosu();
+	const elsewhere = refusedElsewhere(() => ({
+		branchId: recipe?.branchId ?? '',
+		title: recipe?.title,
+	}));
 
 	let job = $state<GetJobOutput | undefined>(undefined);
 	let unanswered = $state(false);
@@ -141,6 +149,7 @@
 
 	async function stop() {
 		stopping = true;
+		const saidElsewhere = recipe && elsewhere();
 		said = undefined;
 		try {
 			await kamosu.cancelJob({ job_id: jobId });
@@ -149,7 +158,7 @@
 			ended?.('cancelled', readingAgain, new Date().toISOString(), false);
 		} catch (error) {
 			if (!(error instanceof OperationError)) throw error;
-			said = error.message;
+			if (!saidElsewhere?.(m.unsaid_stopped, error.message)) said = error.message;
 		} finally {
 			stopping = false;
 		}

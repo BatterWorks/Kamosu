@@ -55,6 +55,7 @@
 	import { m } from '#lib/paraglide/messages.js';
 	import { useKamosu } from '#lib/kamosu.js';
 	import { OperationError } from '#lib/api/client.js';
+	import { refusedElsewhere } from '#lib/unsaid.svelte.js';
 	import type { SvelteSet } from 'svelte/reactivity';
 	import type { GetRecipeOutput, GetThreadOutput } from '#lib/api/catalogue.js';
 	import NeedsServer from '#lib/offline/NeedsServer.svelte';
@@ -69,6 +70,8 @@
 
 	interface Props {
 		branchId: string;
+		/** The recipe's title, which a refusal said on another page names it by (#945). */
+		title: string;
 		/** Whether keeping lands on this Branch, or starts the cook's own Copy, and why (#132). */
 		whose: Whose;
 		/** Every Attempt on this Lineage, whatever Branch it cooked; only this Branch's is offered. */
@@ -88,9 +91,10 @@
 		promoted: (landed: { branch_id: string }) => void | Promise<void>;
 	}
 
-	let { branchId, whose, attempts, versions, keptOnCopy, promoted }: Props = $props();
+	let { branchId, title, whose, attempts, versions, keptOnCopy, promoted }: Props = $props();
 
 	const kamosu = useKamosu();
+	const elsewhere = refusedElsewhere(() => ({ branchId, title }));
 
 	let opened = $state(false);
 	let saving = $state(false);
@@ -179,6 +183,7 @@
 	async function promote() {
 		if (!pending) return;
 		const asked = branchId;
+		const saidElsewhere = elsewhere();
 		const cooking = pending.id;
 		saving = true;
 		failed = undefined;
@@ -196,7 +201,8 @@
 			await promoted(landed);
 		} catch (error) {
 			if (!(error instanceof OperationError)) throw error;
-			failed = demoRefusalOr(error, m.recipe_promote_failed());
+			const why = demoRefusalOr(error, m.recipe_promote_failed());
+			if (!saidElsewhere(m.unsaid_kept, why)) failed = why;
 		} finally {
 			saving = false;
 		}

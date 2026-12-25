@@ -8,8 +8,10 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { render, screen, fireEvent } from '@testing-library/svelte';
 import { tick, type ComponentProps } from 'svelte';
 import { realFiles } from '#lib/api/files.js';
-import { standIn, type Answers } from '#lib/api/stand-in.js';
+import { standIn, type Answered, type Answers } from '#lib/api/stand-in.js';
 import { outlivingTheWait, withTheClockFaked } from '../../../../testing/jobs';
+import { goesOn, saidThere } from '../../../../testing/gone-on';
+import { heldBack } from '../../../../testing/held-back';
 import ShareTestHarness from './ShareTestHarness.svelte';
 
 /**
@@ -224,6 +226,44 @@ describe('the share screen', () => {
 		expect(await screen.findByText('https://kamosu.example/s/abc')).toBeInTheDocument();
 		expect(screen.queryByRole('dialog')).toBeNull();
 		expect(screen.getByText(/Made by Stéphane/)).toBeInTheDocument();
+	});
+
+	it('says a link that could not be made on the page the cook went on to (#945)', async () => {
+		const made = heldBack<Answered<'share_recipe'>>();
+		const { kamosu } = renderShare({
+			get_share_link: { ...NOT_SHARED, public_address: 'https://kamosu.example' },
+			share_recipe: () => made.answer,
+		});
+		await fireEvent.click(await screen.findByRole('button', { name: 'Make a link…' }));
+		await fireEvent.click(await screen.findByRole('button', { name: 'Make the link' }));
+		await vi.waitFor(() =>
+			expect(kamosu.calls.some((call) => call.operation === 'share_recipe')).toBe(true),
+		);
+
+		goesOn();
+		made.release({ refuse: 'internal', message: 'The disk is full.' });
+		expect(await saidThere('The link to Chicken Katsu Curry was not made')).toHaveTextContent(
+			'The disk is full.',
+		);
+	});
+
+	it('says a link that could not be ended there too, since it still works (#945)', async () => {
+		const ended = heldBack<Answered<'end_share_link'>>();
+		const { kamosu } = renderShare({
+			get_share_link: SHARED,
+			end_share_link: () => ended.answer,
+		});
+		await fireEvent.click(await screen.findByRole('button', { name: 'End the link…' }));
+		await fireEvent.click(await screen.findByRole('button', { name: 'End the link' }));
+		await vi.waitFor(() =>
+			expect(kamosu.calls.some((call) => call.operation === 'end_share_link')).toBe(true),
+		);
+
+		goesOn();
+		ended.release({ refuse: 'internal', message: 'The disk is full.' });
+		expect(await saidThere('The link to Chicken Katsu Curry was not ended')).toHaveTextContent(
+			'The disk is full.',
+		);
 	});
 
 	it('tells a cook who is no Operator whom to ask, where no address is set (#858)', async () => {

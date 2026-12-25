@@ -21,6 +21,7 @@ import {
 	threadVersion,
 	writtenByMe,
 } from '../../testing/recipes';
+import { putAway, sayLater, theUnsaid } from '#lib/unsaid.svelte.js';
 import NoticesTestHarness from './NoticesTestHarness.svelte';
 import ThisDevice from '../../routes/settings/device/+page.svelte';
 import { OperationError } from '#lib/api/client.js';
@@ -224,6 +225,16 @@ describe('the first fill', () => {
 		expect(screen.getByText(/2 recipes and their pictures, about 116 KB/)).toBeInTheDocument();
 		// Nothing was fetched: an iPhone cannot tell wifi from mobile data.
 		expect(kamosu.calls.filter((c) => c.operation === 'get_recipe')).toHaveLength(0);
+	});
+
+	it('waits its turn while a refused act is being said, one card at a time (#945)', async () => {
+		sayLater({ branchId: 'b_1', title: 'Miso Soup was not deleted', why: 'The disk is full.' });
+		show();
+		const asked = () => screen.queryByText("Your library isn't on this phone yet");
+		await new Promise((resolve) => setTimeout(resolve, 20));
+		expect(asked()).toBeNull();
+		putAway(theUnsaid()!);
+		await vi.waitFor(() => expect(asked()).toBeInTheDocument());
 	});
 
 	it.each([

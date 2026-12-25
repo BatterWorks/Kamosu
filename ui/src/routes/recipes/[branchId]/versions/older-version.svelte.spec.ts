@@ -10,6 +10,7 @@ import { tick } from 'svelte';
 import { standIn, type Answered, type Answers } from '#lib/api/stand-in.js';
 import type { ChangedSinceOutput } from '#lib/api/catalogue.js';
 import OlderVersionTestHarness from './OlderVersionTestHarness.svelte';
+import { goesOn, saidThere } from '../../../../testing/gone-on';
 import { heldBack } from '../../../../testing/held-back';
 import { cookbookLabel, recipeAnswer } from '../../../../testing/recipes';
 
@@ -1046,5 +1047,44 @@ describe('going straight from one older version to another (#940)', () => {
 		expect(screen.getByRole('button', { name: 'Cook this version' })).toBeEnabled();
 		// The recipe has moved, so what is different in it now is read again.
 		expect(asked('changed_since')).toBe(reads + 1);
+	});
+});
+
+describe('an act on an older version refused once the reader has gone (#945)', () => {
+	const asked = (kamosu: ReturnType<typeof standIn>, operation: string) =>
+		waitFor(() => expect(kamosu.calls.some((call) => call.operation === operation)).toBe(true));
+
+	it('says a version that was not put back, naming the recipe', async () => {
+		const back = heldBack<Answered<'put_back_version'>>();
+		const { kamosu } = renderOlder({ put_back_version: () => back.answer });
+		await fireEvent.click(await screen.findByRole('button', { name: 'Put this version back' }));
+		await fireEvent.click(await screen.findByRole('button', { name: 'Put it back' }));
+		await asked(kamosu, 'put_back_version');
+
+		goesOn();
+		back.release({ refuse: 'internal', message: 'The disk is full.' });
+		expect(
+			await saidThere('The older version of Korean Fried Chicken was not put back'),
+		).toHaveTextContent('The disk is full.');
+	});
+
+	it('says lines that were not written back', async () => {
+		const saved = heldBack<Answered<'edit_recipe'>>();
+		const { kamosu } = renderOlder({ edit_recipe: () => saved.answer });
+		await fireEvent.click(await screen.findByText('Coat the chicken.'));
+		await fireEvent.click(
+			screen.getByRole('button', { name: 'Write this line back into the recipe' }),
+		);
+		await fireEvent.click(screen.getByRole('button', { name: 'Save a Version' }));
+		await fireEvent.click(
+			within(await screen.findByRole('dialog')).getByRole('button', { name: 'Save a Version' }),
+		);
+		await asked(kamosu, 'edit_recipe');
+
+		goesOn();
+		saved.release({ refuse: 'internal', message: 'The disk is full.' });
+		expect(await saidThere('Your changes were not kept in Korean Fried Chicken')).toHaveTextContent(
+			'That could not be saved.',
+		);
 	});
 });

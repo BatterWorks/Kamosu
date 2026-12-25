@@ -39,6 +39,7 @@
 	import SheetFrame from '#lib/SheetFrame.svelte';
 	import { useKamosu } from '#lib/kamosu.js';
 	import { OperationError } from '#lib/api/client.js';
+	import { refusedElsewhere } from '#lib/unsaid.svelte.js';
 	import { stillOnThePage } from './still-here';
 	import {
 		BRANCH_LANGUAGES,
@@ -51,6 +52,8 @@
 
 	interface Props {
 		branchId: string;
+		/** The recipe's title, which a refusal said on another page names it by (#945). */
+		title: string;
 		/** The Language this recipe carries now, so the list opens marked. */
 		language: string;
 		/**
@@ -73,9 +76,11 @@
 		onClose: () => void;
 	}
 
-	let { branchId, language, inAFamily, taken, onSaid, onTranslate, onClose }: Props = $props();
+	let { branchId, title, language, inAFamily, taken, onSaid, onTranslate, onClose }: Props =
+		$props();
 
 	const kamosu = useKamosu();
+	const elsewhere = refusedElsewhere(() => ({ branchId, title }));
 	const stillHere = stillOnThePage();
 
 	/** Which row is being said right now, so a row cannot be double-tapped. */
@@ -96,6 +101,7 @@
 	async function say(next: BranchLanguage) {
 		if (saying !== null || next === language) return;
 		const asked = branchId;
+		const saidElsewhere = elsewhere();
 		saying = next;
 		refused = null;
 		try {
@@ -104,7 +110,7 @@
 			onSaid({ branch_id: answer.branch_id, language: answer.language }, stillHere());
 		} catch (error) {
 			if (!(error instanceof OperationError)) throw error;
-			refused = error.message;
+			if (!saidElsewhere(m.unsaid_language, error.message)) refused = error.message;
 		} finally {
 			saying = null;
 		}

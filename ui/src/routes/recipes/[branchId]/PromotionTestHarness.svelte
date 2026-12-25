@@ -36,6 +36,7 @@
 <Kamosu {client}>
 	<Promotion
 		branchId="b_1"
+		title="Miso Soup"
 		whose={{ ...whose, writes }}
 		{attempts}
 		{versions}

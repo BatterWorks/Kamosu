@@ -17,5 +17,5 @@
 </script>
 
 <Kamosu {client}>
-	<Tags branchId="b_1" writes {tags} />
+	<Tags branchId="b_1" title="Miso Soup" writes {tags} />
 </Kamosu>

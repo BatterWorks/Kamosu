@@ -31,6 +31,7 @@
 	import InstallSteps from './InstallSteps.svelte';
 	import { Online, install, onNetworkChange, thisDevice, type Device } from './device.svelte';
 	import { readableSize, sessions, useLibrary, whenAnUpgradeTakesThePage } from './library.svelte';
+	import { theUnsaid } from '#lib/unsaid.svelte.js';
 	import { standing } from './standing.svelte';
 	import { justChangedWords, putAway, wasPutAway } from './put-away';
 
@@ -91,6 +92,8 @@
 	}
 
 	const card = $derived.by(() => {
+		// One card at a time (U7): what was refused is said first (#945).
+		if (theUnsaid()) return undefined;
 		if (!online.current) return offlineAway === online.spell ? undefined : 'offline';
 		if (!device.secure) return insecureAway ? undefined : 'insecure';
 		// Nothing below on a first arrival until it is known not to be a Demo.

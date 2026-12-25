@@ -20,6 +20,9 @@ import { screen, fireEvent, within } from '@testing-library/svelte';
 import Cooked from './+page.svelte';
 import { keepingForTests, renderScreen } from '../../testing/render';
 import { MY_KITCHENS, PROMOTED, recipeAnswer } from '../../testing/recipes';
+import type { Answered } from '#lib/api/stand-in.js';
+import { goesOn, saidThere } from '../../testing/gone-on';
+import { heldBack } from '../../testing/held-back';
 import { carrying } from '../../testing/drops';
 import { m } from '#lib/paraglide/messages.js';
 import { refreshed } from '#lib/offline/device.svelte.js';
@@ -987,6 +990,22 @@ describe('keeping a tweaked cooking as a Version, from the diary (#210)', () => 
 
 		expect(await screen.findByRole('alert')).toHaveTextContent(/could not keep it/i);
 		expect(screen.getByRole('button', { name: 'Save as a new Version' })).toBeInTheDocument();
+	});
+
+	it('says it on the page the cook went on to, naming the recipe (#945)', async () => {
+		const kept = heldBack<Answered<'promote_as_cooked'>>();
+		const { kamosu } = await openTweaked({ promote_as_cooked: () => kept.answer });
+		await fireEvent.click(screen.getByRole('button', { name: 'Keep it as a new Version' }));
+		await fireEvent.click(screen.getByRole('button', { name: 'Save as a new Version' }));
+		await vi.waitFor(() =>
+			expect(kamosu.calls.some((call) => call.operation === 'promote_as_cooked')).toBe(true),
+		);
+
+		goesOn();
+		kept.release({ refuse: 'not_found' });
+		expect(await saidThere('Your changes were not kept in Chicken Katsu Curry')).toHaveTextContent(
+			/could not keep it/i,
+		);
 	});
 
 	it("says a Demo's refusal in the Demo's words, with the way to installing (#407)", async () => {

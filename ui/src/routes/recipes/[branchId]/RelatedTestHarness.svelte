@@ -17,5 +17,5 @@
 </script>
 
 <Kamosu {client}>
-	<RelatedRecipes branchId="b_1" writes {related} />
+	<RelatedRecipes branchId="b_1" title="Miso Soup" writes {related} />
 </Kamosu>

@@ -23,6 +23,7 @@ import { signingIn } from '#lib/shell/signing-in.svelte.js';
 import { forgetSlash } from '#lib/shell/slash.js';
 import { forgetDragHere } from '#lib/drop.svelte.js';
 import { forgetPaste } from '#lib/pasted.svelte.js';
+import { forgetUnsaid } from '#lib/unsaid.svelte.js';
 import { tooManyMainButtons } from './main-buttons';
 
 /**
@@ -72,6 +73,7 @@ function startAsIsolationWould(): void {
 	forgetDragHere();
 	forgetPaste();
 	forgetPresses();
+	forgetUnsaid();
 	// Cleared after every test below as well. This one catches a `goto` made in
 	// the last file's `afterAll`, which no `afterEach` follows.
 	went.mockClear();
@@ -162,6 +164,8 @@ afterEach(async () => {
 	// A change to the Shopping List a test never answered would otherwise be
 	// shown to the next one (#987).
 	forgetPresses();
+	// Nor is a refusal one test left on its card (#945).
+	forgetUnsaid();
 	went.mockClear();
 	await letThePendingSettle();
 	blame('during this test');

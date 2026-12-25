@@ -50,6 +50,7 @@
 	import { m } from '#lib/paraglide/messages.js';
 	import { useKamosu } from '#lib/kamosu.js';
 	import { OperationError } from '#lib/api/client.js';
+	import { refusedElsewhere } from '#lib/unsaid.svelte.js';
 	import { asksWhetherAdministering } from '#lib/operator/administering.js';
 	import Screen from '#lib/shell/Screen.svelte';
 	import Section from '#lib/shell/Section.svelte';
@@ -82,6 +83,9 @@
 	let { branchId, device = thisDevice() }: Props = $props();
 
 	const kamosu = useKamosu();
+	/** The recipe's title, once it is read: a refusal said on another page names it (#945). */
+	let title = $state<string | undefined>(undefined);
+	const elsewhere = refusedElsewhere(() => ({ branchId, title }));
 	const files = useFiles();
 	/** Whether the file can be described or handed over at all (#76). */
 	const online = new Online();
@@ -138,6 +142,7 @@
 
 	$effect(() => {
 		let current = true;
+		title = undefined;
 		void (async () => {
 			try {
 				const read = await kamosu.getShareLink({ branch_id: branchId });
@@ -155,6 +160,7 @@
 
 				const recipe = await kamosu.getRecipe({ branch_id: branchId });
 				if (!current) return;
+				title = recipe.versions.at(-1)?.content.title;
 				// Named once each, in the order the recipe meets them. A
 				// Component this instance does not hold has no name to give and
 				// nothing to carry, so it is not promised.
@@ -228,6 +234,7 @@
 		if (working) return;
 		const offered = address.trim();
 		working = true;
+		const saidElsewhere = elsewhere();
 		beforeFailed = undefined;
 		try {
 			link = await kamosu.shareRecipe(
@@ -236,7 +243,7 @@
 			before = false;
 		} catch (error) {
 			if (!(error instanceof OperationError)) throw error;
-			beforeFailed = error.message;
+			if (!saidElsewhere(m.unsaid_link_made, error.message)) beforeFailed = error.message;
 		} finally {
 			working = false;
 		}
@@ -245,13 +252,14 @@
 	async function end() {
 		if (working) return;
 		working = true;
+		const saidElsewhere = elsewhere();
 		endFailed = undefined;
 		try {
 			link = await kamosu.endShareLink({ branch_id: branchId });
 			ending = false;
 		} catch (error) {
 			if (!(error instanceof OperationError)) throw error;
-			endFailed = error.message;
+			if (!saidElsewhere(m.unsaid_link_ended, error.message)) endFailed = error.message;
 		} finally {
 			working = false;
 		}

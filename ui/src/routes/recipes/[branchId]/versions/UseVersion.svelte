@@ -31,6 +31,7 @@
 	import SheetFrame from '#lib/SheetFrame.svelte';
 	import { useKamosu } from '#lib/kamosu.js';
 	import { OperationError } from '#lib/api/client.js';
+	import { refusedElsewhere } from '#lib/unsaid.svelte.js';
 	import type { ChangedSinceOutput } from '#lib/api/catalogue.js';
 	import { joinedNames } from '#lib/cookbook.js';
 	import { stillOnThePage } from '../still-here';
@@ -64,6 +65,13 @@
 
 	/** The recipe as it stands is what each sentence names. */
 	const title = $derived(compared.mine.content.title);
+	const elsewhere = refusedElsewhere(() => ({ branchId, title }));
+	/** What did not happen, where the refusal is said on another page (#945). */
+	const NOT_DONE = {
+		back: m.unsaid_put_back,
+		variation: m.unsaid_variation,
+		keep: m.unsaid_copy,
+	};
 	/** `?? false` because a phone may hold an answer read before #354. */
 	const named = $derived(
 		act === 'variation' || (act === 'keep' && (compared.keeping_needs_name ?? false)),
@@ -101,6 +109,8 @@
 		refused = null;
 		// Held here: by the time this answers, the page may be on another.
 		const on = { branch_id: branchId, version_id: versionId };
+		const notDone = NOT_DONE[act];
+		const saidElsewhere = elsewhere();
 		try {
 			if (act === 'back') {
 				await kamosu.putBackVersion(on);
@@ -117,7 +127,8 @@
 			}
 		} catch (error) {
 			if (!(error instanceof OperationError)) throw error;
-			refused = error.reached ? error.message : m.older_act_failed();
+			const why = error.reached ? error.message : m.older_act_failed();
+			if (!saidElsewhere(notDone, why)) refused = why;
 		} finally {
 			working = false;
 		}

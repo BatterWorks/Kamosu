@@ -32,10 +32,13 @@
 	import { useKamosu } from '#lib/kamosu.js';
 	import { longest } from '#lib/longest.js';
 	import { OperationError } from '#lib/api/client.js';
+	import { refusedElsewhere } from '#lib/unsaid.svelte.js';
 	import { byWord, tagWord, type ReadingLanguage, type Tag } from '#lib/tags.js';
 
 	interface Props {
 		branchId: string;
+		/** The recipe's title, which a refusal said on another page names it by (#945). */
+		title: string;
 		/** The recipe's Tags as the page has them, so the ticks are right on open. */
 		carried: Tag[];
 		/** The recipe's Tags after a change, for the row behind this sheet. */
@@ -43,9 +46,10 @@
 		onClose: () => void;
 	}
 
-	let { branchId, carried, onChanged, onClose }: Props = $props();
+	let { branchId, title, carried, onChanged, onClose }: Props = $props();
 
 	const kamosu = useKamosu();
+	const elsewhere = refusedElsewhere(() => ({ branchId, title }));
 
 	/** Every word this Cookbook files by, or nothing yet. */
 	let all = $state<Tag[] | undefined>(undefined);
@@ -128,6 +132,7 @@
 		working = tag.id;
 		refused = null;
 		const carry = !on.has(tag.id);
+		const saidElsewhere = elsewhere();
 		try {
 			const answer = await kamosu.setRecipeTag({
 				branch_id: branchId,
@@ -142,7 +147,7 @@
 			all = (await kamosu.listTags({})).tags;
 		} catch (error) {
 			if (!(error instanceof OperationError)) throw error;
-			refused = error.message;
+			if (!saidElsewhere(m.unsaid_tags, error.message)) refused = error.message;
 		} finally {
 			working = null;
 		}
@@ -158,6 +163,7 @@
 		if (working !== null) return;
 		// The page may go to another recipe while the word is made (#935).
 		const asked = branchId;
+		const saidElsewhere = elsewhere();
 		working = 'new';
 		refused = null;
 		try {
@@ -180,7 +186,7 @@
 			typed = '';
 		} catch (error) {
 			if (!(error instanceof OperationError)) throw error;
-			refused = error.message;
+			if (!saidElsewhere(m.unsaid_tags, error.message)) refused = error.message;
 		} finally {
 			working = null;
 		}

@@ -37,6 +37,8 @@
 
 	interface Props {
 		branchId: string;
+		/** The recipe's title, which a refusal said on another page names it by (#945). */
+		title: string;
 		/**
 		 * Whether the reader writes this recipe's Cookbook. Tags are filed by
 		 * the Cookbook, with its recipes (#131, question 3), so only its
@@ -47,7 +49,7 @@
 		tags: Tag[];
 	}
 
-	let { branchId, writes, tags }: Props = $props();
+	let { branchId, title, writes, tags }: Props = $props();
 
 	/**
 	 * The Tags as they stand, which starts as what the page read and then
@@ -112,6 +114,7 @@
 {#if picking}
 	<TagSheet
 		{branchId}
+		{title}
 		carried={shown}
 		onChanged={(next) => (held = next)}
 		onClose={() => (picking = false)}

@@ -1790,7 +1790,11 @@ describe('a Divergence', () => {
 			await answer(said);
 
 			expect(screen.queryByText(/Those lines are part of your recipe now/)).toBeNull();
-			expect(screen.queryByText('That could not be saved.')).toBeNull();
+			// A failure is on the card that names your recipe, and nowhere else (#945).
+			const cards = screen.queryAllByRole('alert', { name: /^Your changes were not kept in / });
+			expect(cards).toHaveLength(said === LANDED ? 0 : 1);
+			const failures = screen.queryAllByText('That could not be saved.');
+			expect(failures.filter((each) => !cards[0]?.contains(each))).toEqual([]);
 			expect(screen.getByText(/One line from Chez Marc/)).toBeInTheDocument();
 			expect(screen.getByRole('dialog', { name: 'Save a Version' })).toBeInTheDocument();
 		});
