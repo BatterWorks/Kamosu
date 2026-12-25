@@ -493,9 +493,18 @@ const THE_SHOPPING_LIST = [
 	}),
 	phone('the-shopping-list/list', 'Camille', { start: '/shopping', steps: [], shows: 'To buy' }),
 	phone('the-shopping-list/how-much', 'Camille', {
+		start: { recipe: 'Gratin dauphinois' },
+		steps: [
+			{ tap: 'Shopping list' },
+			{ tap: 'See the list' },
+			{ tap: 'How much of Gratin dauphinois' },
+		],
+		shows: 'How many',
+	}),
+	phone('the-shopping-list/halves', 'Camille', {
 		start: '/shopping',
 		steps: [{ tap: 'How much of Bacon', partial: true }],
-		shows: 'How many',
+		shows: 'How much are you making?',
 	}),
 	phone('the-shopping-list/own', 'Camille', {
 		start: '/shopping',

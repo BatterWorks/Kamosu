@@ -15,7 +15,7 @@
  * **nothing on this screen can be ticked**.
  */
 
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { screen, within, fireEvent } from '@testing-library/svelte';
 import Page from './+page.svelte';
 import { renderScreen } from '../../testing/render';
@@ -451,90 +451,228 @@ describe('Shopping', () => {
 		});
 	});
 
-	it('doubles a recipe that states no Yield when 2 is typed with no noun (#843)', async () => {
-		const { kamosu } = show({
-			get_shopping_list: list({
-				chosen: [chosen({ written_yield: null, yield_nouns: null })],
-			}),
-			set_shopping_yield: list({
-				chosen: [
-					chosen({
-						shopping_yield: { amount: '2', noun: '' },
-						written_yield: null,
-						yield_nouns: null,
-					}),
-				],
-			}),
-		});
-		await screen.findByText('soy sauce');
+	const uncounted = [
+		{ said: '4–6 servings', written_yield: { amount: '4–6', noun: 'servings' } },
+		{ said: 'a dozen cookies', written_yield: { amount: 'a dozen', noun: 'cookies' } },
+		{ said: 'about 12 rolls', written_yield: { amount: 'about 12', noun: 'rolls' } },
+		{ said: 'nothing', written_yield: null },
+	];
 
-		await fireEvent.click(
-			screen.getByRole('button', { name: /How much of Korean Fried Chicken/i }),
-		);
-		await fireEvent.input(screen.getByLabelText('How many'), { target: { value: '2' } });
-		await fireEvent.submit(screen.getByLabelText('How many').closest('form') as HTMLFormElement);
-
-		// Twice the recipe, as its own page's chooser offers it: the recipe
-		// says what it makes in no noun the list could hold the 2 in.
-		expect(kamosu.calls.at(-1)).toEqual({
-			operation: 'set_shopping_yield',
-			input: { branch_id: 'b_chicken', shopping_yield: { amount: '2', noun: '' } },
-		});
-	});
-
-	it('doubles a recipe whose Yield is a dozen when 2 is typed (#877)', async () => {
-		const dozen = {
-			written_yield: { amount: 'a dozen', noun: 'cookies' },
-			yield_nouns: { one: 'cookie', many: 'cookies' },
-		};
-		const { kamosu } = show({
-			get_shopping_list: list({ chosen: [chosen(dozen)] }),
-			set_shopping_yield: list({
-				chosen: [chosen({ ...dozen, shopping_yield: { amount: '2', noun: '' } })],
-			}),
-		});
-		await screen.findByText('soy sauce');
-
-		await fireEvent.click(
-			screen.getByRole('button', { name: /How much of Korean Fried Chicken/i }),
-		);
-		await fireEvent.input(screen.getByLabelText('How many'), { target: { value: '2' } });
-		await fireEvent.submit(screen.getByLabelText('How many').closest('form') as HTMLFormElement);
-
-		// 2 cookies of a dozen is no share Kamosu can work out, so the 2 is
-		// twice the recipe, as its own page offers it.
-		expect(kamosu.calls.at(-1)).toEqual({
-			operation: 'set_shopping_yield',
-			input: { branch_id: 'b_chicken', shopping_yield: { amount: '2', noun: '' } },
-		});
-		expect(await screen.findByText('shopping for ×2')).toBeInTheDocument();
-	});
-
-	it.each([
-		{ written: '4', typed: '8' },
-		{ written: '4–6', typed: '6' },
-	])(
-		'keeps the noun of a recipe for $written servings when only $typed is typed (#877)',
-		async ({ written, typed }) => {
-			const servings = { written_yield: { amount: written, noun: 'servings' } };
+	it.each(uncounted)(
+		'shops for twice a recipe that makes $said by halves of the recipe (#906)',
+		async ({ written_yield }) => {
+			const recipe = { written_yield, yield_nouns: null };
 			const { kamosu } = show({
-				get_shopping_list: list({ chosen: [chosen(servings)] }),
-				set_shopping_yield: list({ chosen: [chosen(servings)] }),
+				get_shopping_list: list({ chosen: [chosen(recipe)] }),
+				set_shopping_yield: list({
+					chosen: [chosen({ ...recipe, shopping_yield: { amount: '2', noun: '' } })],
+				}),
 			});
 			await screen.findByText('soy sauce');
 
 			await fireEvent.click(
 				screen.getByRole('button', { name: /How much of Korean Fried Chicken/i }),
 			);
-			await fireEvent.input(screen.getByLabelText('How many'), { target: { value: typed } });
-			await fireEvent.submit(screen.getByLabelText('How many').closest('form') as HTMLFormElement);
+			// It says it goes by the recipe, and there is nothing to type.
+			expect(
+				screen.getByText(
+					written_yield
+						? 'This recipe’s amount can’t be counted in servings, so it goes by halves of the recipe.'
+						: 'This recipe doesn’t say how much it makes, so it goes by halves of the recipe.',
+				),
+			).toBeVisible();
+			expect(screen.queryByRole('textbox')).not.toBeInTheDocument();
+			expect(screen.getByText('The recipe as written')).toBeVisible();
 
-			expect(kamosu.calls.at(-1)).toEqual({
-				operation: 'set_shopping_yield',
-				input: { branch_id: 'b_chicken', shopping_yield: { amount: typed, noun: 'servings' } },
-			});
+			const more = screen.getByRole('button', { name: 'More of Korean Fried Chicken' });
+			more.click();
+			more.click();
+			await screen.findByText('Twice the recipe');
+
+			expect(
+				kamosu.calls.filter((call) => call.operation === 'set_shopping_yield').map((c) => c.input),
+			).toEqual([
+				{ branch_id: 'b_chicken', shopping_yield: { amount: '1½', noun: '' } },
+				{ branch_id: 'b_chicken', shopping_yield: { amount: '2', noun: '' } },
+			]);
+			expect(screen.getByText('Twice the recipe')).toBeVisible();
+			expect(screen.getByText('shopping for ×2')).toBeVisible();
+
+			await fireEvent.click(screen.getByRole('button', { name: 'Done' }));
+			expect(screen.queryByText('Twice the recipe')).not.toBeInTheDocument();
 		},
 	);
+
+	it('goes back to the recipe as written (#906)', async () => {
+		const recipe = { written_yield: null, yield_nouns: null };
+		const { kamosu } = show({
+			get_shopping_list: list({
+				chosen: [chosen({ ...recipe, shopping_yield: { amount: '1½', noun: '' } })],
+			}),
+			set_shopping_yield: list({ chosen: [chosen(recipe)] }),
+		});
+		await screen.findByText('soy sauce');
+		await fireEvent.click(
+			screen.getByRole('button', { name: /How much of Korean Fried Chicken/i }),
+		);
+		expect(screen.getByText('1½ times the recipe')).toBeVisible();
+
+		const less = screen.getByRole('button', { name: 'Less of Korean Fried Chicken' });
+		await fireEvent.click(less);
+		expect(kamosu.calls.at(-1)).toEqual({
+			operation: 'set_shopping_yield',
+			input: { branch_id: 'b_chicken', shopping_yield: null },
+		});
+		expect(await screen.findByText('The recipe as written')).toBeVisible();
+	});
+
+	it('goes no lower than half the recipe (#906)', async () => {
+		show({
+			get_shopping_list: list({
+				chosen: [
+					chosen({
+						written_yield: null,
+						yield_nouns: null,
+						shopping_yield: { amount: '½', noun: '' },
+					}),
+				],
+			}),
+		});
+		await screen.findByText('soy sauce');
+		await fireEvent.click(
+			screen.getByRole('button', { name: /How much of Korean Fried Chicken/i }),
+		);
+		expect(screen.getByText('Half the recipe')).toBeVisible();
+		expect(screen.getByRole('button', { name: 'Less of Korean Fried Chicken' })).toBeDisabled();
+	});
+
+	/** A list whose `set_shopping_yield` waits to be answered, or refused, one tap at a time. */
+	function slowly(recipe: Partial<ReturnType<typeof chosen>>) {
+		const waiting: ((refused?: boolean) => void)[] = [];
+		const shown = show({
+			get_shopping_list: list({ chosen: [chosen(recipe)] }),
+			set_shopping_yield: ({ shopping_yield }) =>
+				new Promise((answer) =>
+					waiting.push((refused) =>
+						answer(
+							refused
+								? { refuse: 'internal' }
+								: list({ chosen: [chosen({ ...recipe, shopping_yield: shopping_yield ?? null })] }),
+						),
+					),
+				),
+		});
+		return { ...shown, waiting };
+	}
+
+	it('counts a tap made after an earlier one is answered and before a later one is (#906)', async () => {
+		const { kamosu, waiting } = slowly({ written_yield: null, yield_nouns: null });
+		await screen.findByText('soy sauce');
+		await fireEvent.click(
+			screen.getByRole('button', { name: /How much of Korean Fried Chicken/i }),
+		);
+		const more = screen.getByRole('button', { name: 'More of Korean Fried Chicken' });
+		await fireEvent.click(more);
+		await fireEvent.click(more);
+		await vi.waitFor(() => expect(waiting.length).toBeGreaterThan(0));
+		waiting.shift()!();
+		await new Promise((done) => setTimeout(done));
+		expect(screen.getByText('Twice the recipe')).toBeVisible();
+
+		await fireEvent.click(more);
+		expect(screen.getByText('2½ times the recipe')).toBeVisible();
+		expect(kamosu.calls.at(-1)?.input).toEqual({
+			branch_id: 'b_chicken',
+			shopping_yield: { amount: '2½', noun: '' },
+		});
+		while (waiting.length > 0) waiting.shift()!();
+		await new Promise((done) => setTimeout(done));
+	});
+
+	it('opens one recipe at a time, counted or not (#906)', async () => {
+		show({
+			get_shopping_list: list({
+				chosen: [
+					chosen(),
+					chosen({ branch_id: 'b_pickle', title: 'Pickles', written_yield: null }),
+				],
+			}),
+		});
+		await screen.findByText('soy sauce');
+		const boxes = screen.getByRole('button', { name: 'How much of Korean Fried Chicken' });
+		const halves = screen.getByRole('button', { name: 'How much of Pickles' });
+
+		await fireEvent.click(boxes);
+		await fireEvent.click(halves);
+		expect(screen.queryByLabelText('How many')).toBeNull();
+		expect(screen.getByRole('button', { name: 'More of Pickles' })).toBeVisible();
+		await fireEvent.click(boxes);
+		expect(screen.getByLabelText('How many')).toBeVisible();
+		expect(screen.queryByRole('button', { name: 'More of Pickles' })).toBeNull();
+	});
+
+	it('shows what Kamosu holds where every quick tap was refused (#906)', async () => {
+		const { waiting } = slowly({ written_yield: null, yield_nouns: null });
+		await screen.findByText('soy sauce');
+		await fireEvent.click(
+			screen.getByRole('button', { name: /How much of Korean Fried Chicken/i }),
+		);
+		const more = screen.getByRole('button', { name: 'More of Korean Fried Chicken' });
+		await fireEvent.click(more);
+		await fireEvent.click(more);
+		await vi.waitFor(() => expect(waiting).toHaveLength(2));
+		for (const answer of waiting) answer(true);
+		expect(await screen.findByText('The recipe as written')).toBeVisible();
+	});
+
+	it('puts − and + away, and opens no boxes, once the recipe can be counted from (#906)', async () => {
+		show({
+			get_shopping_list: list({
+				chosen: [chosen({ written_yield: { amount: 'a dozen', noun: 'cookies' } })],
+			}),
+			set_shopping_yield: list(),
+		});
+		await screen.findByText('soy sauce');
+		await fireEvent.click(
+			screen.getByRole('button', { name: /How much of Korean Fried Chicken/i }),
+		);
+		await fireEvent.click(screen.getByRole('button', { name: 'More of Korean Fried Chicken' }));
+		await screen.findByText('shopping for 4 servings');
+		expect(screen.queryByRole('button', { name: 'More of Korean Fried Chicken' })).toBeNull();
+		expect(screen.queryByLabelText('How many')).toBeNull();
+	});
+
+	it('says a recipe is shopped for as written where an amount kept from before scales nothing (#906)', async () => {
+		show({
+			get_shopping_list: list({
+				chosen: [
+					chosen({
+						written_yield: { amount: '4–6', noun: 'servings' },
+						shopping_yield: { amount: '6', noun: 'servings' },
+					}),
+				],
+			}),
+		});
+		await screen.findByText('soy sauce');
+		expect(screen.getByText('shopping for 4–6 servings')).toBeVisible();
+		expect(screen.queryByText('shopping for 6 servings')).not.toBeInTheDocument();
+	});
+
+	it('keeps the noun of a recipe for 4 servings when only 8 is typed (#877)', async () => {
+		const { kamosu } = show({ get_shopping_list: list(), set_shopping_yield: list() });
+		await screen.findByText('soy sauce');
+
+		await fireEvent.click(
+			screen.getByRole('button', { name: /How much of Korean Fried Chicken/i }),
+		);
+		await fireEvent.input(screen.getByLabelText('How many'), { target: { value: '8' } });
+		await fireEvent.submit(screen.getByLabelText('How many').closest('form') as HTMLFormElement);
+
+		expect(kamosu.calls.at(-1)).toEqual({
+			operation: 'set_shopping_yield',
+			input: { branch_id: 'b_chicken', shopping_yield: { amount: '8', noun: 'servings' } },
+		});
+	});
 
 	it('reads how its Person reads, so the phone adds the list up the same with no network (#746)', async () => {
 		const { kamosu } = show({ get_shopping_list: list() });
@@ -762,7 +900,6 @@ describe('Shopping, on the wide layout', () => {
 		wide({
 			get_shopping_list: list({
 				chosen: [
-					chosen({ written_yield: null }),
 					chosen({
 						branch_id: 'b_loaf',
 						title: 'Banana Loaf',
@@ -775,14 +912,37 @@ describe('Shopping, on the wide layout', () => {
 		await screen.findByText('soy sauce');
 
 		expect(screen.queryByRole('button', { name: /One more of/ })).not.toBeInTheDocument();
-		// The sentence that opens the two boxes is still there for both.
-		expect(
-			screen.getByRole('button', { name: 'How much of Korean Fried Chicken' }),
-		).toHaveTextContent('Change how much');
+		// The sentence that opens the two boxes is still there.
 		expect(screen.getByRole('button', { name: 'How much of Banana Loaf' })).toHaveTextContent(
 			'shopping for 1½ loaves',
 		);
 		expect(screen.queryByRole('button', { name: 'How much of Lost Soup' })).toBeNull();
+	});
+
+	it('stands − and + by halves in the row of a recipe it cannot count from (#906)', async () => {
+		const dozen = { written_yield: { amount: 'a dozen', noun: 'cookies' }, yield_nouns: null };
+		const { kamosu } = wide({
+			get_shopping_list: list({
+				chosen: [
+					chosen(dozen),
+					chosen({ branch_id: 'b_pickle', title: 'Pickles', written_yield: null }),
+				],
+			}),
+			set_shopping_yield: list({
+				chosen: [chosen({ ...dozen, shopping_yield: { amount: '½', noun: '' } })],
+			}),
+		});
+		await screen.findByText('soy sauce');
+		expect(screen.getByText('a dozen cookies')).toBeVisible();
+		expect(screen.getByText('As written')).toBeVisible();
+
+		await fireEvent.click(screen.getByRole('button', { name: 'Less of Korean Fried Chicken' }));
+		expect(kamosu.calls.at(-1)).toEqual({
+			operation: 'set_shopping_yield',
+			input: { branch_id: 'b_chicken', shopping_yield: { amount: '½', noun: '' } },
+		});
+		expect(await screen.findByText('Half the recipe')).toBeVisible();
+		expect(screen.getByText('the recipe is written for a dozen cookies')).toBeVisible();
 	});
 
 	it('takes a recipe off the list as the phone does, under a shorter word', async () => {

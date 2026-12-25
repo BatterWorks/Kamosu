@@ -13,6 +13,7 @@ import {
 	saidOf,
 	sendable,
 	stepped,
+	steppedByHalf,
 	timesOf,
 	toSearch,
 } from './how-much';
@@ -54,6 +55,29 @@ describe('how much', () => {
 		const half = { amount: '½', noun: '' };
 		expect(stepped(three, half, -1)).toEqual({ amount: '1', noun: 'servings' });
 		expect(stepped(three, half, 1)).toEqual({ amount: '2', noun: 'servings' });
+	});
+
+	it('steps by halves of a recipe with nothing to count from (#906)', () => {
+		const range = { amount: '4–6', noun: 'servings' };
+		expect(steppedByHalf(range, null, 1)).toEqual({ amount: '1½', noun: '' });
+		expect(steppedByHalf(range, { amount: '1½', noun: '' }, 1)).toEqual({ amount: '2', noun: '' });
+		expect(steppedByHalf(range, { amount: '1½', noun: '' }, -1)).toBeNull();
+		expect(steppedByHalf(null, null, -1)).toEqual({ amount: '½', noun: '' });
+		expect(steppedByHalf(null, { amount: '½', noun: '' }, -1)).toBeUndefined();
+		// One an agent or the Plan set between two halves goes to the next one.
+		expect(steppedByHalf(null, { amount: '2.25', noun: '' }, 1)).toEqual({
+			amount: '2½',
+			noun: '',
+		});
+		expect(steppedByHalf(null, { amount: '2.25', noun: '' }, -1)).toEqual({
+			amount: '2',
+			noun: '',
+		});
+		// An amount that scales nothing is the recipe as written.
+		expect(steppedByHalf(range, { amount: '6', noun: 'servings' }, 1)).toEqual({
+			amount: '1½',
+			noun: '',
+		});
 	});
 
 	it('chooses by multiplier where the noun is too long to send (#967)', () => {

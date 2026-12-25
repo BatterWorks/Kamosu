@@ -1792,6 +1792,7 @@ describe('the pictures docs-pictures takes (#792)', () => {
 			'en/pictures/the-shopping-list/added',
 			'en/pictures/the-shopping-list/list',
 			'en/pictures/the-shopping-list/how-much',
+			'en/pictures/the-shopping-list/halves',
 			'en/pictures/the-shopping-list/own',
 			'en/pictures/the-shopping-list/copied',
 			'en/pictures/search-and-tags/search',
