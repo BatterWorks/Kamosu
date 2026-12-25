@@ -50,9 +50,10 @@ export function isMultiplier(wanted: Wanted | Written): boolean {
 /** The multipliers offered beside the recipe as written, in the order shown. */
 const TIMES = [0.5, 1, 2, 3] as const;
 
-/** A multiplier as it is written down and said: ½, 2, 3. */
+/** A multiplier in whole halves as it is written down and said: ½, 1½, 2. */
 function timesText(times: number): string {
-	return times === 0.5 ? '½' : String(times);
+	const whole = Math.floor(times);
+	return whole === times ? String(times) : `${whole || ''}½`;
 }
 
 /**
@@ -152,6 +153,19 @@ export function stepped(written: Written, wanted: Wanted, by: 1 | -1): Wanted | 
 	return next === count ? null : sendable({ amount: String(next), noun: written.noun }, written);
 }
 
+/**
+ * The multiple one half of the recipe from what is chosen, for a recipe with
+ * nothing to count from (#906): `null` where that is the recipe as written,
+ * and `undefined` below half of it. A multiple between two halves goes to the
+ * next one, and an amount that scales nothing steps from as written.
+ */
+export function steppedByHalf(written: Written, wanted: Wanted, by: 1 | -1): Wanted | undefined {
+	const halves = yieldScale(wanted, written) * 2;
+	const next = (by === 1 ? Math.floor(halves) + 1 : Math.ceil(halves) - 1) / 2;
+	if (next <= 0) return undefined;
+	return next === 1 ? null : { amount: timesText(next), noun: '' };
+}
+
 /** Whether − and + mean anything for this recipe. */
 export function counts(written: Written): boolean {
 	const count = writtenCount(written);
@@ -230,7 +244,7 @@ export function choiceName(of: number, counted: boolean): string {
 /**
  * A multiple of the whole recipe in words, where it is one of the four:
  * *Twice the recipe* rather than `×2`, which the audit found needed decoding
- * (#651, C3). Any other multiple has no words, and is said as `×1.5`.
+ * (#651, C3). `timesTheRecipe` words any other multiple.
  */
 export function wholeRecipe(of: number | null): string | null {
 	if (of === 0.5) return m.how_much_half_recipe();
@@ -238,4 +252,9 @@ export function wholeRecipe(of: number | null): string | null {
 	if (of === 2) return m.how_much_twice_recipe();
 	if (of === 3) return m.how_much_three_times_recipe();
 	return null;
+}
+
+/** Any multiple in words, as its Yield writes it: *Twice the recipe*, *1½ times the recipe* (#906). */
+export function timesTheRecipe(times: string): string {
+	return wholeRecipe(parseAmount(times)) ?? m.how_much_times_recipe({ times });
 }

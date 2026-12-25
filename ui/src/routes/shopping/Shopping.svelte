@@ -40,6 +40,12 @@
 	one more is one tap, and the amount between them still opens the two
 	boxes. This was chosen on 6 October 2026 over a column 300 wide that
 	kept the phone's sentence. The phone's screen is what it was.
+
+	**A recipe with nothing to count from goes by halves of the recipe**
+	(#906, option C of its prototype): one making `4–6 servings` or `a dozen
+	cookies`, or saying nothing. − and + stand in its row on the wide layout,
+	and in a panel under it on the phone, so nothing can be typed that would
+	scale nothing.
 -->
 <script lang="ts">
 	import { m } from '#lib/paraglide/messages.js';
@@ -51,6 +57,7 @@
 	import Section from '#lib/shell/Section.svelte';
 	import Empty from '#lib/shell/Empty.svelte';
 	import { rereads } from '#lib/offline/device.svelte.js';
+	import { yieldScale } from '#lib/offline/shopping.js';
 	import { noteAmount, noteTakenOff } from '#lib/listed-amounts.js';
 	import {
 		counts,
@@ -60,7 +67,10 @@
 		sendable,
 		same,
 		stepped,
+		steppedByHalf,
+		timesTheRecipe,
 		writtenCount,
+		type Wanted,
 	} from '#lib/how-much.js';
 	import { useRoom } from '#lib/room.svelte.js';
 
@@ -89,9 +99,11 @@
 	 * one-handed.
 	 */
 	let sizing = $state<string | null>(null);
+	/** The recipe with nothing to count from whose − and + are open on the phone (#906). */
+	let halving = $state<string | null>(null);
 	let sizeAmount = $state('');
 	let sizeNoun = $state('');
-	/** An amount typed with no noun is a multiplier for the entry being sized (#109). */
+	/** What the entry being sized is shopped for is a multiplier, so an amount typed with no noun is one (#109). */
 	let sizingTimes = $state(false);
 	/** The list as text, once it has been copied, and how that went. */
 	let sent = $state<'no' | 'yes' | 'failed'>('no');
@@ -127,7 +139,7 @@
 			.getShoppingList({})
 			.then((answered) => {
 				if (current) {
-					list = answered;
+					take(answered);
 					failed = false;
 				}
 			})
@@ -141,6 +153,28 @@
 	});
 
 	/**
+	 * What − and + have shown for a recipe while a tap of theirs waits for its
+	 * answer: the amount on screen, and the one Kamosu last said it holds. Not
+	 * state: the list drawn is what carries it.
+	 */
+	const tapped: Record<string, { shown: Wanted; held: Wanted; waiting: number }> = {};
+
+	/**
+	 * Put an answered list on screen. An answer to an earlier tap does not take
+	 * back a later one still on its way, so the next tap steps from what is on
+	 * screen (#906).
+	 */
+	function take(answered: List) {
+		for (const entry of answered.chosen) {
+			const taps = tapped[entry.branch_id];
+			if (!taps) continue;
+			taps.held = entry.shopping_yield;
+			entry.shopping_yield = taps.shown;
+		}
+		list = answered;
+	}
+
+	/**
 	 * Every one of the list's Operations answers the whole list, so acting on it
 	 * is one call and one assignment. There is no local copy to keep in step,
 	 * which is the same guarantee the Core has: nothing computed is stored.
@@ -148,7 +182,7 @@
 	 */
 	async function act(work: () => Promise<List>): Promise<boolean> {
 		try {
-			list = await work();
+			take(await work());
 			failed = false;
 			return true;
 		} catch (error: unknown) {
@@ -169,13 +203,30 @@
 	/** A row the arithmetic could not close, which is the one that breaks open. */
 	const brokenOpen = (row: Row) => row.parts.length > 1;
 
+	/**
+	 * A recipe with nothing to count from: it states no Yield (#843), or one
+	 * like `a dozen cookies` (#877) or `4–6 servings`. It is shopped for by
+	 * halves of the recipe, never by an amount typed (#906, option C).
+	 */
+	const uncounted = (entry: Chosen) => writtenCount(entry.written_yield) === null;
+
+	/**
+	 * How much of a recipe is being shopped for. An amount that scales nothing,
+	 * such as the `6 servings` once typed for a recipe making `4–6`, buys for
+	 * the recipe as written, so a recipe with nothing to count from says that.
+	 */
+	function wantedOf(entry: Chosen): Wanted {
+		const wanted = entry.shopping_yield;
+		return uncounted(entry) && yieldScale(wanted, entry.written_yield) === 1 ? null : wanted;
+	}
+
 	/** How much of a recipe is being shopped for, in words. */
 	function shoppingFor(entry: Chosen): string {
-		const wanted = entry.shopping_yield ?? entry.written_yield;
-		if (!wanted) return '';
+		const wanted = wantedOf(entry);
+		if (!wanted && !entry.written_yield) return '';
 		// `saidOf`: a multiplier from the recipe page (#109) is `×2`, not `2 `.
 		return m.shopping_shopping_for({
-			amount: saidOf(entry.shopping_yield, entry.written_yield, entry.yield_nouns) ?? '',
+			amount: saidOf(wanted, entry.written_yield, entry.yield_nouns) ?? '',
 		});
 	}
 
@@ -198,22 +249,35 @@
 
 	/**
 	 * One serving more or fewer of a chosen recipe, from − and + on the wide
-	 * layout (#202). The step is worked out where the recipe page's is, and
-	 * one that lands on what the recipe is written for goes back to `null`.
+	 * layout (#202), or half a recipe on either layout where there is nothing
+	 * to count from (#906). The step is worked out where the recipe page's is,
+	 * and one that lands on what the recipe is written for goes back to `null`.
 	 */
 	function step(entry: Chosen, by: 1 | -1) {
-		const next = stepped(entry.written_yield, entry.shopping_yield, by);
+		const next = nextOf(entry, by);
 		if (next === undefined) return;
 		sizing = null;
 		// Shown at once, before the Core answers, so that a second tap steps
 		// from where the first one landed and two quick taps are two servings.
-		// The answer replaces the whole list, this with it.
-		const before = entry.shopping_yield;
+		// The answer to the last tap replaces the whole list, this with it.
+		const { branch_id } = entry;
+		const taps = (tapped[branch_id] ??= { shown: next, held: entry.shopping_yield, waiting: 0 });
+		taps.shown = next;
+		taps.waiting += 1;
 		entry.shopping_yield = next;
-		void act(() => setAmount(entry.branch_id, next)).then((done) => {
-			if (!done && same(entry.shopping_yield, next)) entry.shopping_yield = before;
+		const answered = () => {
+			taps.waiting -= 1;
+			if (taps.waiting === 0) delete tapped[branch_id];
+		};
+		void act(() => setAmount(branch_id, next).finally(answered)).then((done) => {
+			const now = list?.chosen.find((each) => each.branch_id === branch_id);
+			if (!done && now && taps.waiting === 0) now.shopping_yield = taps.held;
 		});
 	}
+
+	/** Where one step from − or + lands, or `undefined` where there is none. */
+	const nextOf = (entry: Chosen, by: 1 | -1) =>
+		(uncounted(entry) ? steppedByHalf : stepped)(entry.written_yield, entry.shopping_yield, by);
 
 	/**
 	 * Whether − and + mean anything for a chosen recipe: its Yield is a whole
@@ -230,23 +294,21 @@
 	}
 
 	/**
-	 * Open the Yield boxes on one chosen recipe, filled with what it says now,
-	 * or empty where that is a Yield with no number in it.
-	 *
-	 * A recipe that states no Yield (#843), or one like `a dozen cookies`
-	 * (#877), has nothing to count from, so an amount typed alone is a
-	 * multiplier, as its page's chooser offers, and its own noun beside that
-	 * amount would scale nothing. One like `4–6 servings` keeps its noun in the
-	 * box: somebody typing 6 there means servings, never six times the recipe.
+	 * Open the Yield boxes on one chosen recipe, filled with what it says now.
+	 * One with nothing to count from opens − and + there instead, and the same
+	 * button puts them away (#906).
 	 */
 	function sizeUp(entry: Chosen) {
+		if (uncounted(entry)) {
+			sizing = null;
+			halving = halving === entry.branch_id ? null : entry.branch_id;
+			return;
+		}
 		const wanted = entry.shopping_yield ?? entry.written_yield;
-		const written = entry.written_yield;
-		const uncounted = writtenCount(written) === null && !/\p{N}/u.test(written?.amount ?? '');
-		const shown = uncounted && wanted?.noun === written?.noun ? null : wanted;
-		sizeAmount = shown?.amount ?? '';
-		sizeNoun = shown?.noun ?? '';
-		sizingTimes = isMultiplier(wanted) || uncounted;
+		sizeAmount = wanted?.amount ?? '';
+		sizeNoun = wanted?.noun ?? '';
+		sizingTimes = isMultiplier(wanted);
+		halving = null;
 		sizing = entry.branch_id;
 	}
 
@@ -300,6 +362,26 @@
 	}
 </script>
 
+<!-- − or + of one chosen recipe, by one serving, or by half the recipe where there is nothing to count from. -->
+{#snippet stepButton(entry: Chosen, by: 1 | -1, drawn: string)}
+	{@const recipe = entry.title}
+	<button
+		type="button"
+		class={drawn}
+		disabled={nextOf(entry, by) === undefined}
+		aria-label={uncounted(entry)
+			? by === 1
+				? m.shopping_half_more_of({ recipe })
+				: m.shopping_half_less_of({ recipe })
+			: by === 1
+				? m.shopping_more_of({ recipe })
+				: m.shopping_fewer_of({ recipe })}
+		onclick={() => step(entry, by)}
+	>
+		{by === 1 ? '+' : '−'}
+	</button>
+{/snippet}
+
 <Screen title={m.shopping_title()} blurb={m.shopping_blurb()} columns>
 	{#if failed === 'unreached' && list === undefined}
 		<p class="text-read text-support" role="alert">
@@ -342,6 +424,7 @@
 							<ul>
 								{#each list.chosen as entry (entry.branch_id)}
 									{@const countable = room.wide && !entry.gone && steps(entry)}
+									{@const byHalves = room.wide && !entry.gone && uncounted(entry)}
 									<!--
 										The title on a row of its own, on both layouts (#226). On the
 										phone it shared its row with "shopping for 4 servings" and
@@ -368,26 +451,37 @@
 										>
 											{#if entry.gone}
 												<span class="text-read text-support">{m.shopping_gone()}</span>
+											{:else if byHalves}
+												{@const multiple = wantedOf(entry)}
+												<!--
+													The same place and the same buttons as a
+													recipe counted in servings, by halves of the
+													recipe (#906, option C).
+												-->
+												<span class="flex min-w-0 items-center gap-2">
+													{@render stepButton(entry, -1, 'step-button')}
+													<span
+														class="min-w-[88px] text-center text-read font-medium text-ink"
+														aria-live="polite"
+													>
+														{#if multiple}
+															{timesTheRecipe(multiple.amount)}
+														{:else}
+															{said(entry.written_yield, entry.yield_nouns) ??
+																m.how_much_as_written()}
+														{/if}
+													</span>
+													{@render stepButton(entry, 1, 'step-button')}
+												</span>
 											{:else if countable}
-												{@const fewer = stepped(entry.written_yield, entry.shopping_yield, -1)}
-												{@const more = stepped(entry.written_yield, entry.shopping_yield, 1)}
 												<!--
 										− and + count in the recipe's own noun,
 										as the recipe page's do (#109). Drawn
 										only where there is a whole number to
-										step from: `1½` and a recipe that says
-										nothing keep the sentence below.
+										step from: `1½` keeps the sentence below.
 									-->
 												<span class="flex items-center gap-2">
-													<button
-														type="button"
-														class="step-button"
-														disabled={fewer === undefined}
-														aria-label={m.shopping_fewer_of({ recipe: entry.title })}
-														onclick={() => step(entry, -1)}
-													>
-														−
-													</button>
+													{@render stepButton(entry, -1, 'step-button')}
 													<button
 														type="button"
 														class="min-h-12 min-w-[88px] text-center text-read font-medium whitespace-nowrap text-ink"
@@ -396,15 +490,7 @@
 													>
 														{saidOf(entry.shopping_yield, entry.written_yield, entry.yield_nouns)}
 													</button>
-													<button
-														type="button"
-														class="step-button"
-														disabled={more === undefined}
-														aria-label={m.shopping_more_of({ recipe: entry.title })}
-														onclick={() => step(entry, 1)}
-													>
-														+
-													</button>
+													{@render stepButton(entry, 1, 'step-button')}
 												</span>
 											{:else}
 												<!--
@@ -412,12 +498,14 @@
 										for** (ADR 0024). It reads as a sentence
 										and opens as two boxes, because the Yield
 										is stored as an amount and its noun and
-										Kamosu never guesses at either.
+										Kamosu never guesses at either, or as − and +
+										where there is nothing to count from (#906).
 									-->
 												<button
 													type="button"
 													class="quiet-button text-ink-2"
 													aria-label={m.shopping_yield_label({ recipe: entry.title })}
+													aria-expanded={uncounted(entry) ? halving === entry.branch_id : undefined}
 													onclick={() => sizeUp(entry)}
 												>
 													{shoppingFor(entry) || m.shopping_yield_set()}
@@ -434,7 +522,7 @@
 												{room.wide ? m.shopping_take_off_short() : m.shopping_take_off()}
 											</button>
 										</div>
-										{#if room.wide && entry.shopping_yield && entry.written_yield && !same(entry.shopping_yield, entry.written_yield)}
+										{#if room.wide && wantedOf(entry) && entry.written_yield && !same(entry.shopping_yield, entry.written_yield)}
 											<!--
 									− and + drift from what the cook wrote one
 									tap at a time, so a recipe that has moved
@@ -447,7 +535,38 @@
 											</p>
 										{/if}
 									</li>
-									{#if sizing === entry.branch_id}
+									{#if halving === entry.branch_id && uncounted(entry) && !room.wide && !entry.gone}
+										<!--
+											Half a recipe at a time, and nothing to type
+											that would scale nothing (#906, option C). On
+											the wide layout − and + are in the row itself.
+										-->
+										<li class="border-b border-rule bg-ground-2 px-3 py-3">
+											<p class="text-label text-ink-2 uppercase">{m.how_much_question()}</p>
+											<div class="flex items-center gap-3 pt-3">
+												{@render stepButton(entry, -1, 'second-button how-much-step')}
+												<p
+													class="min-w-0 flex-1 text-center text-line font-semibold"
+													aria-live="polite"
+												>
+													{timesTheRecipe(wantedOf(entry)?.amount ?? '1')}
+												</p>
+												{@render stepButton(entry, 1, 'second-button how-much-step')}
+											</div>
+											<p class="pt-3 text-read text-ink-2">
+												{entry.written_yield
+													? m.shopping_by_halves()
+													: m.shopping_by_halves_says_nothing()}
+											</p>
+											<button
+												type="button"
+												class="quiet-button mt-3 text-accent"
+												onclick={() => (halving = null)}
+											>
+												{m.shopping_yield_done()}
+											</button>
+										</li>
+									{:else if sizing === entry.branch_id && !uncounted(entry)}
 										<!--
 								Two boxes and a way out. Clearing the amount is
 								*as written* rather than zero — a recipe has no

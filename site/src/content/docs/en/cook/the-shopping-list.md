@@ -42,17 +42,25 @@ Where a recipe says no amount, such as *salt to taste*, the list says *some*.
 
 ## Change how much
 
-Under a recipe in **Chosen**, tap **Change how much**. Type the number under
-**How many**, such as *4*, and what it counts under **Of what**, such as
-*servings*. Tap **Save**. Its lines with an amount under **To buy** change to
-match, and the button now says what you chose, such as
-*shopping for 4 servings*: tap it to change it again.
+Under a recipe in **Chosen**, tap how much you are shopping for, such as
+**shopping for 6 servings**. Type the number under **How many**, such as *4*.
+Leave the recipe's own word under **Of what**: with another word, Kamosu can't
+work out the amounts, and shops for the recipe as written. Tap **Save**. Its
+lines with an amount under **To buy** change to match, and the button now says
+what you chose, such as **shopping for 4 servings**: tap it to change it again.
 
-![Change how much open under Bacon, pork and broccolini pasta: the boxes How many and Of what, with Save and Cancel](../pictures/the-shopping-list/how-much.png)
+![The boxes How many, holding 6, and Of what, holding servings, open under Gratin dauphinois, with Save and Cancel](../pictures/the-shopping-list/how-much.png)
 
-A recipe that doesn't say how much it makes, or says it in words such as
-*a dozen cookies*, has no number to count from: type only a number under
-**How many**, such as *2*, to shop for twice the recipe.
+Some recipes don't say how much they make, or say it in a way Kamosu can't
+count, such as *4–6 servings* or *a dozen cookies*. These go by halves of the
+recipe. Tap **Change how much**, or what the button says there, such as
+**shopping for a dozen cookies**. Each tap on **+** adds half a recipe, and
+each tap on **−** takes half off, down to half the recipe. The lines with an
+amount under **To buy** change at once. Tap **Done** to put the buttons away.
+The button then says **shopping for ×2** for twice the recipe. On a wide
+screen, **−** and **+** are always there, under the recipe's name.
+
+![Change how much open under Bacon, pork and broccolini pasta: How much are you making?, The recipe as written between − and +, and Done](../pictures/the-shopping-list/halves.png)
 
 If the recipe is changed later to count in another word, such as *people*
 where it said *servings*, the list keeps the same share of it: 8 servings of a
