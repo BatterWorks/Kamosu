@@ -852,6 +852,29 @@ describe('keeping the library level with Kamosu (#838)', () => {
 			expect(recipesRead(kamosu).sort()).toEqual(['b_1', 'b_2']);
 		});
 
+		it('fetches it again where the clock was put back before the update (#984)', async () => {
+			const phone = aPhoneKeeping();
+			// Filled an hour ahead of the clock as it now stands.
+			localStorage.setItem(
+				'kamosu.library',
+				JSON.stringify({
+					filledAt: Date.now() + 3_600_000,
+					held: ['b_1', 'b_2'],
+					recipes: 2,
+				}),
+			);
+			phone.emptied(Date.now() - 1_000);
+			show({
+				...library(),
+				get_recipe: () => {
+					throw new OperationError('get_recipe', 'internal', 'gone', { reached: false });
+				},
+			});
+			await waitFor(() =>
+				expect(JSON.parse(localStorage.getItem('kamosu.library')!).filledAt).toBeUndefined(),
+			);
+		});
+
 		it('looks once the new worker that took the page mid-visit has emptied it', async () => {
 			const phone = aPhoneKeeping();
 			await phone.recipe('b_1');
@@ -893,7 +916,10 @@ describe('keeping the library level with Kamosu (#838)', () => {
 			await waitFor(() => expect(recipesRead(kamosu).sort()).toEqual(['b_1', 'b_2']));
 		});
 
-		it('reads again what a fill running across the update read before it', async () => {
+		it.each([
+			['', 0],
+			[', the clock put back meanwhile (#984)', 3_600_000],
+		])('reads again what a fill running across the update read before it%s', async (_, back) => {
 			const phone = aPhoneKeeping();
 			await phone.recipe('b_1');
 			await phone.recipe('b_2', 'm_old');
@@ -924,7 +950,7 @@ describe('keeping the library level with Kamosu (#838)', () => {
 			await waitFor(() => expect(recipesRead(kamosu)).toEqual(['b_2']));
 
 			// b_1 was found kept and passed over; now the update empties it.
-			phone.emptied(Date.now());
+			phone.emptied(Date.now() - back);
 			workers.controller = { state: 'activated' };
 			workers.dispatchEvent(new Event('controllerchange'));
 			await waitFor(() =>
