@@ -18,7 +18,15 @@ import RecipeTestHarness from './RecipeTestHarness.svelte';
 import { heldBack } from '../../../testing/held-back';
 import { changedSince } from '../../../testing/changed-since';
 import { PROMOTED, recipeAnswer, threadBranch } from '../../../testing/recipes';
-import { HOUR, MINUTE, kamosusAnswer, keptCopy, phoneClock } from '../../../testing/the-phone';
+import {
+	HOUR,
+	MINUTE,
+	countsCorrections,
+	keptCopy,
+	phoneClock,
+	phonesPlace,
+	throughAWorker,
+} from '../../../testing/the-phone';
 
 type Slot = GetRecipeOutput['versions'][number]['readings'][number];
 
@@ -163,6 +171,7 @@ async function open(
 		set_shopping_yield: { chosen: [], rows: [] },
 		...over,
 	});
+	countsCorrections(kamosu.client);
 	const { unmount } = render(RecipeTestHarness, {
 		props: { client: kamosu.client, branchId: 'b_1' },
 	});
@@ -201,7 +210,7 @@ async function open(
 	};
 }
 
-/** The phone answers with a copy it kept, asked of Kamosu at this moment. */
+/** The phone answers with a copy it kept, asked of Kamosu at this place in its count. */
 const fromThePhone = (
 	page: Awaited<ReturnType<typeof open>>,
 	copy: GetRecipeOutput,
@@ -213,15 +222,11 @@ const fromThePhone = (
 	};
 };
 
-/** Kamosu answers through the phone, which asked at this moment and keeps a copy. */
-const throughThePhone = (
-	page: Awaited<ReturnType<typeof open>>,
-	answer: GetRecipeOutput,
-	asked: number,
-) => {
+/** Kamosu answers through the phone, which keeps a copy. */
+const throughThePhone = (page: Awaited<ReturnType<typeof open>>, answer: GetRecipeOutput) => {
 	page.kamosu.client.getRecipe = async () => {
 		page.kamosu.calls.push({ operation: 'get_recipe', input: {} });
-		return kamosusAnswer('get_recipe', answer, asked);
+		return answer;
 	};
 };
 
@@ -367,7 +372,7 @@ describe('a line corrected while the page is being read (#962)', () => {
 
 	it('stands over an older copy the phone kept, which is not asked for again and again', async () => {
 		const page = await open();
-		const [before, asked] = [page.answerNow('12'), Date.now() - 60_000];
+		const [before, asked] = [page.answerNow('12'), phonesPlace()];
 		await correct(MISO, '250');
 		fromThePhone(page, before, asked);
 		const reads = page.reads();
@@ -402,7 +407,7 @@ describe('a line corrected while the page is being read (#962)', () => {
 		await correct(MISO, '250');
 		page.held.readings[MISO]!.amount = '300';
 		clock.pass(1_000);
-		fromThePhone(page, page.answerNow(undefined), Date.now());
+		fromThePhone(page, page.answerNow(undefined), phonesPlace());
 		await page.changedElsewhere();
 		await vi.waitFor(() => expect(row(MISO)).toHaveTextContent('300 g miso'));
 	});
@@ -572,7 +577,7 @@ describe('a line corrected on a phone whose clock is put back (#981)', () => {
 		clock.putBack(back);
 		const newer = changedTo(page, '300');
 		clock.pass(1_000);
-		const asked = Date.now();
+		const asked = phonesPlace();
 		clock.pass(until - 1_000);
 		fromThePhone(page, newer, asked);
 		await page.changedElsewhere();
@@ -587,7 +592,7 @@ describe('a line corrected on a phone whose clock is put back (#981)', () => {
 		clock.putBack(HOUR);
 		const newer = changedTo(page, '300');
 		clock.pass(MINUTE);
-		fromThePhone(page, newer, Date.now());
+		fromThePhone(page, newer, phonesPlace());
 		await page.changedElsewhere();
 		clock.sleep(20 * MINUTE);
 		await page.changedElsewhere();
@@ -600,7 +605,7 @@ describe('a line corrected on a phone whose clock is put back (#981)', () => {
 	])('stands over a copy %s had handed the page, once the clock caught up', async (_, first) => {
 		const clock = phoneClock();
 		const page = await open();
-		const [older, asked] = [page.answerNow(undefined), Date.now()];
+		const [older, asked] = [page.answerNow(undefined), phonesPlace()];
 		first(page, older, asked);
 		await page.changedElsewhere();
 		clock.pass(MINUTE);
@@ -617,8 +622,8 @@ describe('a line corrected on a phone whose clock is put back (#981)', () => {
 		const page = await open();
 		await correct(MISO, '250');
 		clock.sleep(2 * HOUR);
-		const [newer, asked] = [changedTo(page, '300'), Date.now()];
-		throughThePhone(page, newer, asked);
+		const [newer, asked] = [changedTo(page, '300'), phonesPlace()];
+		throughThePhone(page, newer);
 		await page.changedElsewhere();
 		expect(row(MISO)).toHaveTextContent('300 g miso');
 		clock.putBack(HOUR);
@@ -632,7 +637,7 @@ describe('a line corrected on a phone whose clock is put back (#981)', () => {
 		const page = await open();
 		await correct(MISO, '250');
 		clock.pass(MINUTE);
-		const [newer, asked] = [changedTo(page, '300'), Date.now()];
+		const [newer, asked] = [changedTo(page, '300'), phonesPlace()];
 		clock.putBack(HOUR);
 		fromThePhone(page, newer, asked);
 		await page.changedElsewhere();
@@ -642,7 +647,7 @@ describe('a line corrected on a phone whose clock is put back (#981)', () => {
 	it('stands over a copy asked for before it', async () => {
 		const clock = phoneClock();
 		const page = await open();
-		const [older, asked] = [page.answerNow(undefined), Date.now()];
+		const [older, asked] = [page.answerNow(undefined), phonesPlace()];
 		clock.pass(MINUTE);
 		await correct(MISO, '250');
 		clock.putBack(HOUR);
@@ -655,7 +660,7 @@ describe('a line corrected on a phone whose clock is put back (#981)', () => {
 		const clock = phoneClock();
 		const page = await open();
 		clock.pass(MINUTE);
-		const [older, asked] = [page.answerNow(undefined), Date.now()];
+		const [older, asked] = [page.answerNow(undefined), phonesPlace()];
 		clock.putBack(HOUR);
 		await correct(MISO, '250');
 		fromThePhone(page, older, asked);
@@ -667,7 +672,7 @@ describe('a line corrected on a phone whose clock is put back (#981)', () => {
 		const clock = phoneClock();
 		const page = await open();
 		clock.pass(MINUTE);
-		fromThePhone(page, page.answerNow(undefined), Date.now());
+		fromThePhone(page, page.answerNow(undefined), phonesPlace());
 		await page.changedElsewhere();
 		clock.putBack(HOUR);
 		await correct(MISO, '250');
@@ -683,7 +688,7 @@ describe('a line corrected on a phone whose clock is put back (#981)', () => {
 		const newer = changedTo(page, '300');
 		clock.pass(1_000);
 		const ask = page.kamosu.client.getRecipe;
-		fromThePhone(page, newer, Date.now());
+		fromThePhone(page, newer, phonesPlace());
 		await page.changedElsewhere();
 		page.kamosu.client.getRecipe = ask;
 		saved.release({
@@ -693,5 +698,82 @@ describe('a line corrected on a phone whose clock is put back (#981)', () => {
 		});
 		await settle();
 		await vi.waitFor(() => expect(row(MISO)).toHaveTextContent('300 g miso'));
+	});
+});
+
+describe('a line corrected beside a copy the page was never handed (#984)', () => {
+	beforeEach(() => refreshed.clear());
+
+	/** The page open on a phone whose own service worker stands before Kamosu. */
+	async function onAPhone() {
+		const clock = phoneClock();
+		const page = await open();
+		const phone = throughAWorker(page.kamosu.client);
+		const { getRecipe } = page.kamosu.client;
+		page.kamosu.client.getRecipe = (input) => {
+			page.kamosu.calls.push({ operation: 'get_recipe', input });
+			return getRecipe(input);
+		};
+		return {
+			clock,
+			page,
+			/** Another tab reads the recipe, so the phone keeps a copy this page is not handed. */
+			keepsACopy: () => phone.elsewhere('get_recipe', { branch_id: 'b_1' }),
+			/** The miso is another amount now, changed on another device. */
+			changedTo: (amount: string) => void (page.held.readings[MISO]!.amount = amount),
+			/** With no network, the page reads the recipe again: the phone's copy answers. */
+			async readsOffline() {
+				phone.offline();
+				await page.changedElsewhere();
+			},
+		};
+	}
+
+	it('stands over a copy asked for before it, in an hour the clock gave twice', async () => {
+		const { clock, keepsACopy, readsOffline } = await onAPhone();
+		await keepsACopy();
+		clock.pass(10 * MINUTE);
+		await correct(MISO, '250');
+		clock.putBack(HOUR);
+		clock.pass(55 * MINUTE);
+		await readsOffline();
+		expect(row(MISO)).toHaveTextContent('250 g miso');
+	});
+
+	it('stands over a copy asked for before it, the clock put back before it and after', async () => {
+		const { clock, keepsACopy, readsOffline } = await onAPhone();
+		await keepsACopy();
+		clock.putBack(HOUR);
+		clock.pass(MINUTE);
+		await correct(MISO, '250');
+		clock.putBack(HOUR);
+		clock.pass(MINUTE);
+		await readsOffline();
+		expect(row(MISO)).toHaveTextContent('250 g miso');
+	});
+
+	it('gives way to a copy asked for since, the clock put forward and then back', async () => {
+		const { clock, keepsACopy, changedTo, readsOffline } = await onAPhone();
+		await correct(MISO, '250');
+		clock.putBack(-HOUR);
+		clock.pass(MINUTE);
+		changedTo('300');
+		await keepsACopy();
+		clock.putBack(HOUR);
+		clock.pass(MINUTE);
+		await readsOffline();
+		expect(row(MISO)).toHaveTextContent('300 g miso');
+	});
+
+	it('gives way to a copy asked for since, the phone asleep before it is first shown', async () => {
+		const { clock, keepsACopy, changedTo, readsOffline } = await onAPhone();
+		await correct(MISO, '250');
+		clock.putBack(HOUR);
+		clock.pass(MINUTE);
+		changedTo('300');
+		await keepsACopy();
+		clock.sleep(2 * HOUR);
+		await readsOffline();
+		expect(row(MISO)).toHaveTextContent('300 g miso');
 	});
 });

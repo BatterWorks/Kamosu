@@ -11,15 +11,19 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createClient, httpTransport } from '#lib/api/client.js';
 import { Library } from './library.svelte';
 import { createWorker, emptyKeptReads } from './worker';
+import { fakeCaches } from '../../testing/fake-caches';
 import { heldBack } from '../../testing/held-back';
+import { HOUR } from '../../testing/the-phone';
 import {
 	ASKED_HEADER,
+	COUNT_CACHE,
 	KEPT_HEADER,
 	NOTES_CACHE,
 	markBehind,
 	readsEmptiedAt,
 	PHOTOGRAPHS_CACHE,
 	READS_CACHE,
+	SAVED_HEADER,
 	canonical,
 	policyFor,
 	readKey,
@@ -28,35 +32,6 @@ import {
 
 const ORIGIN = 'https://kamosu.test';
 const SHELL = 'kamosu-shell-test';
-
-/** A CacheStorage holding what it was given, keyed by URL as a browser's is. */
-function fakeCaches(origin = ORIGIN) {
-	const stores = new Map<string, Map<string, Response>>();
-	const keyOf = (request: RequestInfo | URL) =>
-		new URL(
-			typeof request === 'string' ? request : request instanceof URL ? request.href : request.url,
-			origin,
-		).href;
-	const open = async (name: string) => {
-		if (!stores.has(name)) stores.set(name, new Map());
-		const store = stores.get(name)!;
-		return {
-			match: async (request: RequestInfo | URL) => store.get(keyOf(request))?.clone(),
-			put: async (request: RequestInfo | URL, response: Response) => {
-				store.set(keyOf(request), response.clone());
-			},
-			keys: async () => [...store.keys()].map((url) => new Request(url)),
-			delete: async (request: RequestInfo | URL) => store.delete(keyOf(request)),
-		} as unknown as Cache;
-	};
-	return {
-		stores,
-		caches: {
-			open,
-			delete: async (name: string) => stores.delete(name),
-		} as unknown as CacheStorage,
-	};
-}
 
 /**
  * What the server does: Kamosu's envelope, a page from something standing in
@@ -93,7 +68,7 @@ type BuildLists = { built?: readonly string[]; precached?: readonly string[] };
 
 function world(
 	script: (path: string, input: unknown) => Answer | Promise<Answer>,
-	shared = { ...fakeCaches(), clock: { at: 1000 } },
+	shared = { ...fakeCaches(ORIGIN), clock: { at: 1000 } },
 	lists: BuildLists = {},
 	origin = ORIGIN,
 ) {
@@ -138,6 +113,7 @@ function world(
 	return {
 		worker,
 		stores,
+		clock,
 		caches,
 		server,
 		announced,
@@ -442,7 +418,7 @@ describe('a write', () => {
 		const w = world(
 			(path) => (path.endsWith('note_recipe_opened') ? ok({ lineage_id: 'l_1' }) : ok({ recent })),
 			// A clock where a browser's is, well past the ten seconds a kept answer is young.
-			{ ...fakeCaches(), clock: { at: Date.UTC(2026, 9, 16) } },
+			{ ...fakeCaches(ORIGIN), clock: { at: Date.UTC(2026, 9, 16) } },
 		);
 		await w.call('home_shelves');
 		await w.settle();
@@ -464,7 +440,7 @@ describe('a write', () => {
 				path.endsWith('note_recipe_opened') || path.endsWith('add_to_shopping_list')
 					? ok({})
 					: ok({ recent }),
-			{ ...fakeCaches(), clock: { at: Date.UTC(2026, 9, 16) } },
+			{ ...fakeCaches(ORIGIN), clock: { at: Date.UTC(2026, 9, 16) } },
 		);
 		await w.call('add_to_shopping_list', { branch_id: 'b_2' });
 		// Asked of the server, the write being newer, and kept.
@@ -623,7 +599,7 @@ describe('an answer a write overtook (#962)', () => {
 	});
 
 	it('is not taken for current by a worker just started, still reading when the last write was', async () => {
-		const shared = { ...fakeCaches(), clock: { at: 1000 } };
+		const shared = { ...fakeCaches(ORIGIN), clock: { at: 1000 } };
 		const { open } = shared.caches;
 		const note = heldBack<void>();
 		const beingRead = heldBack<void>();
@@ -676,48 +652,119 @@ describe('an answer a write overtook (#962)', () => {
 		expect(w.asks() - before).toBeLessThanOrEqual(2);
 	});
 
-	it('still answers with no network, saying when it was asked', async () => {
-		let reachable = true;
-		const w = world(() => (reachable ? ok({ v: 1 }) : 'unreachable'));
-		await w.call('get_recipe', { branch_id: 'b_1' });
-		await w.call('set_reading', { branch_id: 'b_1' });
-		reachable = false;
-		const response = await w.worker.handle(
-			new Request(`${ORIGIN}/api/op/get_recipe`, {
-				method: 'POST',
-				body: JSON.stringify({ branch_id: 'b_1' }),
-			}),
-			() => undefined,
+	describe('once the clock is put back (#984)', () => {
+		const recipe = { branch_id: 'b_1' };
+
+		it('has a copy kept before it refreshed behind, once', async () => {
+			let amount = '200 g';
+			let asks = 0;
+			const w = world(() => {
+				asks += 1;
+				return ok({ amount });
+			});
+			w.clock.at = Date.UTC(2026, 11, 25);
+			await w.call('get_recipe', recipe);
+			amount = '300 g';
+			w.clock.at -= HOUR;
+			expect((await w.call('get_recipe', recipe)).result).toEqual({ amount: '200 g' });
+			await w.settle();
+			expect((await w.call('get_recipe', recipe)).result).toEqual({ amount: '300 g' });
+			await w.settle();
+			expect(asks).toBe(2);
+		});
+
+		it.each(['the same worker', 'one started since'])(
+			'never shows your own change undone, asked of %s',
+			async (which) => {
+				const w = overtaken();
+				await w.call('get_recipe', recipe);
+				await w.call('set_reading', recipe);
+				w.clock.at -= HOUR;
+				const asked = which === 'the same worker' ? w : w.restarted();
+				expect((await asked.call('get_recipe', recipe)).result).toMatchObject({ amount: '250 g' });
+			},
 		);
-		const [asked, kept] = [ASKED_HEADER, KEPT_HEADER].map((h) => Number(response!.headers.get(h)));
-		expect(asked).toBeGreaterThan(0);
-		expect(asked).toBeLessThan(kept!);
+
+		it('keeps the later answer where an earlier ask lands after it', async () => {
+			const first = heldBack<Answer>();
+			let asks = 0;
+			let reachable = true;
+			const w = world(() => {
+				if (!reachable) return 'unreachable';
+				asks += 1;
+				return asks === 1 ? first.answer : ok({ amount: '300 g' });
+			});
+			const slow = w.call('get_recipe', recipe);
+			await vi.waitFor(() => expect(asks).toBe(1));
+			w.clock.at -= HOUR;
+			await w.call('get_recipe', recipe);
+			first.release(ok({ amount: '200 g' }));
+			await slow;
+			reachable = false;
+			expect((await w.call('get_recipe', recipe)).result).toEqual({ amount: '300 g' });
+		});
+
+		it('refreshes Home behind where a recipe was opened while Home was asked for', async () => {
+			const shelves = heldBack<Answer>();
+			let asks = 0;
+			const w = world((path) => {
+				if (path.endsWith('note_recipe_opened')) return ok({});
+				asks += 1;
+				return asks === 1 ? shelves.answer : ok({ opened: ['b_1'] });
+			});
+			const read = w.call('home_shelves');
+			await vi.waitFor(() => expect(asks).toBe(1));
+			w.clock.at -= HOUR;
+			await w.call('note_recipe_opened', recipe);
+			shelves.release(ok({ opened: [] }));
+			await read;
+			await w.call('home_shelves');
+			await w.settle();
+			expect((await w.call('home_shelves')).result).toEqual({ opened: ['b_1'] });
+		});
 	});
 
-	it('says of Kamosu’s own answer when it was asked, as of the copy kept from it (#981)', async () => {
+	it('says it was asked before the write, and one asked by a later worker says after (#984)', async () => {
 		let reachable = true;
 		const w = world(() => (reachable ? ok({ v: 1 }) : 'unreachable'));
-		const ask = async () =>
-			(await w.worker.handle(
-				new Request(`${ORIGIN}/api/op/get_recipe`, {
+		const ask = async (operation: string, from = w) =>
+			(await from.worker.handle(
+				new Request(`${ORIGIN}/api/op/${operation}`, {
 					method: 'POST',
 					body: JSON.stringify({ branch_id: 'b_1' }),
 				}),
 				() => undefined,
 			))!;
-		const own = await ask();
+		const place = (response: Response, header: string) => Number(response.headers.get(header));
+
+		await ask('get_recipe');
+		const first = await ask('set_reading');
+		expect(first.headers.has(KEPT_HEADER)).toBe(false);
+		expect(await first.clone().json()).toEqual({ ok: true, result: { v: 1 } });
 		reachable = false;
-		const copy = await ask();
-		expect(own.headers.has(KEPT_HEADER)).toBe(false);
-		expect(copy.headers.has(KEPT_HEADER)).toBe(true);
-		expect(own.headers.get(ASKED_HEADER)).toMatch(/^[1-9]\d+$/);
-		expect(copy.headers.get(ASKED_HEADER)).toBe(own.headers.get(ASKED_HEADER));
-		expect(await own.json()).toEqual({ ok: true, result: { v: 1 } });
+		const before = place(await ask('get_recipe'), ASKED_HEADER);
+		expect(before).toBeGreaterThan(0);
+		expect(before).toBeLessThan(place(first, ASKED_HEADER));
+		expect(place(first, ASKED_HEADER)).toBeLessThan(place(first, SAVED_HEADER));
+
+		// The clock put back, a worker started since, and signing in between.
+		reachable = true;
+		w.clock.at -= 1_000;
+		await w.worker.handle(
+			new Request(`${ORIGIN}/auth/login`, { method: 'POST', body: '{}' }),
+			() => undefined,
+		);
+		const started = w.restarted();
+		await ask('get_recipe', started);
+		reachable = false;
+		const after = await ask('get_recipe', started);
+		expect(after.headers.has(KEPT_HEADER)).toBe(true);
+		expect(place(after, ASKED_HEADER)).toBeGreaterThan(place(first, SAVED_HEADER));
 	});
 
 	it('that took longer than ten seconds is young all the same, so it is not chased', async () => {
 		let asks = 0;
-		const shared = { ...fakeCaches(), clock: { at: Date.UTC(2026, 11, 25) } };
+		const shared = { ...fakeCaches(ORIGIN), clock: { at: Date.UTC(2026, 11, 25) } };
 		const w = world(() => {
 			// A different answer each time, as Home's shuffled shelf gives.
 			shared.clock.at += 15_000;
@@ -760,6 +807,45 @@ describe('an answer a write overtook (#962)', () => {
 			expect(await checked).toBe('done');
 		});
 	});
+});
+
+it('asks again how far the count had got where the browser refused to say (#984)', async () => {
+	let v = 1;
+	const shared = { ...fakeCaches(ORIGIN), clock: { at: 1000 } };
+	let refusing = false;
+	const { open } = shared.caches;
+	shared.caches.open = async (name) => {
+		if (refusing && name === COUNT_CACHE) throw new DOMException('no', 'UnknownError');
+		return open(name);
+	};
+	const w = world(() => ok({ v }), shared);
+	await w.call('get_recipe', { branch_id: 'b_2' });
+	const second = w.restarted();
+	await second.call('get_recipe', { branch_id: 'b_1' });
+	const started = second.restarted();
+	refusing = true;
+	expect((await started.call('set_reading', { branch_id: 'b_2' })).ok).toBe(true);
+	refusing = false;
+	v = 2;
+	started.later();
+	await started.call('get_recipe', { branch_id: 'b_1' });
+	await started.settle();
+	expect((await started.call('get_recipe', { branch_id: 'b_1' })).result).toEqual({ v: 2 });
+});
+
+it('replaces a copy a build before #984 stamped with a time', async () => {
+	const w = world(() => ok({ v: 2 }));
+	const store = await w.caches.open(READS_CACHE);
+	await store.put(
+		readKey(ORIGIN, 'get_recipe', { branch_id: 'b_1' }),
+		new Response(JSON.stringify({ ok: true, result: { v: 1 } }), {
+			headers: { [KEPT_HEADER]: '1', 'x-kamosu-asked': String(Date.UTC(2026, 11, 25)) },
+		}),
+	);
+	w.later();
+	await w.call('get_recipe', { branch_id: 'b_1' });
+	await w.settle();
+	expect((await w.call('get_recipe', { branch_id: 'b_1' })).result).toEqual({ v: 2 });
 });
 
 describe('a Session', () => {
@@ -858,7 +944,7 @@ describe('a navigation', () => {
 
 	/** A worker whose shell cache holds what install put there, and nothing else. */
 	async function installed(lists: BuildLists) {
-		const shared = { ...fakeCaches(), clock: { at: 1000 } };
+		const shared = { ...fakeCaches(ORIGIN), clock: { at: 1000 } };
 		const store = await shared.caches.open(SHELL);
 		for (const path of [...(lists.precached ?? []), '/']) {
 			await store.put(path, new Response(`the copy of ${path}`));
