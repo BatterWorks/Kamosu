@@ -74,6 +74,8 @@
 		 * the row rather than inside it, because the row is already a button.
 		 */
 		photo?: string | null;
+		/** Whether that photograph is open across the screen. */
+		photoOpen?: boolean;
 	}
 
 	let {
@@ -91,6 +93,7 @@
 		onCarry,
 		onFixReading = undefined,
 		photo = null,
+		photoOpen = $bindable(false),
 	}: Props = $props();
 
 	const seen = $derived(see(row, side, moved));
@@ -169,6 +172,7 @@
 			<StepPhoto
 				photograph={photo}
 				{number}
+				bind:open={photoOpen}
 				shapeClass="h-[var(--photo-thumb)] w-[var(--photo-thumb)]"
 			/>
 		{/if}

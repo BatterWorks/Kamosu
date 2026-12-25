@@ -829,6 +829,167 @@ describe('a Divergence', () => {
 			expect(amountBox()).toBeNull();
 		});
 
+		/** The marked lines whose panel is open, as the page reads them. */
+		const panelsOpen = () =>
+			[...document.querySelectorAll('li.mark-diff, li.mark-ghost')]
+				.filter((row) => within(row as HTMLElement).queryByText(OPEN_PANEL))
+				.map((row) => row.querySelector('span.block')?.textContent?.trim());
+		const OPEN_PANEL = new RegExp(
+			`^(${[m.divergence_your_line(), m.divergence_what_happened()].join('|')})$`,
+		);
+
+		it.each([
+			['a line both have', '¾ cup potato starch'],
+			['a line only he has', '1 tsp gochugaru'],
+			['a line he took out', '¼ cup brown sugar'],
+			['a Step', 'Let it sit 5 minutes before saucing.'],
+		])('keeps %s open when lines come in above it (#972)', async (_, text) => {
+			const after = structuredClone(withDashiOnTop());
+			after.theirs.content.steps.unshift({ kind: 'step', text: 'Warm the dashi.', photo: null });
+			after.theirs.measured.steps.unshift(null);
+			after.steps = [
+				{
+					kind: 'step',
+					state: 'only-theirs' as const,
+					from_branch_point: false,
+					place: { mine: 0, theirs: 0 },
+					mine: null,
+					theirs: step('Warm the dashi.', 0),
+				},
+				...after.steps.map((row) => ({
+					...row,
+					place: { mine: row.place.mine + 1, theirs: row.place.theirs + 1 },
+					theirs: row.theirs && { ...row.theirs, index: row.theirs.index + 1 },
+				})),
+			] as typeof after.steps;
+			const page = await comparedThen(after);
+			await fireEvent.click(await screen.findByText(text));
+			expect(panelsOpen()).toEqual([text]);
+			await page.changes();
+			await page.arrives();
+			expect(screen.getByText('1 l dashi')).toBeInTheDocument();
+			expect(panelsOpen()).toEqual([text]);
+			// His Steps are numbered from one, and the Ghost of yours takes none.
+			expect(
+				[...document.querySelectorAll('#method .w-6')].map((each) => each.textContent?.trim()),
+			).toEqual(['1', '·', '2', '3']);
+
+			await fireEvent.click(screen.getByText(text));
+			expect(panelsOpen()).toEqual([]);
+		});
+
+		it('opens nothing in place of a marked line he reworded (#972)', async () => {
+			const after = structuredClone(withDashiOnTop());
+			const reworded = '¾ cup potato starch, sifted';
+			after.theirs.content.ingredients[1]!.text = reworded;
+			after.ingredients[1]!.theirs!.text = reworded;
+			const page = await comparedThen(after);
+			await fireEvent.click(await screen.findByText('¾ cup potato starch'));
+			await page.changes();
+			await page.arrives();
+			expect(screen.getByText(reworded)).toBeInTheDocument();
+			expect(panelsOpen()).toEqual([]);
+		});
+
+		it('opens nothing where he put back, in other words, a line he had taken out (#972)', async () => {
+			const after = structuredClone(withDashiOnTop());
+			const sugar = after.ingredients.find((row) => row.mine?.text === '¼ cup brown sugar')!;
+			const at = after.theirs.content.ingredients.length;
+			after.theirs.content.ingredients.push({ kind: 'ingredient', text: '¼ cup dark sugar' });
+			after.theirs.readings.push(null);
+			after.theirs.measured.ingredients.push(null);
+			Object.assign(sugar, { state: 'changed', theirs: line('¼ cup dark sugar', at) });
+			const page = await comparedThen(after);
+			await fireEvent.click(await screen.findByText('¼ cup brown sugar'));
+			await page.changes();
+			await page.arrives();
+			expect(screen.getByText('¼ cup dark sugar')).toBeInTheDocument();
+			expect(panelsOpen()).toEqual([]);
+		});
+
+		it('folds a Component with its method where its line comes to be marked (#972)', async () => {
+			const dough = {
+				path: [1],
+				lineage_id: 'l_dough',
+				held: true,
+				stopped: false,
+				branch_id: 'b_dough',
+				title: 'Honey',
+				share: 1,
+				said: 'Honey, the whole recipe',
+				content: {
+					...divergence().theirs.content,
+					title: 'Honey',
+					ingredients: [{ kind: 'ingredient' as const, text: 'Flowers' }],
+					steps: [{ kind: 'step' as const, text: 'Ask the bees.', photo: null }],
+				},
+				readings: [null],
+				measured: { ingredients: [null], steps: [null] },
+			};
+			const his = marcsRecipe();
+			his.versions[0]!.components = [dough];
+			const comparison = heldBack<Answered<'divergence'>>();
+			renderRecipe(onTheirs({ get_recipe: his, divergence: () => comparison.answer }), 'theirs');
+			await fireEvent.click(await screen.findByRole('button', { name: dough.said }));
+			expect(screen.getByText('Ask the bees.')).toBeInTheDocument();
+
+			// Yours has other honey, and a marked line unfolds nothing (#50).
+			const marked = structuredClone(divergence());
+			Object.assign(marked.theirs, { components: [dough] });
+			Object.assign(marked.ingredients[1]!, {
+				state: 'changed',
+				mine: line('½ cup honey', 1),
+			});
+			comparison.release(marked);
+			await compared();
+			expect(screen.getByText(dough.said)).toBeInTheDocument();
+			expect(screen.queryByText('Flowers')).toBeNull();
+			expect(screen.queryByText('Ask the bees.')).toBeNull();
+		});
+
+		it('keeps a Step’s photograph open when the comparison comes, and where its Step is marked or not (#972)', async () => {
+			const words = THEIR_STEPS[0]!.text;
+			const photographed = (state: 'same' | 'changed') => {
+				const answer = structuredClone(divergence());
+				answer.theirs.content.steps[0]!.photo = 'p_fried' as never;
+				Object.assign(answer.steps[1]!, {
+					state,
+					mine: step(state === 'same' ? words : `${words} Turn once.`, 0),
+				});
+				answer.steps.shift();
+				return answer;
+			};
+			const his = structuredClone(marcsRecipe());
+			his.versions[0]!.content.steps[0]!.photo = 'p_fried';
+			const first = heldBack<Answered<'divergence'>>();
+			let now: () => Answered<'divergence'> | Promise<Answered<'divergence'>> = () => first.answer;
+			const { kamosu } = renderRecipe(
+				onTheirs({ get_recipe: his, divergence: () => now() }),
+				'theirs',
+			);
+			await fireEvent.click(
+				await screen.findByRole('button', { name: m.step_photo_open({ number: 1 }) }),
+			);
+			const shown = () => screen.queryByRole('dialog')?.querySelector('img')?.getAttribute('src');
+			const marked = () => screen.getByText(words).closest('li')!.matches('.mark-diff');
+			first.release(photographed('same'));
+			await compared();
+			expect(marked()).toBe(false);
+			expect(shown()).toBe('/api/photographs/p_fried/page');
+
+			now = () => photographed('changed');
+			const asked = kamosu.calls.length;
+			answeredOtherwise('get_recipe');
+			await vi.waitFor(() =>
+				expect(kamosu.calls.slice(asked).map((call) => call.operation)).toContain('divergence'),
+			);
+			await settled();
+			expect(marked()).toBe(true);
+			expect(shown()).toBe('/api/photographs/p_fried/page');
+			await fireEvent.click(screen.getByRole('button', { name: m.photo_close() }));
+			expect(shown()).toBeUndefined();
+		});
+
 		it('moves a correction already saved with its marked line', async () => {
 			const after = withDashiOnTop();
 			const starch = { amount: '250', unit: 'g', target: 'starch', lineage_id: null };
@@ -1180,6 +1341,29 @@ describe('a Divergence', () => {
 			'1 Tbsp rice vinegar',
 			'1 tsp gochugaru',
 		]);
+	});
+
+	it('leaves what is open on its own line when a save stops on a recipe that changed (#972)', async () => {
+		const real = savedForReal();
+		renderRecipe(onTheirs(real.answers), 'theirs');
+		await compared();
+		await carryOver('¾ cup potato starch');
+		await fireEvent.click(screen.getByText('1 Tbsp rice vinegar'));
+		real.elsewhere([
+			'2 cloves garlic',
+			'2 cups potato starch',
+			'¼ cup honey',
+			'1 Tbsp rice vinegar',
+		]);
+		await saveCarried();
+		await screen.findByText(CHANGED);
+
+		const open = (text: string) =>
+			screen.getByText(text, { selector: '.text-line' }).closest('li')!.children.length > 1;
+		expect(open('¾ cup potato starch')).toBe(true);
+		expect(open('1 Tbsp rice vinegar')).toBe(true);
+		expect(open('2 cloves garlic')).toBe(false);
+		expect(open('1 tsp gochugaru')).toBe(false);
 	});
 
 	it('leaves an open corrector as it is when a save stops on a recipe that changed (#960)', async () => {

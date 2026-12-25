@@ -5,21 +5,24 @@
  * The Core unfolds them — flat, depth first, each carrying the `path` of line
  * indexes that reaches it — so both sides of a Divergence carry their own,
  * and a dough unfolds whichever recipe you are standing in. What is held here
- * is only which of them the cook has opened.
+ * is only which of them the cook has opened, each known by its line and not by
+ * its place, since the recipe may be read again with its lines moved (#972).
  */
 import type { GetRecipeOutput } from '#lib/api/catalogue.js';
+import { openLines } from './open-lines.svelte';
 
 /** One Component of the recipe being read, unfolded by the Core (ADR 0008). */
 export type Component = GetRecipeOutput['versions'][number]['components'][number];
 
-/** A Component's path as one string: what the annexe's anchor and the open set are keyed by. */
+/** A Component's path as one string: what the annexe's anchor is named by. */
 export const pathKey = (path: number[]) => path.join('.');
 
 export interface Unfolding {
 	/** One Component, or nothing: the entry sitting at `index` of the list at `parent`. */
 	at(parent: number[], index: number): Component | undefined;
-	isOpen(path: number[]): boolean;
-	toggle(path: number[]): void;
+	/** Whether the Component on this line of the recipe is unfolded. */
+	isOpen(index: number): boolean;
+	toggle(index: number): void;
 	/** Fold everything away. */
 	closeAll(): void;
 	/**
@@ -32,44 +35,46 @@ export interface Unfolding {
 	readonly annexes: Component[];
 }
 
-export function unfolding(components: () => Component[]): Unfolding {
+/** What the page is showing, read afresh each time it is asked. */
+interface Page {
+	/** The recipe on screen: a line of the same words in another is another line. */
+	branchId(): string;
+	/** The written lines on screen. */
+	lines(): GetRecipeOutput['versions'][number]['content']['ingredients'];
+	components(): Component[];
+	/** Whether a line is drawn as a marked row, which unfolds nothing (#50). */
+	marked(index: number): boolean;
+}
+
+export function unfolding(page: Page): Unfolding {
 	/**
-	 * Which Components are open. **Closed by default** (ADR 0008): the row
-	 * says which recipe it names and how much of it, and the recipe itself is
-	 * a tap away. Keyed by path, so a Component inside a Component opens on
-	 * its own.
-	 *
-	 * Putting the marks away or bringing them back closes everything, for the
-	 * reason the marks' open rows are cleared there: the list is rebuilt from
-	 * a different set of rows, so a path that meant the dough a moment ago
-	 * means another line now.
+	 * The lines whose Component is open. **Closed by default** (ADR 0008): the
+	 * row says which recipe it names and how much of it, and the recipe itself
+	 * is a tap away. A Component inside a Component is open with the one it is
+	 * in, which draws it.
 	 */
-	let unfolded = $state(new Set<string>());
-	const isOpen = (path: number[]) => unfolded.has(pathKey(path));
+	const opened = openLines(page);
+	const isOpen = (index: number) => opened.isOpen(index) && !page.marked(index);
 	const annexes = $derived(
-		components().filter((component) => component.content?.steps.length && isOpen(component.path)),
+		page
+			.components()
+			.filter((component) => component.content?.steps.length && isOpen(component.path[0]!)),
 	);
 
 	return {
 		at(parent, index) {
-			return components().find(
-				(component) =>
-					component.path.length === parent.length + 1 &&
-					parent.every((step, depth) => component.path[depth] === step) &&
-					component.path[parent.length] === index,
-			);
+			return page
+				.components()
+				.find(
+					(component) =>
+						component.path.length === parent.length + 1 &&
+						parent.every((step, depth) => component.path[depth] === step) &&
+						component.path[parent.length] === index,
+				);
 		},
 		isOpen,
-		toggle(path) {
-			const next = new Set(unfolded);
-			const key = pathKey(path);
-			if (next.has(key)) next.delete(key);
-			else next.add(key);
-			unfolded = next;
-		},
-		closeAll() {
-			unfolded = new Set();
-		},
+		toggle: (index) => opened.set(index, !opened.isOpen(index)),
+		closeAll: opened.closeAll,
 		get annexes() {
 			return annexes;
 		},

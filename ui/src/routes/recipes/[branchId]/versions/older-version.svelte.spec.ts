@@ -994,6 +994,21 @@ describe('going straight from one older version to another (#940)', () => {
 		expect(screen.queryByText('What happened')).toBeNull();
 	});
 
+	it('numbers its Steps from one when the recipe is read again under it (#972)', async () => {
+		onThePage({ save_recipe_version: { ...SAVED, foods_created: [] } });
+		await writeBack('Coat the chicken.');
+		const numbers = () =>
+			['Coat the chicken.', 'Deep fry at 175 C until golden.'].map((text) =>
+				rowOf(text).querySelector('.w-6')?.textContent?.trim(),
+			);
+		expect(numbers()).toEqual(['1', '2']);
+		const sheet = await openTheSheet();
+		await fireEvent.click(sheet.getByRole('button', { name: 'Save a Version' }));
+		await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+		await settled();
+		expect(numbers()).toEqual(['1', '2']);
+	});
+
 	it('opens no cooking once the reader has left the page', async () => {
 		const cooking = heldBack<Answered<'start_attempt'>>();
 		const { went, leave } = onThePage({ start_attempt: () => cooking.answer });

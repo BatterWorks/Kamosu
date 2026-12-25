@@ -31,11 +31,18 @@
 		word?: string;
 		/** The picture's size beside its word. */
 		thumbClass?: string;
+		/** Whether the picture is open: held by a page that may draw this Step afresh (#972). */
+		open?: boolean;
 	}
 
-	let { photograph, number, shapeClass, word, thumbClass = '' }: Props = $props();
-
-	let open = $state(false);
+	let {
+		photograph,
+		number,
+		shapeClass,
+		word,
+		thumbClass = '',
+		open = $bindable(false),
+	}: Props = $props();
 </script>
 
 {#if word}

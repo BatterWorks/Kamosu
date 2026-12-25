@@ -35,6 +35,12 @@ export type ListName = 'ingredients' | 'steps';
 
 export const rowKey = (list: ListName, index: number): string => `${list}:${index}`;
 
+/** The row a key names. */
+export function rowAt(divergence: DivergenceOutput, key: string) {
+	const [list, index] = key.split(':') as [ListName, string];
+	return { list, row: divergence[list][Number(index)] };
+}
+
 /**
  * A Step's number, counted over the rows so a Ghost step takes none — it is
  * not a step of the recipe you are standing in.
@@ -42,6 +48,16 @@ export const rowKey = (list: ListName, index: number): string => `${list}:${inde
 export function numbering() {
 	let n = 0;
 	return (ghost: boolean) => (ghost ? null : ++n);
+}
+
+/**
+ * Each line's number, or null for a heading and for a Ghost, given here as
+ * null. Worked out for the whole list at once: a page drawn again row by row
+ * would count on from the last (#972).
+ */
+export function stepNumbers(lines: ({ kind: string } | null)[]): (number | null)[] {
+	const number = numbering();
+	return lines.map((line) => number(line?.kind !== 'step'));
 }
 
 /**
@@ -53,6 +69,13 @@ export function inOrder(rows: Row[], side: Side): { row: Row; index: number }[] 
 	return rows
 		.map((row, index) => ({ row, index }))
 		.sort((a, b) => a.row.place[side] - b.row.place[side]);
+}
+
+/** The Method's rows in the order one side's page draws them, each with its number. */
+export function stepRows(rows: Row[], side: Side) {
+	const ordered = inOrder(rows, side);
+	const numbers = stepNumbers(ordered.map(({ row }) => row[side] && row));
+	return ordered.map((each, at) => ({ ...each, number: numbers[at] ?? null }));
 }
 
 /** Where a moved line sits in the other recipe. */
@@ -93,6 +116,14 @@ export interface Seen {
 	/** Where the other recipe has this line, when it is the same line moved. */
 	elsewhere: Elsewhere | null;
 }
+
+/** The recipe whose line a row draws: the one you are standing in, or for a Ghost the other. */
+export const drawnFrom = (row: Row, side: Side): Side =>
+	row[side] ? side : side === 'mine' ? 'theirs' : 'mine';
+
+/** Whether this line of the recipe you are standing in is drawn marked, which unfolds nothing (#50). */
+export const isMarked = (rows: Row[], side: Side, index: number): boolean =>
+	rows.some((row) => row[side]?.index === index && row.state !== 'same');
 
 export function see(row: Row, side: Side, moved: Elsewhere | null = null): Seen {
 	const own = side === 'mine' ? row.mine : row.theirs;
@@ -394,10 +425,6 @@ export interface Choice {
 	own: string | null;
 }
 
-/** Two lines alike: their kind and their words, but for the space around them. */
-export const alike = (a: { kind: string; text: string }, b: { kind: string; text: string }) =>
-	a.kind === b.kind && a.text.trim() === b.text.trim();
-
 /** The recipe a chosen line is a line of. */
 const sideOf = (what: Taken): Side => (what === 'write' ? 'theirs' : 'mine');
 
@@ -419,8 +446,7 @@ function ownLine(divergence: DivergenceOutput, list: ListName, row: Row): string
 
 /** The line on the row called `key`, chosen to be carried. */
 export function choose(divergence: DivergenceOutput, key: string, what: Taken): Choice | null {
-	const [list, index] = key.split(':') as [ListName, string];
-	const row = divergence[list][Number(index)];
+	const { list, row } = rowAt(divergence, key);
 	const line = row?.[sideOf(what)];
 	if (!row || !line) return null;
 	const alike = holding(divergence[list], sideOf(what), row.kind, line.text);

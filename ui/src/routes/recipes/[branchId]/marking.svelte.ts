@@ -24,15 +24,20 @@ import { cutToFit, longest } from '#lib/longest.js';
 import {
 	choose,
 	draftVersion,
+	drawnFrom,
 	fieldText,
 	find,
 	prose,
+	rowAt,
+	rowKey,
 	shortly,
 	type Choice,
 	type Found,
+	type ListName,
 	type Side,
 	type Taken,
 } from './divergence';
+import { lineAt, placeOf, type KnownLine } from './known-line';
 
 type Field = keyof DivergenceOutput['fields'];
 
@@ -69,7 +74,7 @@ export interface Marking {
 	toggle(key: string): void;
 	toggleMarks(): void;
 	carry(key: string, what: Taken | 'undo'): void;
-	/** Fold every marked row: the list is about to be laid from other rows. */
+	/** Fold every marked row. */
 	foldRows(): void;
 	/** Put back everything carried. */
 	undoAll(): void;
@@ -81,6 +86,9 @@ export interface Marking {
 	 */
 	reset(): void;
 }
+
+/** A marked line left open: the words its row draws, in the recipe they are a line of. */
+type OpenLine = { list: ListName; from: Side; line: KnownLine };
 
 /** The rows chosen lines are on, and what each is carried as. */
 function rowsOf(found: { choice: Choice; at: Found }[]): Map<string, Taken> {
@@ -101,7 +109,7 @@ export function marking<Compared extends DivergenceOutput>(page: {
 	 * Left out where the other recipe is nobody else's (`older`).
 	 */
 	otherKitchen?: () => string;
-	/** The marks were put away or brought back. */
+	/** The cook put the marks away or brought them back. */
 	onToggled: () => void;
 	/**
 	 * What was carried was saved as a Version of `onto`, your recipe.
@@ -125,7 +133,11 @@ export function marking<Compared extends DivergenceOutput>(page: {
 	const opensOn: Side = page.older ? 'theirs' : 'mine';
 	let side = $state<Side>(opensOn);
 	let marks = $state(true);
-	let open = $state(new Set<string>());
+	/**
+	 * Known by their lines: the comparison is read again under them (#972). One
+	 * that is gone is only out of sight, as in `open-lines.svelte.ts`.
+	 */
+	let opened = $state.raw<OpenLine[]>([]);
 	let choices = $state.raw<readonly Choice[]>([]);
 	let saving = $state(false);
 	let busy = $state(false);
@@ -147,6 +159,29 @@ export function marking<Compared extends DivergenceOutput>(page: {
 		return choices.map((choice) => ({ choice, at: find(divergence, choice) }));
 	});
 	const taken = $derived(rowsOf(placed));
+
+	/** The line the row called `key` draws, as something to keep open. */
+	function lineOf(divergence: Compared, key: string): OpenLine[] {
+		const { list, row } = rowAt(divergence, key);
+		if (!row) return [];
+		const from = drawnFrom(row, side);
+		const lines: { kind: string; text: string }[] = divergence[from].content[list];
+		const line = lineAt(lines, row[from]?.index ?? -1);
+		return line ? [{ list, from, line }] : [];
+	}
+	/** The row drawing that line now, or none where it is gone or reads otherwise. */
+	function rowOf(divergence: Compared, { list, from, line }: OpenLine): string | undefined {
+		const place = placeOf(line, divergence[from].content[list]);
+		const index = divergence[list].findIndex(
+			(row) => row[from] && row[from].index === place && drawnFrom(row, side) === from,
+		);
+		return index < 0 ? undefined : rowKey(list, index);
+	}
+	/** The rows that are open, on the comparison the page has now. */
+	const open = $derived.by(() => {
+		const divergence = page.divergence();
+		return new Set(divergence ? opened.map((each) => rowOf(divergence, each)) : []);
+	});
 	const said = (divergence: Compared, rows: ReadonlyMap<string, Taken>) =>
 		cutToFit((page.older?.prose ?? prose)(divergence, rows), longest('edit_recipe', 'change_note'));
 
@@ -241,17 +276,16 @@ export function marking<Compared extends DivergenceOutput>(page: {
 			return open.has(key);
 		},
 		toggle(key) {
-			const next = new Set(open);
-			if (next.has(key)) next.delete(key);
-			else next.add(key);
-			open = next;
+			const divergence = page.divergence();
+			if (!divergence) return;
+			opened = open.has(key)
+				? opened.filter((each) => rowOf(divergence, each) !== key)
+				: [...opened, ...lineOf(divergence, key)];
 		},
-		// Putting the marking away rebuilds the list from a different set of
-		// rows — so an open panel would reopen on whatever line happens to land
-		// at that index. It closes everything first.
+		// Marks put away and brought back are read afresh, with nothing open.
 		toggleMarks() {
 			marks = !marks;
-			open = new Set();
+			opened = [];
 			page.onToggled();
 		},
 		carry(key, what) {
@@ -268,7 +302,7 @@ export function marking<Compared extends DivergenceOutput>(page: {
 			saved = 'no';
 		},
 		foldRows() {
-			open = new Set();
+			opened = [];
 		},
 		undoAll() {
 			choices = [];
@@ -308,7 +342,6 @@ export function marking<Compared extends DivergenceOutput>(page: {
 						newer.theirs.head_version_id !== now.theirs.head_version_id)
 				) {
 					page.lay(newer);
-					open = new Set();
 				}
 				const rows = rowsOf(found);
 				const moved = found.flatMap(({ at }) =>
@@ -325,11 +358,8 @@ export function marking<Compared extends DivergenceOutput>(page: {
 					written = own;
 					saving = false;
 					// Shown and unfolded, so the line it would replace is read beside it.
-					if (!marks) {
-						marks = true;
-						page.onToggled();
-					}
-					open = new Set(moved);
+					marks = true;
+					opened = [...opened, ...moved.flatMap((key) => lineOf(newer, key))];
 					return;
 				}
 				// None is left where another device wrote every one of them in.
@@ -340,7 +370,7 @@ export function marking<Compared extends DivergenceOutput>(page: {
 				}
 				if (here()) {
 					choices = [];
-					open = new Set();
+					opened = [];
 					stopped = undefined;
 					written = undefined;
 					saving = false;
@@ -362,7 +392,7 @@ export function marking<Compared extends DivergenceOutput>(page: {
 			written = undefined;
 			side = opensOn;
 			marks = true;
-			open = new Set();
+			opened = [];
 			choices = [];
 			changeNote = '';
 			saved = 'no';
