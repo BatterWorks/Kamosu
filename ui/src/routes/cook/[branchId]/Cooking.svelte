@@ -72,6 +72,9 @@
 	import { useKamosu } from '#lib/kamosu.js';
 	import { OperationError } from '#lib/api/client.js';
 	import { refusedElsewhere } from '#lib/unsaid.svelte.js';
+	import Refusal from '#lib/Refusal.svelte';
+	import WordsToCopy from '#lib/WordsToCopy.svelte';
+	import { copyText } from '#lib/clipboard.js';
 	import type { GetRecipeOutput, StartAttemptOutput } from '#lib/api/catalogue.js';
 	import { timer, clock, keepTimer, keptTimer } from './timer.svelte';
 	import { chime } from './chime';
@@ -189,6 +192,8 @@
 		if (!(error instanceof OperationError)) throw error;
 	}
 	let finished = $state(false);
+	/** Finish cooking was pressed, and Kamosu has not answered. */
+	let finishing = $state(false);
 
 	// ---- saying you did it differently (#58, ADR 0005) --------------------
 	//
@@ -203,9 +208,19 @@
 	let writing = $state(false);
 	/** The rest of the Ingredient Lines are open beneath this step's own. */
 	let wholeList = $state(false);
-	/** Written since the last save. */
-	let unsaved = $state(false);
-	let writeFailed = $state(false);
+	/** How many changes the cook has written, and how many the last save kept, or refused, held. */
+	let edits = 0;
+	let editsSaved = 0;
+	let editsRefused = 0;
+	/**
+	 * The last save, where it was refused: why, the words Kamosu does not hold,
+	 * and whether how much was being asked, so it is said there. It is said on
+	 * the Step for as long as the words there are not saved.
+	 */
+	let refusedNote = $state.raw<
+		{ why: string; typed: string | undefined; whileAsking: boolean } | undefined
+	>(undefined);
+	let noteCopied = $state(false);
 	let discarding = $state(false);
 	/** The rarely needed controls are open under More (#222, #681). */
 	let more = $state(false);
@@ -451,6 +466,7 @@
 				const started = await kamosu.startAttempt({ branch_id: branchId });
 				if (!current) return;
 				attempt = started;
+				lastAnswer = started;
 				await readRecipe();
 				if (!current) return;
 				// A cooking nothing has happened to yet opens on the question
@@ -513,7 +529,8 @@
 		void here?.row.text;
 		void writing;
 		void amounts.length;
-		void writeFailed;
+		void refusedNote;
+		void howMuchFailed;
 		// The next Step moving under this one, which gives the Step its width,
 		// and the amounts giving way a rung.
 		void nextBelow;
@@ -1048,28 +1065,57 @@
 	 */
 	async function move(
 		optimistic: StartAttemptOutput,
-		input: {
-			current_step_index?: number;
-			ticked_ingredients?: number[];
-			ticked_rests?: RestTicked[];
-		},
+		input: Partial<Pick<StartAttemptOutput, Exclude<Choice, 'cooking_yield'>>>,
 	) {
-		const before = attempt;
+		const nth = choosing(input);
+		moveFailed = false;
 		attempt = optimistic;
 		try {
-			attempt = keepingAsCooked(
-				await kamosu.advanceAttempt({ attempt_id: optimistic.id, ...input }),
-			);
-			moveFailed = false;
+			lastAnswer = await kamosu.advanceAttempt({ attempt_id: optimistic.id, ...input });
+			attempt = { ...keepingAsCooked(lastAnswer), ...chosenSince(nth) };
 		} catch (error) {
 			if (!(error instanceof OperationError)) throw error;
-			attempt = before;
 			// Said, where the tap was: the Step went back, or the tick came
 			// off, and nothing told the cook why (round 2 of #681's climb). With
 			// no network the outbox holds the move, so this is Kamosu refusing.
-			moveFailed = true;
+			if (putBack(input, nth)) moveFailed = true;
 		}
 	}
+
+	/** What the cook chooses here, each able to be chosen again before Kamosu has answered. */
+	type Choice = 'current_step_index' | 'ticked_ingredients' | 'ticked_rests' | 'cooking_yield';
+
+	/** The cooking as Kamosu last answered it, which a refused choice goes back to. */
+	let lastAnswer: StartAttemptOutput | undefined;
+	let choices = 0;
+	/** Which choice was the last of its kind: an answer settles only what was not chosen since. */
+	const lastOf: Partial<Record<Choice, number>> = {};
+
+	function choosing(input: Partial<Record<Choice, unknown>>): number {
+		choices += 1;
+		for (const kind of Object.keys(input) as Choice[]) lastOf[kind] = choices;
+		return choices;
+	}
+
+	/** What is on screen of the choices made after the nth. */
+	function chosenSince(nth: number): Partial<StartAttemptOutput> {
+		const since = (Object.keys(lastOf) as Choice[]).filter((kind) => (lastOf[kind] ?? 0) > nth);
+		return Object.fromEntries(since.map((kind) => [kind, attempt?.[kind]]));
+	}
+
+	/**
+	 * Show again what Kamosu holds in place of the nth choice, which it refused.
+	 * Answers `false` where a later choice of the same kind has taken its place,
+	 * so there is nothing to put back or to say (#997).
+	 */
+	function putBack(input: Partial<Record<Choice, unknown>>, nth: number): boolean {
+		const refused = (Object.keys(input) as Choice[]).filter((kind) => lastOf[kind] === nth);
+		if (!attempt || !lastAnswer || refused.length === 0) return false;
+		const before = lastAnswer;
+		attempt = { ...attempt, ...Object.fromEntries(refused.map((kind) => [kind, before[kind]])) };
+		return true;
+	}
+
 	/** The last move or tick was refused, and put back. */
 	let moveFailed = $state(false);
 
@@ -1106,8 +1152,26 @@
 		void save();
 		movedAt = Date.now();
 		atStart = true;
-		asking = true;
+		askHowMuch(true);
 		more = false;
+	}
+
+	/** What was refused has been said here: going on from it, the cook has read it. */
+	function allRead() {
+		howMuchFailed = false;
+		moveFailed = false;
+		photoFailed = false;
+		photoInDemo = false;
+	}
+
+	/**
+	 * To how much is being cooked, or back to the Step. What was refused is said
+	 * on the half the cook was on, and once (#997): turned from, it was read.
+	 */
+	function askHowMuch(asks: boolean) {
+		asking = asks;
+		allRead();
+		if (refusedNote) refusedNote = { ...refusedNote, whileAsking: false };
 	}
 
 	function step(to: number) {
@@ -1117,6 +1181,7 @@
 		writing = false;
 		wholeList = false;
 		more = false;
+		howMuchFailed = false;
 		void save();
 		void move({ ...attempt, current_step_index: stop.index }, { current_step_index: stop.index });
 	}
@@ -1132,7 +1197,7 @@
 		const row = asCooked?.[list][at];
 		if (!row) return;
 		row.text = text;
-		unsaved = true;
+		edits += 1;
 	}
 
 	/**
@@ -1144,7 +1209,7 @@
 		const row = asCooked?.ingredients[at];
 		if (!row) return;
 		row.dropped = !row.dropped;
-		unsaved = true;
+		edits += 1;
 	}
 
 	/** A line the cook added: theirs, from nowhere in the recipe. */
@@ -1163,7 +1228,7 @@
 			from: null,
 			dropped: false,
 		});
-		unsaved = true;
+		edits += 1;
 		// The new field takes the caret, so the cook types rather than aims again.
 		await settledDom();
 		document.querySelector<HTMLInputElement>(`input[data-line-at="${at}"]`)?.focus();
@@ -1180,7 +1245,7 @@
 		if (!asCooked || !here) return;
 		asCooked.steps.splice(here.index, 0, { kind: 'step', text: '', from: null, dropped: false });
 		writing = true;
-		unsaved = true;
+		edits += 1;
 		// The new Step's own words are what the cook came to write: the whole
 		// list closes and the field takes the caret, where it opened far below
 		// the list before (round 1 of #681's climb).
@@ -1191,17 +1256,15 @@
 
 	/** What is refused once the cook has left this screen is said on the next (#995). */
 	const elsewhere = refusedElsewhere(() => ({ branchId, title: content?.title }));
-	/** How many saves and amounts were asked for: one a later has replaced is not said. */
+	/** How many saves were asked for: one a later has replaced is not said. */
 	let saves = 0;
-	let amountsChosen = 0;
 
 	/** The lines a cook wrote that are neither in the recipe nor kept with the cooking. */
 	function unheldWords(
-		sent: ReturnType<typeof serialise> | null,
+		sent: ReturnType<typeof serialise>,
 		recipe: NonNullable<typeof content>,
 		cooking: typeof attempt,
 	): string | undefined {
-		if (!sent) return undefined;
 		const kept = cooking?.as_cooked?.content;
 		const known = new Set(
 			[recipe, kept].flatMap((held) =>
@@ -1214,16 +1277,40 @@
 		return theirs.length > 0 ? theirs.join('\n') : undefined;
 	}
 
+	/** The last save asked for, until it is answered, and the changes it left with. */
+	let onItsWay: { edits: number; answered: Promise<void> } | undefined;
+
+	/**
+	 * Send what the cook has written since the last save: nothing where a save
+	 * already on its way holds it all, which is then the one to wait for (#997).
+	 */
+	function save(): Promise<void> {
+		if (edits === editsSaved) return Promise.resolve();
+		if (onItsWay?.edits === edits) return onItsWay.answered;
+		const answered = send().finally(() => {
+			if (onItsWay?.answered === answered) onItsWay = undefined;
+		});
+		onItsWay = { edits, answered };
+		return answered;
+	}
+
+	/** Save, and what is typed meanwhile too, until all of it is kept or a save is refused. */
+	async function saveAll() {
+		do await save();
+		while (edits !== editsSaved && edits !== editsRefused);
+	}
+
 	/**
 	 * Send the whole recipe as this cooking has it — or nothing at all, where
 	 * the cook has ended up back where they started. The Core decides for real
 	 * by fingerprint; this only saves a round trip on the common case.
 	 */
-	async function save() {
-		if (!attempt || !asCooked || !content || !unsaved) return;
+	async function send() {
+		if (!attempt || !asCooked || !content) return;
 		const as_cooked = differs(content, asCooked) ? serialise(content, asCooked) : null;
 		const sayElsewhere = elsewhere();
 		const nth = (saves += 1);
+		const leftWith = edits;
 		const written = content;
 		try {
 			const answer = await kamosu.setAsCooked({ attempt_id: attempt.id, as_cooked });
@@ -1235,17 +1322,24 @@
 			if (attempt) attempt = { ...attempt, as_cooked: answer.as_cooked };
 			if (attempt && keeping.holds(attempt.id)) keepDraft(attempt.id, asCooked);
 			else if (attempt) forgetDraft(attempt.id);
-			unsaved = false;
-			writeFailed = false;
+			// What was typed since it left is still to be saved (#997).
+			editsSaved = Math.max(editsSaved, leftWith);
+			refusedNote = undefined;
 		} catch (error) {
 			if (!(error instanceof OperationError)) throw error;
+			// Each save sends the whole recipe, so only the last holds what is
+			// still unsaved.
+			if (nth !== saves) return;
 			// What they wrote stays on screen. Losing a cook's own words because
 			// a network blinked is the one failure this screen must not have.
-			writeFailed = true;
-			// Gone with the screen, they are on the card to copy (#995). Each save
-			// sends the whole recipe, so only the last holds what is still unsaved.
-			if (nth === saves)
-				sayElsewhere(m.unsaid_cooking, error.message, unheldWords(as_cooked, written, attempt));
+			editsRefused = edits;
+			// Typed since it left or not, all of them are handed back.
+			// Gone with the screen, they are on the card to copy (#995), and so
+			// are they where the cooking is finished and its Steps are gone (#997).
+			const typed = unheldWords(serialise(written, asCooked), written, attempt);
+			refusedNote = { why: error.message, typed, whileAsking: asking };
+			noteCopied = false;
+			sayElsewhere(m.unsaid_cooking, error.message, typed);
 		}
 	}
 
@@ -1348,10 +1442,10 @@
 		if (!attempt || !picture) return;
 		const id = attempt.id;
 		const sayElsewhere = elsewhere();
+		photoFailed = false;
 		try {
 			const taken = await photographCooking(kamosu, keeping, id, picture);
 			if (attempt?.id === id) attempt = { ...attempt, photographs: taken.photographs };
-			photoFailed = false;
 			photoInDemo = taken.inADemo;
 			// Said where the cook is looking, for a moment (round 1 of #681's
 			// climb): More closed and the screen looked as before, so a photo
@@ -1369,12 +1463,18 @@
 	}
 
 	async function finish() {
-		if (!attempt) return;
+		if (!attempt || finishing) return;
+		finishing = true;
 		writing = false;
+		allRead();
 		const sayElsewhere = elsewhere();
-		await save();
 		try {
+			// A note Kamosu refuses does not keep the cooking open: it was
+			// cooked, and the screen that says so hands back the words (#997).
+			await saveAll();
 			await kamosu.finishAttempt({ attempt_id: attempt.id });
+			// And what was typed while that was on its way.
+			if (edits !== editsRefused) await saveAll();
 			countdown.clear();
 			clearInterval(ringing);
 			keepTimer(attempt.id, null);
@@ -1382,6 +1482,8 @@
 		} catch (error) {
 			if (!(error instanceof OperationError)) throw error;
 			moveFailed = !sayElsewhere(m.unsaid_cooking_finished, error.message);
+		} finally {
+			finishing = false;
 		}
 	}
 
@@ -1442,28 +1544,26 @@
 	 */
 	async function choose(chosen: Wanted) {
 		if (!attempt) return;
-		const before = attempt;
+		const input = { cooking_yield: chosen };
 		const sayElsewhere = elsewhere();
-		const nth = (amountsChosen += 1);
-		attempt = { ...attempt, cooking_yield: chosen };
+		const nth = choosing(input);
+		howMuchFailed = false;
+		attempt = { ...attempt, ...input };
 		try {
-			const answer = await kamosu.advanceAttempt({ attempt_id: before.id, cooking_yield: chosen });
+			lastAnswer = await kamosu.advanceAttempt({ attempt_id: attempt.id, ...input });
 			// Only the Yield: the rest of the answer left before any step the
-			// cook may have taken since (`save` has the same rule).
+			// cook may have taken since (`send` has the same rule).
 			// And the As Cooked's lines measured at the new amount (#713), where
 			// it is still the one this screen holds.
-			if (attempt)
-				attempt = {
-					...attempt,
-					cooking_yield: answer.cooking_yield,
-					as_cooked: keepingAsCooked(answer).as_cooked,
-				};
-			howMuchFailed = false;
+			attempt = {
+				...attempt,
+				cooking_yield: lastAnswer.cooking_yield,
+				as_cooked: keepingAsCooked(lastAnswer).as_cooked,
+				...chosenSince(nth),
+			};
 		} catch (error) {
 			if (!(error instanceof OperationError)) throw error;
-			if (attempt) attempt = { ...attempt, cooking_yield: before.cooking_yield };
-			howMuchFailed = true;
-			if (nth === amountsChosen)
+			if (putBack(input, nth))
 				howMuchFailed = !sayElsewhere(m.unsaid_cooking_amount, error.message);
 			return;
 		}
@@ -1597,8 +1697,36 @@
 			started (ADR 0010); this only stopped it being In Progress. Both
 			ways out, and no rating asked for at the stove.
 		-->
-		<div class="flex min-h-0 flex-1 flex-col justify-center gap-4">
+		<div class="flex min-h-0 flex-1 flex-col justify-center-safe gap-4 overflow-y-auto">
 			<p class="font-display text-title font-semibold" role="status">{m.cook_finished()}</p>
+			<!-- What Kamosu refused as the cooking ended, whose Step is gone with
+			     what the cook wrote on it (#997). -->
+			{#if refusedNote}
+				{@const { why, typed } = refusedNote}
+				{@const title = m.unsaid_cooking({ title: content.title })}
+				<!-- In the screen's own words, never a card over *Cooked* (U7). -->
+				<div class="text-body text-cook-ink" role="alert" aria-label={title}>
+					<p class="font-semibold">{title}</p>
+					<p>
+						<Refusal words={why} />
+						{#if typed !== undefined}{m.unsaid_words_kept()}{/if}
+					</p>
+					{#if typed !== undefined}
+						<WordsToCopy {typed} />
+						<button
+							type="button"
+							class="quiet-button mt-3"
+							onclick={async () => {
+								if (await copyText(typed)) noteCopied = true;
+							}}
+						>
+							{noteCopied ? m.share_copied() : m.unsaid_copy_words()}
+						</button>
+					{/if}
+				</div>
+			{/if}
+			{@render amountRefused()}
+			{@render photoRefused()}
 			<a href="/cooked" class="main-button w-full">{m.cook_see_diary()}</a>
 			<a href="/recipes/{branchId}" class="second-button w-full">{m.cook_back_to_recipe()}</a>
 		</div>
@@ -1683,7 +1811,7 @@
 					aria-label={m.cook_how_much_is({ amount: howMuch })}
 					onclick={() => {
 						atStart = false;
-						asking = true;
+						askHowMuch(true);
 						more = false;
 					}}
 				>
@@ -1820,7 +1948,7 @@
 							onclick={() => {
 								more = false;
 								atStart = false;
-								asking = true;
+								askHowMuch(true);
 							}}
 						>
 							<svg
@@ -1971,9 +2099,13 @@
 						{m.how_much_amounts_follow()}
 					</p>
 				{/if}
-				{#if howMuchFailed}
-					<p class="pt-2 text-step-reading text-cook-ink" role="alert">{m.how_much_failed()}</p>
+				{@render amountRefused('pt-2')}
+				{#if refusedNote?.whileAsking}
+					<p class="pt-2 text-step-reading text-cook-ink" role="alert">
+						{m.cook_write_failed_asking()}
+					</p>
 				{/if}
+				{@render photoRefused('pt-2')}
 			</div>
 		{:else}
 			<!--
@@ -2089,20 +2221,13 @@
 								somebody's own words because a network blinked is the one failure
 								this screen must not have.
 							-->
-							{#if writeFailed}
+							{#if refusedNote}
 								<p class="pb-2 text-step-reading text-cook-soft" role="alert">
 									{m.cook_write_failed()}
 								</p>
 							{/if}
-							{#if photoFailed}
-								<p class="pb-2 text-step-reading text-cook-soft" role="alert">
-									{photoFailedWords()}
-								</p>
-							{:else if photoInDemo}
-								<p class="pb-2 text-step-reading text-cook-soft" role="status">
-									{m.cook_photo_demo()}
-								</p>
-							{/if}
+							{@render amountRefused('pb-2')}
+							{@render photoRefused('pb-2')}
 							<!--
 								A change of how much made with no network (#77): the phone holds
 								it and the Core has not scaled it yet, so the amounts below are the
@@ -2594,7 +2719,7 @@
 			smaller (ADR 0044). Below, into the screen's own margin: above, they
 			reached into the last amount's tap.
 		-->
-		{#if moveFailed && !asking}
+		{#if moveFailed}
 			<p class="shrink-0 pt-2 text-step-reading text-cook-ink" role="alert">
 				{m.cook_move_failed()}
 			</p>
@@ -2614,7 +2739,7 @@
 						// Next takes this button's place: a double tap's second half
 						// must not skip the first Step (round 2 of #681's climb).
 						movedAt = Date.now();
-						asking = false;
+						askHowMuch(false);
 						atStart = false;
 					}}
 				>
@@ -2631,9 +2756,10 @@
 				<button
 					type="button"
 					class="main-button flex-1 wide:min-h-[var(--cook-foot-far)] wide:text-foot-far"
+					aria-busy={last && finishing ? 'true' : undefined}
 					onclick={last ? finishOnPurpose : () => moveOnPurpose(() => step(position + 1))}
 				>
-					{last ? m.cook_finish() : m.cook_next()}
+					{last ? (finishing ? m.cook_finishing() : m.cook_finish()) : m.cook_next()}
 				</button>
 			{/if}
 		</div>
@@ -2699,6 +2825,21 @@
 {#snippet restOf(theRest: boolean)}
 	{#if theRest}
 		<span class="block text-step-reading text-cook-soft">{m.cook_the_rest_of()}</span>
+	{/if}
+{/snippet}
+
+<!-- Refused, on whichever half of the screen the cook is looking at (#997). -->
+{#snippet amountRefused(apart = '')}
+	{#if howMuchFailed}
+		<p class="text-step-reading text-cook-ink {apart}" role="alert">{m.how_much_failed()}</p>
+	{/if}
+{/snippet}
+
+{#snippet photoRefused(apart = '')}
+	{#if photoFailed}
+		<p class="text-step-reading text-cook-ink {apart}" role="alert">{photoFailedWords()}</p>
+	{:else if photoInDemo}
+		<p class="text-step-reading text-cook-soft {apart}" role="status">{m.cook_photo_demo()}</p>
 	{/if}
 {/snippet}
 
