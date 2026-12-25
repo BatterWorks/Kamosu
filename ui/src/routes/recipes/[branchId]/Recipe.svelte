@@ -236,14 +236,18 @@
 		elsewhere,
 		inOrder,
 		nutritionText,
-		numbering,
+		isMarked,
 		rowKey,
 		see,
+		stepNumbers,
+		stepRows,
 		type Row,
 	} from './divergence';
 	import { sheet } from './sheet.svelte';
 	import { onThePhone } from './on-the-phone.svelte';
 	import { unfolding } from './unfolding.svelte';
+	import { openLines } from './open-lines.svelte';
+	import { keysOf } from './known-line';
 	import { corrections, thisMoment, type OpenCorrector, type Slot } from './corrections.svelte';
 	import { marking } from './marking.svelte';
 	import { myPictures } from './my-pictures.svelte';
@@ -352,10 +356,9 @@
 			return compareWithYours(on.mine.branch_id, on.theirs.branch_id);
 		},
 		lay: (newer) => {
-			// An open corrector goes with its line (#960).
+			// What is open goes with its line (#960, #972).
 			divergence = newer;
 			comparedAt = whenAsked(newer, comparingAt);
-			unfold.closeAll();
 			// The rest of the page still holds the Version before.
 			reread += 1;
 		},
@@ -857,6 +860,9 @@
 				closeWriting();
 				// A corrector left open holds the last recipe's Reading (#559).
 				fixes.close();
+				// Nothing opened on the last recipe is open on this one (#972).
+				unfold.closeAll();
+				photographs.closeAll();
 				// The comparison was the last version's. Walking along the strip
 				// to your own must not carry its marks, or anything taken from
 				// it, onto a page that has nothing to compare (#131).
@@ -1134,7 +1140,29 @@
 	// A line corrected since the Core unfolded it is worked out afresh by the read
 	// that follows. Until then what it unfolds into is for the old amount, or is
 	// another recipe, so the line stands alone (#962).
-	const unfold = unfolding(() => components.filter(({ path }) => !fixes.laidOn(path[0]!)));
+	const unfold = unfolding({
+		branchId: () => shownId,
+		lines: () => content?.ingredients ?? [],
+		components: () => components.filter(({ path }) => !fixes.laidOn(path[0]!)),
+		marked: (index) =>
+			divergent.showing &&
+			divergence !== undefined &&
+			isMarked(divergence.ingredients, divergent.side, index),
+	});
+
+	/**
+	 * The Step whose photograph is open. Two Steps may read the same, so a Step
+	 * is known by its photograph too.
+	 */
+	const photographs = openLines({
+		oneAtATime: true,
+		branchId: () => shownId,
+		lines: () =>
+			(content?.steps ?? []).map(({ kind, text, photo }) => ({
+				kind,
+				text: `${text.trim()} ${photo}`,
+			})),
+	});
 
 	// ---- correcting a Reading --------------------------------------------
 
@@ -1586,8 +1614,8 @@
 						{#if component}
 							<ComponentLine
 								{component}
-								open={unfold.isOpen(component.path)}
-								toggle={() => unfold.toggle(component.path)}
+								open={unfold.isOpen(at)}
+								toggle={() => unfold.toggle(at)}
 							/>
 						{/if}
 						{#if readable && box}
@@ -1599,7 +1627,7 @@
 							/>
 						{/if}
 						{@render refused(fixes.refusedOn(at))}
-						{#if component && unfold.isOpen(component.path)}
+						{#if component && unfold.isOpen(at)}
 							<Unfolded {component} at={unfold.at} />
 						{/if}
 					</div>
@@ -1663,11 +1691,12 @@
 			(R2) over a full-width picture beneath the words, which pulled
 			the Method apart; `StepPhoto` holds the rest.
 		-->
-			{#snippet stepPhoto(photo: string | null | undefined, n: number | null)}
+			{#snippet stepPhoto(photo: string | null | undefined, n: number | null, at: number)}
 				{#if photo && n !== null}
 					<StepPhoto
 						photograph={photo}
 						number={n}
+						bind:open={() => photographs.isOpen(at), (open) => photographs.set(at, open)}
 						shapeClass="h-[var(--photo-thumb)] w-[var(--photo-thumb)]"
 					/>
 				{/if}
@@ -1850,12 +1879,9 @@
 					<Section heading={m.recipe_method()} id="method" class="scroll-mt-4 px-gutter">
 						<ol>
 							{#if divergent.showing && divergence}
-								{@const number = numbering()}
-								{#each inOrder(divergence.steps, divergent.side) as { row, index } (rowKey('steps', index))}
+								{#each stepRows(divergence.steps, divergent.side) as { row, index, number: n } (rowKey('steps', index))}
 									{@const key = rowKey('steps', index)}
 									{@const own = divergent.side === 'mine' ? row.mine : row.theirs}
-									<!-- A heading takes no number, as on the page unmarked. -->
-									{@const n = row.kind === 'section' ? null : number(!own)}
 									{@const moved = elsewhere(divergence.steps, index, divergent.side)}
 									{#if row.kind === 'section'}
 										{@render dividedSection(row, own ?? row.mine ?? row.theirs, moved)}
@@ -1867,7 +1893,11 @@
 											<div class="min-w-0 flex-1">
 												{@render stepWithAdditions(own?.text ?? '', own?.index ?? -1)}
 											</div>
-											{@render stepPhoto(own ? (content.steps[own.index]?.photo ?? null) : null, n)}
+											{@render stepPhoto(
+												own && content.steps[own.index]?.photo,
+												n,
+												own?.index ?? -1,
+											)}
 										</li>
 									{:else}
 										<MarkedRow
@@ -1878,6 +1908,10 @@
 											number={n}
 											conversions={own ? (measured.steps[own.index] ?? []) : []}
 											photo={own ? (content.steps[own.index]?.photo ?? null) : null}
+											bind:photoOpen={
+												() => own !== null && photographs.isOpen(own.index),
+												(open) => own && photographs.set(own.index, open)
+											}
 											open={divergent.isOpen(key)}
 											taken={divergent.taken.get(key)}
 											onToggle={() => divergent.toggle(key)}
@@ -1886,14 +1920,15 @@
 									{/if}
 								{/each}
 							{:else}
-								{@const number = numbering()}
-								{#each content.steps as item, index (index)}
+								{@const numbers = stepNumbers(content.steps)}
+								{@const keys = keysOf(content.steps)}
+								{#each content.steps as item, index (keys[index])}
 									{#if item.kind === 'section'}
 										<li class="border-b border-rule py-4 pb-1">
 											<h3 class="font-display text-label text-ink-2 uppercase">{item.text}</h3>
 										</li>
 									{:else}
-										{@const n = number(false)}
+										{@const n = numbers[index] ?? null}
 										<li class="flex gap-3 border-b border-rule py-3">
 											<span class="w-6 shrink-0 font-display text-line font-semibold text-accent">
 												{n}
@@ -1901,7 +1936,7 @@
 											<div class="min-w-0 flex-1">
 												{@render stepWithAdditions(item.text, index)}
 											</div>
-											{@render stepPhoto(item.photo, n)}
+											{@render stepPhoto(item.photo, n, index)}
 										</li>
 									{/if}
 								{/each}

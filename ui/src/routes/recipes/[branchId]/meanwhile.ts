@@ -11,7 +11,8 @@
 import { m } from '#lib/paraglide/messages.js';
 import type { ChangedSinceOutput } from '#lib/api/catalogue.js';
 import { timeText } from '#lib/duration.js';
-import { alike, fieldText, inOrder, numbering, type ListName } from './divergence';
+import { fieldText, inOrder, numbering, type ListName } from './divergence';
+import { alike } from './known-line';
 
 type Content = ChangedSinceOutput['mine']['content'];
 

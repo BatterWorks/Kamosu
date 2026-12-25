@@ -11,14 +11,14 @@
 <script lang="ts">
 	import { m } from '#lib/paraglide/messages.js';
 	import Section from '#lib/shell/Section.svelte';
-	import { numbering } from './divergence';
+	import { stepNumbers } from './divergence';
 	import { pathKey, type Component } from './unfolding.svelte';
 
 	let { component }: { component: Component } = $props();
 </script>
 
 {#if component.content}
-	{@const number = numbering()}
+	{@const numbers = stepNumbers(component.content.steps)}
 	<Section
 		heading="{component.title} · {m.recipe_component_method()}"
 		id="annexe-{pathKey(component.path)}"
@@ -34,7 +34,7 @@
 				{:else}
 					<li class="flex gap-3 border-b border-rule py-3 last:border-b-0">
 						<span class="w-6 shrink-0 font-display text-line font-semibold text-accent">
-							{number(false)}
+							{numbers[index]}
 						</span>
 						<p class="min-w-0 flex-1 text-body">{item.text}</p>
 					</li>
