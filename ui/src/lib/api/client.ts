@@ -15,7 +15,7 @@
 import { CATALOGUE, METHOD_NAMES, type KamosuClient, type OperationName } from './catalogue';
 import { wentWrong } from '../mistake.svelte';
 import { OperationError, type ErrorKind } from './refusal';
-import { KEPT_HEADER } from '../offline/reads';
+import { ASKED_HEADER, KEPT_HEADER } from '../offline/reads';
 
 // A refusal's own declaration lives next door so that the module saying what a
 // *mistake* is can name it without the two importing each other in a circle
@@ -87,8 +87,11 @@ export function httpTransport(options: TransportOptions = {}): Transport {
 	};
 }
 
-/** The answers read here that the phone kept, for as long as a screen holds one. */
-const keptAnswers = new WeakSet<object>();
+/**
+ * The answers read here that the phone kept, for as long as a screen holds one,
+ * each with when it was asked of Kamosu.
+ */
+const keptAnswers = new WeakMap<object, number>();
 
 /**
  * Whether an answer is a copy the phone kept, given in place of the server's:
@@ -96,6 +99,13 @@ const keptAnswers = new WeakSet<object>();
  * answer asks this first (#928), since the copy may be behind.
  */
 export const answeredByThePhone = (answer: object): boolean => keptAnswers.has(answer);
+
+/**
+ * When a copy the phone kept was asked of Kamosu, in milliseconds, or
+ * `undefined` for an answer that came from Kamosu just now. Anything saved
+ * since may not be in it (#962).
+ */
+export const askedByThePhone = (answer: object): number | undefined => keptAnswers.get(answer);
 
 /**
  * The answer inside the envelope every Door route answers with — an
@@ -124,8 +134,10 @@ export async function readEnvelope(operation: string, response: Response): Promi
 		);
 	}
 	const { result } = envelope;
-	if (response.headers.has(KEPT_HEADER) && typeof result === 'object' && result !== null)
-		keptAnswers.add(result);
+	if (response.headers.has(KEPT_HEADER) && typeof result === 'object' && result !== null) {
+		const { headers } = response;
+		keptAnswers.set(result, Number(headers.get(ASKED_HEADER) ?? 0));
+	}
 	return result;
 }
 

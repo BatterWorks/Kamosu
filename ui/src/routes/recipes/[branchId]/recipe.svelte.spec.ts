@@ -671,7 +671,7 @@ describe('a Divergence', () => {
 							...theirs.content.ingredients,
 						],
 					},
-					readings: [null, ...theirs.readings],
+					readings: [null, ...theirs.readings] as Slot[],
 					measured: {
 						...theirs.measured,
 						ingredients: [null, ...theirs.measured.ingredients],
@@ -826,16 +826,52 @@ describe('a Divergence', () => {
 		});
 
 		it('moves a correction already saved with its marked line', async () => {
-			const page = await comparedThen();
+			const after = withDashiOnTop();
+			const starch = { amount: '250', unit: 'g', target: 'starch', lineage_id: null };
+			after.theirs.readings[1] = starch;
+			const page = await comparedThen(after);
 			await open[1]![1]();
 			await type('250');
 			await fireEvent.click(screen.getByRole('button', { name: m.reading_save() }));
 			await screen.findByText('250 g starch');
 			await page.changes();
+			// Still drawn from the comparison of before, which lacks it (#962).
+			expect(screen.getByText('¾ cup potato starch').closest('li')).toHaveTextContent(
+				'250 g starch',
+			);
 			await page.arrives();
 			expect(screen.getByText('1 l dashi').closest('li')).not.toHaveTextContent('250 g starch');
 			expect(screen.getByText('¾ cup potato starch').closest('li')).toHaveTextContent(
 				'250 g starch',
+			);
+		});
+
+		it.each([
+			['as written', undefined],
+			['at the amount the address names', { amount: '8', noun: 'servings' }],
+		])('shows a correction once it is saved, read %s (#962)', async (_, openAt) => {
+			const { kamosu } = renderRecipe(
+				onTheirs({
+					set_reading: ({ line_index }) => ({
+						line_index,
+						reading: { amount: '250', unit: 'g', target: 'starch', lineage_id: null },
+						measured: 'about 2 cups',
+					}),
+				}),
+				'theirs',
+				{ openAt },
+			);
+			await compared();
+			await open[1]![1]();
+			await type('250');
+			await fireEvent.click(screen.getByRole('button', { name: m.reading_save() }));
+			await vi.waitFor(() =>
+				expect(kamosu.calls.map((call) => call.operation)).toContain('set_reading'),
+			);
+			await settled();
+			// The comparison takes no amount, so the Core's own line is right here.
+			expect(screen.getByText('¾ cup potato starch').closest('li')).toHaveTextContent(
+				'about 2 cups',
 			);
 		});
 
