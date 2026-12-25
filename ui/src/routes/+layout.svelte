@@ -14,6 +14,7 @@
 	import WentWrong from '#lib/WentWrong.svelte';
 	import { watchForMistakes, wentWrong } from '#lib/mistake.svelte.js';
 	import Arrived from '#lib/Arrived.svelte';
+	import Unsaid from '#lib/Unsaid.svelte';
 	import { listenToTheWorker, reach, retryWhileUnreachable } from '#lib/offline/device.svelte.js';
 	import { realOutbox } from '#lib/offline/outbox.js';
 	import { sessions } from '#lib/offline/library.svelte.js';
@@ -164,6 +165,11 @@
 					     remembered either way, and the card is waiting here the moment the
 					     cook leaves the step. -->
 						<WentWrong />
+
+						<!-- What Kamosu refused once the cook had gone on (#945), above what it
+					     cannot do right now, which waits meanwhile: somebody asked for
+					     this, and only this card says it did not happen. -->
+						<Unsaid pathname={page.url.pathname} />
 
 						<!-- What Kamosu cannot do right now, said once at the top (#76). Not on
 					     the cooking screen, which carries nothing but the Step. -->

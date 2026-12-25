@@ -30,6 +30,7 @@
 	import SheetFrame from '#lib/SheetFrame.svelte';
 	import { useKamosu } from '#lib/kamosu.js';
 	import { OperationError } from '#lib/api/client.js';
+	import { refusedElsewhere } from '#lib/unsaid.svelte.js';
 	import { stillOnThePage } from './still-here';
 
 	interface Props {
@@ -38,6 +39,8 @@
 		name: string | null;
 		/** What the line that opened it says, so the sheet is called what was tapped. */
 		title: string;
+		/** The recipe's title, which a refusal said on another page names it by (#945). */
+		recipeTitle: string;
 		/**
 		 * A name landed or was cleared; the page reads the recipe again.
 		 * `stillHere` is false where this sheet was closed first (#946).
@@ -46,9 +49,10 @@
 		onClose: () => void;
 	}
 
-	let { branchId, name, title, onRenamed, onClose }: Props = $props();
+	let { branchId, name, title, recipeTitle, onRenamed, onClose }: Props = $props();
 
 	const kamosu = useKamosu();
+	const elsewhere = refusedElsewhere(() => ({ branchId, title: recipeTitle }));
 	const stillHere = stillOnThePage();
 	const uid = $props.id();
 
@@ -66,6 +70,7 @@
 	async function send(next: string | null) {
 		if (working) return;
 		const asked = branchId;
+		const sayElsewhere = elsewhere();
 		working = true;
 		refused = null;
 		try {
@@ -73,7 +78,8 @@
 			if (branchId === asked) onRenamed(stillHere());
 		} catch (error) {
 			if (!(error instanceof OperationError)) throw error;
-			refused = error.reached ? error.message : m.recipe_version_name_failed();
+			const why = error.reached ? error.message : m.recipe_version_name_failed();
+			if (!sayElsewhere(m.unsaid_renamed, why)) refused = why;
 		} finally {
 			working = false;
 		}

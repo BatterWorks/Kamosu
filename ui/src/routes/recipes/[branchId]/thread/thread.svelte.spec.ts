@@ -6,10 +6,12 @@
 
 import { describe, expect, it, vi } from 'vitest';
 import { render, screen, fireEvent, within } from '@testing-library/svelte';
-import { standIn, type Answers } from '#lib/api/stand-in.js';
+import { standIn, type Answered, type Answers } from '#lib/api/stand-in.js';
 import type { GetThreadOutput } from '#lib/api/catalogue.js';
 import ThreadTestHarness from './ThreadTestHarness.svelte';
 import { cookbookLabel, threadBranch } from '../../../../testing/recipes';
+import { goesOn, saidThere } from '../../../../testing/gone-on';
+import { heldBack } from '../../../../testing/held-back';
 
 /** Who is reading. Nobody in these fixtures unless a test says otherwise. */
 const NOBODY = { person_id: 'p_nobody', name: 'Nobody', is_operator: false };
@@ -1218,6 +1220,26 @@ describe('naming a Version from the Thread (#115)', () => {
 		expect(screen.queryByRole('status')).toBeNull();
 		await vi.waitFor(() =>
 			expect(kamosu.calls.filter((call) => call.operation === 'get_thread')).toHaveLength(2),
+		);
+	});
+
+	it('says it on the page the cook went on to, naming the recipe (#945)', async () => {
+		const named = heldBack<Answered<'rename_version'>>();
+		const { kamosu } = renderThread('b_mine', {
+			...threadKeepingNames([saved('b_mine', 1, 'p_stephane', { change_note: 'Gruyère' })]),
+			rename_version: () => named.answer,
+		});
+		await fireEvent.click(await screen.findByRole('button', { name: 'Name this version' }));
+		await fireEvent.input(screen.getByRole('textbox'), { target: { value: 'Sunday' } });
+		await fireEvent.click(screen.getByRole('button', { name: 'Save the name' }));
+		await vi.waitFor(() =>
+			expect(kamosu.calls.some((call) => call.operation === 'rename_version')).toBe(true),
+		);
+
+		goesOn();
+		named.release({ refuse: 'internal' });
+		expect(await saidThere('A version of Tteokbokki was not renamed')).toHaveTextContent(
+			'The name could not be saved. Try again.',
 		);
 	});
 });

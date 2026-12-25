@@ -887,6 +887,7 @@ describe('writing a recipe', () => {
 		expect(sent(kamosu)).toBeDefined();
 		expect(onSaved).toHaveBeenCalledWith({
 			branch_id: 'mine',
+			title: 'Dan Dan Noodles',
 			version_id: 'v_1',
 			collapsed: true,
 			copied: false,
@@ -926,6 +927,7 @@ describe('writing a recipe', () => {
 		await saveThrough(/Start my own copy/);
 		expect(onSaved).toHaveBeenCalledWith({
 			branch_id: 'b_my_copy',
+			title: 'Dan Dan Noodles',
 			version_id: 'v_9',
 			collapsed: false,
 			copied: true,
@@ -1712,6 +1714,7 @@ describe('translating a recipe', () => {
 		// the Language it is written in, so there is nothing to put to the cook.
 		expect(onSaved).toHaveBeenCalledWith({
 			branch_id: 'b_fr',
+			title: 'Dan Dan Noodles',
 			// The new Branch's head: the Version the Translation just made.
 			version_id: 'v_2',
 			collapsed: false,

@@ -10,6 +10,7 @@
 import '@testing-library/jest-dom/vitest';
 import { afterAll, afterEach, beforeAll, vi } from 'vitest';
 import { cleanup } from '@testing-library/svelte';
+import { arrived } from './navigating.svelte';
 import { kept, went } from './navigation';
 import { forgetArrival } from '#lib/arrival.svelte.js';
 import { mistake } from '#lib/mistake.svelte.js';
@@ -23,6 +24,8 @@ import { signingIn } from '#lib/shell/signing-in.svelte.js';
 import { forgetSlash } from '#lib/shell/slash.js';
 import { forgetDragHere } from '#lib/drop.svelte.js';
 import { forgetPaste } from '#lib/pasted.svelte.js';
+import { forgetUnsaid } from '#lib/unsaid.svelte.js';
+import { putMistakeAway } from '#lib/mistake.svelte.js';
 import { tooManyMainButtons } from './main-buttons';
 
 /**
@@ -35,6 +38,10 @@ vi.mock('$app/navigation', async () => ({
 	snapshot: (await import('./navigation')).snapshot,
 	// jsdom navigates nowhere, so nothing is ever after a navigation.
 	afterNavigate: () => {},
+}));
+vi.mock('$app/state', async (real) => ({
+	...(await real<object>()),
+	navigating: (await import('./navigating.svelte')).navigating,
 }));
 
 /**
@@ -72,6 +79,7 @@ function startAsIsolationWould(): void {
 	forgetDragHere();
 	forgetPaste();
 	forgetPresses();
+	forgetUnsaid();
 	// Cleared after every test below as well. This one catches a `goto` made in
 	// the last file's `afterAll`, which no `afterEach` follows.
 	went.mockClear();
@@ -162,6 +170,11 @@ afterEach(async () => {
 	// A change to the Shopping List a test never answered would otherwise be
 	// shown to the next one (#987).
 	forgetPresses();
+	// Nor is a refusal one test left on its card (#945).
+	forgetUnsaid();
+	// Which waits behind Kamosu's own mistake, so that goes too.
+	putMistakeAway();
+	arrived();
 	went.mockClear();
 	await letThePendingSettle();
 	blame('during this test');

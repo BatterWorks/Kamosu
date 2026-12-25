@@ -20,12 +20,18 @@
 	import { m } from '#lib/paraglide/messages.js';
 	import { useKamosu } from '#lib/kamosu.js';
 	import { OperationError } from '#lib/api/client.js';
+	import { refusedElsewhere } from '#lib/unsaid.svelte.js';
 	import type { Wanted } from '#lib/how-much.js';
 	import { putOnTheList } from '#lib/listed-amounts.js';
 	import ActIcon from './ActIcon.svelte';
 
 	interface Props {
 		branchId: string;
+		/**
+		 * The recipe's title, which a refusal said on another page names it by
+		 * (#945), or nothing until the page has read it.
+		 */
+		title: string | undefined;
 		/** What the page is scaled to, or null where it is as written. */
 		scaledTo: Wanted;
 		/**
@@ -54,9 +60,10 @@
 		onAdded: (lines: number) => void;
 	}
 
-	let { branchId, scaledTo, openedAt, onTheList, onListed, onAdded }: Props = $props();
+	let { branchId, title, scaledTo, openedAt, onTheList, onListed, onAdded }: Props = $props();
 
 	const kamosu = useKamosu();
+	const elsewhere = refusedElsewhere(() => ({ branchId, title }));
 	let adding = $state(false);
 
 	async function add() {
@@ -65,6 +72,7 @@
 		const asked = branchId;
 		const amount = scaledTo;
 		const opened = openedAt();
+		const sayElsewhere = elsewhere();
 		adding = true;
 		try {
 			// At the amount on screen (#109): what the errands scaler is for.
@@ -93,6 +101,7 @@
 				);
 		} catch (error: unknown) {
 			if (!(error instanceof OperationError)) throw error;
+			sayElsewhere(m.unsaid_listed, error.message);
 		} finally {
 			adding = false;
 		}

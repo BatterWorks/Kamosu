@@ -44,6 +44,10 @@
 
 	interface Props {
 		branchId: string;
+		/** The recipe's title, which a refusal said on another page names it by (#945). */
+		title: string;
+		/** The page is on its way to another recipe, and still shows this one (#945). */
+		leaving?: boolean;
 		/**
 		 * Whether the reader writes this recipe's Cookbook, which keeps its
 		 * links (#131, question 3): only its Co-authors make or break one.
@@ -53,7 +57,7 @@
 		related: Related[];
 	}
 
-	let { branchId, writes, related }: Props = $props();
+	let { branchId, title, leaving = false, writes, related }: Props = $props();
 
 	/**
 	 * The links as they stand: what the page read, then what the sheet did.
@@ -184,6 +188,8 @@
 {#if picking}
 	<RelatedSheet
 		{branchId}
+		{title}
+		{leaving}
 		carried={shown}
 		onChanged={(next) => (held = next)}
 		onClose={() => (picking = false)}

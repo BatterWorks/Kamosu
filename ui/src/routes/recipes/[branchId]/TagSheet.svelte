@@ -32,10 +32,15 @@
 	import { useKamosu } from '#lib/kamosu.js';
 	import { longest } from '#lib/longest.js';
 	import { OperationError } from '#lib/api/client.js';
+	import { refusedElsewhere } from '#lib/unsaid.svelte.js';
 	import { byWord, tagWord, type ReadingLanguage, type Tag } from '#lib/tags.js';
 
 	interface Props {
 		branchId: string;
+		/** The recipe's title, which a refusal said on another page names it by (#945). */
+		title: string;
+		/** The page is on its way to another recipe, and still shows this one (#945). */
+		leaving: boolean;
 		/** The recipe's Tags as the page has them, so the ticks are right on open. */
 		carried: Tag[];
 		/** The recipe's Tags after a change, for the row behind this sheet. */
@@ -43,9 +48,10 @@
 		onClose: () => void;
 	}
 
-	let { branchId, carried, onChanged, onClose }: Props = $props();
+	let { branchId, title, leaving, carried, onChanged, onClose }: Props = $props();
 
 	const kamosu = useKamosu();
+	const elsewhere = refusedElsewhere(() => ({ branchId, title, leaving }));
 
 	/** Every word this Cookbook files by, or nothing yet. */
 	let all = $state<Tag[] | undefined>(undefined);
@@ -123,11 +129,27 @@
 		return known ? null : word;
 	});
 
+	/**
+	 * The count on every row moved, so the list is read again rather than
+	 * patched here: one of these numbers being wrong is worse than the extra
+	 * ask, and the ask is a cheap one. The tag is already changed, so a refusal
+	 * is said here alone and never as the change's own (#945).
+	 */
+	async function countAgain() {
+		try {
+			all = (await kamosu.listTags({})).tags;
+		} catch (error) {
+			if (!(error instanceof OperationError)) throw error;
+			refused = error.message;
+		}
+	}
+
 	async function toggle(tag: Tag) {
 		if (working !== null) return;
 		working = tag.id;
 		refused = null;
 		const carry = !on.has(tag.id);
+		const sayElsewhere = elsewhere();
 		try {
 			const answer = await kamosu.setRecipeTag({
 				branch_id: branchId,
@@ -136,13 +158,10 @@
 			});
 			on = new Set(answer.tags.map((held) => held.id));
 			onChanged(answer.tags);
-			// The count on every row moved, so the list is read again rather
-			// than patched here: one of these numbers being wrong is worse than
-			// the extra ask, and the ask is a cheap one.
-			all = (await kamosu.listTags({})).tags;
+			await countAgain();
 		} catch (error) {
 			if (!(error instanceof OperationError)) throw error;
-			refused = error.message;
+			if (!sayElsewhere(m.unsaid_tags, error.message)) refused = error.message;
 		} finally {
 			working = null;
 		}
@@ -158,6 +177,7 @@
 		if (working !== null) return;
 		// The page may go to another recipe while the word is made (#935).
 		const asked = branchId;
+		const sayElsewhere = elsewhere();
 		working = 'new';
 		refused = null;
 		try {
@@ -176,11 +196,11 @@
 			});
 			on = new Set(answer.tags.map((held) => held.id));
 			onChanged(answer.tags);
-			all = (await kamosu.listTags({})).tags;
+			await countAgain();
 			typed = '';
 		} catch (error) {
 			if (!(error instanceof OperationError)) throw error;
-			refused = error.message;
+			if (!sayElsewhere(m.unsaid_tags, error.message)) refused = error.message;
 		} finally {
 			working = null;
 		}

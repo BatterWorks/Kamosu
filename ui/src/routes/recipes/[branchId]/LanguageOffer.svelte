@@ -35,12 +35,15 @@
 	import Refusal from '#lib/Refusal.svelte';
 	import { useKamosu } from '#lib/kamosu.js';
 	import { OperationError } from '#lib/api/client.js';
+	import { refusedElsewhere } from '#lib/unsaid.svelte.js';
 	import { languageName, type BranchLanguage } from '#lib/language.js';
 	import NeedsServer from '#lib/offline/NeedsServer.svelte';
 	import NoticeCard from '#lib/NoticeCard.svelte';
 
 	interface Props {
 		branchId: string;
+		/** The recipe's title, which a refusal said on another page names it by (#945). */
+		title: string;
 		/** The Language the recipe carries — what it is filed as. */
 		filed: string;
 		/**
@@ -59,9 +62,10 @@
 		onSaid: (landed: { branch_id: string; language: string }) => void;
 	}
 
-	let { branchId, filed, offered, onSaid }: Props = $props();
+	let { branchId, title, filed, offered, onSaid }: Props = $props();
 
 	const kamosu = useKamosu();
+	const elsewhere = refusedElsewhere(() => ({ branchId, title }));
 
 	/**
 	 * Where the question has got to. `left` draws nothing at all — an offer
@@ -79,6 +83,7 @@
 	async function accept() {
 		if (answered === 'saying') return;
 		const asked = branchId;
+		const sayElsewhere = elsewhere();
 		answered = 'saying';
 		failed = null;
 		try {
@@ -93,8 +98,8 @@
 			onSaid({ branch_id: landed.branch_id, language: landed.language });
 		} catch (error) {
 			if (!(error instanceof OperationError)) throw error;
-			failed = error.message;
 			answered = 'asking';
+			if (!sayElsewhere(m.unsaid_language, error.message)) failed = error.message;
 		}
 	}
 </script>

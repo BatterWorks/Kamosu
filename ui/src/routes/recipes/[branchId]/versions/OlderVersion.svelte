@@ -202,7 +202,10 @@
 	 * the last is not about this one (#940).
 	 */
 	let visit = 0;
-	onDestroy(() => (visit += 1));
+	onDestroy(() => {
+		visit += 1;
+		marks.reset();
+	});
 	let opened: string | undefined;
 	$effect(() => {
 		const here = `${branchId}/${versionId}`;

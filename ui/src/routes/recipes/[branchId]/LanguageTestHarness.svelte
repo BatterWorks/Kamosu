@@ -42,11 +42,18 @@
 <Kamosu {client}>
 	<Language {language} {translation} {others} />
 	{#if offer}
-		<LanguageOffer branchId="b_1" filed={language} offered={offer} onSaid={said} />
+		<LanguageOffer
+			branchId="b_1"
+			title="Miso Soup"
+			filed={language}
+			offered={offer}
+			onSaid={said}
+		/>
 	{/if}
 	{#if sheet}
 		<LanguageSheet
 			branchId="b_1"
+			title="Miso Soup"
 			{language}
 			inAFamily={sheet.inAFamily}
 			taken={sheet.taken}

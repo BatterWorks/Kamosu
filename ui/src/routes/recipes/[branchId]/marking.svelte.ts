@@ -21,6 +21,7 @@ import { answeredByThePhone, OperationError } from '#lib/api/client.js';
 import type { DivergenceOutput, KamosuClient } from '#lib/api/catalogue.js';
 import { timeText } from '#lib/duration.js';
 import { cutToFit, longest } from '#lib/longest.js';
+import { saidInPassing, sayLater } from '#lib/unsaid.svelte.js';
 import {
 	choose,
 	draftVersion,
@@ -149,6 +150,8 @@ export function marking<Compared extends DivergenceOutput>(page: {
 	let written: string | undefined;
 	let saved = $state<'no' | 'yes' | 'failed'>('no');
 
+	/** A save refused, or stopped, as the cook goes (#945). */
+	const passing = saidInPassing();
 	/** What the page is on, counted: a save says nothing on the next one. */
 	let visit = 0;
 
@@ -326,12 +329,25 @@ export function marking<Compared extends DivergenceOutput>(page: {
 			const own = changeNote === prefilled ? undefined : changeNote;
 			const asked = visit;
 			const here = () => asked === visit;
+			/** On a card naming your recipe once the cook has gone, or if they go before reading it here (#945). */
+			const notSaved = (why: string) => {
+				const say = () =>
+					sayLater({
+						branchId: on.mine.branch_id,
+						title: m.unsaid_kept({ title: on.mine.content.title }),
+						why,
+					});
+				if (here()) passing.said(say);
+				else say();
+			};
 			busy = true;
 			saved = 'no';
+			passing.forget();
 			try {
 				const newer = await page.read(on);
 				if (answeredByThePhone(newer)) {
 					if (here()) saved = 'failed';
+					notSaved(m.divergence_save_failed());
 					return;
 				}
 				const found = chosen.map((choice) => ({ choice, at: find(newer, choice) }));
@@ -351,6 +367,7 @@ export function marking<Compared extends DivergenceOutput>(page: {
 					at.state === 'gone' ? [shortly({ ...choice, isStep: choice.kind === 'step' })] : [],
 				);
 				if (moved.length > 0 || gone.length > 0) {
+					notSaved(m.divergence_recipe_changed());
 					if (!here()) return;
 					// Chosen over what the page shows now, so the next save goes through.
 					choices = [...rows].flatMap(([key, what]) => choose(newer, key, what) ?? []);
@@ -380,11 +397,13 @@ export function marking<Compared extends DivergenceOutput>(page: {
 			} catch (error) {
 				if (!(error instanceof OperationError)) throw error;
 				if (here()) saved = 'failed';
+				notSaved(m.divergence_save_failed());
 			} finally {
 				if (here()) busy = false;
 			}
 		},
 		reset() {
+			passing.gone();
 			visit += 1;
 			saving = false;
 			busy = false;

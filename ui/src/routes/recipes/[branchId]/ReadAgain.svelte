@@ -28,6 +28,7 @@
 	import { useKamosu } from '#lib/kamosu.js';
 	import { useUpload } from '#lib/api/upload.js';
 	import { OperationError } from '#lib/api/client.js';
+	import { refusedElsewhere } from '#lib/unsaid.svelte.js';
 	import NeedsServer from '#lib/offline/NeedsServer.svelte';
 	import NoticeCard from '#lib/NoticeCard.svelte';
 	import { Online } from '#lib/offline/device.svelte.js';
@@ -36,15 +37,18 @@
 
 	interface Props {
 		branchId: string;
+		/** The recipe's title, which a refusal said on another page names it by (#945). */
+		title: string;
 		/** Moved when the recipe is read again from the server, to ask again too. */
 		asOf: number;
 		/** Said with the Job once one is asked for. */
 		asked: (jobId: string) => void;
 	}
 
-	let { branchId, asOf, asked }: Props = $props();
+	let { branchId, title, asOf, asked }: Props = $props();
 
 	const kamosu = useKamosu();
+	const elsewhere = refusedElsewhere(() => ({ branchId, title }));
 	const upload = useUpload();
 	const uid = $props.id();
 	const online = new Online();
@@ -153,6 +157,7 @@
 		// Photos take a while to upload, and the page may go to another recipe
 		// meanwhile, which they are not of (#935).
 		const asking = branchId;
+		const sayElsewhere = elsewhere();
 		sending = true;
 		said = undefined;
 		try {
@@ -164,7 +169,7 @@
 			if (branchId === asking) asked(answered.job_id);
 		} catch (error) {
 			if (!(error instanceof OperationError)) throw error;
-			said = error.message;
+			if (!sayElsewhere(m.unsaid_read_again, error.message)) said = error.message;
 		} finally {
 			sending = false;
 		}

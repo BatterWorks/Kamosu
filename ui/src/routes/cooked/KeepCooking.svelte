@@ -27,6 +27,7 @@
 	import { demoRefusalOr } from '#lib/demo.svelte.js';
 	import { useKamosu } from '#lib/kamosu.js';
 	import { OperationError } from '#lib/api/client.js';
+	import { refusedElsewhere } from '#lib/unsaid.svelte.js';
 	import type { ListAttemptsOutput, PromoteAsCookedOutput } from '#lib/api/catalogue.js';
 	import NeedsServer from '#lib/offline/NeedsServer.svelte';
 	import { copySaid } from '#lib/cookbook.js';
@@ -52,6 +53,10 @@
 	const keeping = $derived(entry.unkept ?? null);
 
 	const kamosu = useKamosu();
+	const elsewhere = refusedElsewhere(() => ({
+		branchId: keeping?.branch_id ?? entry.recipe.branch_id ?? '',
+		title: entry.recipe.title,
+	}));
 
 	let confirming = $state(false);
 	let saving = $state(false);
@@ -66,13 +71,15 @@
 	async function keep() {
 		if (!keeping) return;
 		saving = true;
+		const sayElsewhere = elsewhere();
 		failed = undefined;
 		try {
 			onKept(await kamosu.promoteAsCooked({ attempt_id: entry.id, branch_id: keeping.branch_id }));
 			confirming = false;
 		} catch (error) {
 			if (!(error instanceof OperationError)) throw error;
-			failed = demoRefusalOr(error, m.recipe_promote_failed());
+			const why = demoRefusalOr(error, m.recipe_promote_failed());
+			if (!sayElsewhere(m.unsaid_kept, why)) failed = why;
 		} finally {
 			saving = false;
 		}

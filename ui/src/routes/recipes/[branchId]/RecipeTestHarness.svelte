@@ -2,6 +2,9 @@
 	Test-only, for the same reason the Thread's harness exists: Recipe.svelte
 	takes `branchId` as a real prop so a test can drive it directly, which the
 	shared prop-less `renderScreen` helper cannot do.
+
+	The card that says what was refused once the cook has gone on (#945) is drawn
+	above it, as the layout draws it, and stays when the page is another one.
 -->
 <script lang="ts">
 	import type { KamosuClient } from '#lib/api/catalogue.js';
@@ -10,11 +13,13 @@
 	import type { Device } from '#lib/offline/device.svelte.js';
 	import type { Wanted } from '#lib/how-much.js';
 	import Kamosu from '#lib/shell/Kamosu.svelte';
+	import Unsaid from '#lib/Unsaid.svelte';
 	import Recipe from './Recipe.svelte';
 
 	interface Props {
 		client: KamosuClient;
-		branchId: string;
+		/** The recipe the page is on, or none for a page that is no recipe's. */
+		branchId: string | undefined;
 		device?: Pick<Device, 'installed' | 'apple'>;
 		files?: FileFetcher;
 		/** Where a file handed over again goes (#279). */
@@ -27,5 +32,8 @@
 </script>
 
 <Kamosu {client} {files} {upload}>
-	<Recipe {branchId} {device} {openAt} />
+	<Unsaid pathname={branchId === undefined ? '/recipes' : `/recipes/${branchId}`} />
+	{#if branchId !== undefined}
+		<Recipe {branchId} {device} {openAt} />
+	{/if}
 </Kamosu>

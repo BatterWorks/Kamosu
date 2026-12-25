@@ -24,6 +24,7 @@
 	import PlanPicker from '#lib/PlanPicker.svelte';
 	import { useKamosu } from '#lib/kamosu.js';
 	import { OperationError } from '#lib/api/client.js';
+	import { refusedElsewhere } from '#lib/unsaid.svelte.js';
 	import { planItFor } from '#lib/plan-where.js';
 	import type { Wanted, Written, YieldNouns } from '#lib/how-much.js';
 	import type { Where } from '#lib/plan-days.js';
@@ -52,6 +53,7 @@
 	let { branchId, title, written, nouns, onPlanned, onClose }: Props = $props();
 
 	const kamosu = useKamosu();
+	const elsewhere = refusedElsewhere(() => ({ branchId, title }));
 	const stillHere = stillOnThePage();
 	const uid = $props.id();
 
@@ -63,6 +65,7 @@
 	async function plan() {
 		if (!chosen || working) return;
 		working = true;
+		const sayElsewhere = elsewhere();
 		try {
 			const answer = await kamosu.planRecipe({
 				branch_id: branchId,
@@ -72,7 +75,7 @@
 			onPlanned(chosen, wanted, answer.planned_meal?.planned_meal_id ?? null, stillHere());
 		} catch (error: unknown) {
 			if (!(error instanceof OperationError)) throw error;
-			failed = true;
+			failed = !sayElsewhere(m.unsaid_planned, m.plan_write_failed());
 		} finally {
 			working = false;
 		}

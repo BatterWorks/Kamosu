@@ -36,6 +36,7 @@ import { forgetEverythingHeld } from './outbox';
 import { recipeGone, recipeUnkept } from './device.svelte';
 import { yoursAmong } from '#lib/cookbook.js';
 import { shelfAsk } from '#lib/search.svelte.js';
+import { forgetUnsaid } from '#lib/unsaid.svelte.js';
 
 /**
  * What one recipe costs the phone, measured on the dev library (2026-09-19,
@@ -886,6 +887,7 @@ export function signedOutHere(): void {
 		// Nothing kept, then nothing to forget.
 	}
 	void forgetEverythingHeld();
+	forgetUnsaid();
 }
 
 /**
@@ -905,7 +907,11 @@ export function sessionBegan(personId?: string): void {
 	} catch {
 		// Nothing kept, then nothing to forget.
 	}
-	if (!personId || before !== personId) void forgetEverythingHeld();
+	if (!personId || before !== personId) {
+		void forgetEverythingHeld();
+		// Nor are the words they wrote given to anybody else (#945).
+		forgetUnsaid();
+	}
 	sessions.began += 1;
 }
 

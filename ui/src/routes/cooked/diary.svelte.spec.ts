@@ -20,6 +20,9 @@ import { screen, fireEvent, within } from '@testing-library/svelte';
 import Cooked from './+page.svelte';
 import { keepingForTests, renderScreen } from '../../testing/render';
 import { MY_KITCHENS, PROMOTED, recipeAnswer } from '../../testing/recipes';
+import type { Answered } from '#lib/api/stand-in.js';
+import { goesOn, saidThere } from '../../testing/gone-on';
+import { heldBack } from '../../testing/held-back';
 import { carrying } from '../../testing/drops';
 import { m } from '#lib/paraglide/messages.js';
 import { refreshed } from '#lib/offline/device.svelte.js';
@@ -625,6 +628,22 @@ describe('putting a cooking’s picture on the recipe', () => {
 		expect(screen.queryByText('It is on the recipe now.')).not.toBeInTheDocument();
 	});
 
+	it('says a photo that was not put on it on the page the cook went on to (#945)', async () => {
+		const put = heldBack<Answered<'promote_attempt_photograph'>>();
+		await open({ promote_attempt_photograph: () => put.answer });
+		await fireEvent.click(
+			screen.getAllByRole('button', { name: 'Put this photo on the recipe' })[0],
+		);
+		const on = within(await sheet());
+		await fireEvent.click(await on.findByRole('button', { name: /The recipe's photo/ }));
+		await fireEvent.click(on.getByRole('button', { name: 'Use this photo' }));
+		goesOn();
+		put.release({ refuse: 'internal', message: 'The disk is full.' });
+		expect(await saidThere('The photo was not put on Miso Soup')).toHaveTextContent(
+			'The disk is full.',
+		);
+	});
+
 	it('offers nothing on a cooking with no photographs, the ordinary case', async () => {
 		await open({ list_attempts: { attempts: [entry()] } });
 		expect(screen.queryByText('Tap a photo to put it on the recipe.')).not.toBeInTheDocument();
@@ -987,6 +1006,22 @@ describe('keeping a tweaked cooking as a Version, from the diary (#210)', () => 
 
 		expect(await screen.findByRole('alert')).toHaveTextContent(/could not keep it/i);
 		expect(screen.getByRole('button', { name: 'Save as a new Version' })).toBeInTheDocument();
+	});
+
+	it('says it on the page the cook went on to, naming the recipe (#945)', async () => {
+		const kept = heldBack<Answered<'promote_as_cooked'>>();
+		const { kamosu } = await openTweaked({ promote_as_cooked: () => kept.answer });
+		await fireEvent.click(screen.getByRole('button', { name: 'Keep it as a new Version' }));
+		await fireEvent.click(screen.getByRole('button', { name: 'Save as a new Version' }));
+		await vi.waitFor(() =>
+			expect(kamosu.calls.some((call) => call.operation === 'promote_as_cooked')).toBe(true),
+		);
+
+		goesOn();
+		kept.release({ refuse: 'not_found' });
+		expect(await saidThere('Your changes were not kept in Chicken Katsu Curry')).toHaveTextContent(
+			/could not keep it/i,
+		);
 	});
 
 	it("says a Demo's refusal in the Demo's words, with the way to installing (#407)", async () => {

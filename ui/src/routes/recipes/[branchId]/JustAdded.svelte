@@ -13,6 +13,7 @@
 	import { m } from '#lib/paraglide/messages.js';
 	import { useKamosu } from '#lib/kamosu.js';
 	import { OperationError } from '#lib/api/client.js';
+	import { refusedElsewhere } from '#lib/unsaid.svelte.js';
 	import NoticeCard from '#lib/NoticeCard.svelte';
 	import Refusal from '#lib/Refusal.svelte';
 	import { noteTakenOut, takeAdded } from '#lib/adding/added.js';
@@ -31,6 +32,7 @@
 	let { branchId, title, mayLeave }: Props = $props();
 
 	const kamosu = useKamosu();
+	const elsewhere = refusedElsewhere(() => ({ branchId, title }));
 
 	/** Read once, as the page opens: the note is for this one visit. */
 	const added = untrack(() => takeAdded(branchId));
@@ -39,6 +41,7 @@
 
 	async function undo() {
 		const asked = branchId;
+		const sayElsewhere = elsewhere();
 		undoing = true;
 		refused = undefined;
 		try {
@@ -50,8 +53,8 @@
 			await goto('/recipes', { replace: true });
 		} catch (error) {
 			if (!(error instanceof OperationError)) throw error;
-			refused = error.message;
 			undoing = false;
+			if (!sayElsewhere(m.unsaid_deleted, error.message)) refused = error.message;
 		}
 	}
 </script>

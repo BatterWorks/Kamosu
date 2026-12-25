@@ -111,7 +111,7 @@
 	recipe?". Those are not questions to answer in the same glance.
 -->
 <script lang="ts">
-	import { tick, untrack } from 'svelte';
+	import { onDestroy, tick, untrack } from 'svelte';
 	import { SvelteSet } from 'svelte/reactivity';
 	import { cutToFit, longest } from '#lib/longest.js';
 	import Refusal from '#lib/Refusal.svelte';
@@ -127,7 +127,6 @@
 		GetRecipeOutput,
 		ReadPastedRecipeOutput,
 	} from '#lib/api/catalogue.js';
-	import type { Nutrition } from './divergence';
 	import { languageName, type WrittenLanguage } from '#lib/language.js';
 	import { hostOf } from '#lib/source.js';
 	import { copySaid, type Whose } from '#lib/cookbook.js';
@@ -139,11 +138,13 @@
 	import ComponentPicker, { type NamedRecipe } from './ComponentPicker.svelte';
 	import StepUsesSheet from './StepUsesSheet.svelte';
 	import ChangedMeanwhile from './ChangedMeanwhile.svelte';
-	import { leaving, type Change, type DraftLine } from './meanwhile';
+	import { leaving, type DraftLine } from './meanwhile';
+	import type { ChangedUnder, HeldDraft, Line, OpenedOn, Step, Written } from './held-draft';
 	import PasteCheck from '#lib/PasteCheck.svelte';
 	import { drafted as splitPaste, readPasted } from '#lib/pasted.svelte.js';
 	import { joined, split } from '#lib/duration.js';
 	import { stillOnThePage } from './still-here';
+	import { saidInPassing, sayLater, saySavedInPart, whileEditing } from '#lib/unsaid.svelte.js';
 
 	type Content = GetRecipeOutput['versions'][number]['content'];
 	type Cooking = GetRecipeOutput['versions'][number]['cooking'];
@@ -194,6 +195,12 @@
 		 * own words because replacing them in place is what translating is.
 		 */
 		translatingInto?: WrittenLanguage;
+		/**
+		 * What was written here before, given back after its save was refused
+		 * with the cook gone (#945). The rest of these are then what that screen
+		 * was opened on.
+		 */
+		held?: HeldDraft;
 		/** Whether this is the newer recipe, opened in a dropped draft's place (#852). */
 		again?: boolean;
 		onCancel: () => void;
@@ -238,6 +245,8 @@
 		onSaved: (
 			landed: {
 				branch_id: string;
+				/** What the recipe is called now. */
+				title: string;
 				version_id: string;
 				collapsed: boolean;
 				copied: boolean;
@@ -260,6 +269,7 @@
 		components = [],
 		cooking,
 		translatingInto,
+		held,
 		again = false,
 		onCancel,
 		onStartAgain,
@@ -280,6 +290,17 @@
 	 */
 	const draftOf = untrack(() => branchId);
 
+	/** All this opened on, for a save refused once the cook has gone (#945). */
+	const openedOn: OpenedOn = untrack(() => ({
+		lineageId,
+		whose,
+		baseVersionId,
+		content,
+		components,
+		cooking,
+		translatingInto,
+	}));
+
 	/** The words each list was seeded with, by place (#852). */
 	const seededWith = untrack(() => ({
 		ingredients: content.ingredients.map((line) => line.text),
@@ -291,74 +312,91 @@
 
 	const kamosu = useKamosu();
 	const stillHere = stillOnThePage();
+	const passing = saidInPassing();
+	onDestroy(passing.gone);
 	const sendPhotograph = usePhotograph();
 	const uid = $props.id();
 	/** Ties the Cook box to the line beneath the strip that says what goes in it (#118). */
 	const cookHintId = `${uid}-cook-hint`;
 
-	/**
-	 * A row carries an id of its own because the list is keyed by it. Keying by
-	 * index would move focus to a different row the moment anything above the
-	 * caret is inserted, removed or moved, which on a twenty-one line list is
-	 * the difference between typing and fighting.
-	 */
-	let nextId = 0;
+	let nextId = untrack(() =>
+		held ? Math.max(0, ...[...held.written.lines, ...held.written.steps].map((row) => row.id)) : 0,
+	);
+	/** Every row has an id of its own, which its list is keyed by (`held-draft.ts`). */
 	const id = () => (nextId += 1);
-
-	interface Line {
-		id: number;
-		kind: 'ingredient' | 'section';
-		text: string;
-		/** The Recipe this line names, where it names one (#87, ADR 0008). */
-		namedRecipe: NamedRecipe | null;
-		/** Where the line sat in the recipe as it stands, or nothing for a new one. */
-		from: number | null;
-	}
-	interface Step {
-		id: number;
-		kind: 'step' | 'section';
-		text: string;
-		photo: string | null;
-		/** Where the Step sat in the recipe as it stands, or nothing for a new one. */
-		from: number | null;
-		/**
-		 * The lines a cook ticked for it in this edit (#456), by row id, or
-		 * `reading` where they put Kamosu's reading back. Nothing where the
-		 * sheet was never used, which is nearly always.
-		 */
-		ticked: number[] | 'reading' | null;
-	}
 
 	// ---- the draft ------------------------------------------------------
 
 	/**
-	 * Seeded ONCE from the recipe as it stood when this opened. Deliberately
-	 * not derived from the prop: a re-read landing mid-sentence must not
-	 * overwrite what somebody is halfway through typing.
+	 * Which lines already name a Recipe, by index into the written list. Read
+	 * off the Components the Core unfolded rather than off the Readings,
+	 * because the Component is the one that carries the title.
 	 */
-	// svelte-ignore state_referenced_locally
-	let title = $state(content.title);
-	// svelte-ignore state_referenced_locally
-	let mainPhoto = $state<string | null>(content.main_photo);
+	const namedAtOpening = new Map<number, NamedRecipe>(
+		openedOn.components
+			.filter((component) => component.path.length === 1)
+			.map((component) => [
+				component.path[0] as number,
+				{ lineageId: component.lineage_id, title: component.title },
+			]),
+	);
+
+	/** The recipe as this screen writes it, before anything is typed. */
+	const asItStands = (from: Content): Written => ({
+		title: from.title,
+		mainPhoto: from.main_photo,
+		prep: split(from.prep_time_minutes),
+		cook: split(from.cook_time_minutes),
+		yieldAmount: from.yield?.amount ?? '',
+		yieldNoun: from.yield?.noun ?? '',
+		note: from.note ?? '',
+		sourceText: from.source?.text ?? '',
+		sourceLink: from.source?.link ?? '',
+		calories: from.nutrition === null ? '' : String(from.nutrition.calories),
+		basis: from.nutrition?.basis ?? 'per_serving',
+		lines: from.ingredients.map((item, index) => ({
+			id: id(),
+			kind: item.kind,
+			text: item.text,
+			namedRecipe: namedAtOpening.get(index) ?? null,
+			from: index,
+		})),
+		steps: from.steps.map((item, index) => ({
+			id: id(),
+			kind: item.kind,
+			text: item.text,
+			photo: item.photo ?? null,
+			from: index,
+			ticked: null,
+		})),
+		versionName: '',
+		changeNote: '',
+		beside: false,
+		variationName: '',
+	});
+
+	/**
+	 * Seeded ONCE, from the recipe as it stood when this opened or from the words
+	 * a refused save gives back. Deliberately not derived from the prop: a
+	 * re-read landing mid-sentence must not overwrite what somebody is halfway
+	 * through typing.
+	 */
+	const seed = untrack(() => held?.written ?? asItStands(openedOn.content));
+
+	let title = $state(seed.title);
+	let mainPhoto = $state(seed.mainPhoto);
 	/**
 	 * Each time is two boxes, hours and minutes (#175): a 9-hour prove is `9`
 	 * in the hours box, and nobody works out that it is 540 minutes. What is
 	 * saved is still whole minutes, joined on the way out.
 	 */
-	// svelte-ignore state_referenced_locally
-	const prep = $state(split(content.prep_time_minutes));
-	// svelte-ignore state_referenced_locally
-	const cook = $state(split(content.cook_time_minutes));
-	// svelte-ignore state_referenced_locally
-	let yieldAmount = $state(content.yield?.amount ?? '');
-	// svelte-ignore state_referenced_locally
-	let yieldNoun = $state(content.yield?.noun ?? '');
-	// svelte-ignore state_referenced_locally
-	let note = $state(content.note ?? '');
-	// svelte-ignore state_referenced_locally
-	let sourceText = $state(content.source?.text ?? '');
-	// svelte-ignore state_referenced_locally
-	let sourceLink = $state(content.source?.link ?? '');
+	const prep = $state({ ...seed.prep });
+	const cook = $state({ ...seed.cook });
+	let yieldAmount = $state(seed.yieldAmount);
+	let yieldNoun = $state(seed.yieldNoun);
+	let note = $state(seed.note);
+	let sourceText = $state(seed.sourceText);
+	let sourceLink = $state(seed.sourceLink);
 	/**
 	 * The Nutrition figure, typed at the foot of the Ingredients — where #84
 	 * put it for reading, so writing it is in the same place. The basis is
@@ -369,49 +407,14 @@
 	 * An empty number means the recipe has no figure, whatever the basis says.
 	 * Most recipes have none, so that is the ordinary path rather than the edge.
 	 *
-	 * The `per_serving` below is the control's opening position on a recipe
-	 * that carries no figure at all, not a guess about one that does: where
-	 * there IS a figure its own basis is read off it.
+	 * The `per_serving` it opens at is the control's opening position on a
+	 * recipe that carries no figure at all, not a guess about one that does:
+	 * where there IS a figure its own basis is read off it.
 	 */
-	// svelte-ignore state_referenced_locally
-	let calories = $state(content.nutrition === null ? '' : String(content.nutrition.calories));
-	// svelte-ignore state_referenced_locally
-	let basis = $state<Nutrition['basis']>(content.nutrition?.basis ?? 'per_serving');
-	/**
-	 * Which lines already name a Recipe, by index into the written list. Read
-	 * off the Components the Core unfolded rather than off the Readings,
-	 * because the Component is the one that carries the title.
-	 */
-	// svelte-ignore state_referenced_locally
-	const namedAtOpening = new Map<number, NamedRecipe>(
-		components
-			.filter((component) => component.path.length === 1)
-			.map((component) => [
-				component.path[0] as number,
-				{ lineageId: component.lineage_id, title: component.title },
-			]),
-	);
-	// svelte-ignore state_referenced_locally
-	let lines = $state<Line[]>(
-		content.ingredients.map((item, index) => ({
-			id: id(),
-			kind: item.kind,
-			text: item.text,
-			namedRecipe: namedAtOpening.get(index) ?? null,
-			from: index,
-		})),
-	);
-	// svelte-ignore state_referenced_locally
-	let steps = $state<Step[]>(
-		content.steps.map((item, index) => ({
-			id: id(),
-			kind: item.kind,
-			text: item.text,
-			photo: item.photo ?? null,
-			from: index,
-			ticked: null,
-		})),
-	);
+	let calories = $state(seed.calories);
+	let basis = $state(seed.basis);
+	let lines = $state(seed.lines);
+	let steps = $state(seed.steps);
 
 	/**
 	 * The row last written in, so *Add a line* and *Add a heading* put the new
@@ -443,9 +446,9 @@
 	let saving = $state(false);
 	/** How the draft is drawn while it cannot be written on, once the sheet is put away (#959). */
 	const faded = $derived(saving && !asking ? 'opacity-55' : '');
-	let failed = $state<string | undefined>(undefined);
-	let versionName = $state('');
-	let changeNote = $state('');
+	let failed = $state(untrack(() => held?.refused));
+	let versionName = $state(seed.versionName);
+	let changeNote = $state(seed.changeNote);
 
 	// ---- pasting a whole recipe (#94) -----------------------------------
 	//
@@ -561,8 +564,12 @@
 	 * that already asks what a save is, never on a recipe that is not yours,
 	 * where every save starts one of your own anyway.
 	 */
-	let beside = $state(false);
-	let variationName = $state('');
+	let beside = $state(seed.beside);
+	let variationName = $state(seed.variationName);
+	/** Started by a save whose words were then refused: trying again starts no second one. */
+	let variationStarted = $state.raw(seed.variationStarted);
+	/** A variation given back keeps its name the first time the sheet asks (#945). */
+	let givenBack = untrack(() => held?.written);
 
 	/**
 	 * The sheet states the outcome before the save, so every save opens it. What
@@ -574,8 +581,9 @@
 		pasteOpen = false;
 		picking = null;
 		choosingFor = null;
-		beside = false;
-		variationName = '';
+		beside = givenBack?.beside ?? false;
+		variationName = givenBack?.variationName ?? '';
+		givenBack = undefined;
 		asking = true;
 	}
 
@@ -1310,9 +1318,7 @@
 	 * What changed on the recipe since this screen opened (#852), while the
 	 * cook is asked which of the two to keep. Nothing where nothing did.
 	 */
-	let meanwhile = $state<{ since: ChangedSinceOutput; changes: Change[] } | undefined>(undefined);
-	/** The reader, whose own save the question says "you" of. */
-	let me = $state<string | undefined>(undefined);
+	let meanwhile = $state.raw<ChangedUnder | undefined>(untrack(() => held?.meanwhile));
 	/** The newest Version the cook was shown, and chose to save their own over. */
 	let overruled: string | undefined;
 
@@ -1346,11 +1352,11 @@
 			steps: draftLines(since, 'steps', steps),
 		});
 		if (changes.length === 0) return false;
-		me = await kamosu.getPerson().then(
+		const me = await kamosu.getPerson().then(
 			(person) => person.person_id,
 			() => undefined,
 		);
-		meanwhile = { since, changes };
+		meanwhile = { since, changes, me };
 		return true;
 	}
 
@@ -1398,9 +1404,11 @@
 		endDrag();
 		saving = true;
 		failed = undefined;
+		passing.forget();
 		try {
 			if (await movedOn()) {
 				saving = false;
+				keepWhereLeft({ meanwhile });
 				return;
 			}
 			if (beside) {
@@ -1451,10 +1459,14 @@
 			const stepped = corrected ? await stepUsesSent(answered.branch_id, landed) : true;
 			asking = false;
 			saving = false;
-			if (branchId !== draftOf) return;
+			if (branchId !== draftOf) {
+				saySavedInPart({ branch_id: answered.branch_id, title: title.trim(), named, stepped });
+				return;
+			}
 			onSaved(
 				{
 					branch_id: answered.branch_id,
+					title: title.trim(),
 					version_id: landed,
 					collapsed: answered.collapsed,
 					copied: answered.copied,
@@ -1472,8 +1484,60 @@
 			failed = error.message;
 			asking = false;
 			meanwhile = undefined;
+			keepWhereLeft({ refused: error.message });
 		}
 	}
+
+	// A card over this screen would lead away from words not saved yet.
+	$effect(whileEditing);
+
+	/**
+	 * Nothing was saved and the cook has left this screen (#945): it is said on
+	 * the page they are on, which can open this one again as it was.
+	 */
+	/** Cancelled, a refusal said here included: it was read. */
+	function letGo() {
+		passing.forget();
+		onCancel();
+	}
+
+	/** On the card now where the cook has left, and else only if this screen goes unread. */
+	function keepWhereLeft(why: Pick<HeldDraft, 'refused' | 'meanwhile'>) {
+		if (stillHere()) passing.said(() => keepForLater(why));
+		else keepForLater(why);
+	}
+
+	function keepForLater(why: Pick<HeldDraft, 'refused' | 'meanwhile'>) {
+		sayLater({
+			branchId: draftOf,
+			title: m.unsaid_saved({ title: openedOn.content.title }),
+			why: why.refused ?? m.unsaid_changed_meanwhile(),
+			draft: { openedOn, written: written(), ...why },
+		});
+	}
+
+	/** Everything written here, as it stands. */
+	const written = (): Written =>
+		$state.snapshot({
+			title,
+			mainPhoto,
+			prep,
+			cook,
+			yieldAmount,
+			yieldNoun,
+			note,
+			sourceText,
+			sourceLink,
+			calories,
+			basis,
+			lines,
+			steps,
+			versionName,
+			changeNote,
+			beside,
+			variationName,
+			variationStarted,
+		});
 
 	/**
 	 * **Start a variation, and put what was written on it** (#131). The
@@ -1484,36 +1548,48 @@
 	 */
 	async function startVariation() {
 		const name = variationName.trim();
-		const started = await kamosu.startVariation({ branch_id: draftOf, name });
+		if (variationStarted?.name !== name) {
+			const fresh = await kamosu.startVariation({ branch_id: draftOf, name });
+			variationStarted = {
+				branchId: fresh.branch_id,
+				name,
+				headVersionId: fresh.head_version_id,
+			};
+		}
+		const started = variationStarted;
 		// Saved whether or not anything changed: the Core mints nothing for
 		// content its head already holds, so an unchanged draft costs nothing.
-		const saved = await kamosu.saveRecipeVersion({ ...drafted(), branch_id: started.branch_id });
+		const saved = await kamosu.saveRecipeVersion({ ...drafted(), branch_id: started.branchId });
 		// The note follows only where the draft made a Version for it to
 		// describe (#165). The variation's head is the recipe's own Version,
 		// which the note does not describe and the Core would refuse it on; an
 		// unchanged variation is the recipe again, and its name says why.
-		if (changeNote.trim() !== '' && saved.version_id !== started.head_version_id) {
+		if (changeNote.trim() !== '' && saved.version_id !== started.headVersionId) {
 			await kamosu.saveRecipeVersion({
 				...drafted(),
-				branch_id: started.branch_id,
+				branch_id: started.branchId,
 				change_note: changeNote.trim(),
 			});
 		}
 		let named = true;
 		try {
-			await attachNamedRecipes(started.branch_id);
+			await attachNamedRecipes(started.branchId);
 		} catch (error) {
 			if (!(error instanceof OperationError)) throw error;
 			named = false;
 		}
 		const corrected = ticksOwed();
-		const stepped = corrected ? await stepUsesSent(started.branch_id, saved.version_id) : true;
+		const stepped = corrected ? await stepUsesSent(started.branchId, saved.version_id) : true;
 		asking = false;
 		saving = false;
-		if (branchId !== draftOf) return;
+		if (branchId !== draftOf) {
+			saySavedInPart({ branch_id: started.branchId, title: title.trim(), named, stepped });
+			return;
+		}
 		onSaved(
 			{
-				branch_id: started.branch_id,
+				branch_id: started.branchId,
+				title: title.trim(),
 				version_id: saved.version_id,
 				collapsed: false,
 				copied: true,
@@ -1599,7 +1675,7 @@
 		over it would be the beginning of the second screen A refused.
 	-->
 	<div class="flex items-center gap-2 border-b border-rule px-gutter py-2">
-		<button type="button" class="text-body text-ink-2" onclick={onCancel}>
+		<button type="button" class="text-body text-ink-2" onclick={letGo}>
 			{m.write_cancel()}
 		</button>
 		<!--
@@ -2388,11 +2464,12 @@
 	<ChangedMeanwhile
 		since={meanwhile.since}
 		changes={meanwhile.changes}
-		{me}
+		me={meanwhile.me}
 		making={forking ? 'copy' : beside ? 'variation' : 'version'}
 		{saving}
 		onKeep={keepMine}
 		onStartAgain={() => {
+			passing.forget();
 			if (meanwhile) onStartAgain(meanwhile.since);
 		}}
 		onBack={() => {

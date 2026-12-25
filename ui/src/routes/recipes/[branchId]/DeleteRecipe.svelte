@@ -29,6 +29,7 @@
 	import { m } from '#lib/paraglide/messages.js';
 	import { useKamosu } from '#lib/kamosu.js';
 	import { OperationError } from '#lib/api/client.js';
+	import { refusedElsewhere } from '#lib/unsaid.svelte.js';
 	import Confirm from '#lib/Confirm.svelte';
 
 	interface Props {
@@ -47,6 +48,7 @@
 	let { branchId, title, cookings, mayLeave }: Props = $props();
 
 	const kamosu = useKamosu();
+	const elsewhere = refusedElsewhere(() => ({ branchId, title }));
 
 	/** The confirmation is open. */
 	let confirming = $state(false);
@@ -100,6 +102,7 @@
 	 */
 	async function deleteRecipe() {
 		const asked = branchId;
+		const sayElsewhere = elsewhere();
 		deleting = true;
 		failed = undefined;
 		try {
@@ -110,7 +113,7 @@
 			await goto('/recipes', { replace: true });
 		} catch (error: unknown) {
 			if (!(error instanceof OperationError)) throw error;
-			failed = error.message;
+			if (!sayElsewhere(m.unsaid_deleted, error.message)) failed = error.message;
 		} finally {
 			deleting = false;
 		}

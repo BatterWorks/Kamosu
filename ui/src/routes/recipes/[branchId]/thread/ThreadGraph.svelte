@@ -29,6 +29,7 @@
 	import { ratingVerdict } from '#lib/rating.js';
 	import { isUnknown, languageName } from '#lib/language.js';
 	import { OperationError } from '#lib/api/client.js';
+	import { refusedElsewhere } from '#lib/unsaid.svelte.js';
 	import { useKamosu } from '#lib/kamosu.js';
 	import { branchLabel, yoursAmong } from '#lib/cookbook.js';
 	import {
@@ -77,6 +78,7 @@
 	}: Props = $props();
 
 	const kamosu = useKamosu();
+	const elsewhere = refusedElsewhere(() => ({ branchId, title: thread.title }));
 
 	const branches = $derived(new Map(thread.branches.map((branch) => [branch.branch_id, branch])));
 	/** Your own version, which the switch labels *your Cookbook* (#136). */
@@ -308,6 +310,7 @@
 	 */
 	async function rename(row: VersionRow, name: string | null) {
 		saving = true;
+		const sayElsewhere = elsewhere();
 		renameError = undefined;
 		try {
 			for (const { branch_id, sequence } of row.occurrences) {
@@ -317,7 +320,8 @@
 			lastRename = { key: row.key, cleared: !name?.trim() };
 		} catch (error) {
 			if (!(error instanceof OperationError)) throw error;
-			renameError = demoRefusalOr(error, m.thread_rename_failed());
+			const why = demoRefusalOr(error, m.thread_rename_failed());
+			if (!sayElsewhere(m.unsaid_renamed, why)) renameError = why;
 		} finally {
 			saving = false;
 		}

@@ -43,6 +43,7 @@
 	import { m } from '#lib/paraglide/messages.js';
 	import { useKamosu } from '#lib/kamosu.js';
 	import { OperationError } from '#lib/api/client.js';
+	import { refusedElsewhere } from '#lib/unsaid.svelte.js';
 	import type { GetRecipeOutput, PromoteAttemptPhotographOutput } from '#lib/api/catalogue.js';
 	import AttemptPhoto from '#lib/offline/AttemptPhoto.svelte';
 	import NeedsServer from '#lib/offline/NeedsServer.svelte';
@@ -92,6 +93,7 @@
 	});
 
 	const content = $derived(recipe?.versions.at(-1)?.content);
+	const elsewhere = refusedElsewhere(() => ({ branchId, title: content?.title }));
 
 	/**
 	 * A Version, or a Copy in the cook's own Cookbook, by the writing screen's
@@ -113,6 +115,7 @@
 		const from = pictures.find((picture) => picture.photograph === chosen);
 		if (!from || target === undefined) return;
 		working = true;
+		const sayElsewhere = elsewhere();
 		refused = undefined;
 		try {
 			const landed = await kamosu.promoteAttemptPhotograph({
@@ -124,7 +127,7 @@
 			onPromoted(landed);
 		} catch (error) {
 			if (!(error instanceof OperationError)) throw error;
-			refused = error.message;
+			if (!sayElsewhere(m.unsaid_photo, error.message)) refused = error.message;
 		} finally {
 			working = false;
 		}

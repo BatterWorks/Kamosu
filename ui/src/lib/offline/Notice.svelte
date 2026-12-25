@@ -14,6 +14,8 @@
 		act: () => void;
 		/** The one to reach for, drawn in indigo. */
 		primary?: boolean;
+		/** An act that loses something, in beni (U11). */
+		loses?: boolean;
 	}
 
 	interface Props {
@@ -45,7 +47,9 @@
 				<button
 					type="button"
 					onclick={action.act}
-					class="flex-1 wide:max-w-[240px] {action.primary ? 'main-button' : 'second-button'}"
+					class="flex-1 wide:max-w-[240px] {action.primary
+						? 'main-button'
+						: 'second-button'} {action.loses ? 'loses' : ''}"
 				>
 					{action.label}
 				</button>

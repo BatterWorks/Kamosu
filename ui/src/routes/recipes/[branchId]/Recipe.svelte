@@ -199,6 +199,13 @@
 	import Writing from './Writing.svelte';
 	import { aSheetIsOpen } from '#lib/SheetFrame.svelte';
 	import { stillOnThePage } from './still-here';
+	import type { HeldDraft, OpenedOn } from './held-draft';
+	import {
+		refusedElsewhere,
+		saidInPassing,
+		saySavedInPart,
+		takeDraft,
+	} from '#lib/unsaid.svelte.js';
 	import Promotion from './Promotion.svelte';
 	import Tags from './Tags.svelte';
 	import RelatedRecipes from './RelatedRecipes.svelte';
@@ -455,8 +462,11 @@
 	 * copy, which is the older one.
 	 */
 	let startedAgain = $state.raw<ChangedSinceOutput | undefined>(undefined);
+	/** What a refused save gives back, once the cook asks for it (#945). */
+	let heldDraft = $state.raw<HeldDraft | undefined>(undefined);
 	function startAgain(since: ChangedSinceOutput) {
 		pastedDraft = undefined;
+		heldDraft = undefined;
 		startedAgain = since;
 		window.scrollTo(0, 0);
 		// The page behind is the older recipe too, and Cancel goes back to it.
@@ -468,6 +478,7 @@
 		if (startedAgain) reread += 1;
 		startedAgain = undefined;
 		pastedDraft = undefined;
+		heldDraft = undefined;
 		translatingInto = undefined;
 	}
 	$effect(() => {
@@ -506,6 +517,9 @@
 	// comes after that is for the next one.
 	onDestroy(() => {
 		if (copiedAwayFrom === saidFor && !writing) copiedAwayFrom = undefined;
+		// A save of another version's lines still on its way is over for this page (#945).
+		divergent.reset();
+		passing.gone();
 	});
 
 	/**
@@ -606,6 +620,10 @@
 	}
 
 	const pageHere = stillOnThePage();
+	/** What a save said here that did not all follow it. */
+	const passing = saidInPassing();
+	/** For a line corrected here: this page goes on standing when its box is closed. */
+	const lineElsewhere = refusedElsewhere(() => ({ branchId, title: content?.title }));
 	/** Whether the cook is on this page, and not on its edit screen or another one. */
 	const onThisPage = () => pageHere() && !writing;
 	/**
@@ -872,6 +890,7 @@
 				// it, onto a page that has nothing to compare (#131).
 				divergence = undefined;
 				divergent.reset();
+				passing.gone();
 				choosingHowMuch = false;
 				howMuchFailed = undefined;
 				// A sheet asked for on the last recipe would act on this one (#935).
@@ -1051,6 +1070,66 @@
 	const tabTitle = $derived(readHere || failedFor === undefined ? content?.title : undefined);
 	/** The Yield's noun for one and for many, for the head the page reads (#705). */
 	const yieldNouns = $derived(recipe?.versions.at(-1)?.yield_nouns);
+
+	/**
+	 * What the edit screen opens on while the page is being written on, and
+	 * nothing while it is read. Words given back need no read of the recipe:
+	 * they come with the recipe they were written on (#945).
+	 */
+	const editing = $derived.by((): OpenedOn | undefined => {
+		if (!writing) return undefined;
+		if (heldDraft)
+			return {
+				...heldDraft.openedOn,
+				whose: readHere && recipe ? recipe : heldDraft.openedOn.whose,
+			};
+		if (!readHere || !recipe || !content) return undefined;
+		const head = recipe.versions.at(-1);
+		const opensOn = { lineageId: recipe.lineage_id, whose: recipe, translatingInto };
+		if (startedAgain) {
+			const { mine, cooking } = startedAgain;
+			return {
+				...opensOn,
+				baseVersionId: mine.head_version_id,
+				content: mine.content,
+				components: mine.components,
+				cooking,
+			};
+		}
+		const onScreen = {
+			...opensOn,
+			baseVersionId: here?.head_version_id ?? recipe.head_version_id,
+			components: here?.components ?? head?.components ?? [],
+		};
+		if (pastedDraft)
+			return {
+				...onScreen,
+				content: {
+					...content,
+					title: pastedDraft.title ?? content.title,
+					note: pastedDraft.note ?? content.note,
+					source: pastedDraft.source ?? content.source,
+					ingredients: pastedDraft.ingredients,
+					steps: pastedDraft.steps.map((step) => ({ ...step, photo: null })),
+				},
+				cooking: undefined,
+			};
+		return {
+			...onScreen,
+			content,
+			cooking: here && here.head_version_id !== recipe.head_version_id ? undefined : head?.cooking,
+		};
+	});
+
+	// After the effect that closes the last recipe's edit screen, so these words
+	// are not dropped with it.
+	$effect(() => {
+		if (writing) return;
+		const draft = takeDraft(branchId);
+		if (!draft) return;
+		heldDraft = draft;
+		writing = true;
+	});
 
 	// ---- an agent's Job on it (#277) --------------------------------------
 	//
@@ -1290,43 +1369,24 @@
 	the rejected option wearing the chosen one's name. `Writing.svelte` holds
 	why the shape is what it is.
 -->
-{#if writing && readHere && recipe && content}
-	{#key startedAgain}
+{#if editing}
+	{#key startedAgain ?? heldDraft}
 		<Writing
 			{branchId}
-			lineageId={recipe.lineage_id}
-			whose={recipe}
-			baseVersionId={startedAgain?.mine.head_version_id ??
-				here?.head_version_id ??
-				recipe.head_version_id}
-			content={startedAgain
-				? startedAgain.mine.content
-				: pastedDraft
-					? {
-							...content,
-							title: pastedDraft.title ?? content.title,
-							note: pastedDraft.note ?? content.note,
-							source: pastedDraft.source ?? content.source,
-							ingredients: pastedDraft.ingredients,
-							steps: pastedDraft.steps.map((step) => ({ ...step, photo: null })),
-						}
-					: content}
-			components={startedAgain?.mine.components ??
-				here?.components ??
-				recipe.versions.at(-1)?.components ??
-				[]}
-			cooking={startedAgain
-				? startedAgain.cooking
-				: pastedDraft || (here && here.head_version_id !== recipe.head_version_id)
-					? undefined
-					: recipe.versions.at(-1)?.cooking}
-			{translatingInto}
+			{...editing}
+			held={heldDraft}
 			again={startedAgain !== undefined}
 			onStartAgain={startAgain}
 			onCancel={closeWriting}
 			onSaved={(landed, stillHere) => {
 				// Closed already, another edit may be open in its place (#946).
 				if (stillHere) closeWriting();
+				// This page is gone too, and says nothing any more (#945). Nor does it
+				// of a translation, which opens as a recipe of its own.
+				const onItsOwn = landed.branch_id !== branchId && !landed.copied;
+				if (!pageHere() || onItsOwn) saySavedInPart(landed);
+				// A Copy's own page says it.
+				else if (landed.branch_id === branchId) passing.said(() => saySavedInPart(landed));
 				afterSave(landed, stillHere);
 			}}
 		/>
@@ -1448,6 +1508,7 @@
 					<AgentWork
 						{jobId}
 						mine={agentJob.yours}
+						recipe={{ branchId, title: content.title }}
 						ended={(status, readingAgain, at, matched) =>
 							agentEnded(jobId, status, readingAgain, at, matched)}
 					/>
@@ -1557,6 +1618,7 @@
 			{#if recipe && readHere && offeredLanguage}
 				<LanguageOffer
 					{branchId}
+					title={content.title}
 					filed={recipe.language}
 					offered={offeredLanguage}
 					onSaid={(landed) => void followCopy(landed.branch_id, nothingOpen())}
@@ -1627,6 +1689,7 @@
 								reading={fixes.readingAt(at)}
 								onDone={corrected}
 								onCancel={fixes.close}
+								elsewhere={lineElsewhere}
 							/>
 						{/if}
 						{@render refused(fixes.refusedOn(at))}
@@ -1817,6 +1880,7 @@
 														reading={fixes.readingAt(own.index)}
 														onDone={corrected}
 														onCancel={fixes.close}
+														elsewhere={lineElsewhere}
 													/>
 												</li>
 											{:else if own && fixes.refusedOn(own.index)}
@@ -2001,9 +2065,17 @@
 					<!-- Made again for each recipe: a sheet left open on the last one
 					     holds that one's ticks, and would act on this one (#935). -->
 					{#key recipe.branch_id}
-						<Tags branchId={recipe.branch_id} writes={recipe.writes} tags={recipe.tags} />
+						<Tags
+							branchId={recipe.branch_id}
+							title={content.title}
+							leaving={!readHere}
+							writes={recipe.writes}
+							tags={recipe.tags}
+						/>
 						<RelatedRecipes
 							branchId={recipe.branch_id}
+							title={content.title}
+							leaving={!readHere}
 							writes={recipe.writes}
 							related={recipe.related_recipes}
 						/>
@@ -2040,6 +2112,7 @@
 				{#if recipe && readHere}
 					<Promotion
 						{branchId}
+						title={content.title}
 						whose={recipe}
 						{attempts}
 						versions={recipe.versions}
@@ -2061,6 +2134,7 @@
 				{#if recipe && readHere && !jobStands}
 					<ReadAgain
 						{branchId}
+						title={content.title}
 						asOf={reread}
 						asked={(id) => {
 							readAgainEnded = null;
@@ -2122,6 +2196,7 @@
 		{branchId}
 		name={recipe.name}
 		title={renameLabel}
+		recipeTitle={content?.title ?? ''}
 		onRenamed={(stillHere) => {
 			// Closed already, it may be open again with another name typed (#946).
 			if (stillHere) renaming = false;
@@ -2140,6 +2215,7 @@
 {#if sayingLanguage && recipe && readHere}
 	<LanguageSheet
 		{branchId}
+		title={content?.title ?? ''}
 		language={recipe.language}
 		inAFamily={family.inAFamily}
 		taken={family.taken}

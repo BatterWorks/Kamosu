@@ -60,6 +60,7 @@
 	import SheetFrame from '#lib/SheetFrame.svelte';
 	import { useKamosu } from '#lib/kamosu.js';
 	import { OperationError } from '#lib/api/client.js';
+	import { refusedElsewhere } from '#lib/unsaid.svelte.js';
 	import { RecipeSearch } from '#lib/search.svelte.js';
 	import { fallbackLanguage } from '../matched';
 
@@ -78,6 +79,10 @@
 
 	interface Props {
 		branchId: string;
+		/** The recipe's title, which a refusal said on another page names it by (#945). */
+		title: string;
+		/** The page is on its way to another recipe, and still shows this one (#945). */
+		leaving: boolean;
 		/** The recipe's links as the page has them, so the ticks are right on open. */
 		carried: Related[];
 		/** The recipe's links after a change, for the strip behind this sheet. */
@@ -85,9 +90,10 @@
 		onClose: () => void;
 	}
 
-	let { branchId, carried, onChanged, onClose }: Props = $props();
+	let { branchId, title, leaving, carried, onChanged, onClose }: Props = $props();
 
 	const kamosu = useKamosu();
+	const elsewhere = refusedElsewhere(() => ({ branchId, title, leaving }));
 
 	/** What is typed, moment to moment. The Operation is asked on a short delay. */
 	let typed = $state('');
@@ -133,6 +139,7 @@
 	async function toggle(entry: Listed) {
 		if (working !== null) return;
 		working = entry.lineage_id;
+		const sayElsewhere = elsewhere();
 		refused = null;
 		try {
 			const next = await kamosu.setRelatedRecipe({
@@ -145,7 +152,7 @@
 			onChanged(next.related_recipes);
 		} catch (error) {
 			if (!(error instanceof OperationError)) throw error;
-			refused = error.message;
+			if (!sayElsewhere(m.unsaid_related, error.message)) refused = error.message;
 		} finally {
 			working = null;
 		}
