@@ -43,6 +43,14 @@ export interface Step {
 	ticked: number[] | 'reading' | null;
 }
 
+/** A variation that exists before the words written for it are on it. */
+export interface StartedVariation {
+	branchId: string;
+	name: string;
+	/** The recipe's own Version it started on. */
+	headVersionId: string;
+}
+
 /** Everything the edit screen holds that a cook can write. */
 export interface Written {
 	title: string;
@@ -63,6 +71,8 @@ export interface Written {
 	changeNote: string;
 	beside: boolean;
 	variationName: string;
+	/** The variation a refused save had already started, which the next try writes on. */
+	variationStarted?: StartedVariation;
 }
 
 /** What the edit screen was opened on. */

@@ -183,7 +183,7 @@
 	async function promote() {
 		if (!pending) return;
 		const asked = branchId;
-		const saidElsewhere = elsewhere();
+		const sayElsewhere = elsewhere();
 		const cooking = pending.id;
 		saving = true;
 		failed = undefined;
@@ -202,7 +202,7 @@
 		} catch (error) {
 			if (!(error instanceof OperationError)) throw error;
 			const why = demoRefusalOr(error, m.recipe_promote_failed());
-			if (!saidElsewhere(m.unsaid_kept, why)) failed = why;
+			if (!sayElsewhere(m.unsaid_kept, why)) failed = why;
 		} finally {
 			saving = false;
 		}

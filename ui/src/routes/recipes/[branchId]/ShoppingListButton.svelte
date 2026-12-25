@@ -72,7 +72,7 @@
 		const asked = branchId;
 		const amount = scaledTo;
 		const opened = openedAt();
-		const saidElsewhere = elsewhere();
+		const sayElsewhere = elsewhere();
 		adding = true;
 		try {
 			// At the amount on screen (#109): what the errands scaler is for.
@@ -101,7 +101,7 @@
 				);
 		} catch (error: unknown) {
 			if (!(error instanceof OperationError)) throw error;
-			saidElsewhere(m.unsaid_listed, error.message);
+			sayElsewhere(m.unsaid_listed, error.message);
 		} finally {
 			adding = false;
 		}

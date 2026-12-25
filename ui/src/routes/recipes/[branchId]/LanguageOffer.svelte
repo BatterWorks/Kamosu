@@ -83,7 +83,7 @@
 	async function accept() {
 		if (answered === 'saying') return;
 		const asked = branchId;
-		const saidElsewhere = elsewhere();
+		const sayElsewhere = elsewhere();
 		answered = 'saying';
 		failed = null;
 		try {
@@ -99,7 +99,7 @@
 		} catch (error) {
 			if (!(error instanceof OperationError)) throw error;
 			answered = 'asking';
-			if (!saidElsewhere(m.unsaid_language, error.message)) failed = error.message;
+			if (!sayElsewhere(m.unsaid_language, error.message)) failed = error.message;
 		}
 	}
 </script>

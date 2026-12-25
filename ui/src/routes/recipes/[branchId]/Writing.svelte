@@ -564,6 +564,8 @@
 	 */
 	let beside = $state(seed.beside);
 	let variationName = $state(seed.variationName);
+	/** Started by a save whose words were then refused: trying again starts no second one. */
+	let variationStarted = $state.raw(seed.variationStarted);
 	/** A variation given back keeps its name the first time the sheet asks (#945). */
 	let givenBack = untrack(() => held?.written);
 
@@ -1519,6 +1521,7 @@
 			changeNote,
 			beside,
 			variationName,
+			variationStarted,
 		});
 
 	/**
@@ -1530,39 +1533,47 @@
 	 */
 	async function startVariation() {
 		const name = variationName.trim();
-		const started = await kamosu.startVariation({ branch_id: draftOf, name });
+		if (variationStarted?.name !== name) {
+			const fresh = await kamosu.startVariation({ branch_id: draftOf, name });
+			variationStarted = {
+				branchId: fresh.branch_id,
+				name,
+				headVersionId: fresh.head_version_id,
+			};
+		}
+		const started = variationStarted;
 		// Saved whether or not anything changed: the Core mints nothing for
 		// content its head already holds, so an unchanged draft costs nothing.
-		const saved = await kamosu.saveRecipeVersion({ ...drafted(), branch_id: started.branch_id });
+		const saved = await kamosu.saveRecipeVersion({ ...drafted(), branch_id: started.branchId });
 		// The note follows only where the draft made a Version for it to
 		// describe (#165). The variation's head is the recipe's own Version,
 		// which the note does not describe and the Core would refuse it on; an
 		// unchanged variation is the recipe again, and its name says why.
-		if (changeNote.trim() !== '' && saved.version_id !== started.head_version_id) {
+		if (changeNote.trim() !== '' && saved.version_id !== started.headVersionId) {
 			await kamosu.saveRecipeVersion({
 				...drafted(),
-				branch_id: started.branch_id,
+				branch_id: started.branchId,
 				change_note: changeNote.trim(),
 			});
 		}
 		let named = true;
 		try {
-			await attachNamedRecipes(started.branch_id);
+			await attachNamedRecipes(started.branchId);
 		} catch (error) {
 			if (!(error instanceof OperationError)) throw error;
 			named = false;
 		}
 		const corrected = ticksOwed();
-		const stepped = corrected ? await stepUsesSent(started.branch_id, saved.version_id) : true;
+		const stepped = corrected ? await stepUsesSent(started.branchId, saved.version_id) : true;
 		asking = false;
 		saving = false;
 		if (branchId !== draftOf) {
-			saySavedInPart({ branch_id: started.branch_id, title: title.trim(), named, stepped });
+			saySavedInPart({ branch_id: started.branchId, title: title.trim(), named, stepped });
 			return;
 		}
 		onSaved(
 			{
-				branch_id: started.branch_id,
+				branch_id: started.branchId,
 				title: title.trim(),
 				version_id: saved.version_id,
 				collapsed: false,

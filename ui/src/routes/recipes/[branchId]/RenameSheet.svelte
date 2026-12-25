@@ -70,7 +70,7 @@
 	async function send(next: string | null) {
 		if (working) return;
 		const asked = branchId;
-		const saidElsewhere = elsewhere();
+		const sayElsewhere = elsewhere();
 		working = true;
 		refused = null;
 		try {
@@ -79,7 +79,7 @@
 		} catch (error) {
 			if (!(error instanceof OperationError)) throw error;
 			const why = error.reached ? error.message : m.recipe_version_name_failed();
-			if (!saidElsewhere(m.unsaid_renamed, why)) refused = why;
+			if (!sayElsewhere(m.unsaid_renamed, why)) refused = why;
 		} finally {
 			working = false;
 		}

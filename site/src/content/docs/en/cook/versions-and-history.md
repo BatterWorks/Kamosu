@@ -5,6 +5,8 @@ describes:
   - src/core/recipes.rs
   - src/core/translation.rs
   - ui/src/routes/recipes/[branchId]/
+  - ui/src/lib/Unsaid.svelte
+  - ui/src/lib/unsaid.svelte.ts
 sidebar:
   order: 5
 ---
@@ -46,6 +48,13 @@ On a slow connection, **Save** reads *Saving…* until Kamosu has answered, and
 nothing more can be typed until then. **Cancel** leaves the page at once, but
 the save still goes through.
 
+If the save does not go through once you have left, a card at the top of the
+page you are on says so, and names the recipe. **Open my changes** brings back
+the edit screen with what you wrote, and **Drop my changes** throws it away.
+Kamosu keeps your words only while it stays open, so open them before you
+close it. Anything else you do to a recipe, such as deleting it or naming a
+version, is said the same way when Kamosu could not do it after you left.
+
 If you just chose a photo, **Save** reads *Adding the photo…* until it has
 arrived. When a photo could not be kept, Kamosu says so under **Save**: choose
 it again, or save without it.
@@ -63,6 +72,9 @@ through, the words now are under them.
   typed is lost.
 - **Back to editing** saves nothing yet, so you can write the other changes
   into yours.
+
+If you had already left the page, the card at the top says that it changed.
+**See what changed** opens your edit with this same question.
 
 > [!NOTE]
 > A recipe from someone else's Cookbook, such as one you cook in a shared

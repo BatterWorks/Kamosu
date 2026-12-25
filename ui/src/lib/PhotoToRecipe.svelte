@@ -115,7 +115,7 @@
 		const from = pictures.find((picture) => picture.photograph === chosen);
 		if (!from || target === undefined) return;
 		working = true;
-		const saidElsewhere = elsewhere();
+		const sayElsewhere = elsewhere();
 		refused = undefined;
 		try {
 			const landed = await kamosu.promoteAttemptPhotograph({
@@ -127,7 +127,7 @@
 			onPromoted(landed);
 		} catch (error) {
 			if (!(error instanceof OperationError)) throw error;
-			if (!saidElsewhere(m.unsaid_photo, error.message)) refused = error.message;
+			if (!sayElsewhere(m.unsaid_photo, error.message)) refused = error.message;
 		} finally {
 			working = false;
 		}

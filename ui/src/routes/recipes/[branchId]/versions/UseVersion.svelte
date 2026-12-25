@@ -110,7 +110,7 @@
 		// Held here: by the time this answers, the page may be on another.
 		const on = { branch_id: branchId, version_id: versionId };
 		const notDone = NOT_DONE[act];
-		const saidElsewhere = elsewhere();
+		const sayElsewhere = elsewhere();
 		try {
 			if (act === 'back') {
 				await kamosu.putBackVersion(on);
@@ -128,7 +128,7 @@
 		} catch (error) {
 			if (!(error instanceof OperationError)) throw error;
 			const why = error.reached ? error.message : m.older_act_failed();
-			if (!saidElsewhere(notDone, why)) refused = why;
+			if (!sayElsewhere(notDone, why)) refused = why;
 		} finally {
 			working = false;
 		}

@@ -1372,8 +1372,10 @@
 			onSaved={(landed, stillHere) => {
 				// Closed already, another edit may be open in its place (#946).
 				if (stillHere) closeWriting();
-				// This page is gone too, and says nothing any more (#945).
-				if (!pageHere()) saySavedInPart(landed);
+				// This page is gone too, and says nothing any more (#945). Nor does it
+				// of a translation, which opens as a recipe of its own.
+				const onItsOwn = landed.branch_id !== branchId && !landed.copied;
+				if (!pageHere() || onItsOwn) saySavedInPart(landed);
 				afterSave(landed, stillHere);
 			}}
 		/>
@@ -2055,12 +2057,14 @@
 						<Tags
 							branchId={recipe.branch_id}
 							title={content.title}
+							leaving={!readHere}
 							writes={recipe.writes}
 							tags={recipe.tags}
 						/>
 						<RelatedRecipes
 							branchId={recipe.branch_id}
 							title={content.title}
+							leaving={!readHere}
 							writes={recipe.writes}
 							related={recipe.related_recipes}
 						/>

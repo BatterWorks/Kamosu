@@ -71,7 +71,7 @@
 	async function keep() {
 		if (!keeping) return;
 		saving = true;
-		const saidElsewhere = elsewhere();
+		const sayElsewhere = elsewhere();
 		failed = undefined;
 		try {
 			onKept(await kamosu.promoteAsCooked({ attempt_id: entry.id, branch_id: keeping.branch_id }));
@@ -79,7 +79,7 @@
 		} catch (error) {
 			if (!(error instanceof OperationError)) throw error;
 			const why = demoRefusalOr(error, m.recipe_promote_failed());
-			if (!saidElsewhere(m.unsaid_kept, why)) failed = why;
+			if (!sayElsewhere(m.unsaid_kept, why)) failed = why;
 		} finally {
 			saving = false;
 		}

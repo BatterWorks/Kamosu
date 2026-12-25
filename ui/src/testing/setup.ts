@@ -24,6 +24,7 @@ import { forgetSlash } from '#lib/shell/slash.js';
 import { forgetDragHere } from '#lib/drop.svelte.js';
 import { forgetPaste } from '#lib/pasted.svelte.js';
 import { forgetUnsaid } from '#lib/unsaid.svelte.js';
+import { putMistakeAway } from '#lib/mistake.svelte.js';
 import { tooManyMainButtons } from './main-buttons';
 
 /**
@@ -166,6 +167,8 @@ afterEach(async () => {
 	forgetPresses();
 	// Nor is a refusal one test left on its card (#945).
 	forgetUnsaid();
+	// Which waits behind Kamosu's own mistake, so that goes too.
+	putMistakeAway();
 	went.mockClear();
 	await letThePendingSettle();
 	blame('during this test');

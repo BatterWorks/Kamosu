@@ -2230,7 +2230,7 @@
   "unsaid_copy": "Votre copie de {title} n’a pas été créée",
   "unsaid_link_made": "Le lien vers {title} n’a pas été créé",
   "unsaid_link_ended": "Il n’a pas été mis fin au lien vers {title}",
-  "unsaid_recipe_left": "La recette que vous avez quittée",
+  "unsaid_recipe_left": "Le changement à la recette que vous avez quittée n’a pas été fait",
   "unsaid_changed_meanwhile": "Elle a changé pendant que vous la modifiiez.",
   "unsaid_words_kept": "Ce que vous avez écrit est toujours là.",
   "unsaid_open_changes": "Ouvrir mes changements",

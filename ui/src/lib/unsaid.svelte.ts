@@ -40,7 +40,7 @@ export function sayLater(refused: Refused): void {
  * Says a refusal later where the place it was pressed is gone, and answers
  * whether it did. `what` words what did not happen, by the recipe's title.
  */
-export type SaidElsewhere = (what: (of: { title: string }) => string, why: string) => boolean;
+export type SayElsewhere = (what: (of: { title: string }) => string, why: string) => boolean;
 
 /**
  * For a piece of the page that acts on a recipe. Call it once as the component
@@ -49,15 +49,21 @@ export type SaidElsewhere = (what: (of: { title: string }) => string, why: strin
  * the cook has gone from this piece, or this piece to another recipe (`true`).
  */
 export function refusedElsewhere(
-	recipe: () => { branchId: string; title: string | undefined },
-): () => SaidElsewhere {
+	recipe: () => {
+		branchId: string;
+		/** Undefined until it is read, where an act can be pressed before. */
+		title: string | undefined;
+		/** The place it would be said is going, or gone, though this piece is not. */
+		leaving?: boolean;
+	},
+): () => SayElsewhere {
 	let here = true;
 	onDestroy(() => (here = false));
 	return () => {
 		const { branchId, title } = recipe();
 		return (what, why) => {
-			if (here && recipe().branchId === branchId) return false;
-			sayLater({ branchId, title: what({ title: title || m.unsaid_recipe_left() }), why });
+			if (here && !recipe().leaving && recipe().branchId === branchId) return false;
+			sayLater({ branchId, title: title ? what({ title }) : m.unsaid_recipe_left(), why });
 			return true;
 		};
 	};

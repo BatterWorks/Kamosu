@@ -15,6 +15,7 @@
 	import { goto } from '$app/navigation';
 	import { m } from '#lib/paraglide/messages.js';
 	import Notice from '#lib/offline/Notice.svelte';
+	import { mistake } from '#lib/mistake.svelte.js';
 	import Refusal from '#lib/Refusal.svelte';
 	import { putAway, theUnsaid, wantBack, type Refused } from '#lib/unsaid.svelte.js';
 
@@ -25,7 +26,8 @@
 
 	let { pathname }: Props = $props();
 
-	const refused = $derived(theUnsaid());
+	/** After what Kamosu itself got wrong, which outranks it: one card at a time (U7). */
+	const refused = $derived(mistake.made === undefined ? theUnsaid() : undefined);
 
 	const pageOf = ({ branchId }: Refused) => `/recipes/${branchId}`;
 

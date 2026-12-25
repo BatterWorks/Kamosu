@@ -234,7 +234,7 @@
 		if (working) return;
 		const offered = address.trim();
 		working = true;
-		const saidElsewhere = elsewhere();
+		const sayElsewhere = elsewhere();
 		beforeFailed = undefined;
 		try {
 			link = await kamosu.shareRecipe(
@@ -243,7 +243,7 @@
 			before = false;
 		} catch (error) {
 			if (!(error instanceof OperationError)) throw error;
-			if (!saidElsewhere(m.unsaid_link_made, error.message)) beforeFailed = error.message;
+			if (!sayElsewhere(m.unsaid_link_made, error.message)) beforeFailed = error.message;
 		} finally {
 			working = false;
 		}
@@ -252,14 +252,14 @@
 	async function end() {
 		if (working) return;
 		working = true;
-		const saidElsewhere = elsewhere();
+		const sayElsewhere = elsewhere();
 		endFailed = undefined;
 		try {
 			link = await kamosu.endShareLink({ branch_id: branchId });
 			ending = false;
 		} catch (error) {
 			if (!(error instanceof OperationError)) throw error;
-			if (!saidElsewhere(m.unsaid_link_ended, error.message)) endFailed = error.message;
+			if (!sayElsewhere(m.unsaid_link_ended, error.message)) endFailed = error.message;
 		} finally {
 			working = false;
 		}

@@ -59,7 +59,13 @@
 	let { branchId, plans, scaledTo, openedAt, onTheList, onListed, onMore }: Props = $props();
 
 	const kamosu = useKamosu();
-	const elsewhere = refusedElsewhere(() => ({ branchId, title: plans?.title }));
+	/** The act being taken back. Another made meanwhile takes the place a refusal is said. */
+	let takingBack = $state.raw<Said>();
+	const elsewhere = refusedElsewhere(() => ({
+		branchId,
+		title: plans?.title,
+		leaving: takingBack !== undefined && last !== takingBack,
+	}));
 
 	/** "Plan this" is open. */
 	let planning = $state(false);
@@ -89,7 +95,8 @@
 		const act = last;
 		if (!act || undoing) return;
 		const asked = branchId;
-		const saidElsewhere = elsewhere();
+		const sayElsewhere = elsewhere();
+		takingBack = act;
 		undoing = true;
 		undoFailed = false;
 		try {
@@ -111,9 +118,10 @@
 		} catch (error: unknown) {
 			if (!(error instanceof OperationError)) throw error;
 			const what = act.kind === 'listed' ? m.unsaid_unlisted : m.unsaid_unplanned;
-			if (!saidElsewhere(what, error.message) && last === act) undoFailed = true;
+			if (!sayElsewhere(what, error.message)) undoFailed = true;
 		} finally {
 			undoing = false;
+			takingBack = undefined;
 		}
 	}
 </script>

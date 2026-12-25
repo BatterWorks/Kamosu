@@ -310,7 +310,7 @@
 	 */
 	async function rename(row: VersionRow, name: string | null) {
 		saving = true;
-		const saidElsewhere = elsewhere();
+		const sayElsewhere = elsewhere();
 		renameError = undefined;
 		try {
 			for (const { branch_id, sequence } of row.occurrences) {
@@ -321,7 +321,7 @@
 		} catch (error) {
 			if (!(error instanceof OperationError)) throw error;
 			const why = demoRefusalOr(error, m.thread_rename_failed());
-			if (!saidElsewhere(m.unsaid_renamed, why)) renameError = why;
+			if (!sayElsewhere(m.unsaid_renamed, why)) renameError = why;
 		} finally {
 			saving = false;
 		}

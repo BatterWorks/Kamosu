@@ -101,7 +101,7 @@
 	async function say(next: BranchLanguage) {
 		if (saying !== null || next === language) return;
 		const asked = branchId;
-		const saidElsewhere = elsewhere();
+		const sayElsewhere = elsewhere();
 		saying = next;
 		refused = null;
 		try {
@@ -110,7 +110,7 @@
 			onSaid({ branch_id: answer.branch_id, language: answer.language }, stillHere());
 		} catch (error) {
 			if (!(error instanceof OperationError)) throw error;
-			if (!saidElsewhere(m.unsaid_language, error.message)) refused = error.message;
+			if (!sayElsewhere(m.unsaid_language, error.message)) refused = error.message;
 		} finally {
 			saying = null;
 		}

@@ -39,6 +39,8 @@
 		branchId: string;
 		/** The recipe's title, which a refusal said on another page names it by (#945). */
 		title: string;
+		/** The page is on its way to another recipe, and still shows this one (#945). */
+		leaving?: boolean;
 		/**
 		 * Whether the reader writes this recipe's Cookbook. Tags are filed by
 		 * the Cookbook, with its recipes (#131, question 3), so only its
@@ -49,7 +51,7 @@
 		tags: Tag[];
 	}
 
-	let { branchId, title, writes, tags }: Props = $props();
+	let { branchId, title, leaving = false, writes, tags }: Props = $props();
 
 	/**
 	 * The Tags as they stand, which starts as what the page read and then
@@ -115,6 +117,7 @@
 	<TagSheet
 		{branchId}
 		{title}
+		{leaving}
 		carried={shown}
 		onChanged={(next) => (held = next)}
 		onClose={() => (picking = false)}

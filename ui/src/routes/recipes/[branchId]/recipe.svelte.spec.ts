@@ -1758,6 +1758,10 @@ describe('a Divergence', () => {
 						return { ...both, theirs: { ...both.theirs, branch_id: other_branch_id } };
 					},
 					edit_recipe: () => held,
+					// Asked for in passing. Unanswered, Kamosu's own mistake is said first.
+					note_recipe_opened: { lineage_id: 'l_1', opened_at: '2026-09-22T00:00:00Z' },
+					shopping_basis: { refuse: 'not_found' },
+					get_shopping_list: { chosen: [], rows: [] },
 				}),
 				'theirs',
 			);
@@ -4980,6 +4984,42 @@ describe('the recipe screen', () => {
 
 		expect(await screen.findByRole('alert')).toHaveTextContent("That didn't save.");
 		expect(screen.getByText(/^Planned for /)).toBeInTheDocument();
+	});
+
+	it('says a refused Undo at the top once another act has taken its card (#945)', async () => {
+		const { cooked, ...planned } = plannedOn(
+			addDays(today(), 1),
+			'mine',
+			'Korean Fried Chicken',
+			'pm_00000000000000aa',
+		);
+		void cooked;
+		const taken = heldBack<Answered<'remove_planned_meal'>>();
+		scalable({
+			get_meal_plan: { planned_meals: [] },
+			plan_recipe: { planned_meal: planned },
+			remove_planned_meal: () => taken.answer,
+			note_recipe_opened: { lineage_id: 'l_1', opened_at: '2026-09-22T00:00:00Z' },
+			shopping_basis: { refuse: 'not_found' },
+		});
+		await screen.findByText('Amounts for 4 servings');
+		const planIt = async () => {
+			await fireEvent.click(screen.getByRole('button', { name: 'Plan' }));
+			const sheet = await screen.findByRole('dialog');
+			await fireEvent.click(within(sheet).getByRole('radio', { name: /^Tomorrow · / }));
+			await fireEvent.click(within(sheet).getByRole('button', { name: /^Plan it for / }));
+		};
+		await planIt();
+		await fireEvent.click(await screen.findByRole('button', { name: 'Undo' }));
+		await planIt();
+		await vi.waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+		taken.release({ refuse: 'internal', message: 'The disk is full.' });
+
+		expect(
+			await screen.findByRole('alert', {
+				name: 'Korean Fried Chicken was not taken off your plan',
+			}),
+		).toHaveTextContent('The disk is full.');
 	});
 
 	it('opens a recipe planned as written as written, whatever the list holds (#486)', async () => {

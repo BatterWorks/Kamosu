@@ -57,7 +57,7 @@
 	import { demoRefusalOr } from '#lib/demo.svelte.js';
 	import { useKamosu } from '#lib/kamosu.js';
 	import { OperationError } from '#lib/api/client.js';
-	import type { SaidElsewhere } from '#lib/unsaid.svelte.js';
+	import type { SayElsewhere } from '#lib/unsaid.svelte.js';
 	import type { SetReadingOutput } from '#lib/api/catalogue.js';
 	import type { OpenCorrector, Slot } from './corrections.svelte';
 
@@ -79,7 +79,7 @@
 		 * is on another recipe by then, and on this line where it is not, its box
 		 * closed or open (#945, #962).
 		 */
-		elsewhere: () => SaidElsewhere;
+		elsewhere: () => SayElsewhere;
 	}
 
 	let { box, reading, onDone, onCancel, elsewhere }: Props = $props();
@@ -113,7 +113,7 @@
 		const sent = box;
 		const { branchId, versionId, index } = sent.openedOn;
 		sent.send();
-		const saidElsewhere = elsewhere();
+		const sayElsewhere = elsewhere();
 		try {
 			const answered = await kamosu.setReading({
 				branch_id: branchId,
@@ -125,7 +125,7 @@
 		} catch (error) {
 			if (!(error instanceof OperationError)) throw error;
 			sent.failed = demoRefusalOr(error, m.reading_failed());
-			saidElsewhere(m.unsaid_line, sent.failed);
+			sayElsewhere(m.unsaid_line, sent.failed);
 			sent.saving = false;
 		}
 	}

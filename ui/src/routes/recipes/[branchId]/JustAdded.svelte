@@ -41,7 +41,7 @@
 
 	async function undo() {
 		const asked = branchId;
-		const saidElsewhere = elsewhere();
+		const sayElsewhere = elsewhere();
 		undoing = true;
 		refused = undefined;
 		try {
@@ -54,7 +54,7 @@
 		} catch (error) {
 			if (!(error instanceof OperationError)) throw error;
 			undoing = false;
-			if (!saidElsewhere(m.unsaid_deleted, error.message)) refused = error.message;
+			if (!sayElsewhere(m.unsaid_deleted, error.message)) refused = error.message;
 		}
 	}
 </script>

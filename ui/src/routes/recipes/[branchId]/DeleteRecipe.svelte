@@ -102,7 +102,7 @@
 	 */
 	async function deleteRecipe() {
 		const asked = branchId;
-		const saidElsewhere = elsewhere();
+		const sayElsewhere = elsewhere();
 		deleting = true;
 		failed = undefined;
 		try {
@@ -113,7 +113,7 @@
 			await goto('/recipes', { replace: true });
 		} catch (error: unknown) {
 			if (!(error instanceof OperationError)) throw error;
-			if (!saidElsewhere(m.unsaid_deleted, error.message)) failed = error.message;
+			if (!sayElsewhere(m.unsaid_deleted, error.message)) failed = error.message;
 		} finally {
 			deleting = false;
 		}

@@ -29,6 +29,7 @@
 	import { m } from '#lib/paraglide/messages.js';
 	import Notice from '#lib/offline/Notice.svelte';
 	import { forgetArrival, theArrival } from '#lib/arrival.svelte.js';
+	import { theUnsaid } from '#lib/unsaid.svelte.js';
 
 	interface Props {
 		/**
@@ -113,7 +114,8 @@
 	});
 </script>
 
-{#if arrival && here}
+<!-- One card at a time (U7): what was refused is said first (#945). -->
+{#if arrival && here && !theUnsaid()}
 	<Notice
 		{title}
 		tone="plain"

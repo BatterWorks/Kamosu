@@ -157,7 +157,7 @@
 		// Photos take a while to upload, and the page may go to another recipe
 		// meanwhile, which they are not of (#935).
 		const asking = branchId;
-		const saidElsewhere = elsewhere();
+		const sayElsewhere = elsewhere();
 		sending = true;
 		said = undefined;
 		try {
@@ -169,7 +169,7 @@
 			if (branchId === asking) asked(answered.job_id);
 		} catch (error) {
 			if (!(error instanceof OperationError)) throw error;
-			if (!saidElsewhere(m.unsaid_read_again, error.message)) said = error.message;
+			if (!sayElsewhere(m.unsaid_read_again, error.message)) said = error.message;
 		} finally {
 			sending = false;
 		}

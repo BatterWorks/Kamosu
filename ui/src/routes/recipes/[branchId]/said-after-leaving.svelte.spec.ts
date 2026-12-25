@@ -11,8 +11,9 @@ import { fireEvent, screen, within } from '@testing-library/svelte';
 import type { Answered, Answers } from '#lib/api/stand-in.js';
 import type { Operations } from '#lib/api/catalogue.js';
 import { noteAdded } from '#lib/adding/added.js';
+import { putMistakeAway, wentWrong } from '#lib/mistake.svelte.js';
 import { m } from '#lib/paraglide/messages.js';
-import { signedOutHere } from '#lib/offline/library.svelte.js';
+import { sessionBegan, signedOutHere } from '#lib/offline/library.svelte.js';
 import { heldBack } from '../../../testing/held-back';
 import { changedSince } from '../../../testing/changed-since';
 import { went } from '../../../testing/navigation';
@@ -64,6 +65,35 @@ async function aSaveRefusedOnTheNext() {
 	await card(NOT_SAVED);
 	return page;
 }
+
+/** Miso Soup naming another recipe on a line, which a save sends after its Version. */
+const LINKED = {
+	...FIRST_RECIPE,
+	versions: FIRST_RECIPE.versions.map((version) => ({
+		...version,
+		content: {
+			...version.content,
+			ingredients: [{ kind: 'ingredient' as const, text: '1 l dashi' }],
+		},
+		readings: [{ amount: '1', unit: 'l', target: null, lineage_id: 'l_dashi' }],
+		measured: { ...version.measured, ingredients: [null] },
+		components: [
+			{
+				path: [0],
+				lineage_id: 'l_dashi',
+				title: 'Dashi',
+				held: true,
+				stopped: false,
+				branch_id: 'b_dashi',
+				share: 1,
+				said: 'Dashi',
+				content: null,
+				readings: null,
+				measured: null,
+			},
+		],
+	})),
+} as unknown as typeof FIRST_RECIPE;
 
 describe('a save refused once the cook has gone to another recipe (#945)', () => {
 	it('is said on the next one, naming its recipe, and gives the words back', async () => {
@@ -184,6 +214,25 @@ describe('a save refused once the cook has gone to another recipe (#945)', () =>
 		expect(await screen.findByDisplayValue('Miso Soup with clams')).toBeInTheDocument();
 	});
 
+	it('says of a translation that landed what did not follow it, on the page still open', async () => {
+		const page = await onTheFirst(
+			{
+				start_translation: { ...FIRST_RECIPE, branch_id: 'b_french', foods_created: [] },
+				set_reading: REFUSED,
+			},
+			undefined,
+			LINKED,
+		);
+		await inMore('Translate this recipe');
+		await fireEvent.click(await screen.findByRole('button', { name: 'Into French' }));
+		page.kamosu.answer('get_recipe', FIRST_RECIPE);
+		await saveATitle('Soupe miso', m.write_translation_save());
+
+		expect(await card('Soupe miso was saved, but not all of it')).toHaveTextContent(
+			m.write_components_failed(),
+		);
+	});
+
 	it('gives a translation back as the translation it was', async () => {
 		const translated = heldBack<Answered<'start_translation'>>();
 		const page = await onTheFirst({ start_translation: () => translated.answer });
@@ -204,6 +253,93 @@ describe('a save refused once the cook has gone to another recipe (#945)', () =>
 			operation: 'start_translation',
 			input: { branch_id: FIRST, language: 'fr', title: 'Soupe miso' },
 		});
+	});
+
+	it('gives back every box the edit screen and its sheet have', async () => {
+		const saved = heldBack<Answered<'save_recipe_version'>>();
+		const page = await onTheFirst({ save_recipe_version: () => saved.answer });
+		await inMore('Edit this recipe');
+		await screen.findByDisplayValue('Miso Soup');
+		const boxes = () =>
+			[...document.querySelectorAll<HTMLInputElement>('input, textarea')].filter(
+				(box) => !['radio', 'checkbox', 'file', 'hidden'].includes(box.type) && !box.disabled,
+			);
+		const held = () => boxes().map((box) => box.value);
+		/** Something of its own in each, a number where only a number goes. */
+		const fill = async () => {
+			for (const at of boxes().keys()) {
+				const box = boxes()[at];
+				const number = ['numeric', 'decimal'].includes(box.inputMode);
+				const value = number
+					? String(at + 1)
+					: box.type === 'url'
+						? `https://example.com/${at}`
+						: `written ${at}`;
+				await fireEvent.input(box, { target: { value } });
+			}
+		};
+		await fill();
+		const written = held();
+		expect(new Set(written).size).toBeGreaterThan(8);
+		await fireEvent.click(
+			(await screen.findAllByRole('button', { name: /Save onto mine/ })).at(-1)!,
+		);
+		await fireEvent.input(await screen.findByLabelText(/Name this version/), {
+			target: { value: 'Sunday' },
+		});
+		await fireEvent.input(screen.getByLabelText(/What changed/), {
+			target: { value: 'More miso' },
+		});
+		await fireEvent.click(screen.getAllByRole('button', { name: /Save onto mine/ }).at(-1)!);
+		await vi.waitFor(() => expect(page.sent()).toHaveLength(1));
+		await page.walkOn();
+		await page.land();
+		saved.release(REFUSED);
+
+		await onTheCard(NOT_SAVED, 'Open my changes');
+		await page.walkBack({ writing: true });
+		await vi.waitFor(() => expect(held()).toEqual(written));
+		await saveTheEdit();
+		await vi.waitFor(() => expect(page.sent()).toHaveLength(2));
+		// What the second save sends is what the first did, name and note included.
+		expect(page.sent()[1]?.input).toEqual(page.sent()[0]?.input);
+		expect(page.sent()[1]?.input).toMatchObject({ name: 'Sunday', change_note: 'More miso' });
+	});
+
+	it('writes on the variation already started, and starts no second one', async () => {
+		const saved = heldBack<Answered<'save_recipe_version'>>();
+		const page = await onTheFirst({
+			start_variation: { ...FIRST_RECIPE, branch_id: 'b_variation' },
+			save_recipe_version: () => saved.answer,
+		});
+		await inMore('Edit this recipe');
+		await screen.findByDisplayValue('Miso Soup');
+		await fireEvent.click(
+			(await screen.findAllByRole('button', { name: /Save onto mine/ })).at(-1)!,
+		);
+		await fireEvent.click(await screen.findByRole('radio', { name: /As a variation beside it/ }));
+		await fireEvent.input(await screen.findByLabelText('Call the variation'), {
+			target: { value: 'Red miso' },
+		});
+		const start = async () =>
+			fireEvent.click(
+				(await screen.findAllByRole('button', { name: 'Start the variation' })).at(-1)!,
+			);
+		const asked = (operation: string) =>
+			page.kamosu.calls.filter((call) => call.operation === operation);
+		await start();
+		await vi.waitFor(() => expect(asked('save_recipe_version')).toHaveLength(1));
+		await page.walkOn();
+		await page.land();
+		saved.release(REFUSED);
+
+		await onTheCard(NOT_SAVED, 'Open my changes');
+		await page.walkBack({ writing: true });
+		await start();
+		await start();
+		await vi.waitFor(() => expect(asked('save_recipe_version')).toHaveLength(2));
+		expect(asked('save_recipe_version')[1]?.input).toMatchObject({ branch_id: 'b_variation' });
+		expect(asked('start_variation')).toHaveLength(1);
 	});
 
 	it('gives a variation back with its name', async () => {
@@ -234,33 +370,6 @@ describe('a save refused once the cook has gone to another recipe (#945)', () =>
 	});
 
 	it('says of a save that landed what did not follow it', async () => {
-		const linked = {
-			...FIRST_RECIPE,
-			versions: FIRST_RECIPE.versions.map((version) => ({
-				...version,
-				content: {
-					...version.content,
-					ingredients: [{ kind: 'ingredient' as const, text: '1 l dashi' }],
-				},
-				readings: [{ amount: '1', unit: 'l', target: null, lineage_id: 'l_dashi' }],
-				measured: { ...version.measured, ingredients: [null] },
-				components: [
-					{
-						path: [0],
-						lineage_id: 'l_dashi',
-						title: 'Dashi',
-						held: true,
-						stopped: false,
-						branch_id: 'b_dashi',
-						share: 1,
-						said: 'Dashi',
-						content: null,
-						readings: null,
-						measured: null,
-					},
-				],
-			})),
-		} as unknown as typeof FIRST_RECIPE;
 		const pointed = heldBack<Answered<'set_reading'>>();
 		const page = await onTheFirst(
 			{
@@ -268,7 +377,7 @@ describe('a save refused once the cook has gone to another recipe (#945)', () =>
 				set_reading: () => pointed.answer,
 			},
 			undefined,
-			linked,
+			LINKED,
 		);
 		await inMore('Edit this recipe');
 		await screen.findByDisplayValue('Miso Soup');
@@ -525,6 +634,16 @@ describe('any other act refused once the cook has gone (#945)', () => {
 		noCard(act.said);
 	});
 
+	it.each(Object.keys(ACTS))('says %s while the next recipe is still being read', async (name) => {
+		const { act, page, refuse } = await pressed(name);
+		await page.walkOn();
+		refuse();
+		await card(act.said);
+		await page.land();
+		await card(act.said);
+		expect(screen.getAllByRole('alert')).toHaveLength(1);
+	});
+
 	it.each(Object.keys(ACTS))('says %s on a page that is no recipe’s', async (name) => {
 		const { act, page, refuse } = await pressed(name);
 		await page.goElsewhere();
@@ -577,6 +696,32 @@ describe('any other act refused once the cook has gone (#945)', () => {
 		noCard(act.said);
 	});
 
+	it('waits behind what Kamosu itself got wrong, one card at a time', async () => {
+		await aSaveRefusedOnTheNext();
+		wentWrong(new Error('a mistake'));
+		await settle();
+		noCard(NOT_SAVED);
+		putMistakeAway();
+		await card(NOT_SAVED);
+	});
+
+	it('says nothing of a tag that was changed, where only the counts could not be read', async () => {
+		const counted = heldBack<Answered<'list_tags'>>();
+		let asked = 0;
+		const page = await onTheFirst({
+			list_tags: () => (asked++ === 0 ? { tags: [tag('t_quick', 'quick')] } : counted.answer),
+			set_recipe_tag: { tags: [tag('t_quick', 'quick')] },
+			get_reading_preferences: { reading_language: 'en', reading_measures: 'metric' },
+		});
+		await fireEvent.click(await screen.findByRole('button', { name: 'Add a tag' }));
+		await fireEvent.click(await screen.findByRole('switch', { name: /quick/ }));
+		await vi.waitFor(() => expect(asked).toBe(2));
+		await page.goElsewhere();
+		counted.release(REFUSED);
+		await settle();
+		expect(screen.queryByRole('alert')).toBeNull();
+	});
+
 	it('says two one after the other', async () => {
 		const deleted = heldBack<Answered<'delete_recipe'>>();
 		const planned = heldBack<Answered<'plan_recipe'>>();
@@ -601,9 +746,12 @@ describe('any other act refused once the cook has gone (#945)', () => {
 		await card('Miso Soup was not deleted');
 	});
 
-	it('is not kept for whoever signs in next', async () => {
+	it.each([
+		['signing out', () => signedOutHere()],
+		['somebody else signing in', () => sessionBegan('p_somebody_else')],
+	])('is not kept past %s', async (_, happens) => {
 		await aSaveRefusedOnTheNext();
-		signedOutHere();
+		happens();
 		await settle();
 		noCard(NOT_SAVED);
 	});

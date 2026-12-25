@@ -149,7 +149,7 @@
 
 	async function stop() {
 		stopping = true;
-		const saidElsewhere = recipe && elsewhere();
+		const sayElsewhere = recipe && elsewhere();
 		said = undefined;
 		try {
 			await kamosu.cancelJob({ job_id: jobId });
@@ -158,7 +158,7 @@
 			ended?.('cancelled', readingAgain, new Date().toISOString(), false);
 		} catch (error) {
 			if (!(error instanceof OperationError)) throw error;
-			if (!saidElsewhere?.(m.unsaid_stopped, error.message)) said = error.message;
+			if (!sayElsewhere?.(m.unsaid_stopped, error.message)) said = error.message;
 		} finally {
 			stopping = false;
 		}

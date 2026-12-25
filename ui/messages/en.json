@@ -2230,7 +2230,7 @@
   "unsaid_copy": "Your copy of {title} was not made",
   "unsaid_link_made": "The link to {title} was not made",
   "unsaid_link_ended": "The link to {title} was not ended",
-  "unsaid_recipe_left": "The recipe you left",
+  "unsaid_recipe_left": "The change to the recipe you left was not made",
   "unsaid_changed_meanwhile": "It changed while you were editing.",
   "unsaid_words_kept": "What you wrote is still here.",
   "unsaid_open_changes": "Open my changes",

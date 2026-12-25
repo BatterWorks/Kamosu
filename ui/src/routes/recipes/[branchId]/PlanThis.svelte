@@ -65,7 +65,7 @@
 	async function plan() {
 		if (!chosen || working) return;
 		working = true;
-		const saidElsewhere = elsewhere();
+		const sayElsewhere = elsewhere();
 		try {
 			const answer = await kamosu.planRecipe({
 				branch_id: branchId,
@@ -75,7 +75,7 @@
 			onPlanned(chosen, wanted, answer.planned_meal?.planned_meal_id ?? null, stillHere());
 		} catch (error: unknown) {
 			if (!(error instanceof OperationError)) throw error;
-			failed = !saidElsewhere(m.unsaid_planned, m.plan_write_failed());
+			failed = !sayElsewhere(m.unsaid_planned, m.plan_write_failed());
 		} finally {
 			working = false;
 		}

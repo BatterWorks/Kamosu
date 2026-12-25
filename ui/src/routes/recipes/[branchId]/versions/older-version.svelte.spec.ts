@@ -1068,6 +1068,41 @@ describe('an act on an older version refused once the reader has gone (#945)', (
 		).toHaveTextContent('The disk is full.');
 	});
 
+	it('says a variation that was not made', async () => {
+		const started = heldBack<Answered<'start_variation'>>();
+		const { kamosu } = renderOlder({ start_variation: () => started.answer });
+		await fireEvent.click(await screen.findByRole('button', { name: 'Start a variation from it' }));
+		const sheet = within(await screen.findByRole('dialog'));
+		await fireEvent.input(sheet.getByRole('textbox'), { target: { value: 'As it was' } });
+		await fireEvent.click(sheet.getByRole('button', { name: 'Start the variation' }));
+		await asked(kamosu, 'start_variation');
+
+		goesOn();
+		started.release({ refuse: 'internal', message: 'The disk is full.' });
+		expect(
+			await saidThere('The variation of Korean Fried Chicken was not started'),
+		).toHaveTextContent('The disk is full.');
+	});
+
+	it('says a copy that was not made', async () => {
+		const kept = heldBack<Answered<'keep_version_as_copy'>>();
+		const { kamosu } = renderOlder({
+			changed_since: compared({ writes: false, keeping_needs_name: false }),
+			keep_version_as_copy: () => kept.answer,
+		});
+		await fireEvent.click(
+			await screen.findByRole('button', { name: 'Keep this version as your own copy' }),
+		);
+		await fireEvent.click(await screen.findByRole('button', { name: 'Keep my own copy' }));
+		await asked(kamosu, 'keep_version_as_copy');
+
+		goesOn();
+		kept.release({ refuse: 'internal', message: 'The disk is full.' });
+		expect(await saidThere('Your copy of Korean Fried Chicken was not made')).toHaveTextContent(
+			'The disk is full.',
+		);
+	});
+
 	it('says lines that were not written back', async () => {
 		const saved = heldBack<Answered<'edit_recipe'>>();
 		const { kamosu } = renderOlder({ edit_recipe: () => saved.answer });
