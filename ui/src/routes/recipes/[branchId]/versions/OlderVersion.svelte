@@ -66,7 +66,16 @@
 	import Unfolded from '../Unfolded.svelte';
 	import Annexe from '../Annexe.svelte';
 	import Carrying from '../Carrying.svelte';
-	import { elsewhere, inOrder, nutritionText, numbering, rowKey, see } from '../divergence';
+	import {
+		elsewhere,
+		inOrder,
+		isMarked,
+		numbersOf,
+		nutritionText,
+		rowKey,
+		see,
+		stepRows,
+	} from '../divergence';
 	import { marking } from '../marking.svelte';
 	import { unfolding } from '../unfolding.svelte';
 	import { corrections } from '../corrections.svelte';
@@ -169,6 +178,7 @@
 			// The page may show another Version by now.
 			if (newer.version.version_id !== versionId) return;
 			compared = newer;
+			marks.foldRows();
 			unfold.closeAll();
 		},
 		// The list is rebuilt from a different set of rows.
@@ -211,7 +221,13 @@
 	const then = $derived(compared?.theirs);
 	const content = $derived(then?.content);
 	const measured = $derived(then?.measured ?? { ingredients: [], steps: [] });
-	const unfold = unfolding(() => then?.components ?? []);
+	const unfold = unfolding({
+		branchId: () => branchId,
+		lines: () => content?.ingredients ?? [],
+		components: () => then?.components ?? [],
+		marked: (index) =>
+			marks.showing && compared !== undefined && isMarked(compared.ingredients, 'theirs', index),
+	});
 	/** Only read from: the one line beneath an Ingredient Line, as the recipe words it. */
 	const beneath = corrections({
 		readings: () => then?.readings ?? [],
@@ -374,12 +390,8 @@
 		<div class="min-w-0 flex-1">
 			<span class="block text-line">{text}</span>
 			{#if component}
-				<ComponentLine
-					{component}
-					open={unfold.isOpen(component.path)}
-					toggle={() => unfold.toggle(component.path)}
-				/>
-				{#if unfold.isOpen(component.path)}
+				<ComponentLine {component} open={unfold.isOpen(at)} toggle={() => unfold.toggle(at)} />
+				{#if unfold.isOpen(at)}
 					<Unfolded {component} at={unfold.at} />
 				{/if}
 			{:else if beneath.beneathLine(at)}
@@ -630,11 +642,9 @@
 		<Section heading={m.recipe_method()} class="px-gutter">
 			<ol>
 				{#if marks.showing}
-					{@const number = numbering()}
-					{#each inOrder(compared.steps, 'theirs') as { row, index } (rowKey('steps', index))}
+					{#each stepRows(compared, 'theirs') as { row, index, number: n, key: line } (line)}
 						{@const key = rowKey('steps', index)}
 						{@const own = row.theirs}
-						{@const n = row.kind === 'section' ? null : number(!own)}
 						{@const moved = elsewhere(compared.steps, index, 'theirs')}
 						{#if row.kind === 'section'}
 							{@render section(
@@ -660,12 +670,12 @@
 						{/if}
 					{/each}
 				{:else}
-					{@const number = numbering()}
+					{@const numbers = numbersOf(content.steps, ({ kind }) => kind === 'step')}
 					{#each content.steps as item, index (index)}
 						{#if item.kind === 'section'}
 							{@render section(item.text)}
 						{:else}
-							{@render stepLine(item.text, index, number(false), item.photo)}
+							{@render stepLine(item.text, index, numbers[index] ?? null, item.photo)}
 						{/if}
 					{/each}
 				{/if}

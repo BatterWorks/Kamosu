@@ -21,7 +21,8 @@
  */
 import type { GetRecipeOutput } from '#lib/api/catalogue.js';
 import type { NamedRecipe } from './ComponentPicker.svelte';
-import { alike, reading } from './divergence';
+import { reading } from './divergence';
+import { lineAt, placeOf, type KnownLine as Known } from './known-line';
 
 type Version = GetRecipeOutput['versions'][number];
 /** One slot of `readings`: what Kamosu understood of a line, or nothing. */
@@ -29,13 +30,7 @@ export type Slot = Version['readings'][number];
 /** The written list on screen, its headings included. */
 type Lines = Version['content']['ingredients'];
 
-/**
- * One line known by its words, and by which of the lines with those same words
- * it is, since a recipe may list its salt twice. This is how the Core pairs
- * the lines of two Versions (`kept_lines` in `src/core/recipes.rs`), so the
- * box stands on the line the Core would put its correction on.
- */
-type KnownLine = Lines[number] & { nth: number };
+type KnownLine = Known<Lines[number]>;
 
 let lastMoment = 0;
 /**
@@ -45,17 +40,6 @@ let lastMoment = 0;
  * it kept.
  */
 export const thisMoment = (): number => (lastMoment = Math.max(lastMoment + 1, Date.now()));
-
-function lineAt(lines: Lines, index: number): KnownLine | undefined {
-	const line = lines[index];
-	return line && { ...line, nth: lines.slice(0, index).filter((each) => alike(each, line)).length };
-}
-
-/** Where a line is in this list, or null where it is not in it. */
-function placeOf(line: KnownLine, lines: Lines): number | null {
-	const places = lines.flatMap((each, index) => (alike(each, line) ? [index] : []));
-	return places[line.nth] ?? null;
-}
 
 /**
  * A line corrected here: the Reading as it now stands, and the one

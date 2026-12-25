@@ -15,6 +15,7 @@
 
 import { m } from '#lib/paraglide/messages.js';
 import { branchPlainName } from '#lib/cookbook.js';
+import { keysOf } from './known-line';
 import type {
 	DivergenceOutput,
 	GetRecipeOutput,
@@ -49,6 +50,16 @@ export function numbering() {
 }
 
 /**
+ * Each row's number, or null for one that takes none. Worked out for the whole
+ * list at once: a page drawn again row by row would count on from the last
+ * (#972).
+ */
+export function numbersOf<T>(rows: T[], takesOne: (row: T) => boolean): (number | null)[] {
+	const number = numbering();
+	return rows.map((row) => number(!takesOne(row)));
+}
+
+/**
  * The rows in the order one side's page draws them, each with its index in
  * the answer, which is what names it (#337). Each page reads its own lines in
  * its own order, so a line one cook moved sits in a different place on each.
@@ -57,6 +68,30 @@ export function inOrder(rows: Row[], side: Side): { row: Row; index: number }[] 
 	return rows
 		.map((row, index) => ({ row, index }))
 		.sort((a, b) => a.row.place[side] - b.row.place[side]);
+}
+
+/**
+ * The Method's rows in the order one side's page draws them, each with its
+ * number, or null for a heading and a Ghost. `key` names the row by the line
+ * it draws, for the list to be keyed by: read again, an open photograph goes
+ * with its own Step (#972).
+ */
+export function stepRows(divergence: DivergenceOutput, side: Side) {
+	const keys = {
+		mine: keysOf(divergence.mine.content.steps),
+		theirs: keysOf(divergence.theirs.content.steps),
+	};
+	const rows = inOrder(divergence.steps, side);
+	const numbers = numbersOf(rows, ({ row }) => row.kind === 'step' && row[side] !== null);
+	return rows.map(({ row, index }, at) => {
+		const from = drawnFrom(row, side);
+		return {
+			row,
+			index,
+			number: numbers[at] ?? null,
+			key: `${from}:${keys[from][row[from]?.index ?? -1]}`,
+		};
+	});
 }
 
 /** Where a moved line sits in the other recipe. */
@@ -97,6 +132,14 @@ export interface Seen {
 	/** Where the other recipe has this line, when it is the same line moved. */
 	elsewhere: Elsewhere | null;
 }
+
+/** The recipe whose line a row draws: the one you are standing in, or for a Ghost the other. */
+export const drawnFrom = (row: Row, side: Side): Side =>
+	row[side] ? side : side === 'mine' ? 'theirs' : 'mine';
+
+/** Whether this line of the recipe you are standing in is drawn marked, which unfolds nothing (#50). */
+export const isMarked = (rows: Row[], side: Side, index: number): boolean =>
+	rows.some((row) => row[side]?.index === index && row.state !== 'same');
 
 export function see(row: Row, side: Side, moved: Elsewhere | null = null): Seen {
 	const own = side === 'mine' ? row.mine : row.theirs;
@@ -398,10 +441,6 @@ export interface Choice {
 	/** Your line on that row when it was chosen: what the save replaces. */
 	own: string | null;
 }
-
-/** Two lines alike: their kind and their words, but for the space around them. */
-export const alike = (a: { kind: string; text: string }, b: { kind: string; text: string }) =>
-	a.kind === b.kind && a.text.trim() === b.text.trim();
 
 /** The recipe a chosen line is a line of. */
 const sideOf = (what: Taken): Side => (what === 'write' ? 'theirs' : 'mine');
