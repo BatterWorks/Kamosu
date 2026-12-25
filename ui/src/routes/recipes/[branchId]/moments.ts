@@ -45,6 +45,9 @@ export const LONG_AGO: Moment = { place: 0, clock: 0, ahead: 0 };
  */
 const known = new Map<number, Asked>();
 
+/** As a fresh page starts, for the tests: one that moves the clock leaves its times here (#977). */
+export const forgetMoments = (): void => known.clear();
+
 /** Kamosu has just answered what the page asked at this moment, and the phone when its clock said this. */
 export function handedByKamosu(askedAt: Moment, byThePhone: number | undefined): Asked {
 	const asked = { askedAt };

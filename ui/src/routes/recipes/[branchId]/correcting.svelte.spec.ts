@@ -404,7 +404,7 @@ describe('a line corrected while the page is being read (#962)', () => {
 		clock.pass(1_000);
 		fromThePhone(page, page.answerNow(undefined), Date.now());
 		await page.changedElsewhere();
-		expect(row(MISO)).toHaveTextContent('300 g miso');
+		await vi.waitFor(() => expect(row(MISO)).toHaveTextContent('300 g miso'));
 	});
 
 	it('shows it while what the page’s own save changed is read', async () => {
