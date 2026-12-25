@@ -49,7 +49,7 @@ import { getContext, setContext } from 'svelte';
 import { OperationError, httpTransport, type Transport } from '#lib/api/client.js';
 import { realPhotographUpload } from '#lib/api/upload.js';
 import { landedSend, noteReach, refreshed } from './device.svelte';
-import { noteLandedSend } from '#lib/listed-amounts.js';
+import { noteHeldSends, noteLandedSend } from '#lib/listed-amounts.js';
 import { asText, rows, yieldScale, type List, type Row } from './shopping';
 import { mondayOf, type Day } from '#lib/plan-days.js';
 import { cookedVersion } from '#lib/cooked-version.js';
@@ -351,6 +351,13 @@ export class Outbox implements Keeping {
 
 	constructor(world: World) {
 		this.#world = world;
+	}
+
+	/** The sends of the Meal Plan still waiting, by the `send_id` each was made with (#975). */
+	heldSends(): string[] {
+		return this.#read().queue.flatMap(({ operation, input }) =>
+			operation === SEND && typeof input.send_id === 'string' ? [input.send_id] : [],
+		);
 	}
 
 	/** Read afresh every time: another tab, or a new Session, may have changed it. */
@@ -1792,7 +1799,7 @@ export function browserLock(work: () => Promise<void>): Promise<void> {
 
 /** The one outbox the app runs on, made once by the root layout. */
 export function realOutbox(): Outbox {
-	return new Outbox({
+	const outbox = new Outbox({
 		inner: httpTransport({ observe: noteReach }),
 		storage: browserStorage,
 		pictures: browserPictures(),
@@ -1810,6 +1817,8 @@ export function realOutbox(): Outbox {
 			noteLandedSend(sendId, answer);
 		},
 	});
+	noteHeldSends(outbox.heldSends());
+	return outbox;
 }
 
 const KEEPING = Symbol('keeping');

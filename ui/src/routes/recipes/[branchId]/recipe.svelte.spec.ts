@@ -2526,7 +2526,11 @@ describe('the recipe screen', () => {
 		await fireEvent.click(screen.getByRole('button', { name: 'Shopping list' }));
 		await vi.waitFor(() =>
 			expect(kamosu.calls.find((call) => call.operation === 'add_to_shopping_list')?.input).toEqual(
-				{ branch_id: 'mine', shopping_yield: { amount: '8', noun: 'servings' } },
+				{
+					branch_id: 'mine',
+					shopping_yield: { amount: '8', noun: 'servings' },
+					listed_before: false,
+				},
 			),
 		);
 	});

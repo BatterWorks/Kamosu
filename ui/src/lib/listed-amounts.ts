@@ -152,6 +152,11 @@ export function noteSend(
 	return answer;
 }
 
+/** Note the sends the phone still holds as Kamosu opens, each pressed before anything here. */
+export function noteHeldSends(sendIds: string[]): void {
+	for (const id of sendIds) unanswered.set(id, nextInOrder());
+}
+
 /** Note what a send came to, once Kamosu has answered it. */
 export function noteLandedSend(sendId: string, { sent }: SendToShoppingListOutput): void {
 	const place = unanswered.get(sendId);
@@ -261,7 +266,7 @@ export async function setUnlessNewer(
 /** What a press of the Shopping list button came to. */
 export type Pressed<T> =
 	| { kind: 'added'; answer: T }
-	/** The list held the recipe already, so nothing was added (#834). */
+	/** The list held the recipe already, or may have, so there is nothing to undo (#834). */
 	| { kind: 'already on it' }
 	/** An amount set or added since stands, or the recipe was taken off since. */
 	| { kind: 'overtaken' };
@@ -294,25 +299,33 @@ export function putOnTheList<T>(
 			found &&
 			!putOnSince(history, place) &&
 			(history.amountAt > 0 || unansweredSince(history, place).length === 0);
+		// The list as read lacks what a send from before the press put on, where
+		// the phone holds that send, or could only read the list it had kept.
+		const sentBefore = (history: History) =>
+			[
+				...unansweredFor(history).map(([, at]) => at),
+				...history.sends.map((send) => send.place),
+			].some((at) => at < place);
 		if (!onItBefore(historyOf(branchId))) {
+			let mayBeLeft = false;
 			const answer = await writeLate(branchId, wanted, {
 				place,
 				notedAt: press.openedAt,
 				overtaken: (history) => onItBefore(history) || Math.max(history.set, history.off) > place,
-				// The button adds a recipe that is off the list, and the list as
-				// read may hold it for a send since, or lack one a send held from
-				// before the press is to put on.
+				// The button adds a recipe that is off the list. What was read may
+				// be from before a send, or show what one since put on, so Kamosu
+				// is asked to look, unless the phone knows of an amount from here.
 				listedBefore: (history) => {
 					if (putOnSince(history, place) || history.amountAt > 0) return undefined;
-					return found || unansweredFor(history).some(([, at]) => at < place) ? false : undefined;
+					mayBeLeft = found || sentBefore(history);
+					return false;
 				},
 				putsItOn: true,
 				write: press.write,
 			});
-			// Found on it, it may have been left as it was, and Undo would take
-			// that off (#834).
-			if (answer !== undefined && !found) return { kind: 'added', answer };
-			if (answer !== undefined) return { kind: 'already on it' };
+			// Left as it was, Undo would take off what the list held (#834).
+			if (answer !== undefined)
+				return mayBeLeft ? { kind: 'already on it' } : { kind: 'added', answer };
 			if (!onItBefore(historyOf(branchId))) return { kind: 'overtaken' };
 		}
 		historyOf(branchId).on = nextInOrder();

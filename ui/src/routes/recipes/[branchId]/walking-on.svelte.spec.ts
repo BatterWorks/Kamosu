@@ -608,7 +608,7 @@ describe('an act on its way when the cook goes to the next recipe (#935)', () =>
 		reread.release({ chosen: [], rows: [] });
 		await vi.waitFor(() =>
 			expect(page.sent()).toEqual([
-				{ operation: 'add_to_shopping_list', input: { branch_id: FIRST } },
+				{ operation: 'add_to_shopping_list', input: { branch_id: FIRST, listed_before: false } },
 			]),
 		);
 		await settle();

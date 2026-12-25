@@ -5797,7 +5797,7 @@ export type ShoppingBasisOutput = {
 	} | null;
 };
 
-/** Choose a recipe to shop for. It is chosen at a Yield, a multiplier (a Yield with an empty noun) or as it is written. It holds the Branch at its latest Version, never a Lineage and never pinned, so a recipe edited between the planning and the shopping is right in the shop. Choosing one already on the list is not an error and makes no second entry: it moves that entry to the Yield given here, or back to the recipe as written when none is. Answers the whole list. */
+/** Choose a recipe to shop for. It is chosen at a Yield, a multiplier (a Yield with an empty noun) or as it is written. It holds the Branch at its latest Version, never a Lineage and never pinned, so a recipe edited between the planning and the shopping is right in the shop. Choosing one already on the list is not an error and makes no second entry: it moves that entry to the Yield given here, or back to the recipe as written when none is, unless `listed_before` or `before_sends` says otherwise. Answers the whole list. */
 export type AddToShoppingListInput = {
 	before_sends?: string[];
 	branch_id: string;
@@ -6352,7 +6352,7 @@ export type RemovePlannedMealOutput = {
 	} | null;
 };
 
-/** Send days and weeks of your Meal Plan to your Shopping List. A day sends its own Planned Meals; a week, named by its Monday, sends its days' and its meals with no day; `any_day_of` sends a week's meals with no day alone. One chosen twice (a day and its own week) is sent once. Each recipe goes on at its planned Yield, added to what the list already holds for that Branch, never replacing it: two meals of one recipe add up. A meal sent before sends only what its Yield has grown by since, and nothing when it was lowered: nothing is taken off. Written words and recipes that can no longer be read send nothing and are named in `skipped`. A send is one write on the Shopping List's clock: one older than the list's last write adds nothing, marks nothing and answers `refused`; one with nothing to send writes nothing and answers `sent`. Emptying the list leaves what each meal sent as it was. Answers what went, what was sent before, what was skipped, the meals as they now stand and the whole list. */
+/** Send days and weeks of your Meal Plan to your Shopping List. A day sends its own Planned Meals; a week, named by its Monday, sends its days' and its meals with no day; `any_day_of` sends a week's meals with no day alone. One chosen twice (a day and its own week) is sent once. Each recipe goes on at its planned Yield, added to what the list already holds for that Branch, never replacing it: two meals of one recipe add up. A meal sent before sends only what its Yield has grown by since, and nothing when it was lowered: nothing is taken off. A send made again under its own `send_id` adds nothing and answers as the first did. Written words and recipes that can no longer be read send nothing and are named in `skipped`. A send is one write on the Shopping List's clock: one older than the list's last write adds nothing, marks nothing and answers `refused`; one with nothing to send writes nothing and answers `sent`. Emptying the list leaves what each meal sent as it was. Answers what went, what was sent before, what was skipped, the meals as they now stand and the whole list. */
 export type SendToShoppingListInput = {
 	any_day_of?: string[];
 	days?: string[];
@@ -37461,7 +37461,7 @@ export const CATALOGUE = [
 	},
 	{
 		"name": "add_to_shopping_list",
-		"summary": "Choose a recipe to shop for. It is chosen at a Yield, a multiplier (a Yield with an empty noun) or as it is written. It holds the Branch at its latest Version, never a Lineage and never pinned, so a recipe edited between the planning and the shopping is right in the shop. Choosing one already on the list is not an error and makes no second entry: it moves that entry to the Yield given here, or back to the recipe as written when none is. Answers the whole list.",
+		"summary": "Choose a recipe to shop for. It is chosen at a Yield, a multiplier (a Yield with an empty noun) or as it is written. It holds the Branch at its latest Version, never a Lineage and never pinned, so a recipe edited between the planning and the shopping is right in the shop. Choosing one already on the list is not an error and makes no second entry: it moves that entry to the Yield given here, or back to the recipe as written when none is, unless `listed_before` or `before_sends` says otherwise. Answers the whole list.",
 		"permission": "person",
 		"kind": "immediate",
 		"input_schema": {
@@ -37478,7 +37478,7 @@ export const CATALOGUE = [
 					"type": "string"
 				},
 				"listed_before": {
-					"description": "For a phone that cannot tell whether a send it lost the answer to put this recipe on the list (#975). True makes the change only where the list held the recipe before the sends in before_sends, false only where it did not. Otherwise nothing changes, and the answer is the list as it stands. Absent, the change is made either way.",
+					"description": "For a phone whose copy of the list may be out of date (#975). True makes the change only where the list held the recipe before the sends in before_sends, false only where it did not. Otherwise nothing changes, and the answer is the list as it stands. Absent, the change is made either way.",
 					"type": "boolean"
 				},
 				"sent_at": {
@@ -37943,7 +37943,7 @@ export const CATALOGUE = [
 					"type": "string"
 				},
 				"listed_before": {
-					"description": "For a phone that cannot tell whether a send it lost the answer to put this recipe on the list (#975). True makes the change only where the list held the recipe before the sends in before_sends, false only where it did not. Otherwise nothing changes, and the answer is the list as it stands. Absent, the change is made either way.",
+					"description": "For a phone whose copy of the list may be out of date (#975). True makes the change only where the list held the recipe before the sends in before_sends, false only where it did not. Otherwise nothing changes, and the answer is the list as it stands. Absent, the change is made either way.",
 					"type": "boolean"
 				},
 				"sent_at": {
@@ -40185,7 +40185,7 @@ export const CATALOGUE = [
 	},
 	{
 		"name": "send_to_shopping_list",
-		"summary": "Send days and weeks of your Meal Plan to your Shopping List. A day sends its own Planned Meals; a week, named by its Monday, sends its days' and its meals with no day; `any_day_of` sends a week's meals with no day alone. One chosen twice (a day and its own week) is sent once. Each recipe goes on at its planned Yield, added to what the list already holds for that Branch, never replacing it: two meals of one recipe add up. A meal sent before sends only what its Yield has grown by since, and nothing when it was lowered: nothing is taken off. Written words and recipes that can no longer be read send nothing and are named in `skipped`. A send is one write on the Shopping List's clock: one older than the list's last write adds nothing, marks nothing and answers `refused`; one with nothing to send writes nothing and answers `sent`. Emptying the list leaves what each meal sent as it was. Answers what went, what was sent before, what was skipped, the meals as they now stand and the whole list.",
+		"summary": "Send days and weeks of your Meal Plan to your Shopping List. A day sends its own Planned Meals; a week, named by its Monday, sends its days' and its meals with no day; `any_day_of` sends a week's meals with no day alone. One chosen twice (a day and its own week) is sent once. Each recipe goes on at its planned Yield, added to what the list already holds for that Branch, never replacing it: two meals of one recipe add up. A meal sent before sends only what its Yield has grown by since, and nothing when it was lowered: nothing is taken off. A send made again under its own `send_id` adds nothing and answers as the first did. Written words and recipes that can no longer be read send nothing and are named in `skipped`. A send is one write on the Shopping List's clock: one older than the list's last write adds nothing, marks nothing and answers `refused`; one with nothing to send writes nothing and answers `sent`. Emptying the list leaves what each meal sent as it was. Answers what went, what was sent before, what was skipped, the meals as they now stand and the whole list.",
 		"permission": "person",
 		"kind": "immediate",
 		"input_schema": {
@@ -42583,7 +42583,7 @@ export interface KamosuClient {
 	getShoppingList(input?: GetShoppingListInput): Promise<Answer<'get_shopping_list'>>;
 	/** Read what one recipe puts on a Shopping List, line by line. It answers before anything is added up: each Ingredient Line, the Food it was read as and the name that Food goes by for you, how much it said, its Unit, and what a cup of the Food weighs. Every recipe this one includes is unfolded to the bottom and its lines are here too, already carrying their share, so a pizza's flour and its dough's flour add up to one thing to buy. Always the Branch's latest Version. It is how a phone with no network works out the list's rows itself for the recipes it holds (#77); get_shopping_list is the list itself. */
 	shoppingBasis(input: ShoppingBasisInput): Promise<Answer<'shopping_basis'>>;
-	/** Choose a recipe to shop for. It is chosen at a Yield, a multiplier (a Yield with an empty noun) or as it is written. It holds the Branch at its latest Version, never a Lineage and never pinned, so a recipe edited between the planning and the shopping is right in the shop. Choosing one already on the list is not an error and makes no second entry: it moves that entry to the Yield given here, or back to the recipe as written when none is. Answers the whole list. */
+	/** Choose a recipe to shop for. It is chosen at a Yield, a multiplier (a Yield with an empty noun) or as it is written. It holds the Branch at its latest Version, never a Lineage and never pinned, so a recipe edited between the planning and the shopping is right in the shop. Choosing one already on the list is not an error and makes no second entry: it moves that entry to the Yield given here, or back to the recipe as written when none is, unless `listed_before` or `before_sends` says otherwise. Answers the whole list. */
 	addToShoppingList(input: AddToShoppingListInput): Promise<Answer<'add_to_shopping_list'>>;
 	/** Take a recipe off your Shopping List. Works whether or not it can still be read, which is exactly the entry somebody most wants gone. Answers the whole list. */
 	removeFromShoppingList(input: RemoveFromShoppingListInput): Promise<Answer<'remove_from_shopping_list'>>;
@@ -42611,7 +42611,7 @@ export interface KamosuClient {
 	movePlannedMeal(input: MovePlannedMealInput): Promise<Answer<'move_planned_meal'>>;
 	/** Take a Planned Meal off your Meal Plan. Works whether or not its recipe can still be read, and taking one that is already gone is not an error. Answers null. */
 	removePlannedMeal(input: RemovePlannedMealInput): Promise<Answer<'remove_planned_meal'>>;
-	/** Send days and weeks of your Meal Plan to your Shopping List. A day sends its own Planned Meals; a week, named by its Monday, sends its days' and its meals with no day; `any_day_of` sends a week's meals with no day alone. One chosen twice (a day and its own week) is sent once. Each recipe goes on at its planned Yield, added to what the list already holds for that Branch, never replacing it: two meals of one recipe add up. A meal sent before sends only what its Yield has grown by since, and nothing when it was lowered: nothing is taken off. Written words and recipes that can no longer be read send nothing and are named in `skipped`. A send is one write on the Shopping List's clock: one older than the list's last write adds nothing, marks nothing and answers `refused`; one with nothing to send writes nothing and answers `sent`. Emptying the list leaves what each meal sent as it was. Answers what went, what was sent before, what was skipped, the meals as they now stand and the whole list. */
+	/** Send days and weeks of your Meal Plan to your Shopping List. A day sends its own Planned Meals; a week, named by its Monday, sends its days' and its meals with no day; `any_day_of` sends a week's meals with no day alone. One chosen twice (a day and its own week) is sent once. Each recipe goes on at its planned Yield, added to what the list already holds for that Branch, never replacing it: two meals of one recipe add up. A meal sent before sends only what its Yield has grown by since, and nothing when it was lowered: nothing is taken off. A send made again under its own `send_id` adds nothing and answers as the first did. Written words and recipes that can no longer be read send nothing and are named in `skipped`. A send is one write on the Shopping List's clock: one older than the list's last write adds nothing, marks nothing and answers `refused`; one with nothing to send writes nothing and answers `sent`. Emptying the list leaves what each meal sent as it was. Answers what went, what was sent before, what was skipped, the meals as they now stand and the whole list. */
 	sendToShoppingList(input: SendToShoppingListInput): Promise<Answer<'send_to_shopping_list'>>;
 	/** Make the link a calendar app subscribes to for your plan. It shows each of your Planned Meals as an all-day event, from 90 days back on. Anyone holding it reads your plan and changes nothing. You have one at most: making one ends the one before. Its Secret is answered this once and kept nowhere; `url` is the whole link where the instance has a public address, and null where it has none, when the link is `path` at the address Kamosu is reached at. */
 	makeCalendarLink(input?: MakeCalendarLinkInput): Promise<Answer<'make_calendar_link'>>;

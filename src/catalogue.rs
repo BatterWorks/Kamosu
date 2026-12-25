@@ -4992,7 +4992,8 @@ pub static OPERATIONS: LazyLock<Vec<Operation>> = LazyLock::new(|| {
                       shop. Choosing one already on the list is not an error \
                       and makes no second entry: it moves that entry to the \
                       Yield given here, or back to the recipe as written when \
-                      none is. Answers the whole list.",
+                      none is, unless `listed_before` or `before_sends` says \
+                      otherwise. Answers the whole list.",
             permission: Permission::Person,
             kind: Kind::Immediate,
             write: true,
@@ -5451,7 +5452,8 @@ pub static OPERATIONS: LazyLock<Vec<Operation>> = LazyLock::new(|| {
                       replacing it: two meals of one recipe add up. A meal \
                       sent before sends only what its Yield has grown by \
                       since, and nothing when it was lowered: nothing is \
-                      taken off. Written words and recipes that can no \
+                      taken off. A send made again under its own `send_id` \
+                      adds nothing and answers as the first did. Written words and recipes that can no \
                       longer be read send nothing and are named in \
                       `skipped`. A send is one write on the Shopping List's \
                       clock: one older than the list's last write adds \
@@ -9532,7 +9534,7 @@ fn before_sends_schema() -> Value {
 fn listed_before_schema() -> Value {
     json!({
         "type": "boolean",
-        "description": "For a phone that cannot tell whether a send it lost the answer to put this recipe on the list (#975). True makes the change only where the list held the recipe before the sends in before_sends, false only where it did not. Otherwise nothing changes, and the answer is the list as it stands. Absent, the change is made either way.",
+        "description": "For a phone whose copy of the list may be out of date (#975). True makes the change only where the list held the recipe before the sends in before_sends, false only where it did not. Otherwise nothing changes, and the answer is the list as it stands. Absent, the change is made either way.",
     })
 }
 

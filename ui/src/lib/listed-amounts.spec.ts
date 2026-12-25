@@ -3,7 +3,7 @@
  * answer was lost (#975): the real outbox, over a Shopping List kept in memory.
  */
 
-import { describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type {
 	KamosuClient,
 	OperationName,
@@ -13,21 +13,20 @@ import type {
 import { createClient, OperationError } from '#lib/api/client.js';
 import type { Wanted } from '#lib/how-much.js';
 import { Outbox, type Kept } from '#lib/offline/outbox.js';
-import {
-	nextInOrder,
-	noteLandedSend,
-	noteSend,
-	noteTakenOff,
-	putOnTheList,
-	setUnlessNewer,
-} from './listed-amounts';
 
 const servings = (amount: number): Wanted => ({ amount: String(amount), noun: 'servings' });
 const written_yield = { amount: '4', noun: 'servings' };
 const yield_nouns = { one: 'serving', many: 'servings' };
 
-/** The order of the presses outlives a test, so each has a recipe of its own. */
 let recipes = 0;
+
+/** What Kamosu knows of its own presses, which goes when it is closed. */
+let amounts: typeof import('./listed-amounts');
+async function openKamosu() {
+	vi.resetModules();
+	amounts = await import('./listed-amounts');
+}
+beforeEach(openKamosu);
 
 /** A recipe for four, with `on` servings of it on the list, or none of it. */
 function phone(on: number | undefined) {
@@ -155,7 +154,7 @@ function phone(on: number | undefined) {
 			upload: async () => '',
 			now: () => new Date((clock += 1000)),
 			mint: () => (minted += 1).toString(16).padStart(16, '0'),
-			landed: (answer, id) => noteLandedSend(id, answer),
+			landed: (answer, id) => amounts.noteLandedSend(id, answer),
 		});
 	let outbox = open();
 	const kamosu: KamosuClient = createClient((operation, input) =>
@@ -179,18 +178,25 @@ function phone(on: number | undefined) {
 			await outbox.flush();
 		},
 		/** Kamosu closed and opened again: only what the phone kept is left. */
-		reopen: () => (outbox = open()),
+		reopen: async () => {
+			await openKamosu();
+			outbox = open();
+			amounts.noteHeldSends(outbox.heldSends());
+		},
 		planAnother: () => (planned += 1),
 		sendThePlan: () => {
 			const send_id = `ss_${(recipes * 1000 + (minted += 1)).toString(16).padStart(16, '0')}`;
-			return noteSend(kamosu.sendToShoppingList({ days: ['2026-12-26'], send_id }), send_id);
+			return amounts.noteSend(
+				kamosu.sendToShoppingList({ days: ['2026-12-26'], send_id }),
+				send_id,
+			);
 		},
-		takeOff: () => noteTakenOff([branch_id], kamosu.removeFromShoppingList({ branch_id })),
+		takeOff: () => amounts.noteTakenOff([branch_id], kamosu.removeFromShoppingList({ branch_id })),
 		/** An amount pressed now. Answers its write, for when its read has come. */
 		choose: (amount: number) => {
-			const place = nextInOrder();
+			const place = amounts.nextInOrder();
 			return () =>
-				setUnlessNewer(branch_id, place, servings(amount), (shopping_yield, beside) =>
+				amounts.setUnlessNewer(branch_id, place, servings(amount), (shopping_yield, beside) =>
 					kamosu.setShoppingYield({
 						branch_id,
 						shopping_yield,
@@ -202,8 +208,8 @@ function phone(on: number | undefined) {
 		pressTheButton: (amount: number) => {
 			let answer: (on: boolean) => void = () => {};
 			const listRead = new Promise<boolean>((resolve) => (answer = resolve));
-			const pressed = putOnTheList(branch_id, servings(amount), {
-				openedAt: nextInOrder(),
+			const pressed = amounts.putOnTheList(branch_id, servings(amount), {
+				openedAt: amounts.nextInOrder(),
 				onIt: () => listRead,
 				write: (shopping_yield, beside) =>
 					kamosu.addToShoppingList({
@@ -274,7 +280,7 @@ describe.each(held)('beside a planned meal whose send %s (#975)', (_, cut) => {
 		await at.sendThePlan();
 		await twelveIsRead();
 		expect(at.queue()).toEqual(['send_to_shopping_list', 'set_shopping_yield']);
-		at.reopen();
+		await at.reopen();
 		await at.reconnect();
 		expect(at.holds()).toBe(16);
 	});
@@ -287,7 +293,7 @@ describe.each(held)('beside a planned meal whose send %s (#975)', (_, cut) => {
 		await at.sendThePlan();
 		expect((await theListIsRead(false)).kind).toBe('added');
 		expect(at.queue()).toEqual(['send_to_shopping_list', 'add_to_shopping_list']);
-		at.reopen();
+		await at.reopen();
 		await at.reconnect();
 		expect(at.holds()).toBe(12);
 	});
@@ -383,15 +389,42 @@ describe('presses beside more than one send (#975)', () => {
 		expect(at.holds()).toBe(16);
 	});
 
-	it('leaves a held send’s meal when the button is pressed after it', async () => {
+	it.each<[string, (at: Phone) => unknown]>([
+		['is held', () => {}],
+		['is held, Kamosu closed since', (at) => at.reopen()],
+	])('leaves the meal of a send that %s, the button pressed after it', async (_, since) => {
 		const at = phone(undefined);
 		await at.read();
 		at.goOffline();
 		await at.sendThePlan();
-		// The phone's list does not hold it yet, so its button adds it.
+		await since(at);
+		// The phone's list does not hold it yet. Kamosu may leave the add
+		// alone, and an Undo would take the meal off.
+		expect((await at.pressTheButton(8)(false)).kind).toBe('already on it');
+		await at.reconnect();
+		expect(at.holds()).toBe(4);
+	});
+
+	it.each<[string, (at: Phone) => unknown]>([
+		['', () => {}],
+		[', Kamosu closed since', (at) => at.reopen()],
+	])('leaves the meal of a send answered before the list was read again%s', async (_, since) => {
+		const at = phone(undefined);
+		await at.read();
+		await at.sendThePlan();
+		at.goOffline();
+		await since(at);
+		// The list as the phone kept it, from before the send.
 		await at.pressTheButton(8)(false);
 		await at.reconnect();
 		expect(at.holds()).toBe(4);
+	});
+
+	it('says a recipe off the list was added', async () => {
+		const at = phone(undefined);
+		await at.read();
+		expect((await at.pressTheButton(8)(false)).kind).toBe('added');
+		expect(at.holds()).toBe(8);
 	});
 });
 
