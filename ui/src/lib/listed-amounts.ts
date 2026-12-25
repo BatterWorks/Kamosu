@@ -28,11 +28,22 @@
  * pressed after it, and Kamosu adds what each of them added. Where only such a
  * send can say whether the list held the recipe before, the write says what it
  * needs, and Kamosu decides.
+ *
+ * Every change noted here is what the Shopping screen shows, too, whichever
+ * screen made it (`shown-list.svelte.ts`, #987).
  */
 
-import type { SendToShoppingListOutput, SetShoppingYieldInput } from '#lib/api/catalogue.js';
+import type {
+	GetShoppingListOutput,
+	SendToShoppingListOutput,
+	SetShoppingYieldInput,
+} from '#lib/api/catalogue.js';
 import { sendable, type Wanted, type Written } from '#lib/how-much.js';
 import { addedTo } from '#lib/offline/shopping.js';
+import { shownList } from '#lib/shown-list.svelte.js';
+
+/** What every change to the list answers, but a send: the whole list. */
+type List = GetShoppingListOutput;
 
 let count = 0;
 
@@ -91,6 +102,7 @@ export function forgetPresses(): void {
 	presses.clear();
 	unanswered.clear();
 	sends = Promise.resolve();
+	shownList.forget();
 }
 
 /** The unanswered sends that may have added to what the list holds of a recipe. */
@@ -108,14 +120,19 @@ const beside = (before: Promise<unknown> | undefined, work: Promise<unknown>): P
 /**
  * Note a write that sets a recipe's amount on the list, and its place in the
  * order: the newest, unless given. One that fails set nothing, and one Kamosu
- * may have left undone is not `sure`. Answers the write.
+ * may have left undone is not `sure`. `amount` is what the list will say, left
+ * out where only Kamosu knows. Answers the write.
  */
-export function noteAmount<T>(
+export function noteAmount<T extends List>(
 	branchId: string,
 	write: Promise<T>,
-	place = nextInOrder(),
-	sure = true,
+	{
+		amount,
+		place = nextInOrder(),
+		sure = true,
+	}: { amount?: Wanted; place?: number; sure?: boolean } = {},
 ): Promise<T> {
+	shownList.heard(write, amount === undefined ? undefined : { branchId, amount });
 	const landed = write.then(() => {
 		const history = historyOf(branchId);
 		history.set = Math.max(history.set, place);
@@ -129,8 +146,14 @@ export function noteAmount<T>(
 	return write;
 }
 
+/** Note a write that types an item onto the list, or takes one off. */
+export function noteItems(write: Promise<List>): void {
+	shownList.heard(write);
+}
+
 /** Note a write that takes recipes off the list, and what was set on them with it. */
-export function noteTakenOff<T>(branchIds: string[], write: Promise<T>): Promise<T> {
+export function noteTakenOff<T extends List>(branchIds: string[], write: Promise<T>): Promise<T> {
+	shownList.heard(write);
 	const place = nextInOrder();
 	for (const branchId of branchIds) {
 		const landed = write.then(() =>
@@ -151,6 +174,13 @@ export function noteSend(
 	sendId: string,
 ): Promise<SendToShoppingListOutput> {
 	unanswered.set(sendId, nextInOrder());
+	// Held on the phone, it has changed nothing yet, and refused, the Plan says so.
+	shownList.heard(
+		answer.then(
+			(answered) => (answered.outcome === 'waiting' ? undefined : answered.shopping_list),
+			() => undefined,
+		),
+	);
 	const landed = answer.then(
 		(answered) => {
 			if (answered.outcome !== 'waiting') noteLandedSend(sendId, answered);
@@ -204,7 +234,7 @@ type LateWrite<T> = (amount: Wanted, beside: BesideSends) => Promise<T> | undefi
  * Nothing is waited for between the last look and the note, so of two that
  * waited on the same write, the second sees the first.
  */
-async function writeLate<T>(
+async function writeLate<T extends List>(
 	branchId: string,
 	wanted: Wanted,
 	late: {
@@ -235,15 +265,17 @@ async function writeLate<T>(
 	const last = since.at(-1);
 	const before_sends = unansweredSince(history, place);
 	const listed_before = late.listedBefore(history);
-	const write = late.write(
-		last ? sendable(addedTo(wanted, last.written, factor), last.written) : wanted,
-		{
-			...(before_sends.length > 0 ? { before_sends } : {}),
-			...(listed_before === undefined ? {} : { listed_before }),
-		},
-	);
+	const amount = last ? sendable(addedTo(wanted, last.written, factor), last.written) : wanted;
+	const write = late.write(amount, {
+		...(before_sends.length > 0 ? { before_sends } : {}),
+		...(listed_before === undefined ? {} : { listed_before }),
+	});
 	const sure = late.putsItOn || listed_before === undefined;
-	return write && noteAmount(branchId, write, notedAt, sure);
+	// Beside an unanswered send, only Kamosu knows what the list will say.
+	const known = before_sends.length === 0 && listed_before === undefined;
+	return (
+		write && noteAmount(branchId, write, { place: notedAt, sure, ...(known ? { amount } : {}) })
+	);
 }
 
 /**
@@ -257,7 +289,7 @@ export async function setUnlessNewer(
 	branchId: string,
 	place: number,
 	wanted: Wanted,
-	write: LateWrite<unknown>,
+	write: LateWrite<List>,
 ): Promise<void> {
 	await writeLate(branchId, wanted, {
 		place,
@@ -290,7 +322,7 @@ export type Pressed<T> =
  * The amount on screen is noted at `openedAt`, when the recipe was opened: one
  * chosen on the page since, and still being read, comes after it.
  */
-export function putOnTheList<T>(
+export function putOnTheList<T extends List>(
 	branchId: string,
 	wanted: Wanted,
 	press: {

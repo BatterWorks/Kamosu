@@ -16,12 +16,15 @@
  */
 
 import { describe, expect, it, vi } from 'vitest';
-import { screen, within, fireEvent } from '@testing-library/svelte';
+import { cleanup, screen, within, fireEvent } from '@testing-library/svelte';
 import Page from './+page.svelte';
 import { renderScreen } from '../../testing/render';
 import type { GetShoppingListOutput } from '#lib/api/catalogue.js';
 import type { Answers } from '#lib/api/stand-in.js';
 import { OperationError } from '#lib/api/client.js';
+import { nextInOrder, setUnlessNewer } from '#lib/listed-amounts.js';
+import { refreshed } from '#lib/offline/device.svelte.js';
+import { forgetEverythingHeld } from '#lib/offline/outbox.js';
 
 type Row = GetShoppingListOutput['rows'][number];
 type Chosen = GetShoppingListOutput['chosen'][number];
@@ -991,5 +994,229 @@ describe('Shopping, on the wide layout', () => {
 		);
 		expect(await screen.findByText('2 tbsp minced garlic')).toBeVisible();
 		expect(screen.queryAllByRole('checkbox')).toHaveLength(0);
+	});
+});
+
+/**
+ * An amount chosen on this device is never taken back by an older list, whichever
+ * answers last (#987).
+ */
+describe('Shopping, on a slow connection', () => {
+	const at = (servings: number, over: Partial<GetShoppingListOutput> = {}) =>
+		list({
+			chosen: [chosen({ shopping_yield: { amount: String(servings), noun: 'servings' } })],
+			...over,
+		});
+
+	type Answer = GetShoppingListOutput | { refuse: 'internal' };
+
+	/** A Kamosu that answers each read and each change only when the test says what. */
+	function slowKamosu() {
+		const reads: ((answer: Answer) => void)[] = [];
+		const changes: ((answer: Answer) => void)[] = [];
+		const held = (waiting: ((answer: Answer) => void)[]) => () =>
+			new Promise<Answer>((answer) => waiting.push(answer));
+		const answers: Answers = {
+			get_shopping_list: held(reads),
+			set_shopping_yield: held(changes),
+			add_loose_item: held(changes),
+			remove_from_shopping_list: held(changes),
+		};
+		/** Answer the oldest one waiting, and let the screen draw it. */
+		const next = async (waiting: ((answer: Answer) => void)[], answer: Answer) => {
+			await vi.waitFor(() => expect(waiting.length).toBeGreaterThan(0));
+			waiting.shift()!(answer);
+			await new Promise((done) => setTimeout(done));
+		};
+		return {
+			open: () => show(answers, 'wide').kamosu,
+			answerRead: (answer: Answer) => next(reads, answer),
+			answerChange: (answer: Answer) => next(changes, answer),
+		};
+	}
+
+	const readAgain = async () => {
+		refreshed.set('get_shopping_list', (refreshed.get('get_shopping_list') ?? 0) + 1);
+		await new Promise((done) => setTimeout(done));
+	};
+	const tap = (name: 'One more' | 'One fewer') =>
+		fireEvent.click(screen.getByRole('button', { name: `${name} of Korean Fried Chicken` }));
+	const amount = () => screen.getByRole('button', { name: /How much of Korean/ });
+	const sentLast = (kamosu: ReturnType<typeof show>['kamosu']) =>
+		kamosu.calls.filter((call) => call.operation === 'set_shopping_yield').at(-1)?.input;
+
+	it('keeps a tapped amount when a read asked for before the tap answers after it', async () => {
+		const slow = slowKamosu();
+		const kamosu = slow.open();
+		await slow.answerRead(at(4));
+		await readAgain();
+		await tap('One more');
+		await slow.answerChange(at(5));
+		await slow.answerRead(at(4));
+		expect(amount()).toHaveTextContent('5 servings');
+
+		await tap('One more');
+		expect(sentLast(kamosu)).toEqual({
+			branch_id: 'b_chicken',
+			shopping_yield: { amount: '6', noun: 'servings' },
+		});
+	});
+
+	it('goes back to the last amount saved, not to an older read, when the next tap is refused', async () => {
+		const slow = slowKamosu();
+		slow.open();
+		await slow.answerRead(at(4));
+		await readAgain();
+		await tap('One more');
+		await slow.answerChange(at(5));
+		await tap('One more');
+		await slow.answerRead(at(4));
+		expect(amount()).toHaveTextContent('6 servings');
+		await slow.answerChange({ refuse: 'internal' });
+		expect(amount()).toHaveTextContent('5 servings');
+	});
+
+	it('keeps an item typed while an older read was on its way', async () => {
+		const slow = slowKamosu();
+		slow.open();
+		await slow.answerRead(at(4, { rows: [added()] }));
+		await readAgain();
+		await fireEvent.click(screen.getByRole('button', { name: /Add something of your own/i }));
+		const field = screen.getByLabelText('What to buy');
+		await fireEvent.input(field, { target: { value: 'bin bags' } });
+		await fireEvent.submit(field.closest('form') as HTMLFormElement);
+		await slow.answerChange(at(4, { rows: [added(), loose()] }));
+		await slow.answerRead(at(4, { rows: [added()] }));
+		expect(screen.getByText('bin bags')).toBeVisible();
+	});
+
+	it('says nothing went wrong when a read a change has overtaken fails', async () => {
+		const slow = slowKamosu();
+		slow.open();
+		await slow.answerRead(at(4));
+		await readAgain();
+		await tap('One more');
+		await slow.answerChange(at(5));
+		await slow.answerRead({ refuse: 'internal' });
+		expect(screen.queryByRole('alert')).toBeNull();
+	});
+
+	it('shows the tapped amount on coming back while the taps wait, then what Kamosu holds', async () => {
+		const slow = slowKamosu();
+		slow.open();
+		await slow.answerRead(at(4));
+		await tap('One more');
+		await tap('One more');
+
+		cleanup();
+		const kamosu = slow.open();
+		await slow.answerRead(at(4));
+		expect(amount()).toHaveTextContent('6 servings');
+		await tap('One more');
+		expect(sentLast(kamosu)).toEqual({
+			branch_id: 'b_chicken',
+			shopping_yield: { amount: '7', noun: 'servings' },
+		});
+
+		await slow.answerChange(at(5));
+		await slow.answerChange(at(6));
+		expect(amount()).toHaveTextContent('7 servings');
+		// Changed on another device in between, which only Kamosu knows.
+		await slow.answerChange(at(9));
+		expect(amount()).toHaveTextContent('9 servings');
+	});
+
+	it('steps from an amount typed in the boxes that still waits', async () => {
+		const slow = slowKamosu();
+		const kamosu = slow.open();
+		await slow.answerRead(at(4));
+		await fireEvent.click(amount());
+		await fireEvent.input(screen.getByLabelText('How many'), { target: { value: '8' } });
+		await fireEvent.submit(screen.getByLabelText('How many').closest('form') as HTMLFormElement);
+		expect(amount()).toHaveTextContent('8 servings');
+		await tap('One more');
+		expect(sentLast(kamosu)).toEqual({
+			branch_id: 'b_chicken',
+			shopping_yield: { amount: '9', noun: 'servings' },
+		});
+		await slow.answerChange(at(8));
+		await slow.answerChange(at(9));
+	});
+
+	it('shows an amount set from the recipe page whose answer still waits', async () => {
+		const slow = slowKamosu();
+		let answer: (list: GetShoppingListOutput) => void = () => {};
+		const written = new Promise<GetShoppingListOutput>((resolve) => (answer = resolve));
+		const ten = { amount: '10', noun: 'servings' };
+		void setUnlessNewer('b_chicken', nextInOrder(), ten, () => written);
+		slow.open();
+		await slow.answerRead(at(4));
+		expect(amount()).toHaveTextContent('10 servings');
+		answer(at(10));
+		await new Promise((done) => setTimeout(done));
+		expect(amount()).toHaveTextContent('10 servings');
+	});
+
+	it('says a refused change was not saved though a change made before the refusal is', async () => {
+		const pickles = { branch_id: 'b_pickle', title: 'Pickles' };
+		const both = list({ chosen: [chosen(), chosen(pickles)] });
+		const slow = slowKamosu();
+		slow.open();
+		await slow.answerRead(both);
+		await tap('One more');
+		await fireEvent.click(screen.getByRole('button', { name: 'One more of Pickles' }));
+		await slow.answerChange({ refuse: 'internal' });
+		await slow.answerChange(both);
+		expect(screen.getByRole('alert')).toHaveTextContent("Couldn't change your list");
+	});
+
+	it('says nothing of a refused tap whose amount a later tap has saved', async () => {
+		const slow = slowKamosu();
+		slow.open();
+		await slow.answerRead(at(4));
+		await tap('One more');
+		await tap('One more');
+		await slow.answerChange({ refuse: 'internal' });
+		await slow.answerChange(at(6));
+		expect(amount()).toHaveTextContent('6 servings');
+		expect(screen.queryByRole('alert')).toBeNull();
+	});
+
+	it('keeps the message of a refused tap until the next change', async () => {
+		const slow = slowKamosu();
+		slow.open();
+		await slow.answerRead(at(4));
+		await readAgain();
+		await tap('One more');
+		await slow.answerChange({ refuse: 'internal' });
+		await slow.answerRead(at(4));
+		expect(screen.getByRole('alert')).toHaveTextContent("Couldn't change your list");
+
+		cleanup();
+		slow.open();
+		await slow.answerRead(at(4));
+		expect(screen.getByRole('alert')).toHaveTextContent("Couldn't change your list");
+
+		await tap('One more');
+		await slow.answerChange(at(5));
+		expect(screen.queryByRole('alert')).toBeNull();
+	});
+
+	it('keeps nothing of a tap past signing out, answered or refused', async () => {
+		const slow = slowKamosu();
+		slow.open();
+		await slow.answerRead(at(4));
+		await tap('One more');
+		await tap('One more');
+		cleanup();
+		await forgetEverythingHeld();
+
+		slow.open();
+		await slow.answerChange(at(5));
+		await slow.answerChange({ refuse: 'internal' });
+		expect(screen.queryByText('soy sauce')).toBeNull();
+		await slow.answerRead(at(2));
+		expect(amount()).toHaveTextContent('2 servings');
+		expect(screen.queryByRole('alert')).toBeNull();
 	});
 });
