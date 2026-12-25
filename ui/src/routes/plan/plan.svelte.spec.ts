@@ -575,6 +575,31 @@ describe('the Plan, a week with no day and written words (#487)', () => {
 		},
 	);
 
+	it('plans a recipe again whose noun is too long to send, at the same amount (#967)', async () => {
+		const noun = 'n'.repeat(201);
+		const { kamosu } = renderScreen(Page, {
+			get_meal_plan: weekOf([
+				meal({ planned_yield: { amount: '6', noun }, written_yield: { amount: '4', noun } }),
+			]),
+			plan_recipe: { planned_meal: asWritten(meal({ planned_meal_id: 'pm_00000000000000c1' })) },
+		});
+		expect(await screen.findByRole('link', { name: /Katsu Curry/ })).toHaveAttribute(
+			'href',
+			'/recipes/b_katsu?amount=1.5&noun=',
+		);
+		await fireEvent.click(screen.getByRole('button', { name: 'Change' }));
+		await fireEvent.click(
+			within(await screen.findByRole('dialog')).getByRole('button', { name: 'Plan again' }),
+		);
+		const sheet = await screen.findByRole('dialog', { name: 'Plan Katsu Curry again' });
+		await fireEvent.click(within(sheet).getByRole('button', { name: 'Show 3 more weeks' }));
+		await fireEvent.click(within(sheet).getAllByRole('radio', { name: /^Any day that week/ })[0]);
+		await fireEvent.click(within(sheet).getByRole('button', { name: /^Plan it again for / }));
+		expect(kamosu.calls.find((call) => call.operation === 'plan_recipe')?.input).toMatchObject({
+			planned_yield: { amount: '1.5', noun: '' },
+		});
+	});
+
 	it('plans written words again with the same words', async () => {
 		const { kamosu } = renderScreen(Page, {
 			get_meal_plan: weekOf([words()]),

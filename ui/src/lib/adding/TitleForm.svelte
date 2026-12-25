@@ -5,6 +5,7 @@
 	has typed a name and pressed enter has already asked.
 -->
 <script lang="ts">
+	import { longest } from '#lib/longest.js';
 	import { m } from '#lib/paraglide/messages.js';
 	import type { Adding } from './adding.svelte';
 
@@ -36,6 +37,7 @@
 		<input
 			type="text"
 			bind:value={typed}
+			maxlength={longest('create_recipe', 'title')}
 			required
 			data-sheet-focus
 			class="min-h-12 w-full rounded-sm border border-ink-2 bg-card px-3 text-body text-ink"

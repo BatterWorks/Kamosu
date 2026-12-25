@@ -8,6 +8,7 @@
 	choice before anybody presses anything.
 -->
 <script lang="ts">
+	import { longest } from '#lib/longest.js';
 	import { aMoment } from '#lib/dates.js';
 	import Refusal from '#lib/Refusal.svelte';
 	import { m } from '#lib/paraglide/messages.js';
@@ -210,6 +211,7 @@
 						<input
 							class="min-h-12 w-full rounded-sm border border-rule bg-card px-3"
 							bind:value={newKeyName}
+							maxlength={longest('mint_access_key', 'name')}
 							required
 						/>
 					</label>

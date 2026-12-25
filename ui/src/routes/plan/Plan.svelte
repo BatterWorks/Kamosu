@@ -42,7 +42,7 @@
 	import { landedSend, rereads } from '#lib/offline/device.svelte.js';
 	import { useRoom } from '#lib/room.svelte.js';
 	import { aPlannedDay, aPlannedWeek, aPlannedWeekday, timeZoneHere } from '#lib/dates.js';
-	import { isMultiplier, saidOf, toSearch } from '#lib/how-much.js';
+	import { isMultiplier, saidOf, sendable, toSearch } from '#lib/how-much.js';
 	import {
 		addDays,
 		isDay,
@@ -232,7 +232,7 @@
 	 * page would open at the Shopping List's amount or an open cooking's.
 	 */
 	const opens = (meal: Meal) =>
-		`/recipes/${meal.branch_id}${meal.planned_yield ? toSearch(meal.planned_yield) : '?written'}`;
+		`/recipes/${meal.branch_id}${toSearch(sendable(meal.planned_yield, meal.written_yield)) || '?written'}`;
 
 	/**
 	 * What a write answered: the meal as it now stands, or gone from the plan.
@@ -285,7 +285,7 @@
 				: kamosu.planRecipe({
 						branch_id: meal.branch_id ?? '',
 						...where,
-						...(meal.planned_yield ? { planned_yield: meal.planned_yield } : {}),
+						planned_yield: sendable(meal.planned_yield, meal.written_yield),
 					}));
 			again += 1;
 		} else await move(meal, where);

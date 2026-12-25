@@ -14,6 +14,7 @@
 	one here, before the recipe exists.
 -->
 <script lang="ts">
+	import { longest } from '#lib/longest.js';
 	import { m } from '#lib/paraglide/messages.js';
 	import Refusal from '#lib/Refusal.svelte';
 	import type { ReadPastedRecipeOutput } from '#lib/api/catalogue.js';
@@ -71,6 +72,7 @@
 		<span class="block text-label text-ink-2 uppercase">{m.write_title_label()}</span>
 		<input
 			bind:value={title}
+			maxlength={longest('create_recipe', 'title')}
 			required
 			class="mt-1 min-h-12 w-full rounded-sm border border-rule bg-card px-3 text-body text-ink"
 		/>

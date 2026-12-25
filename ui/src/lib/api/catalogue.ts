@@ -7995,6 +7995,7 @@ export const CATALOGUE = [
 			"additionalProperties": false,
 			"properties": {
 				"name": {
+					"maxLength": 200,
 					"type": "string"
 				}
 			},
@@ -8607,6 +8608,7 @@ export const CATALOGUE = [
 			"additionalProperties": false,
 			"properties": {
 				"name": {
+					"maxLength": 200,
 					"type": "string"
 				}
 			},
@@ -9394,6 +9396,7 @@ export const CATALOGUE = [
 			"additionalProperties": false,
 			"properties": {
 				"name": {
+					"maxLength": 200,
 					"type": "string"
 				},
 				"session_id": {
@@ -9475,6 +9478,7 @@ export const CATALOGUE = [
 					"type": "boolean"
 				},
 				"name": {
+					"maxLength": 200,
 					"type": "string"
 				},
 				"operator": {
@@ -10004,6 +10008,7 @@ export const CATALOGUE = [
 			"additionalProperties": false,
 			"properties": {
 				"name": {
+					"maxLength": 200,
 					"type": "string"
 				},
 				"passkey_id": {
@@ -10108,6 +10113,7 @@ export const CATALOGUE = [
 					"type": "string"
 				},
 				"name": {
+					"maxLength": 200,
 					"type": "string"
 				}
 			},
@@ -10211,6 +10217,7 @@ export const CATALOGUE = [
 			"additionalProperties": false,
 			"properties": {
 				"name": {
+					"maxLength": 200,
 					"type": "string"
 				}
 			},
@@ -10447,6 +10454,7 @@ export const CATALOGUE = [
 					"type": "string"
 				},
 				"name": {
+					"maxLength": 200,
 					"type": "string"
 				}
 			},
@@ -10481,6 +10489,7 @@ export const CATALOGUE = [
 					"type": "string"
 				},
 				"nickname": {
+					"maxLength": 200,
 					"type": [
 						"string",
 						"null"
@@ -11315,6 +11324,7 @@ export const CATALOGUE = [
 			"additionalProperties": false,
 			"properties": {
 				"name": {
+					"maxLength": 200,
 					"type": [
 						"string",
 						"null"
@@ -13954,12 +13964,14 @@ export const CATALOGUE = [
 					"additionalProperties": false,
 					"properties": {
 						"link": {
+							"maxLength": 2048,
 							"type": [
 								"string",
 								"null"
 							]
 						},
 						"text": {
+							"maxLength": 2000,
 							"type": "string"
 						}
 					},
@@ -14001,15 +14013,18 @@ export const CATALOGUE = [
 					"type": "array"
 				},
 				"title": {
+					"maxLength": 200,
 					"type": "string"
 				},
 				"yield": {
 					"additionalProperties": false,
 					"properties": {
 						"amount": {
+							"maxLength": 200,
 							"type": "string"
 						},
 						"noun": {
+							"maxLength": 200,
 							"type": "string"
 						}
 					},
@@ -15143,6 +15158,7 @@ export const CATALOGUE = [
 					"type": "string"
 				},
 				"change_note": {
+					"maxLength": 2000,
 					"type": "string"
 				},
 				"cook_time_minutes": {
@@ -15185,6 +15201,7 @@ export const CATALOGUE = [
 					]
 				},
 				"name": {
+					"maxLength": 200,
 					"type": "string"
 				},
 				"note": {
@@ -15229,12 +15246,14 @@ export const CATALOGUE = [
 					"additionalProperties": false,
 					"properties": {
 						"link": {
+							"maxLength": 2048,
 							"type": [
 								"string",
 								"null"
 							]
 						},
 						"text": {
+							"maxLength": 2000,
 							"type": "string"
 						}
 					},
@@ -15276,6 +15295,7 @@ export const CATALOGUE = [
 					"type": "array"
 				},
 				"title": {
+					"maxLength": 200,
 					"type": "string"
 				},
 				"translates_version_id": {
@@ -15286,9 +15306,11 @@ export const CATALOGUE = [
 					"additionalProperties": false,
 					"properties": {
 						"amount": {
+							"maxLength": 200,
 							"type": "string"
 						},
 						"noun": {
+							"maxLength": 200,
 							"type": "string"
 						}
 					},
@@ -15419,6 +15441,7 @@ export const CATALOGUE = [
 					"type": "string"
 				},
 				"change_note": {
+					"maxLength": 2000,
 					"type": "string"
 				},
 				"cook_time_minutes": {
@@ -15460,6 +15483,7 @@ export const CATALOGUE = [
 					]
 				},
 				"name": {
+					"maxLength": 200,
 					"type": "string"
 				},
 				"note": {
@@ -15504,12 +15528,14 @@ export const CATALOGUE = [
 					"additionalProperties": false,
 					"properties": {
 						"link": {
+							"maxLength": 2048,
 							"type": [
 								"string",
 								"null"
 							]
 						},
 						"text": {
+							"maxLength": 2000,
 							"type": "string"
 						}
 					},
@@ -15554,6 +15580,7 @@ export const CATALOGUE = [
 					]
 				},
 				"title": {
+					"maxLength": 200,
 					"type": "string"
 				},
 				"translates_version_id": {
@@ -15564,9 +15591,11 @@ export const CATALOGUE = [
 					"additionalProperties": false,
 					"properties": {
 						"amount": {
+							"maxLength": 200,
 							"type": "string"
 						},
 						"noun": {
+							"maxLength": 200,
 							"type": "string"
 						}
 					},
@@ -15688,6 +15717,7 @@ export const CATALOGUE = [
 					"type": "string"
 				},
 				"name": {
+					"maxLength": 200,
 					"type": "string"
 				},
 				"version_id": {
@@ -16853,6 +16883,7 @@ export const CATALOGUE = [
 					"type": "string"
 				},
 				"name": {
+					"maxLength": 200,
 					"type": "string"
 				},
 				"version_id": {
@@ -17939,6 +17970,7 @@ export const CATALOGUE = [
 					"type": "string"
 				},
 				"name": {
+					"maxLength": 200,
 					"type": [
 						"string",
 						"null"
@@ -18239,9 +18271,11 @@ export const CATALOGUE = [
 				},
 				"branch_name": {
 					"description": "What to call the new Branch. Left out, it is named only where the Cookbook already has a Branch of the recipe in this Language: after the translated Branch's own name, or whose that Branch is. `name` names the first Version.",
+					"maxLength": 200,
 					"type": "string"
 				},
 				"change_note": {
+					"maxLength": 2000,
 					"type": "string"
 				},
 				"cook_time_minutes": {
@@ -18293,6 +18327,7 @@ export const CATALOGUE = [
 					]
 				},
 				"name": {
+					"maxLength": 200,
 					"type": "string"
 				},
 				"note": {
@@ -18337,12 +18372,14 @@ export const CATALOGUE = [
 					"additionalProperties": false,
 					"properties": {
 						"link": {
+							"maxLength": 2048,
 							"type": [
 								"string",
 								"null"
 							]
 						},
 						"text": {
+							"maxLength": 2000,
 							"type": "string"
 						}
 					},
@@ -18384,6 +18421,7 @@ export const CATALOGUE = [
 					"type": "array"
 				},
 				"title": {
+					"maxLength": 200,
 					"type": "string"
 				},
 				"translates_version_id": {
@@ -18394,9 +18432,11 @@ export const CATALOGUE = [
 					"additionalProperties": false,
 					"properties": {
 						"amount": {
+							"maxLength": 200,
 							"type": "string"
 						},
 						"noun": {
+							"maxLength": 200,
 							"type": "string"
 						}
 					},
@@ -19589,6 +19629,7 @@ export const CATALOGUE = [
 							},
 							"foreign_id": {
 								"description": "The id this recipe had in the place it came from. Held in this Import's ledger, never on the recipe, so a re-run matches instead of doubling the library (ADR 0025).",
+								"maxLength": 2000,
 								"type": "string"
 							},
 							"ingredients": {
@@ -19671,12 +19712,14 @@ export const CATALOGUE = [
 								"additionalProperties": false,
 								"properties": {
 									"link": {
+										"maxLength": 2048,
 										"type": [
 											"string",
 											"null"
 										]
 									},
 									"text": {
+										"maxLength": 2000,
 										"type": "string"
 									}
 								},
@@ -19718,15 +19761,18 @@ export const CATALOGUE = [
 								"type": "array"
 							},
 							"title": {
+								"maxLength": 200,
 								"type": "string"
 							},
 							"yield": {
 								"additionalProperties": false,
 								"properties": {
 									"amount": {
+										"maxLength": 200,
 										"type": "string"
 									},
 									"noun": {
+										"maxLength": 200,
 										"type": "string"
 									}
 								},
@@ -19754,6 +19800,7 @@ export const CATALOGUE = [
 				},
 				"source_kind": {
 					"description": "Which outside source these candidates came from. One ledger is kept per Cookbook per source kind.",
+					"maxLength": 200,
 					"type": "string"
 				}
 			},
@@ -22301,6 +22348,7 @@ export const CATALOGUE = [
 					"type": "string"
 				},
 				"name": {
+					"maxLength": 200,
 					"type": [
 						"string",
 						"null"
@@ -22404,6 +22452,7 @@ export const CATALOGUE = [
 					"type": "boolean"
 				},
 				"query": {
+					"maxLength": 2000,
 					"type": [
 						"string",
 						"null"
@@ -23139,10 +23188,12 @@ export const CATALOGUE = [
 					"additionalProperties": false,
 					"properties": {
 						"amount": {
+							"maxLength": 200,
 							"type": "string"
 						},
 						"noun": {
 							"description": "What the amount counts, as the recipe's own Yield names it. Empty makes the amount a multiplier of the recipe as written.",
+							"maxLength": 200,
 							"type": "string"
 						}
 					},
@@ -25464,10 +25515,12 @@ export const CATALOGUE = [
 					"additionalProperties": false,
 					"properties": {
 						"amount": {
+							"maxLength": 200,
 							"type": "string"
 						},
 						"noun": {
 							"description": "What the amount counts, as the recipe's own Yield names it. Empty makes the amount a multiplier of the recipe as written.",
+							"maxLength": 200,
 							"type": "string"
 						}
 					},
@@ -31014,6 +31067,7 @@ export const CATALOGUE = [
 			"additionalProperties": false,
 			"properties": {
 				"amount": {
+					"maxLength": 200,
 					"type": [
 						"string",
 						"null"
@@ -31033,12 +31087,14 @@ export const CATALOGUE = [
 					]
 				},
 				"target": {
+					"maxLength": 2000,
 					"type": [
 						"string",
 						"null"
 					]
 				},
 				"unit": {
+					"maxLength": 200,
 					"type": [
 						"string",
 						"null"
@@ -32015,10 +32071,12 @@ export const CATALOGUE = [
 					"additionalProperties": false,
 					"properties": {
 						"amount": {
+							"maxLength": 200,
 							"type": "string"
 						},
 						"noun": {
 							"description": "What the amount counts, as the recipe's own Yield names it. Empty makes the amount a multiplier of the recipe as written.",
+							"maxLength": 200,
 							"type": "string"
 						}
 					},
@@ -34073,6 +34131,7 @@ export const CATALOGUE = [
 					"type": "string"
 				},
 				"change_note": {
+					"maxLength": 2000,
 					"type": [
 						"string",
 						"null"
@@ -34248,12 +34307,14 @@ export const CATALOGUE = [
 							"additionalProperties": false,
 							"properties": {
 								"link": {
+									"maxLength": 2048,
 									"type": [
 										"string",
 										"null"
 									]
 								},
 								"text": {
+									"maxLength": 2000,
 									"type": "string"
 								}
 							},
@@ -34295,15 +34356,18 @@ export const CATALOGUE = [
 							"type": "array"
 						},
 						"title": {
+							"maxLength": 200,
 							"type": "string"
 						},
 						"yield": {
 							"additionalProperties": false,
 							"properties": {
 								"amount": {
+									"maxLength": 200,
 									"type": "string"
 								},
 								"noun": {
+									"maxLength": 200,
 									"type": "string"
 								}
 							},
@@ -35590,6 +35654,7 @@ export const CATALOGUE = [
 					"type": "string"
 				},
 				"change_note": {
+					"maxLength": 2000,
 					"type": [
 						"string",
 						"null"
@@ -35600,6 +35665,7 @@ export const CATALOGUE = [
 					"type": "string"
 				},
 				"name": {
+					"maxLength": 200,
 					"type": [
 						"string",
 						"null"
@@ -37489,10 +37555,12 @@ export const CATALOGUE = [
 					"additionalProperties": false,
 					"properties": {
 						"amount": {
+							"maxLength": 200,
 							"type": "string"
 						},
 						"noun": {
 							"description": "What the amount counts, as the recipe's own Yield names it. Empty makes the amount a multiplier of the recipe as written.",
+							"maxLength": 200,
 							"type": "string"
 						}
 					},
@@ -37954,10 +38022,12 @@ export const CATALOGUE = [
 					"additionalProperties": false,
 					"properties": {
 						"amount": {
+							"maxLength": 200,
 							"type": "string"
 						},
 						"noun": {
 							"description": "What the amount counts, as the recipe's own Yield names it. Empty makes the amount a multiplier of the recipe as written.",
+							"maxLength": 200,
 							"type": "string"
 						}
 					},
@@ -39091,10 +39161,12 @@ export const CATALOGUE = [
 					"additionalProperties": false,
 					"properties": {
 						"amount": {
+							"maxLength": 200,
 							"type": "string"
 						},
 						"noun": {
 							"description": "What the amount counts, as the recipe's own Yield names it. Empty makes the amount a multiplier of the recipe as written.",
+							"maxLength": 200,
 							"type": "string"
 						}
 					},
@@ -39287,10 +39359,12 @@ export const CATALOGUE = [
 					"additionalProperties": false,
 					"properties": {
 						"amount": {
+							"maxLength": 200,
 							"type": "string"
 						},
 						"noun": {
 							"description": "What the amount counts, as the recipe's own Yield names it. Empty makes the amount a multiplier of the recipe as written.",
+							"maxLength": 200,
 							"type": "string"
 						}
 					},
@@ -41031,6 +41105,7 @@ export const CATALOGUE = [
 				},
 				"names": {
 					"items": {
+						"maxLength": 200,
 						"type": "string"
 					},
 					"type": "array"

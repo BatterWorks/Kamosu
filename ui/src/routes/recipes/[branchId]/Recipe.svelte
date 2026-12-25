@@ -228,7 +228,7 @@
 	import StepPhoto from '#lib/StepPhoto.svelte';
 	import { thisDevice, type Device } from '#lib/offline/device.svelte.js';
 	import { SHEET, sharesFiles, useFiles } from '#lib/api/files.js';
-	import { same, toSearch, type Wanted } from '#lib/how-much.js';
+	import { same, sendable, toSearch, type Wanted } from '#lib/how-much.js';
 	import { nextInOrder, onTheListSince, setUnlessNewer } from '#lib/listed-amounts.js';
 	import { takePaste, type PastedDraft } from '#lib/pasted.svelte.js';
 	import {
@@ -971,15 +971,11 @@
 						// as written included, where an open cooking would otherwise
 						// have scaled the page to its own.
 						const onScreen = read.versions.at(-1)?.scaled_to ?? null;
+						const listed = entry ? sendable(entry.shopping_yield, entry.written_yield) : null;
 						// Never over a planned amount the page could not be read at
 						// (#838): the Plan's amount is the one asked for.
-						if (
-							entry &&
-							!fellBack &&
-							untrack(() => named) === undefined &&
-							!same(entry.shopping_yield, onScreen)
-						)
-							void readAt(entry.shopping_yield);
+						if (entry && !fellBack && untrack(() => named) === undefined && !same(listed, onScreen))
+							void readAt(listed);
 					})
 					.catch(() => {});
 
@@ -1486,7 +1482,7 @@
 								nouns: yieldNouns,
 							}
 						: null}
-					scaledTo={pageScaledTo}
+					scaledTo={sendable(pageScaledTo, content.yield)}
 					openedAt={() => visit}
 					{onTheList}
 					onListed={(of, on) => {

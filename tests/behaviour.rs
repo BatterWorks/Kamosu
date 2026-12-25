@@ -14089,6 +14089,51 @@ mod web_link_importer {
         assert!(second["offered"].as_array().unwrap().is_empty(), "{second}");
     }
 
+    /// A page's title, Yield and author past what `create_recipe` takes never
+    /// fail its recipe: each is whole at the top of the note (#967).
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_page_with_over_long_texts_still_lands_with_them_in_its_note() {
+        let app = support::spawn_app();
+        let (_, key) = someone(&app, "Stéphane");
+        let (title, noun, author) = ("t".repeat(201), "n".repeat(201), "a".repeat(2_001));
+        let page = json!({
+            "@context": "https://schema.org", "@type": "Recipe", "name": title,
+            "recipeYield": format!("24 {noun}"), "description": "Crisp.",
+            "author": { "@type": "Person", "name": author },
+            "recipeIngredient": ["120g butter"], "recipeInstructions": ["Bake"],
+        });
+        let url = spawn_recipe_server(
+            |_| {
+                format!(
+                    "<html><head><script type=\"application/ld+json\">{page}</script></head>\
+                     <body></body></html>"
+                )
+            },
+            None,
+        );
+
+        let report = import_web_link_and_wait(&app, &key, &url);
+        assert_eq!(report["arrived"][0]["status"], json!("created"), "{report}");
+        let (_, read) = app.post_op(
+            "get_recipe",
+            Some(&key),
+            &json!({ "branch_id": report["arrived"][0]["branch_id"] }).to_string(),
+        );
+        let content = &read["result"]["versions"][0]["content"];
+        assert_eq!(content["title"], json!(format!("{}…", "t".repeat(199))));
+        assert_eq!(content["yield"], Value::Null);
+        assert_eq!(
+            content["source"],
+            json!({ "text": format!("{}…", "a".repeat(1_999)), "link": url })
+        );
+        let note = content["note"].as_str().unwrap();
+        assert!(
+            note.starts_with(&format!("{title}\n\n24 {noun}\n\n{author}")),
+            "{note}"
+        );
+        assert_eq!(content["ingredients"][0]["text"], json!("120g butter"));
+    }
+
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn a_page_with_no_structured_data_still_lands_as_a_bare_title_and_source() {
         let app = support::spawn_app();
@@ -42879,6 +42924,45 @@ mod crouton {
         );
     }
 
+    /// A title past what `create_recipe` takes never fails its recipe: it is
+    /// shortened, and whole at the top of the note. Imported again it is the
+    /// same recipe, and so is one an import stored whole before the limit
+    /// (#967).
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn an_over_long_title_lands_shortened_and_whole_in_the_note() {
+        let app = support::spawn_app();
+        let (_, key) = a_person(&app);
+        let title = "Dal ".repeat(60).trim_end().to_string();
+        let export = an_export(&[(
+            "Dal.crumb",
+            crumb(json!({ "uuid": "DAL", "name": title, "notes": "Soak them." })),
+        )]);
+
+        let report = import_crouton(&app, &key, &export);
+        let dal = branch_of(&report, "DAL");
+        let content = recipe(&app, &key, &dal)["versions"][0]["content"].clone();
+        let short = content["title"].as_str().unwrap();
+        assert!(
+            short.chars().count() <= 200 && short.ends_with("Dal…"),
+            "{short}"
+        );
+        assert_eq!(report["arrived"][0]["title"], json!(short));
+        let note = content["note"].as_str().unwrap();
+        assert!(note.starts_with(&title), "{note}");
+
+        let again = import_crouton(&app, &key, &export);
+        assert_eq!(again["arrived"][0]["status"], json!("unchanged"), "{again}");
+
+        // As a Kamosu from before the limit stored it: whole, and nothing moved.
+        super::stored_before_the_limit(&app, &json!({ "$.title": title, "$.note": "Soak them." }));
+        let again = import_crouton(&app, &key, &export);
+        assert_eq!(again["arrived"][0]["status"], json!("unchanged"), "{again}");
+        assert_eq!(branch_of(&again, "DAL"), dal);
+        let read = recipe(&app, &key, &dal);
+        assert_eq!(read["versions"].as_array().unwrap().len(), 1, "{read}");
+        assert_eq!(read["versions"][0]["content"]["title"], json!(title));
+    }
+
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn importing_again_adds_the_tags_and_never_takes_one_away() {
         let app = support::spawn_app();
@@ -46793,6 +46877,40 @@ async fn moving_to_cookbooks_loses_nothing_and_moves_no_version_id() {
         1,
         "{thread}"
     );
+}
+
+/// Rewrite the one recipe an instance holds to the texts given, as it would
+/// stand stored before those texts had a limit (#967): under the fingerprint of
+/// what it holds, everywhere a Version is named.
+fn stored_before_the_limit(app: &support::TestApp, texts: &Value) {
+    app.core
+        .db()
+        .with_conn(|conn| {
+            conn.execute_batch("CREATE TEMP TABLE long AS SELECT id AS was, content FROM versions")
+                .unwrap();
+            for (at, text) in texts.as_object().unwrap() {
+                conn.execute(
+                    "UPDATE long SET content = json_set(content, ?1, ?2)",
+                    [at.as_str(), text.as_str().unwrap()],
+                )
+                .unwrap();
+            }
+            conn.execute_batch(
+                "PRAGMA defer_foreign_keys = ON; BEGIN; \
+                 INSERT INTO versions (id, content) \
+                   SELECT version_fingerprint(content), content FROM long; \
+                 UPDATE branches SET head_version_id = \
+                   (SELECT version_fingerprint(content) FROM long WHERE was = head_version_id); \
+                 UPDATE branch_versions SET version_id = \
+                   (SELECT version_fingerprint(content) FROM long WHERE was = version_id); \
+                 UPDATE readings SET version_id = \
+                   (SELECT version_fingerprint(content) FROM long WHERE was = version_id); \
+                 COMMIT; DROP TABLE long;",
+            )
+            .unwrap();
+            Ok(())
+        })
+        .unwrap();
 }
 
 /// A Person and a Credential acting as them.
@@ -51484,6 +51602,48 @@ mod reading_a_recipe_pdf {
                 .join(" ")
         };
         assert_eq!(flat(&pasted["note"]), flat(&printed["note"]));
+    }
+
+    /// A page holding one long paragraph and nothing else, which is no title
+    /// (#967), is still text that was read, not a scan.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_pdf_of_one_long_paragraph_is_read_into_the_note() {
+        let app = support::spawn_app();
+        let key = a_reader(&app);
+        let paragraph = "Soak the beans overnight and ".repeat(9) + "wait.";
+        let drawn = format!("BT /F 2 Tf 9 700 Td ({paragraph}) Tj ET");
+        let mut pdf = b"%PDF-1.4\n".to_vec();
+        let mut at = Vec::new();
+        for (index, object) in [
+            "<</Type/Catalog/Pages 2 0 R>>".to_string(),
+            "<</Type/Pages/Kids[3 0 R]/Count 1>>".to_string(),
+            "<</Type/Page/Parent 2 0 R/MediaBox[0 0 612 792]/Contents 4 0 R\
+             /Resources<</Font<</F 5 0 R>>>>>>"
+                .to_string(),
+            format!("<</Length {}>>stream\n{drawn}\nendstream", drawn.len()),
+            "<</Type/Font/Subtype/Type1/BaseFont/Helvetica/Encoding/WinAnsiEncoding>>".to_string(),
+        ]
+        .iter()
+        .enumerate()
+        {
+            at.push(pdf.len());
+            pdf.extend(format!("{} 0 obj\n{object}\nendobj\n", index + 1).bytes());
+        }
+        let table = pdf.len();
+        pdf.extend(b"xref\n0 6\n0000000000 65535 f \n");
+        for start in at {
+            pdf.extend(format!("{start:010} 00000 n \n").bytes());
+        }
+        pdf.extend(format!("trailer<</Size 6/Root 1 0 R>>\nstartxref\n{table}\n%%EOF\n").bytes());
+        let upload_id = staged(&app, &key, &pdf);
+        let (status, read) = app.post_op(
+            "read_recipe_pdf",
+            Some(&key),
+            &json!({ "upload_id": upload_id }).to_string(),
+        );
+        assert_eq!(status, 200, "{read}");
+        assert_eq!(read["result"]["title"], json!(null), "{read}");
+        assert_eq!(read["result"]["note"], json!(paragraph), "{read}");
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -59589,6 +59749,517 @@ mod what_one_request_may_cost {
 
         ok("delete_tag", json!({ "tag_id": keeps }));
         assert_eq!(ok("list_tags", json!({}))["tags"], json!([]));
+    }
+
+    /// Every other name, title, amount and search is held to a length at both
+    /// Doors (#967). Each was stored whole and sent back with every list that
+    /// shows it, and a Demo's visitor could write the amounts.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn an_over_long_name_title_or_amount_is_refused_at_both_doors() {
+        let app = support::spawn_app();
+        let (_, key) = someone(&app, "Stéphane");
+        let tart = written(&app, &key, "Tarte aux pommes");
+        let (_, started) = app.post_op(
+            "start_attempt",
+            Some(&key),
+            &json!({ "branch_id": tart }).to_string(),
+        );
+        let attempt = started["result"]["id"].as_str().unwrap().to_string();
+        let ate = |field: &str, text: &str| {
+            let mut amount = json!({ "amount": "4", "noun": "servings" });
+            amount[field] = json!(text);
+            amount
+        };
+
+        for part in ["noun", "amount"] {
+            for (operation, field) in [
+                ("get_recipe", "wanted_yield"),
+                ("add_to_shopping_list", "shopping_yield"),
+                ("set_shopping_yield", "shopping_yield"),
+            ] {
+                refused_at_both_doors(
+                    &app,
+                    &key,
+                    operation,
+                    |text| json!({ "branch_id": tart, field: ate(part, text) }),
+                    &format!("{field}.{part}"),
+                    200,
+                );
+            }
+            refused_at_both_doors(
+                &app,
+                &key,
+                "plan_recipe",
+                |text| {
+                    json!({
+                        "branch_id": tart, "day": "2026-11-02", "planned_yield": ate(part, text),
+                    })
+                },
+                &format!("planned_yield.{part}"),
+                200,
+            );
+            refused_at_both_doors(
+                &app,
+                &key,
+                "advance_attempt",
+                |text| json!({ "attempt_id": attempt, "cooking_yield": ate(part, text) }),
+                &format!("cooking_yield.{part}"),
+                200,
+            );
+            refused_at_both_doors(
+                &app,
+                &key,
+                "set_as_cooked",
+                |text| {
+                    json!({
+                        "attempt_id": attempt,
+                        "as_cooked": { "title": "Tarte", "yield": ate(part, text) },
+                    })
+                },
+                &format!("as_cooked.yield.{part}"),
+                200,
+            );
+        }
+        let meal = json!({ "branch_id": tart, "day": "2026-11-03" });
+        let (_, planned) = app.post_op("plan_recipe", Some(&key), &meal.to_string());
+        let meal = planned["result"]["planned_meal"]["planned_meal_id"].clone();
+        assert!(meal.is_string(), "{planned}");
+        refused_at_both_doors(
+            &app,
+            &key,
+            "set_planned_yield",
+            |text| json!({ "planned_meal_id": meal, "planned_yield": ate("noun", text) }),
+            "planned_yield.noun",
+            200,
+        );
+        refused_at_both_doors(
+            &app,
+            &key,
+            "set_as_cooked",
+            |text| json!({ "attempt_id": attempt, "as_cooked": { "title": text } }),
+            "as_cooked.title",
+            200,
+        );
+        let cited = |part: &str, text: &str| {
+            let mut source = json!({ "text": "Mum's ring binder", "link": null });
+            source[part] = json!(text);
+            source
+        };
+        for (part, most) in [("text", 2_000), ("link", 2_048)] {
+            refused_at_both_doors(
+                &app,
+                &key,
+                "edit_recipe",
+                |text| json!({ "branch_id": tart, "source": cited(part, text) }),
+                &format!("source.{part}"),
+                most,
+            );
+        }
+        for (operation, field, most) in [
+            ("edit_recipe", "title", 200),
+            ("edit_recipe", "name", 200),
+            ("edit_recipe", "change_note", 2_000),
+            ("rename_branch", "name", 200),
+            ("start_variation", "name", 200),
+        ] {
+            refused_at_both_doors(
+                &app,
+                &key,
+                operation,
+                |text| json!({ "branch_id": tart, field: text }),
+                field,
+                most,
+            );
+        }
+        for (operation, field, most) in [
+            ("create_recipe", "title", 200),
+            ("search_recipes", "query", 2_000),
+            ("rename_person", "name", 200),
+            ("rename_cookbook", "name", 200),
+            ("create_kitchen", "name", 200),
+        ] {
+            refused_at_both_doors(
+                &app,
+                &key,
+                operation,
+                |text| json!({ field: text }),
+                field,
+                most,
+            );
+        }
+    }
+
+    /// The rest of the family (#967), each refused before the Operation looks
+    /// for what the input names, so the ids here name nothing.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn every_other_over_long_name_or_amount_is_refused_at_both_doors() {
+        let app = support::spawn_app();
+        // Some of these are for a Session alone, which no Access Key stands for,
+        // and one for an Operator, whom the first Person is.
+        let first = app.post_auth_response(
+            "/auth/first-person",
+            &json!({
+                "name": "Stéphane", "password": "the right password", "session_name": "browser",
+            })
+            .to_string(),
+        );
+        assert_eq!(first.status, 200, "{}", first.text());
+        let secret = support::session_cookie_secret(&first);
+        let (name, line) = ("é".repeat(201), "é".repeat(2_001));
+        let link = format!("https://example.com/{}", "l".repeat(2_029));
+        let noun = json!({ "amount": "4", "noun": name });
+        let recipe = |field: &str, held: &Value| {
+            let mut recipe = json!({ "title": "Tarte" });
+            recipe[field] = held.clone();
+            recipe
+        };
+        let long_fields = [
+            ("title", json!(name), "title", 200),
+            ("yield", noun.clone(), "yield.noun", 200),
+            (
+                "yield",
+                json!({ "amount": name, "noun": "parts" }),
+                "yield.amount",
+                200,
+            ),
+            (
+                "source",
+                json!({ "text": line, "link": null }),
+                "source.text",
+                2_000,
+            ),
+            (
+                "source",
+                json!({ "text": "Mum", "link": link }),
+                "source.link",
+                2_048,
+            ),
+        ];
+        let mut calls: Vec<(&str, Value, String, usize)> = vec![
+            (
+                "make_sheet",
+                json!({ "branch_id": "b", "wanted_yield": noun }),
+                "wanted_yield.noun".into(),
+                200,
+            ),
+            (
+                "rename_version",
+                json!({ "branch_id": "b", "sequence": 1, "name": name }),
+                "name".into(),
+                200,
+            ),
+            (
+                "keep_version_as_copy",
+                json!({ "branch_id": "b", "version_id": "v", "name": name }),
+                "name".into(),
+                200,
+            ),
+            (
+                "promote_as_cooked",
+                json!({ "attempt_id": "a", "branch_id": "b", "change_note": line }),
+                "change_note".into(),
+                2_000,
+            ),
+            (
+                "promote_attempt_photograph",
+                json!({ "attempt_id": "a", "photograph_id": "p", "branch_id": "b", "change_note": line }),
+                "change_note".into(),
+                2_000,
+            ),
+            (
+                "set_food_names",
+                json!({ "food_id": "f", "language": "en", "names": ["leek", name] }),
+                "names[1]".into(),
+                200,
+            ),
+            (
+                "set_reading",
+                json!({ "branch_id": "b", "line_index": 0, "amount": name }),
+                "amount".into(),
+                200,
+            ),
+            (
+                "set_reading",
+                json!({ "branch_id": "b", "line_index": 0, "unit": name }),
+                "unit".into(),
+                200,
+            ),
+            (
+                "set_reading",
+                json!({ "branch_id": "b", "line_index": 0, "target": line }),
+                "target".into(),
+                2_000,
+            ),
+            (
+                "rename_kitchen",
+                json!({ "kitchen_id": "k", "name": name }),
+                "name".into(),
+                200,
+            ),
+            (
+                "set_kitchen_nickname",
+                json!({ "kitchen_id": "k", "nickname": name }),
+                "nickname".into(),
+                200,
+            ),
+            (
+                "mint_access_key",
+                json!({ "name": name }),
+                "name".into(),
+                200,
+            ),
+            (
+                "mint_runner_key",
+                json!({ "name": name }),
+                "name".into(),
+                200,
+            ),
+            (
+                "rename_session",
+                json!({ "session_id": "s", "name": name }),
+                "name".into(),
+                200,
+            ),
+            (
+                "rename_passkey",
+                json!({ "passkey_id": "p", "name": name }),
+                "name".into(),
+                200,
+            ),
+            (
+                "finish_adding_passkey",
+                json!({ "ceremony_id": "c", "credential": "{}", "name": name }),
+                "name".into(),
+                200,
+            ),
+        ];
+        for (field, held, at, most) in &long_fields {
+            for operation in ["create_recipe", "save_recipe_version", "start_translation"] {
+                let mut input = recipe(field, held);
+                if operation != "create_recipe" {
+                    input["branch_id"] = json!("b");
+                }
+                if operation == "start_translation" {
+                    input["language"] = json!("fr");
+                }
+                calls.push((operation, input, (*at).into(), *most));
+            }
+            calls.push((
+                "set_as_cooked",
+                json!({ "attempt_id": "a", "as_cooked": recipe(field, held) }),
+                format!("as_cooked.{at}"),
+                *most,
+            ));
+        }
+        for (operation, input, field, most) in calls {
+            let said = format!("'{field}' must be at most {most} characters");
+            let (_, refused) = app.post_op(operation, Some(&secret), &input.to_string());
+            assert!(
+                refused.to_string().contains(&said),
+                "{operation}: {refused}"
+            );
+            let call = json!({
+                "jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                "params": { "name": operation, "arguments": input },
+            });
+            let (_, refused) = app.post_mcp(&call.to_string(), Some(&secret));
+            assert!(
+                refused.to_string().contains(&said),
+                "{operation}: {refused}"
+            );
+        }
+    }
+
+    /// A recipe stored before the limit is nobody's to lose (#967): it is
+    /// read, cooked, kept, edited and deleted, and a cooking never renames it.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_recipe_stored_past_the_limit_can_still_be_cooked_and_tidied() {
+        let app = support::spawn_app();
+        let (_, key) = someone(&app, "Stéphane");
+        let tart = stored_past_the_limit(&app, &key);
+        let ok = |operation: &str, input: Value| -> Value {
+            let (status, answered) = app.post_op(operation, Some(&key), &input.to_string());
+            assert_eq!(status, 200, "{operation}: {answered}");
+            answered["result"].clone()
+        };
+        let read = || -> Value {
+            let read = ok("get_recipe", json!({ "branch_id": tart }));
+            read["versions"].as_array().unwrap().last().unwrap()["content"].clone()
+        };
+        let whole = read();
+        assert_eq!(whole["title"].as_str().unwrap().chars().count(), 5_000);
+
+        ok("add_to_shopping_list", json!({ "branch_id": tart }));
+        ok(
+            "add_to_shopping_list",
+            json!({ "branch_id": tart, "shopping_yield": { "amount": "2", "noun": "" } }),
+        );
+        ok(
+            "plan_recipe",
+            json!({ "branch_id": tart, "day": "2026-11-02" }),
+        );
+
+        let started = ok("start_attempt", json!({ "branch_id": tart }));
+        let attempt = started["id"].clone();
+        ok(
+            "advance_attempt",
+            json!({ "attempt_id": attempt, "cooking_yield": { "amount": "2", "noun": "" } }),
+        );
+        // As the cooking screen sends it: as much of each text as fits.
+        let mut cooked = whole.clone();
+        let cut = |text: &Value, most: usize| -> Value {
+            json!(
+                text.as_str()
+                    .unwrap()
+                    .chars()
+                    .take(most)
+                    .collect::<String>()
+            )
+        };
+        cooked["title"] = cut(&whole["title"], 200);
+        cooked["yield"]["noun"] = cut(&whole["yield"]["noun"], 200);
+        cooked["source"]["text"] = cut(&whole["source"]["text"], 2_000);
+        cooked["ingredients"][0]["text"] = json!("5 pommes");
+        let answered = ok(
+            "set_as_cooked",
+            json!({ "attempt_id": attempt, "as_cooked": cooked }),
+        );
+        let kept = &answered["as_cooked"]["content"];
+        for field in ["title", "yield", "source"] {
+            assert_eq!(kept[field], whole[field], "{field}");
+        }
+        assert_eq!(kept["ingredients"][0]["text"], json!("5 pommes"));
+        ok("finish_attempt", json!({ "attempt_id": attempt }));
+        ok(
+            "promote_as_cooked",
+            json!({ "attempt_id": attempt, "branch_id": tart }),
+        );
+        assert_eq!(read()["title"], whole["title"]);
+        assert_eq!(read()["ingredients"][0]["text"], json!("5 pommes"));
+
+        // An edit that leaves the long texts alone, then one that shortens them.
+        ok("edit_recipe", json!({ "branch_id": tart, "note": "Warm." }));
+        assert_eq!(read()["title"], whole["title"]);
+        ok(
+            "save_recipe_version",
+            json!({ "branch_id": tart, "title": "Tarte aux pommes" }),
+        );
+        assert_eq!(read()["title"], json!("Tarte aux pommes"));
+        ok("delete_recipe", json!({ "branch_id": tart }));
+    }
+
+    /// A Bundle's Versions are named by their content, so one past the limit
+    /// lands word for word (#967).
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_bundle_past_the_limit_lands_word_for_word() {
+        let there = support::spawn_app();
+        let (_, sender) = someone(&there, "Stéphane");
+        let tart = stored_past_the_limit(&there, &sender);
+        let head = |app: &support::TestApp, key: &str, branch: &str| -> Value {
+            let input = json!({ "branch_id": branch }).to_string();
+            let (status, read) = app.post_op("get_recipe", Some(key), &input);
+            assert_eq!(status, 200, "{read}");
+            read["result"]["versions"]
+                .as_array()
+                .unwrap()
+                .last()
+                .unwrap()
+                .clone()
+        };
+        let sent = head(&there, &sender, &tart);
+
+        let here = support::spawn_app();
+        let receiver = a_receiver(&here);
+        let bundle = bundle_of(&there, &sender, &tart);
+        let report = receive(&here, &receiver, &bundle);
+        let landed = head(&here, &receiver, &landed_as(&report, &tart));
+        assert_eq!(landed["version_id"], sent["version_id"], "{report}");
+        assert_eq!(landed["content"], sent["content"]);
+    }
+
+    /// The names the sign-in routes store are no Operation's, and are held to
+    /// the same (#967). Signing in still takes a longer name, for an account
+    /// that has one from before.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn an_over_long_name_is_refused_where_an_account_is_made_or_signed_in() {
+        let app = support::spawn_app();
+        let password = "a long enough password";
+        let (fits, over) = ("é".repeat(200), "é".repeat(201));
+        let refused = |path: &str, body: Value, field: &str| {
+            let (status, answered) = app.post_auth(path, &body.to_string());
+            assert_eq!(status, 400, "{path}: {answered}");
+            assert_eq!(
+                answered["error"]["message"],
+                json!(format!("'{field}' must be at most 200 characters")),
+                "{path}"
+            );
+        };
+        let first = |name: &str, session: &str| json!({ "name": name, "password": password, "session_name": session });
+        refused("/auth/first-person", first(&over, "Firefox"), "name");
+        refused(
+            "/auth/first-person",
+            first("Camille", &over),
+            "session_name",
+        );
+        let (status, created) =
+            app.post_auth("/auth/first-person", &first(&fits, &fits).to_string());
+        assert_eq!(status, 200, "{created}");
+        refused("/auth/login", first(&fits, &over), "session_name");
+
+        let link = format!("/invite/{}", app.core.mint_invite(false).unwrap());
+        let mut invited = first(&over, "Firefox");
+        invited["link"] = json!(link);
+        refused("/auth/invite", invited, "name");
+        refused(
+            "/auth/recover",
+            json!({ "link": "/recover/none", "password": password, "session_name": over }),
+            "session_name",
+        );
+        refused(
+            "/auth/passkey/finish",
+            json!({ "ceremony_id": "none", "credential": "{}", "session_name": over }),
+            "session_name",
+        );
+
+        let long = "x".repeat(5_000);
+        app.core
+            .db()
+            .with_conn(|conn| {
+                conn.execute("UPDATE people SET name = ?1", [&long])
+                    .unwrap();
+                Ok(())
+            })
+            .unwrap();
+        let (status, signed_in) =
+            app.post_auth("/auth/login", &first(&long, "Firefox").to_string());
+        assert_eq!(status, 200, "{signed_in}");
+    }
+
+    /// A recipe as one stored before the limit stands: its title, its Yield's
+    /// noun and its Source each past what an Operation takes now.
+    fn stored_past_the_limit(app: &support::TestApp, key: &str) -> String {
+        let (status, created) = app.post_op(
+            "create_recipe",
+            Some(key),
+            &json!({
+                "title": "t",
+                "yield": { "amount": "4", "noun": "n" },
+                "source": { "text": "s", "link": null },
+                "ingredients": [{ "kind": "ingredient", "text": "4 pommes" }],
+            })
+            .to_string(),
+        );
+        assert_eq!(status, 200, "{created}");
+        let branch = created["result"]["branch_id"].as_str().unwrap().to_string();
+        let x = "x".repeat(4_999);
+        stored_before_the_limit(
+            app,
+            &json!({
+                "$.title": format!("t{x}"), "$.yield.noun": format!("n{x}"),
+                "$.source.text": format!("s{x}"),
+            }),
+        );
+        branch
     }
 }
 

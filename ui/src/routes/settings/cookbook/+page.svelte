@@ -9,6 +9,7 @@
 	Co-author and leaving each ask first.
 -->
 <script lang="ts">
+	import { longest } from '#lib/longest.js';
 	import Refusal from '#lib/Refusal.svelte';
 	import { m } from '#lib/paraglide/messages.js';
 	import { useKamosu } from '#lib/kamosu.js';
@@ -174,6 +175,7 @@
 							class="min-h-12 min-w-0 flex-1 rounded-sm border border-rule bg-ground px-3 text-body text-ink"
 							placeholder={cookbookWhose({ ...book, name: null })}
 							value={book.name ?? ''}
+							maxlength={longest('rename_cookbook', 'name')}
 						/>
 						<button class="second-button shrink-0" type="submit">{m.kitchen_save()}</button>
 					</div>

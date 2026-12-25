@@ -401,6 +401,33 @@ describe('Shopping', () => {
 		expect(await screen.findByText(/shopping for 8 servings/i)).toBeInTheDocument();
 	});
 
+	it('changes the amount of a recipe whose noun is too long to send (#967)', async () => {
+		const noun = 'n'.repeat(201);
+		const { kamosu } = show({
+			get_shopping_list: list({
+				chosen: [
+					chosen({ shopping_yield: { amount: '8', noun }, written_yield: { amount: '4', noun } }),
+				],
+			}),
+			set_shopping_yield: list(),
+		});
+		await screen.findByText('soy sauce');
+
+		await fireEvent.click(
+			screen.getByRole('button', { name: /How much of Korean Fried Chicken/i }),
+		);
+		const many = screen.getByLabelText('How many');
+		expect(many).toHaveAttribute('maxlength', '200');
+		expect(screen.getByLabelText('Of what')).toHaveAttribute('maxlength', '200');
+		await fireEvent.input(many, { target: { value: '12' } });
+		await fireEvent.submit(many.closest('form') as HTMLFormElement);
+
+		expect(kamosu.calls.at(-1)).toEqual({
+			operation: 'set_shopping_yield',
+			input: { branch_id: 'b_chicken', shopping_yield: { amount: '3', noun: '' } },
+		});
+	});
+
 	it('takes an emptied amount as the recipe as written, never as zero', async () => {
 		const { kamosu } = show({
 			get_shopping_list: list({

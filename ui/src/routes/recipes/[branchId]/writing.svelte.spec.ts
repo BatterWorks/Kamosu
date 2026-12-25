@@ -1056,6 +1056,21 @@ describe('writing a recipe', () => {
 		);
 	});
 
+	it('says which text is too long on a recipe stored before the limit, and saves once it is shortened (#967)', async () => {
+		const { kamosu } = renderWriting({}, true, [], { ...content(), title: 't'.repeat(201) });
+		const title = await screen.findByRole('textbox', { name: 'Title' });
+		expect(screen.getByRole('alert')).toHaveTextContent(
+			'Title is longer than 200 characters. Shorten it to save.',
+		);
+		// Neither a save nor a variation is begun and then refused half-way.
+		for (const save of screen.getAllByRole('button', { name: /Save/ })) expect(save).toBeDisabled();
+
+		await fireEvent.input(title, { target: { value: 'Dan Dan Noodles' } });
+		expect(screen.queryByRole('alert')).toBeNull();
+		await saveThrough(/Save onto mine/);
+		expect(sent(kamosu)?.title).toBe('Dan Dan Noodles');
+	});
+
 	/** Start a variation called Vegetarian with a note, through the save sheet. */
 	async function startNotedVariation(save: Answers['save_recipe_version']) {
 		const rendered = renderWriting({

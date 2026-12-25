@@ -31,7 +31,7 @@
  */
 
 import type { SendToShoppingListOutput, SetShoppingYieldInput } from '#lib/api/catalogue.js';
-import type { Wanted, Written } from '#lib/how-much.js';
+import { sendable, type Wanted, type Written } from '#lib/how-much.js';
 import { addedTo } from '#lib/offline/shopping.js';
 
 let count = 0;
@@ -226,10 +226,13 @@ async function writeLate<T>(
 	const last = since.at(-1);
 	const before_sends = unansweredSince(history, place);
 	const listed_before = late.listedBefore(history);
-	const write = late.write(last ? addedTo(wanted, last.written, factor) : wanted, {
-		...(before_sends.length > 0 ? { before_sends } : {}),
-		...(listed_before === undefined ? {} : { listed_before }),
-	});
+	const write = late.write(
+		last ? sendable(addedTo(wanted, last.written, factor), last.written) : wanted,
+		{
+			...(before_sends.length > 0 ? { before_sends } : {}),
+			...(listed_before === undefined ? {} : { listed_before }),
+		},
+	);
 	const sure = late.putsItOn || listed_before === undefined;
 	return write && noteAmount(branchId, write, notedAt, sure);
 }

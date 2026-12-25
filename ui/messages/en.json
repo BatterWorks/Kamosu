@@ -1316,6 +1316,7 @@
   "write_needs_minutes": "{field} takes whole hours and minutes, or nothing.",
   "write_needs_nutrition": "The Nutrition figure has to be a number, or left empty.",
   "write_needs_title": "A recipe needs a title.",
+  "write_too_long": "{field} is longer than {most} characters. Shorten it to save.",
   "write_note_label": "A note about this recipe",
   "write_nutrition_basis": "What the figure counts",
   "write_nutrition_hint": "Optional. Kamosu never works it out from the lines above.",

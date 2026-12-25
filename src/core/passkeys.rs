@@ -441,7 +441,7 @@ impl Core {
     ) -> Result<Value, OpError> {
         // Nobody signs in to a Demo; every visitor arrives (ADR 0052).
         self.refuse_in_a_demo()?;
-        let session_name = required_text(session_name, "session_name")?;
+        let session_name = required_name(session_name, "session_name")?;
         let credential: PublicKeyCredential = serde_json::from_str(credential).map_err(|e| {
             OpError::bad_request(format!("that is not a passkey a device sent: {e}"))
         })?;

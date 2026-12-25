@@ -32,6 +32,7 @@
 
 import { CATALOGUE } from '#lib/api/catalogue.js';
 import type {
+	SetAsCookedInput,
 	EmptyShoppingListInput,
 	SendToShoppingListOutput,
 	GetCurrentAttemptOutput,
@@ -53,6 +54,10 @@ import { noteHeldSends, noteLandedSend } from '#lib/listed-amounts.js';
 import { asText, rows, yieldScale, type List, type Row } from './shopping';
 import { mondayOf, type Day } from '#lib/plan-days.js';
 import { cookedVersion } from '#lib/cooked-version.js';
+import { asCookedToFit } from '#lib/longest.js';
+
+/** The recipe a cooking sends as it was cooked. */
+type CookedInput = NonNullable<SetAsCookedInput['as_cooked']>;
 
 type Attempt = StartAttemptOutput;
 type DiaryEntry = ListAttemptsOutput['attempts'][number];
@@ -1462,11 +1467,16 @@ export class Outbox implements Keeping {
 				landedBy = Math.max(landedBy, written + (this.#world.now().getTime() - sentAt));
 				return new Date(landedBy).toISOString();
 			};
+			const held =
+				next.operation === 'set_as_cooked' && next.input.as_cooked
+					? // Held since before there was a limit (#967).
+						{ ...next.input, as_cooked: asCookedToFit(next.input.as_cooked as CookedInput) }
+					: next.input;
 			const input = SAYS_WHEN.has(next.operation)
-				? { ...next.input, written_at: next.written_at }
+				? { ...held, written_at: next.written_at }
 				: next.operation === 'start_attempt'
 					? this.#withItsFinish(next)
-					: next.input;
+					: held;
 			let answer: unknown;
 			let refused: unknown;
 			const leftOnline = this.#world.online?.() ?? true;

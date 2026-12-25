@@ -53,6 +53,7 @@
 </script>
 
 <script lang="ts">
+	import { longest } from '#lib/longest.js';
 	import Section from '#lib/shell/Section.svelte';
 	import { m } from '#lib/paraglide/messages.js';
 	import Refusal from '#lib/Refusal.svelte';
@@ -198,6 +199,7 @@
 			<input
 				type="search"
 				bind:value={typed}
+				maxlength={longest('search_recipes', 'query')}
 				placeholder={m.related_search()}
 				data-sheet-focus
 				class="min-h-12 w-full rounded-sm border border-rule bg-card px-3 text-body"

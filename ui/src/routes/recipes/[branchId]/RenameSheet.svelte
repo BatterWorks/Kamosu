@@ -24,6 +24,7 @@
 	names a version, and could drift from it.
 -->
 <script lang="ts">
+	import { longest } from '#lib/longest.js';
 	import { m } from '#lib/paraglide/messages.js';
 	import Refusal from '#lib/Refusal.svelte';
 	import SheetFrame from '#lib/SheetFrame.svelte';
@@ -108,6 +109,7 @@
 			class="mt-1 min-h-12 w-full rounded-sm border border-rule bg-card px-3 text-body text-ink"
 			placeholder={m.recipe_version_name_placeholder()}
 			bind:value={draft}
+			maxlength={longest('rename_branch', 'name')}
 			required
 			data-sheet-focus
 		/>

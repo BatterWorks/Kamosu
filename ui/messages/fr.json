@@ -1316,6 +1316,7 @@
   "write_needs_minutes": "{field} prend des heures et des minutes entières, ou rien.",
   "write_needs_nutrition": "Le chiffre de Nutrition doit être un nombre, ou rester vide.",
   "write_needs_title": "Une recette a besoin d'un titre.",
+  "write_too_long": "{field} : plus de {most} caractères. Raccourcissez ce texte pour enregistrer.",
   "write_note_label": "Une note sur cette recette",
   "write_nutrition_basis": "Ce que compte le chiffre",
   "write_nutrition_hint": "Facultatif. Kamosu ne le calcule jamais à partir des lignes ci-dessus.",

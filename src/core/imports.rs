@@ -1321,6 +1321,10 @@ impl Core {
     /// since a Tag is no part of a Version (ADR 0035), filing moves no id and
     /// leaves `unchanged` unchanged.
     ///
+    /// A title, a Yield or a Source too long to keep goes to the recipe's note
+    /// ([`fitted_recipe`], #967). One an import stored whole before there was
+    /// a limit is still this recipe word for word, and `Unchanged`.
+    ///
     /// A new recipe's lines in `component_lines` are left unread: they point
     /// at another recipe, and [`Core::land_components`] reads them (#413).
     #[allow(clippy::too_many_arguments)]
@@ -1335,12 +1339,15 @@ impl Core {
         tags: &[String],
         component_lines: &[usize],
     ) -> Result<ImportOutcome, OpError> {
-        let content = parse_recipe_content(candidate)?;
+        let whole = parse_recipe_content(candidate)?;
+        let whole_title = whole["title"].as_str().unwrap_or_default().to_string();
+        let (whole_version_id, _) = stored_version(&whole);
+        let content = fitted_recipe(&whole).unwrap_or(whole);
         let title = content["title"].as_str().unwrap_or_default().to_string();
         let (version_id, content_text) = stored_version(&content);
 
         self.db().with_conn(|conn| {
-            let existing = known_row(conn, import_id, foreign_id, &title)?;
+            let existing = known_row(conn, import_id, foreign_id, &whole_title)?;
             ensure_may_name_photographs(
                 conn,
                 &caller.person_id,
@@ -1394,7 +1401,7 @@ impl Core {
                     })
                 }
                 Some((lineage_id, branch_id, head_version_id)) => {
-                    if head_version_id == version_id {
+                    if head_version_id == version_id || head_version_id == whole_version_id {
                         Ok(ImportOutcome::Landed {
                             lineage_id,
                             branch_id,
