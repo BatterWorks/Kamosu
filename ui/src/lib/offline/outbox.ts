@@ -52,6 +52,7 @@ import { realPhotographUpload } from '#lib/api/upload.js';
 import { landedSend, noteReach, refreshed } from './device.svelte';
 import { forgetPresses, noteHeldSends, noteLandedSend } from '#lib/listed-amounts.js';
 import { asText, rows, yieldScale, type List, type Row } from './shopping';
+import { emptyCache } from './storage';
 import { mondayOf, type Day } from '#lib/plan-days.js';
 import { cookedVersion } from '#lib/cooked-version.js';
 import { asCookedToFit } from '#lib/longest.js';
@@ -1797,7 +1798,7 @@ export async function forgetEverythingHeld(): Promise<void> {
 	} catch {
 		// Nothing kept, then nothing to forget.
 	}
-	if (typeof caches !== 'undefined') await caches.delete(PICTURES_CACHE).catch(() => false);
+	if (typeof caches !== 'undefined') await emptyCache(caches, PICTURES_CACHE).catch(() => {});
 }
 
 /** Sixteen lower-case hex digits. */

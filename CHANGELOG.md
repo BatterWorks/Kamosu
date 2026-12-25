@@ -122,6 +122,7 @@
 - A tag's name is at most 200 characters. In an import or a recipe file, a tag with only a longer name is left out, its recipe still arrives, and the Import Report says so. A longer tag you already have can still be renamed, merged and deleted. Before, one very long name could hold up everyone's requests, and came back with every list of tags. [#956]
 - A name, a title, a unit, and the amount and the word of what a recipe makes are each at most 200 characters, at both Doors, and the boxes on screen stop there. A note on what changed, what a recipe's source says and a search are at most 2,000, and a source's link 2,048. A web page or an import with a longer one still brings its recipe, with the whole text at the top of the recipe's note, and pasted text that opens on a longer line keeps that line in the note and asks for a title. Bundles arrive word for word, and a recipe you already have with a longer one still opens, cooks, changes and is deleted. Before, nothing held these, so one very long name was kept whole and came back with every list that showed it. [#967]
 - The recipes kept on your phone stay right when its clock is put back: a recipe changed on another device shows its change at the next opening, and your own changes stay. Before, a clock put back an hour could show old amounts for that hour, your own change undone among them. [#984]
+- A phone with no storage left goes on working: a change Kamosu saved is no longer said to have failed, and a recipe, a photo or a page after a share opens though the phone cannot keep it. The phone lets go of a copy it knows is out of date where it cannot keep the new one, and says it has no storage left for your library rather than that every recipe is on it. An update of Kamosu clears the old copies on such a phone too. [#986]
 
 [#830]: https://github.com/BatterWorks/Kamosu/issues/830
 [#832]: https://github.com/BatterWorks/Kamosu/issues/832
@@ -190,6 +191,7 @@
 [#972]: https://github.com/BatterWorks/Kamosu/issues/972
 [#975]: https://github.com/BatterWorks/Kamosu/issues/975
 [#984]: https://github.com/BatterWorks/Kamosu/issues/984
+[#986]: https://github.com/BatterWorks/Kamosu/issues/986
 [#987]: https://github.com/BatterWorks/Kamosu/issues/987
 
 ## v0.7.0 - 2026-12-04

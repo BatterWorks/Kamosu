@@ -230,6 +230,14 @@ export const landedSend: { answer: SendToShoppingListOutput | null } = $state({ 
 export const recipeGone = new Set<(branchId: string) => void>();
 
 /**
+ * Told the id of each recipe whose copy went while the browser refused the one
+ * to replace it, the phone having no storage left (#986), and nothing where it
+ * was a list of recipes that went. The Library listens,
+ * so it stops saying the phone holds every recipe.
+ */
+export const recipeUnkept = new Set<(branchId?: string) => void>();
+
+/**
  * Listen to the service worker, once, from the root layout: for reads that
  * have changed, and for whether the server is being reached.
  */
@@ -243,6 +251,8 @@ export function listenToTheWorker(): () => void {
 			reached(message.reached);
 		} else if (message?.type === 'kamosu:gone' && typeof message.branch_id === 'string') {
 			for (const told of recipeGone) told(message.branch_id);
+		} else if (message?.type === 'kamosu:unkept') {
+			for (const told of recipeUnkept) told(message.branch_id);
 		}
 	};
 	navigator.serviceWorker.addEventListener('message', heard);

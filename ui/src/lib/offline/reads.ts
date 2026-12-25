@@ -36,7 +36,9 @@ export const KEPT_HEADER = 'x-kamosu-kept';
  * asked of Kamosu. A write saved at a later place may not be in it, however
  * lately it was kept (#962). Counted and never timed, since a phone's clock can
  * be put back (#984): only `KEPT_HEADER`, which says how young a copy is, is a
- * time. The answer to a write carries it too, on its way through the worker.
+ * time. The answer to a write carries it too, on its way through the worker, and
+ * what a page asks carries the highest place that page has heard of, so that the
+ * count never falls behind it (#986).
  * Not `x-kamosu-asked`, which held a time in builds before that.
  */
 export const ASKED_HEADER = 'x-kamosu-asked-place';
@@ -289,6 +291,17 @@ export async function keptAt(operation: OperationName, input: unknown): Promise<
 	}
 }
 
+/** The key of every read the phone keeps, or `undefined` where it cannot look. */
+export async function keptKeys(storage = pageCaches()): Promise<Set<string> | undefined> {
+	if (!storage) return undefined;
+	try {
+		const requests = await (await storage.open(READS_CACHE)).keys();
+		return new Set(requests.map((request) => request.url));
+	} catch {
+		return undefined;
+	}
+}
+
 /** Whether the kept read under this key was asked about this recipe. */
 export function namesBranch(keyUrl: string, branchId: string): boolean {
 	try {
@@ -338,13 +351,16 @@ export async function keptMark(
  * Put `header` on every kept read whose key `matches`, or take it off with
  * `on: false`, keeping its body and every other header. The worker marks
  * reads a write changed this way, and the library reads it knows are behind.
+ * Answers whether every one of them is now so: with no storage left a copy takes
+ * no mark (#986), and the others are still tried.
  */
 export async function markKept(
 	store: Cache,
 	matches: (keyUrl: string) => boolean,
 	header: string,
 	on = true,
-): Promise<void> {
+): Promise<boolean> {
+	let all = true;
 	for (const request of await store.keys()) {
 		if (!matches(request.url)) continue;
 		const kept = await store.match(request);
@@ -352,8 +368,10 @@ export async function markKept(
 		const headers = new Headers(kept.headers);
 		if (on) headers.set(header, '1');
 		else headers.delete(header);
-		await store.put(request, new Response(await kept.text(), { headers }));
+		const marked = new Response(await kept.text(), { headers });
+		await store.put(request, marked).catch(() => (all = false));
 	}
+	return all;
 }
 
 /**
@@ -362,19 +380,20 @@ export async function markKept(
  * it. Each is then asked of the server first, and the old copy answers only
  * with no network, so it is never thrown away before a new one arrives.
  *
- * Done as well as the phone can: storage refusing the mark leaves the copy as
- * it was, which the next start finds behind again.
+ * Answers whether the copies are marked. Storage refusing it leaves them as they
+ * were, and asked for they would answer in Kamosu's place (#986), so the library
+ * goes no further.
  */
 export async function markBehind(
 	branchId: string,
 	{ on = true, storage = pageCaches() } = {},
-): Promise<void> {
-	if (!storage) return;
+): Promise<boolean> {
+	if (!storage) return true;
 	try {
 		const store = await storage.open(READS_CACHE);
-		await markKept(store, (keyUrl) => namesBranch(keyUrl, branchId), BEHIND_HEADER, on);
+		return await markKept(store, (keyUrl) => namesBranch(keyUrl, branchId), BEHIND_HEADER, on);
 	} catch {
-		// Not marked: see above.
+		return false;
 	}
 }
 
@@ -388,14 +407,14 @@ export async function markReadBehind(
 	operation: OperationName,
 	input: unknown,
 	{ on = true, storage = pageCaches() } = {},
-): Promise<void> {
-	if (!storage) return;
+): Promise<boolean> {
+	if (!storage) return true;
 	try {
 		const store = await storage.open(READS_CACHE);
 		const key = readKey(location.origin, operation, input);
-		await markKept(store, (keyUrl) => keyUrl === key, BEHIND_HEADER, on);
+		return await markKept(store, (keyUrl) => keyUrl === key, BEHIND_HEADER, on);
 	} catch {
-		// Not marked: the read is answered as it would have been.
+		return false;
 	}
 }
 
