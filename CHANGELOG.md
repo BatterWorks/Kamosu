@@ -108,6 +108,7 @@
 - An amount you choose on a recipe that is on your Shopping List stays on the page, however slow the connection. Before, an amount chosen as soon as the recipe opened could give way to the list's old one, while the list took the new one and nothing said so. [#950]
 - On a slow connection, an amount you set on the Shopping List, or on the recipe opened again, stays when one you chose on the recipe before it reaches the list late. Before, the older amount took its place and nothing said so. [#951]
 - While a recipe's save is on its way, nothing more can be typed on the edit screen until Kamosu has answered. Go back to the text meanwhile and it is faded, and *Cancel* still leaves it at once. If the save is refused, you go on where you were. Before, on a slow connection, you could go back to the text after pressing **Save** and go on typing, and those words were lost when the save landed, under a page saying *Saved.* [#959]
+- A line you are correcting stays that line when the recipe changes meanwhile, on another device or by a Co-author. The box moves with its line and keeps what you typed, and it goes from the page where the line was changed or taken out. A correction already saved stays under its own line too. Before, the box stayed at the same place in the list, and *Save the Reading* wrote your correction onto whichever ingredient had taken that place. [#960]
 - A tag's name is at most 200 characters. In an import or a recipe file, a tag with only a longer name is left out, its recipe still arrives, and the Import Report says so. A longer tag you already have can still be renamed, merged and deleted. Before, one very long name could hold up everyone's requests, and came back with every list of tags. [#956]
 
 [#830]: https://github.com/BatterWorks/Kamosu/issues/830
@@ -168,6 +169,7 @@
 [#951]: https://github.com/BatterWorks/Kamosu/issues/951
 [#956]: https://github.com/BatterWorks/Kamosu/issues/956
 [#959]: https://github.com/BatterWorks/Kamosu/issues/959
+[#960]: https://github.com/BatterWorks/Kamosu/issues/960
 
 ## v0.7.0 - 2026-12-04
 

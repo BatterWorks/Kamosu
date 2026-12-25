@@ -648,6 +648,235 @@ describe('a Divergence', () => {
 		});
 	});
 
+	describe('a line of his being corrected when his version changes (#960)', () => {
+		/** The comparison once he put a line at the top of his. */
+		function withDashiOnTop() {
+			const before = divergence();
+			const { theirs } = before;
+			const down = (rows: typeof before.ingredients) =>
+				rows.map((row) => ({
+					...row,
+					place: { mine: row.place.mine + 1, theirs: row.place.theirs + 1 },
+					theirs: row.theirs && { ...row.theirs, index: row.theirs.index + 1 },
+				}));
+			return {
+				...before,
+				theirs: {
+					...theirs,
+					head_version_id: 'v_after',
+					content: {
+						...theirs.content,
+						ingredients: [
+							{ kind: 'ingredient' as const, text: '1 l dashi' },
+							...theirs.content.ingredients,
+						],
+					},
+					readings: [null, ...theirs.readings],
+					measured: {
+						...theirs.measured,
+						ingredients: [null, ...theirs.measured.ingredients],
+					},
+				},
+				ingredients: [
+					{
+						kind: 'ingredient',
+						state: 'only-theirs' as const,
+						from_branch_point: false,
+						place: { mine: 0, theirs: 0 },
+						mine: null,
+						theirs: line('1 l dashi', 0),
+					},
+					...down(before.ingredients),
+				],
+			};
+		}
+		/** His recipe as `get_recipe` answers it by then. */
+		function hisAfter(after: ReturnType<typeof withDashiOnTop>): GetRecipeOutput {
+			const his = marcsRecipe();
+			const { content, readings, measured } = after.theirs;
+			return {
+				...his,
+				head_version_id: 'v_after',
+				versions: [{ ...his.versions[0]!, version_id: 'v_after', content, readings, measured }],
+			};
+		}
+
+		const amountBox = () => screen.queryByLabelText<HTMLInputElement>(m.reading_amount());
+		/** The line the box stands under: a marked line has it in the row after its own. */
+		function lineOfTheBox(): string | null | undefined {
+			const row = amountBox()?.closest('li');
+			const own = row?.querySelector('.ingredient-marker') ? row : row?.previousElementSibling;
+			return own?.querySelector('.text-line')?.textContent?.trim();
+		}
+		const type = async (amount: string) =>
+			fireEvent.input(await screen.findByLabelText(m.reading_amount()), {
+				target: { value: amount },
+			});
+		const open: [string, () => Promise<void>][] = [
+			[
+				'¼ cup honey',
+				async () => void (await fireEvent.click(await screen.findByText('¼ cup honey'))),
+			],
+			[
+				'¾ cup potato starch',
+				async () => {
+					await fireEvent.click(await screen.findByText('¾ cup potato starch'));
+					await fireEvent.click(screen.getByRole('button', { name: m.reading_fix() }));
+				},
+			],
+		];
+
+		/** The page on his version, compared with yours, which `after` can take the place of. */
+		async function comparedThen(after = withDashiOnTop()) {
+			let changed = false;
+			const comparison = heldBack<Answered<'divergence'>>();
+			const { kamosu } = renderRecipe(
+				onTheirs({
+					get_recipe: () => (changed ? hisAfter(after) : marcsRecipe()),
+					divergence: () => (changed ? comparison.answer : divergence()),
+					set_reading: ({ line_index }) => ({
+						line_index,
+						reading: { amount: '250', unit: 'g', target: 'starch', lineage_id: null },
+						measured: null,
+					}),
+				}),
+				'theirs',
+			);
+			await compared();
+			return {
+				sentFor: () =>
+					kamosu.calls.filter((call) => call.operation === 'set_reading').map((call) => call.input),
+				/**
+				 * His recipe has answered and the comparison has not, so the page
+				 * still draws the lines of the Version before.
+				 */
+				async changes() {
+					changed = true;
+					const asked = kamosu.calls.length;
+					answeredOtherwise('get_recipe');
+					await vi.waitFor(() =>
+						expect(kamosu.calls.slice(asked).map((call) => call.operation)).toContain('divergence'),
+					);
+					await settled();
+				},
+				async arrives() {
+					comparison.release(after);
+					await settled();
+				},
+			};
+		}
+
+		it.each(open)('keeps the box under %s, and sends it for that line', async (text, tap) => {
+			const page = await comparedThen();
+			await tap();
+			await type('250');
+			await page.changes();
+			expect(lineOfTheBox()).toBe(text);
+
+			await page.arrives();
+			expect(screen.getByText('1 l dashi')).toBeInTheDocument();
+			expect(lineOfTheBox()).toBe(text);
+			expect(amountBox()).toHaveValue('250');
+			await fireEvent.click(screen.getByRole('button', { name: m.reading_save() }));
+			const line_index = THEIR_INGREDIENTS.findIndex((each) => each.text === text);
+			expect(page.sentFor()).toEqual([
+				expect.objectContaining({ version_id: 'v_theirs', line_index, amount: '250' }),
+			]);
+		});
+
+		it.each(open)('closes the box where %s is reworded', async (text, tap) => {
+			// Its own copy: the fixtures' lines are shared with every other answer.
+			const after = structuredClone(withDashiOnTop());
+			const reworded = `${text}, sifted`;
+			for (const each of after.theirs.content.ingredients)
+				if (each.text === text) each.text = reworded;
+			after.ingredients = after.ingredients.map((row) =>
+				row.theirs?.text === text ? { ...row, theirs: { ...row.theirs, text: reworded } } : row,
+			);
+			const page = await comparedThen(after);
+			await tap();
+			await type('250');
+			await page.changes();
+			await page.arrives();
+			expect(screen.getByText('1 l dashi')).toBeInTheDocument();
+			expect(amountBox()).toBeNull();
+		});
+
+		it('closes the box where its marked line is taken out', async () => {
+			const after = structuredClone(withDashiOnTop());
+			const { content, readings, measured } = after.theirs;
+			const gone = content.ingredients.findIndex((each) => each.text === '¾ cup potato starch');
+			for (const list of [content.ingredients, readings, measured.ingredients])
+				list.splice(gone, 1);
+			// Yours still has its own starch, and each of his lines below moves up.
+			after.ingredients = after.ingredients.map((row) => {
+				if (row.mine && row.theirs?.index === gone)
+					return { ...row, state: 'only-mine' as const, theirs: null };
+				if (!row.theirs || row.theirs.index < gone) return row;
+				return { ...row, theirs: { ...row.theirs, index: row.theirs.index - 1 } };
+			});
+			const page = await comparedThen(after);
+			await open[1]![1]();
+			await type('250');
+			await page.changes();
+			await page.arrives();
+			expect(screen.getByText('1 l dashi')).toBeInTheDocument();
+			expect(screen.queryByText('¾ cup potato starch')).toBeNull();
+			expect(amountBox()).toBeNull();
+		});
+
+		it('moves a correction already saved with its marked line', async () => {
+			const page = await comparedThen();
+			await open[1]![1]();
+			await type('250');
+			await fireEvent.click(screen.getByRole('button', { name: m.reading_save() }));
+			await screen.findByText('250 g starch');
+			await page.changes();
+			await page.arrives();
+			expect(screen.getByText('1 l dashi').closest('li')).not.toHaveTextContent('250 g starch');
+			expect(screen.getByText('¾ cup potato starch').closest('li')).toHaveTextContent(
+				'250 g starch',
+			);
+		});
+
+		it('sends the Version of the lines on screen while the comparison is on its way', async () => {
+			const page = await comparedThen();
+			await page.changes();
+			// Opened now, on a line of the Version the comparison was of.
+			await open[0]![1]();
+			await type('250');
+			await fireEvent.click(screen.getByRole('button', { name: m.reading_save() }));
+			expect(page.sentFor()).toEqual([
+				expect.objectContaining({ version_id: 'v_theirs', line_index: 1, amount: '250' }),
+			]);
+		});
+
+		it.each(open.map(([text]) => text))(
+			'keeps the box under %s, and its words, when the comparison first arrives',
+			async (text) => {
+				const comparison = heldBack<Answered<'divergence'>>();
+				renderRecipe(onTheirs({ divergence: () => comparison.answer }), 'theirs');
+				// Not compared yet, so every line is a plain one.
+				await fireEvent.click(await screen.findByText(text));
+				await type('250');
+
+				comparison.release(withDashiOnTop());
+				await compared();
+				expect(lineOfTheBox()).toBe(text);
+				expect(amountBox()).toHaveValue('250');
+			},
+		);
+
+		it('keeps the box, and its words, when the marks are put away', async () => {
+			await comparedThen();
+			await open[1]![1]();
+			await type('250');
+			await fireEvent.click(screen.getByRole('button', { name: m.divergence_hide() }));
+			expect(lineOfTheBox()).toBe('¾ cup potato starch');
+			expect(amountBox()).toHaveValue('250');
+		});
+	});
+
 	it('marks nothing where you have no version of your own to compare with', async () => {
 		// Two of other people's versions and none of yours: there is no "how
 		// is theirs different from mine" to answer.
@@ -911,6 +1140,23 @@ describe('a Divergence', () => {
 			'1 Tbsp rice vinegar',
 			'1 tsp gochugaru',
 		]);
+	});
+
+	it('leaves an open corrector as it is when a save stops on a recipe that changed (#960)', async () => {
+		const real = savedForReal();
+		renderRecipe(onTheirs(real.answers), 'theirs');
+		await compared();
+		await carryOver('¾ cup potato starch');
+		await fireEvent.click(screen.getByText('¼ cup honey'));
+		await fireEvent.input(await screen.findByLabelText(m.reading_amount()), {
+			target: { value: '250' },
+		});
+		real.elsewhere(['2 cups potato starch', '¼ cup honey', '1 Tbsp rice vinegar']);
+		await saveCarried();
+		await screen.findByText(CHANGED);
+		const amount = screen.getByLabelText(m.reading_amount());
+		expect(amount).toHaveValue('250');
+		expect(amount.closest('li')).toHaveTextContent('¼ cup honey');
 	});
 
 	it('leaves a change made elsewhere in your recipe, and saves the chosen line onto it (#928)', async () => {
@@ -3419,8 +3665,8 @@ describe('the recipe screen', () => {
 	});
 
 	it('leaves a corrected Reading behind when you walk to another recipe (#559)', async () => {
-		// A correction is laid over the line by its index, and the next recipe
-		// has a line at the same index that is another ingredient entirely.
+		// A correction is laid over the line by its words, and the next recipe
+		// has a line that reads the same.
 		const { kamosu, goTo } = renderRecipe({
 			...solo(),
 			divergence: { refuse: 'not_found' },

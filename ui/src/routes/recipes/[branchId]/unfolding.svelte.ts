@@ -40,9 +40,9 @@ export function unfolding(components: () => Component[]): Unfolding {
 	 * its own.
 	 *
 	 * Putting the marks away or bringing them back closes everything, for the
-	 * reason the marks' open rows and the corrector are cleared there: the
-	 * list is rebuilt from a different set of rows, so a path that meant the
-	 * dough a moment ago means another line now.
+	 * reason the marks' open rows are cleared there: the list is rebuilt from
+	 * a different set of rows, so a path that meant the dough a moment ago
+	 * means another line now.
 	 */
 	let unfolded = $state(new Set<string>());
 	const isOpen = (path: number[]) => unfolded.has(pathKey(path));

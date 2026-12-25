@@ -216,7 +216,8 @@
 	const beneath = corrections({
 		readings: () => then?.readings ?? [],
 		measured: () => measured,
-		written: (index) => content?.ingredients[index]?.text ?? '',
+		versionId: () => then?.head_version_id,
+		lines: () => content?.ingredients ?? [],
 	});
 
 	const saved = $derived.by(() => {
