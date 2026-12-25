@@ -84,6 +84,15 @@ const presses = new Map<string, Promise<unknown>>();
 /** Every send whose answer the phone does not have, by its id, and its place. */
 const unanswered = new Map<string, number>();
 
+/** Forget every press, for a new Session: none of it is theirs. */
+export function forgetPresses(): void {
+	histories.clear();
+	writes.clear();
+	presses.clear();
+	unanswered.clear();
+	sends = Promise.resolve();
+}
+
 /** The unanswered sends that may have added to what the list holds of a recipe. */
 const unansweredFor = (history: History) => [...unanswered].filter(([, at]) => at > history.off);
 /** Those of them pressed since `place`, by id. */

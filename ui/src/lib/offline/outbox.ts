@@ -50,7 +50,7 @@ import { getContext, setContext } from 'svelte';
 import { OperationError, httpTransport, type Transport } from '#lib/api/client.js';
 import { realPhotographUpload } from '#lib/api/upload.js';
 import { landedSend, noteReach, refreshed } from './device.svelte';
-import { noteHeldSends, noteLandedSend } from '#lib/listed-amounts.js';
+import { forgetPresses, noteHeldSends, noteLandedSend } from '#lib/listed-amounts.js';
 import { asText, rows, yieldScale, type List, type Row } from './shopping';
 import { mondayOf, type Day } from '#lib/plan-days.js';
 import { cookedVersion } from '#lib/cooked-version.js';
@@ -1787,6 +1787,7 @@ export function browserPictures(): Pictures {
 
 /** Forget everything held, for a new Session: none of it is theirs. */
 export async function forgetEverythingHeld(): Promise<void> {
+	forgetPresses();
 	try {
 		localStorage.removeItem(KEY);
 		// And a cooking's own words, kept while it waited (`as-cooked.svelte.ts`).

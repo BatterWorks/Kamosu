@@ -479,6 +479,16 @@ describe('presses beside more than one send (#975)', () => {
 		expect(pressed.kind).toBe('already on it');
 	});
 
+	it('knows nothing of a send once somebody else signs in', async () => {
+		const at = phone(undefined);
+		await at.read();
+		at.goOffline();
+		await at.sendThePlan();
+		const { forgetEverythingHeld } = await import('./offline/outbox');
+		await forgetEverythingHeld();
+		expect((await at.pressTheButton(8)(false)).kind).toBe('added');
+	});
+
 	it('says a recipe off the list was added', async () => {
 		const at = phone(undefined);
 		await at.read();
