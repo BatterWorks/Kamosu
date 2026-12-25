@@ -995,7 +995,7 @@ describe('going straight from one older version to another (#940)', () => {
 	});
 
 	it('numbers its Steps from one when the recipe is read again under it (#972)', async () => {
-		onThePage({ save_recipe_version: { ...SAVED, foods_created: [] } });
+		onThePage({ edit_recipe: { ...SAVED, foods_created: [] } });
 		await writeBack('Coat the chicken.');
 		const numbers = () =>
 			['Coat the chicken.', 'Deep fry at 175 C until golden.'].map((text) =>
