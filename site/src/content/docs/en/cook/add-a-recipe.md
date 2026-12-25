@@ -34,6 +34,9 @@ recipe is on **Recipes** once it is made. If it could not be added, a card at
 the top of the page you are on says so. For text or an address you gave,
 **Copy what I wrote** on the card gives it back.
 
+If you only pressed **Back** in the panel, it says there what could not be
+added, and what you typed is still in its box.
+
 A PDF, text or web page Kamosu read for you to check is not added until you
 have checked it. Leave before that, and the card asks you to add it again.
 
@@ -102,9 +105,10 @@ read.
 
 Everything you sent to the AI agent is listed in **Settings**, under
 **Sent to the AI agent**: each one, newest first, and how it ended. Tap the
-recipe's name under one that worked to open it. If you send one again, or
-paste the text instead, and leave the page, and Kamosu could not do it, a card
-at the top of the page you are on says so.
+recipe's name under one that worked to open it. If you send one again, choose
+another photo or PDF, or tap **Paste the text instead**, and Kamosu could not do
+it, it says so under that line, and a text you pasted is still in its box. If you have left the page, a card at
+the top of the page you are on says so.
 
 ![Sent to the AI agent on a phone: All, Didn't work and Still working, then each thing sent, such as a web link, with Made and the recipe's name](../pictures/add-a-recipe/sent.png)
 

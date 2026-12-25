@@ -87,9 +87,6 @@
 	const online = new Online();
 	const sending = $derived(adding.working === 'send');
 	const send = () => adding.send({ files: chosen.files });
-	const back = () => {
-		if (!sending) adding.toSend = null;
-	};
 </script>
 
 {#snippet plus(size: string)}
@@ -112,7 +109,7 @@
 	labelledby="{uid}-ask"
 	tall={88}
 	class="overflow-y-auto bg-ground px-gutter pt-4 pb-6 text-ink"
-	onclose={back}
+	onclose={adding.leaveSheet}
 	onconfirm={() => {
 		// Enter does what the button does, and offline the button waits.
 		if (!sending && online.current) send();
@@ -238,7 +235,12 @@
 		<p class="mt-2 text-read text-support" role="alert"><Refusal words={adding.failed} /></p>
 		<WatchExamples {adding} />
 	{/if}
-	<button type="button" class="mt-2 second-button w-full" disabled={sending} onclick={back}>
+	<button
+		type="button"
+		class="mt-2 second-button w-full"
+		disabled={sending}
+		onclick={adding.leaveSheet}
+	>
 		{m.send_back()}
 	</button>
 </SheetFrame>

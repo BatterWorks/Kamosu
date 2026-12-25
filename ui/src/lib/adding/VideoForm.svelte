@@ -9,17 +9,17 @@
 -->
 <script lang="ts">
 	import { m } from '#lib/paraglide/messages.js';
-	import Refusal from '#lib/Refusal.svelte';
+	import Said from './Said.svelte';
 	import WatchExamples from './WatchExamples.svelte';
 	import type { Adding } from './adding.svelte';
 
 	interface Props {
 		adding: Adding;
+		/** What is typed, which the sheet keeps while this form goes and comes back (#1000). */
+		link?: string;
 	}
 
-	let { adding }: Props = $props();
-
-	let link = $state('');
+	let { adding, link = $bindable('') }: Props = $props();
 </script>
 
 <form
@@ -41,13 +41,11 @@
 			class="min-h-12 w-full rounded-sm border border-ink-2 bg-card px-3 text-body text-ink placeholder:text-ink-2"
 		/>
 	</label>
-	{#if adding.failed}
-		<p class="text-read text-support" role="alert"><Refusal words={adding.failed} /></p>
-	{/if}
+	<Said {adding} at="video" class="" />
 	<WatchExamples {adding} />
 	<button
 		class="main-button w-full"
-		disabled={adding.working !== null}
+		disabled={adding.busy}
 		aria-busy={adding.working === 'send' ? 'true' : undefined}
 	>
 		{adding.working === 'send' ? m.send_doing() : m.send_do()}

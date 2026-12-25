@@ -47,17 +47,15 @@
 	import { m } from '#lib/paraglide/messages.js';
 	import { Online } from '#lib/offline/device.svelte.js';
 	import SheetFrame from '#lib/SheetFrame.svelte';
-	import type { ReadPastedRecipeOutput } from '#lib/api/catalogue.js';
-	import type { Adding } from './adding.svelte';
+	import type { Adding, Way } from './adding.svelte';
 	import AddressForm from './AddressForm.svelte';
 	import TitleForm from './TitleForm.svelte';
 	import PasteForm from './PasteForm.svelte';
-	import PasteSheet from './PasteSheet.svelte';
 	import VideoForm from './VideoForm.svelte';
 	import ToCheck from './ToCheck.svelte';
 	import FilePicker from './FilePicker.svelte';
 	import Said from './Said.svelte';
-	import { ICON, WATCH_ICON, waitsForServer, type Source } from './sources.js';
+	import { ICON, WATCH_ICON, waitsForServer } from './sources.js';
 
 	interface Props {
 		/** The acts, which are the page's: it may share them with a drop zone. */
@@ -79,18 +77,21 @@
 	/** The words typed into each field, kept while the sheet goes and comes back. */
 	let address = $state('');
 	let pastedText = $state('');
-	/** Pasted text, read and waiting to be checked, on the sheet that takes this one's place. */
-	let pasted = $state<ReadPastedRecipeOutput | null>(null);
+	let video = $state('');
+	let title = $state('');
 
 	let picker = $state<FilePicker | undefined>(undefined);
 	let pdfPicker = $state<FilePicker | undefined>(undefined);
 	let picturePicker = $state<FilePicker | undefined>(undefined);
 
 	interface Row {
-		act: Source;
+		act: Way;
 		label: () => string;
 		why: () => string;
 	}
+
+	/** The ways whose row opens the phone's picker, in the same tap. */
+	const PICKS = new Set<Way>(['file', 'pdf', 'picture']);
 
 	/** On an instance with no Runner, as on every instance before #278. */
 	const ALL: Row[] = [
@@ -120,14 +121,7 @@
 	 * Whether this sheet stands. Another sheet the adding raised (a paste or a
 	 * PDF to check, a photo to send, the Demo's examples) takes its place.
 	 */
-	const standing = $derived(
-		step !== null &&
-			pasted === null &&
-			adding.toSend === null &&
-			adding.fromPdf === null &&
-			adding.fromLink === null &&
-			!adding.showingReplays,
-	);
+	const standing = $derived(step !== null && !adding.onASheet && !adding.showingReplays);
 
 	/**
 	 * Open the sheet at its list, or straight at one source's field. Whether
@@ -149,7 +143,7 @@
 	}
 
 	/** A row tapped: its field in the sheet, or the phone's picker in the same tap. */
-	function choose(act: Source) {
+	function choose(act: Way) {
 		// A new choice, so what the last one said is put away (#278).
 		adding.quiet();
 		if (act === 'file' || act === 'pdf' || act === 'picture') {
@@ -200,9 +194,22 @@
 	</span>
 {/snippet}
 
-{#snippet row(d: string, label: string, why: string, waits: string | null, onclick: () => void)}
+<!-- A row that starts an act at once waits while another runs, as every button does (#1000). -->
+{#snippet row(
+	d: string,
+	label: string,
+	why: string,
+	waits: string | null,
+	starts: boolean,
+	onclick: () => void,
+)}
 	<li>
-		<button type="button" class="list-row disabled:opacity-55" disabled={waits !== null} {onclick}>
+		<button
+			type="button"
+			class="list-row disabled:opacity-55"
+			disabled={waits !== null || (starts && adding.busy)}
+			{onclick}
+		>
 			{@render icon(d)}
 			<span class="min-w-0">
 				{#if waits}
@@ -264,6 +271,8 @@
 			</div>
 
 			{#if step === 'list'}
+				<!-- The cook came back here before the answer (#1000). -->
+				<Said {adding} at="list" class="mb-3" />
 				{#each groups as rows, at (at)}
 					{#if at > 0}
 						<h3 class="mt-[20px] pb-2 text-read font-semibold text-ink">{m.plus_agent_group()}</h3>
@@ -275,6 +284,7 @@
 								m.plus_replays(),
 								m.plus_replays_why(),
 								online.current ? null : m.offline_waits_replays(),
+								true,
 								watch,
 							)}
 						{/if}
@@ -284,6 +294,7 @@
 								source.label(),
 								source.why(),
 								online.current ? null : waitsForServer(source.act, at > 0),
+								PICKS.has(source.act),
 								() => choose(source.act),
 							)}
 						{/each}
@@ -291,21 +302,17 @@
 				{/each}
 			{:else if step === 'link'}
 				<AddressForm {adding} bind:link={address} />
-				<Said {adding} />
+				<Said {adding} at="link" />
 			{:else if step === 'paste'}
-				<PasteForm {adding} bind:text={pastedText} onread={(read) => (pasted = read)} />
+				<PasteForm {adding} bind:text={pastedText} />
 			{:else if step === 'video'}
-				<VideoForm {adding} />
+				<VideoForm {adding} bind:link={video} />
 			{:else}
-				<TitleForm {adding} />
-				<Said {adding} />
+				<TitleForm {adding} bind:typed={title} />
+				<Said {adding} at="write" />
 			{/if}
 		</div>
 	</SheetFrame>
-{/if}
-
-{#if pasted}
-	<PasteSheet {adding} {pasted} heading={m.plus_paste()} onback={() => (pasted = null)} />
 {/if}
 
 <!-- What a picked or dropped file is doing, and what it said, under the title. -->
@@ -318,14 +325,14 @@
 		<!-- A link that was dropped (#204): the address field, whose button says this, is not open. -->
 		<p class="mt-2 text-read text-ink" role="status">{m.recipes_import_working()}</p>
 	{/if}
-	{#if !adding.fromPdf && !adding.fromLink && !adding.toSend}
+	{#if !adding.onASheet}
 		<Said {adding} />
 	{/if}
 {/if}
 
 <!--
-	A PDF, or a page read from its own text, is checked on the sheet a paste is
-	(#176, #301), and a photo or a PDF for Kamosu's AI agent is shown on its own
+	Pasted text, a PDF, or a page read from its own text is checked on one sheet
+	(#175, #176, #301), and a photo or a PDF for Kamosu's AI agent is shown on its own
 	before it goes (#278).
 -->
 <ToCheck {adding} />

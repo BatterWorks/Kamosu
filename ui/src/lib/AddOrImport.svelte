@@ -45,7 +45,7 @@
 	<button
 		type="button"
 		onclick={() => adding.write(title)}
-		disabled={adding.working !== null}
+		disabled={adding.busy}
 		class="main-button w-full"
 	>
 		{m.recipes_nothing_add({ query: title })}
@@ -54,7 +54,7 @@
 	<NeedsServer
 		label={m.recipes_nothing_import()}
 		waiting={m.offline_waits_import_link()}
-		disabled={adding.working !== null}
+		disabled={adding.busy}
 		onclick={onlink}
 		shapeClass="second-button w-full"
 		lookClass=""
@@ -64,7 +64,7 @@
 	<NeedsServer
 		label={adding.working === 'file' ? m.bring_in_file_working() : m.bring_in_file()}
 		waiting={m.offline_waits_bring_in()}
-		disabled={adding.working !== null}
+		disabled={adding.busy}
 		onclick={() => picker?.open()}
 		shapeClass="second-button w-full"
 		lookClass=""
@@ -77,6 +77,6 @@
 	checked on before anything is made (#301).
 -->
 <ToCheck {adding} />
-{#if !adding.fromLink}
+{#if !adding.onASheet}
 	<Said {adding} />
 {/if}

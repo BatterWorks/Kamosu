@@ -1,6 +1,6 @@
 <!--
 	What an `Adding` read and holds for somebody to check before anything is
-	made, on the sheet a paste is checked on: a PDF (#176), or a web page with
+	made, on one sheet: pasted text (#175), a PDF (#176), or a web page with
 	no recipe data read from its own text (#301), which says why it is asked.
 	A photo or a PDF bound for Kamosu's AI agent is shown on a sheet of its own
 	before it goes (#278). In a Demo, the examples it replays are a panel of
@@ -29,12 +29,11 @@
 	{/key}
 {:else if adding.fromPdf}
 	{#key adding.fromPdf}
-		<PasteSheet
-			{adding}
-			pasted={adding.fromPdf}
-			heading={m.plus_pdf()}
-			onback={() => (adding.fromPdf = null)}
-		/>
+		<PasteSheet {adding} pasted={adding.fromPdf} heading={m.plus_pdf()} />
+	{/key}
+{:else if adding.fromText}
+	{#key adding.fromText}
+		<PasteSheet {adding} pasted={adding.fromText} heading={m.plus_paste()} />
 	{/key}
 {:else if adding.fromLink}
 	{#key adding.fromLink}
@@ -43,7 +42,6 @@
 			pasted={adding.fromLink}
 			heading={m.plus_link()}
 			why={m.plus_link_read_as_text()}
-			onback={() => (adding.fromLink = null)}
 		/>
 	{/key}
 {:else if adding.showingReplays}
