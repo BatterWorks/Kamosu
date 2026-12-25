@@ -9,7 +9,7 @@
  * its place, since the recipe may be read again with its lines moved (#972).
  */
 import type { GetRecipeOutput } from '#lib/api/catalogue.js';
-import { lineAt, placeOf, type KnownLine } from './known-line';
+import { openLines } from './open-lines.svelte';
 
 /** One Component of the recipe being read, unfolded by the Core (ADR 0008). */
 export type Component = GetRecipeOutput['versions'][number]['components'][number];
@@ -53,11 +53,8 @@ export function unfolding(page: Page): Unfolding {
 	 * is a tap away. A Component inside a Component is open with the one it is
 	 * in, which draws it.
 	 */
-	let opened = $state.raw<{ branchId: string; line: KnownLine }[]>([]);
-	const placeNow = ({ branchId, line }: (typeof opened)[number]) =>
-		branchId === page.branchId() ? placeOf(line, page.lines()) : null;
-	const places = $derived(new Set(opened.map(placeNow)));
-	const isOpen = (index: number) => places.has(index) && !page.marked(index);
+	const opened = openLines(page);
+	const isOpen = (index: number) => opened.isOpen(index) && !page.marked(index);
 	const annexes = $derived(
 		page
 			.components()
@@ -76,14 +73,8 @@ export function unfolding(page: Page): Unfolding {
 				);
 		},
 		isOpen,
-		toggle(index) {
-			const line = lineAt(page.lines(), index);
-			if (places.has(index)) opened = opened.filter((each) => placeNow(each) !== index);
-			else if (line) opened = [...opened, { branchId: page.branchId(), line }];
-		},
-		closeAll() {
-			opened = [];
-		},
+		toggle: (index) => opened.set(index, !opened.isOpen(index)),
+		closeAll: opened.closeAll,
 		get annexes() {
 			return annexes;
 		},

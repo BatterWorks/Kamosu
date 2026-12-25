@@ -27,6 +27,7 @@ import {
 	fieldText,
 	find,
 	prose,
+	rowAt,
 	rowKey,
 	shortly,
 	type Choice,
@@ -107,7 +108,7 @@ export function marking<Compared extends DivergenceOutput>(page: {
 	 * Left out where the other recipe is nobody else's (`older`).
 	 */
 	otherKitchen?: () => string;
-	/** The marks were put away or brought back. */
+	/** The cook put the marks away or brought them back. */
 	onToggled: () => void;
 	/**
 	 * What was carried was saved as a Version of `onto`, your recipe.
@@ -131,7 +132,10 @@ export function marking<Compared extends DivergenceOutput>(page: {
 	const opensOn: Side = page.older ? 'theirs' : 'mine';
 	let side = $state<Side>(opensOn);
 	let marks = $state(true);
-	/** Known by their lines: the comparison is read again under them (#972). */
+	/**
+	 * Known by their lines: the comparison is read again under them (#972). One
+	 * that is gone is only out of sight, as in `open-lines.svelte.ts`.
+	 */
 	let opened = $state.raw<OpenLine[]>([]);
 	let choices = $state.raw<readonly Choice[]>([]);
 	let saving = $state(false);
@@ -157,8 +161,7 @@ export function marking<Compared extends DivergenceOutput>(page: {
 
 	/** The line the row called `key` draws, as something to keep open. */
 	function lineOf(divergence: Compared, key: string): OpenLine[] {
-		const [list, index] = key.split(':') as [ListName, string];
-		const row = divergence[list][Number(index)];
+		const { list, row } = rowAt(divergence, key);
 		if (!row) return [];
 		const from = drawnFrom(row, side);
 		const lines: { kind: string; text: string }[] = divergence[from].content[list];

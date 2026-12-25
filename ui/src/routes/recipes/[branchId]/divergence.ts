@@ -15,7 +15,6 @@
 
 import { m } from '#lib/paraglide/messages.js';
 import { branchPlainName } from '#lib/cookbook.js';
-import { keysOf } from './known-line';
 import type {
 	DivergenceOutput,
 	GetRecipeOutput,
@@ -40,6 +39,12 @@ export type ListName = 'ingredients' | 'steps';
 
 export const rowKey = (list: ListName, index: number): string => `${list}:${index}`;
 
+/** The row a key names. */
+export function rowAt(divergence: DivergenceOutput, key: string) {
+	const [list, index] = key.split(':') as [ListName, string];
+	return { list, row: divergence[list][Number(index)] };
+}
+
 /**
  * A Step's number, counted over the rows so a Ghost step takes none — it is
  * not a step of the recipe you are standing in.
@@ -50,13 +55,13 @@ export function numbering() {
 }
 
 /**
- * Each row's number, or null for one that takes none. Worked out for the whole
- * list at once: a page drawn again row by row would count on from the last
- * (#972).
+ * Each line's number, or null for a heading and for a Ghost, given here as
+ * null. Worked out for the whole list at once: a page drawn again row by row
+ * would count on from the last (#972).
  */
-export function numbersOf<T>(rows: T[], takesOne: (row: T) => boolean): (number | null)[] {
+export function stepNumbers(lines: ({ kind: string } | null)[]): (number | null)[] {
 	const number = numbering();
-	return rows.map((row) => number(!takesOne(row)));
+	return lines.map((line) => number(line?.kind !== 'step'));
 }
 
 /**
@@ -70,28 +75,11 @@ export function inOrder(rows: Row[], side: Side): { row: Row; index: number }[] 
 		.sort((a, b) => a.row.place[side] - b.row.place[side]);
 }
 
-/**
- * The Method's rows in the order one side's page draws them, each with its
- * number, or null for a heading and a Ghost. `key` names the row by the line
- * it draws, for the list to be keyed by: read again, an open photograph goes
- * with its own Step (#972).
- */
-export function stepRows(divergence: DivergenceOutput, side: Side) {
-	const keys = {
-		mine: keysOf(divergence.mine.content.steps),
-		theirs: keysOf(divergence.theirs.content.steps),
-	};
-	const rows = inOrder(divergence.steps, side);
-	const numbers = numbersOf(rows, ({ row }) => row.kind === 'step' && row[side] !== null);
-	return rows.map(({ row, index }, at) => {
-		const from = drawnFrom(row, side);
-		return {
-			row,
-			index,
-			number: numbers[at] ?? null,
-			key: `${from}:${keys[from][row[from]?.index ?? -1]}`,
-		};
-	});
+/** The Method's rows in the order one side's page draws them, each with its number. */
+export function stepRows(rows: Row[], side: Side) {
+	const ordered = inOrder(rows, side);
+	const numbers = stepNumbers(ordered.map(({ row }) => row[side] && row));
+	return ordered.map((each, at) => ({ ...each, number: numbers[at] ?? null }));
 }
 
 /** Where a moved line sits in the other recipe. */
@@ -463,8 +451,7 @@ function ownLine(divergence: DivergenceOutput, list: ListName, row: Row): string
 
 /** The line on the row called `key`, chosen to be carried. */
 export function choose(divergence: DivergenceOutput, key: string, what: Taken): Choice | null {
-	const [list, index] = key.split(':') as [ListName, string];
-	const row = divergence[list][Number(index)];
+	const { list, row } = rowAt(divergence, key);
 	const line = row?.[sideOf(what)];
 	if (!row || !line) return null;
 	const alike = holding(divergence[list], sideOf(what), row.kind, line.text);

@@ -2,11 +2,12 @@
  * A line of a recipe known by its words rather than by its place in the list.
  *
  * The page may read the recipe again at any moment, changed on another device
- * or by a Co-author, and the same place is then another line. So whatever the
- * page holds for a line, a box open on it (#960) or its being unfolded (#972),
- * is held for a `KnownLine`, and stands wherever the list on screen has it.
+ * or by a Co-author, and the same place is then another line. So a box open
+ * on a line (#960), or its being open itself (#972), is held for a `KnownLine`,
+ * and stands wherever the list on screen has it. A line chosen to be carried is
+ * a `Choice` (`divergence.ts`), held more strictly, since a save is made of it.
  */
-type Line = { kind: string; text: string };
+export type Line = { kind: string; text: string };
 
 /** Two lines alike: their kind and their words, but for the space around them. */
 export const alike = (a: Line, b: Line) => a.kind === b.kind && a.text.trim() === b.text.trim();
@@ -29,13 +30,3 @@ export function placeOf(line: KnownLine, lines: Line[]): number | null {
 	const places = lines.flatMap((each, index) => (alike(each, line) ? [index] : []));
 	return places[line.nth] ?? null;
 }
-
-/**
- * A key for each line, for the list that draws them: what is open inside a row
- * then goes with its line, and goes away where the line does.
- */
-export const keysOf = (lines: Line[]): string[] =>
-	lines.map((_, index) => {
-		const { kind, text, nth } = lineAt(lines, index)!;
-		return `${kind}:${nth}:${text.trim()}`;
-	});

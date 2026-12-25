@@ -70,14 +70,15 @@
 		elsewhere,
 		inOrder,
 		isMarked,
-		numbersOf,
 		nutritionText,
 		rowKey,
 		see,
+		stepNumbers,
 		stepRows,
 	} from '../divergence';
 	import { marking } from '../marking.svelte';
 	import { unfolding } from '../unfolding.svelte';
+	import { openLines } from '../open-lines.svelte';
 	import { corrections } from '../corrections.svelte';
 	import { proseSince, sinceThen } from './older';
 	import NeedsServer from '#lib/offline/NeedsServer.svelte';
@@ -141,7 +142,7 @@
 					failed = true;
 					return;
 				}
-				// Read again, the rows may stand in other places than those open.
+				// This page folds its marked rows each time it is read again.
 				if (compared) marks.foldRows();
 				compared = answer;
 			})
@@ -181,7 +182,6 @@
 			marks.foldRows();
 			unfold.closeAll();
 		},
-		// The list is rebuilt from a different set of rows.
 		onToggled: () => unfold.closeAll(),
 		onSaved: () => (reread += 1),
 		older: {
@@ -214,6 +214,7 @@
 			cooking = 'idle';
 			using = null;
 			unfold.closeAll();
+			photographs.closeAll();
 			marks.reset();
 		});
 	});
@@ -227,6 +228,15 @@
 		components: () => then?.components ?? [],
 		marked: (index) =>
 			marks.showing && compared !== undefined && isMarked(compared.ingredients, 'theirs', index),
+	});
+	/**
+	 * The Step whose photograph is open. Two Steps may read the same, so a Step
+	 * is known by its photograph too.
+	 */
+	const photographs = openLines({
+		branchId: () => branchId,
+		lines: () =>
+			(content?.steps ?? []).map(({ kind, text, photo }) => ({ kind, text: `${text} ${photo}` })),
 	});
 	/** Only read from: the one line beneath an Ingredient Line, as the recipe words it. */
 	const beneath = corrections({
@@ -417,6 +427,7 @@
 			<StepPhoto
 				photograph={photo}
 				number={n}
+				bind:open={() => photographs.isOpen(at), (open) => photographs.set(at, open)}
 				shapeClass="h-[var(--photo-thumb)] w-[var(--photo-thumb)]"
 			/>
 		{/if}
@@ -642,7 +653,7 @@
 		<Section heading={m.recipe_method()} class="px-gutter">
 			<ol>
 				{#if marks.showing}
-					{#each stepRows(compared, 'theirs') as { row, index, number: n, key: line } (line)}
+					{#each stepRows(compared.steps, 'theirs') as { row, index, number: n } (rowKey('steps', index))}
 						{@const key = rowKey('steps', index)}
 						{@const own = row.theirs}
 						{@const moved = elsewhere(compared.steps, index, 'theirs')}
@@ -662,6 +673,10 @@
 								number={n}
 								conversions={own ? (measured.steps[own.index] ?? []) : []}
 								photo={own ? (content.steps[own.index]?.photo ?? null) : null}
+								bind:photoOpen={
+									() => own !== null && photographs.isOpen(own.index),
+									(open) => own && photographs.set(own.index, open)
+								}
 								open={marks.isOpen(key)}
 								taken={marks.taken.get(key)}
 								onToggle={() => marks.toggle(key)}
@@ -670,7 +685,7 @@
 						{/if}
 					{/each}
 				{:else}
-					{@const numbers = numbersOf(content.steps, ({ kind }) => kind === 'step')}
+					{@const numbers = stepNumbers(content.steps)}
 					{#each content.steps as item, index (index)}
 						{#if item.kind === 'section'}
 							{@render section(item.text)}

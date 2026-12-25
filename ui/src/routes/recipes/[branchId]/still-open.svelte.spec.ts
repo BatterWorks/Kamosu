@@ -15,6 +15,7 @@ import { standIn, type Answers } from '#lib/api/stand-in.js';
 import type { GetRecipeOutput } from '#lib/api/catalogue.js';
 import { m } from '#lib/paraglide/messages.js';
 import RecipeTestHarness from './RecipeTestHarness.svelte';
+import { heldBack } from '../../../testing/held-back';
 import { changedSince } from '../../../testing/changed-since';
 import { recipeAnswer, threadBranch } from '../../../testing/recipes';
 
@@ -200,6 +201,30 @@ describe('an unfolded Component when the recipe is read again (#972)', () => {
 		expect(unfolded()).toEqual([]);
 	});
 
+	it('is folded on the next recipe though it was unfolded while that one was read', async () => {
+		const next = heldBack<GetRecipeOutput>();
+		const page = await reading(at('v_1', ['Dough']), {
+			get_recipe: ({ branch_id }) => (branch_id === 'b_1' ? at('v_1', ['Dough']) : next.answer),
+		});
+		const gone = page.goTo('b_2', 'Calzone');
+		await tick();
+		await fireEvent.click(said('Dough'));
+		expect(unfolded()).toEqual(['Dough']);
+		next.release(at('v_calzone', ['Dough'], { branch_id: 'b_2' }));
+		await gone;
+		expect(said('Dough')).toBeInTheDocument();
+		expect(unfolded()).toEqual([]);
+	});
+
+	it('is unfolded again once its line is back', async () => {
+		// As it is once an older copy the phone kept has been shown for a moment.
+		const page = await reading(at('v_1', ['Dough']));
+		await fireEvent.click(said('Dough'));
+		await page.becomes(at('v_2', ['Sauce']));
+		await page.becomes(at('v_1', ['Sauce', 'Dough']));
+		expect(unfolded()).toEqual(['Dough']);
+	});
+
 	it('has the method of the recipe inside it at the foot of the page too', async () => {
 		const nested = (index: number) => {
 			const dough = naming('Dough', index);
@@ -258,6 +283,16 @@ describe('the Steps when the recipe is read again (#972)', () => {
 		expect(shown()).toBe('/api/photographs/p_knead/page');
 
 		await page.becomes(at('v_3', [], { steps: [weigh] }));
+		expect(screen.queryByRole('dialog')).toBeNull();
+	});
+
+	it('keep the photograph that is open apart from one of a Step that reads the same', async () => {
+		const [first, second] = [step('Mix.', 'p_first'), step('Mix.', 'p_second')];
+		const page = await reading(at('v_1', [], { steps: [second] }));
+		await fireEvent.click(screen.getByRole('button', { name: m.step_photo_open({ number: 1 }) }));
+		await page.becomes(at('v_2', [], { steps: [first, second] }));
+		expect(shown()).toBe('/api/photographs/p_second/page');
+		await page.becomes(at('v_3', [], { steps: [first] }));
 		expect(screen.queryByRole('dialog')).toBeNull();
 	});
 

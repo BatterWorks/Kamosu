@@ -945,6 +945,49 @@ describe('a Divergence', () => {
 			expect(screen.queryByText('Ask the bees.')).toBeNull();
 		});
 
+		it('keeps a Step’s photograph open when the comparison comes, and where its Step is marked or not (#972)', async () => {
+			const words = THEIR_STEPS[0]!.text;
+			const photographed = (state: 'same' | 'changed') => {
+				const answer = structuredClone(divergence());
+				answer.theirs.content.steps[0]!.photo = 'p_fried' as never;
+				Object.assign(answer.steps[1]!, {
+					state,
+					mine: step(state === 'same' ? words : `${words} Turn once.`, 0),
+				});
+				answer.steps.shift();
+				return answer;
+			};
+			const his = structuredClone(marcsRecipe());
+			his.versions[0]!.content.steps[0]!.photo = 'p_fried';
+			const first = heldBack<Answered<'divergence'>>();
+			let now: () => Answered<'divergence'> | Promise<Answered<'divergence'>> = () => first.answer;
+			const { kamosu } = renderRecipe(
+				onTheirs({ get_recipe: his, divergence: () => now() }),
+				'theirs',
+			);
+			await fireEvent.click(
+				await screen.findByRole('button', { name: m.step_photo_open({ number: 1 }) }),
+			);
+			const shown = () => screen.queryByRole('dialog')?.querySelector('img')?.getAttribute('src');
+			const marked = () => screen.getByText(words).closest('li')!.matches('.mark-diff');
+			first.release(photographed('same'));
+			await compared();
+			expect(marked()).toBe(false);
+			expect(shown()).toBe('/api/photographs/p_fried/page');
+
+			now = () => photographed('changed');
+			const asked = kamosu.calls.length;
+			answeredOtherwise('get_recipe');
+			await vi.waitFor(() =>
+				expect(kamosu.calls.slice(asked).map((call) => call.operation)).toContain('divergence'),
+			);
+			await settled();
+			expect(marked()).toBe(true);
+			expect(shown()).toBe('/api/photographs/p_fried/page');
+			await fireEvent.click(screen.getByRole('button', { name: m.photo_close() }));
+			expect(shown()).toBeUndefined();
+		});
+
 		it('moves a correction already saved with its marked line', async () => {
 			const after = withDashiOnTop();
 			const starch = { amount: '250', unit: 'g', target: 'starch', lineage_id: null };
