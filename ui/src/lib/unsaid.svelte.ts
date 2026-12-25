@@ -32,15 +32,45 @@ let wanted = $state.raw<Refused | undefined>(undefined);
 /** How many edit screens are open: the card waits, since it leads away from them. */
 let editing = $state(0);
 
+/** A refusal this fresh when the cook sets off, in milliseconds, is one they had no time to read. */
+const UNREAD = 1000;
+
 /**
- * Another page is on its way. The one it replaces is drawn until that page's
- * code and words are fetched, which on a slow connection is long enough for a
- * refusal to be written on it and go with it. An address that changes on the
- * same page, as another amount does, is no other page.
+ * For a refusal said in place that may go with its page before it is read.
+ *
+ * A link pressed leaves this page drawn until the next one's code is fetched,
+ * long enough on a slow connection for a refusal to be written here and vanish.
+ * So it is said here all the same, and `gone` says it again on the card where
+ * the page went and the refusal came after the cook had set off, or just
+ * before. A page that never comes, or a refusal read and left, says no more.
+ *
+ * Call it once as the component is made.
  */
-export function onTheWayOut(): boolean {
-	const { from, to } = navigating;
-	return to !== null && to.url.pathname !== from?.url.pathname;
+export function saidInPassing() {
+	let owed: { sayAgain: () => void; at: number } | undefined;
+	/** When the cook set off for the page on its way, where one is. */
+	let setOffAt: number | undefined;
+	$effect.pre(() => {
+		const { from, to } = navigating;
+		// An address that changes on the same page, as another amount does, is no other page.
+		const leaves = to !== null && to.url.pathname !== from?.url.pathname;
+		setOffAt = leaves ? performance.now() : undefined;
+	});
+	return {
+		said(sayAgain: () => void): void {
+			owed = { sayAgain, at: performance.now() };
+		},
+		/** Another try is made: what the last one said is over. */
+		forget(): void {
+			owed = undefined;
+		},
+		/** The place it was said is gone. */
+		gone(): void {
+			const last = owed;
+			owed = undefined;
+			if (last && setOffAt !== undefined && last.at > setOffAt - UNREAD) last.sayAgain();
+		},
+	};
 }
 
 /** Say this on the next page the cook has in front of them. */
@@ -69,14 +99,34 @@ export function refusedElsewhere(
 		leaving?: boolean;
 	},
 ): () => SayElsewhere {
+	const passing = saidInPassing();
 	let here = true;
-	onDestroy(() => (here = false));
+	/** The recipe a refusal was last said on here. */
+	let saidOn: string | undefined;
+	onDestroy(() => {
+		here = false;
+		passing.gone();
+	});
+	// This piece can stay while the recipe under it goes.
+	$effect(() => {
+		const { branchId, leaving } = recipe();
+		if (leaving || (saidOn !== undefined && saidOn !== branchId)) untrack(passing.gone);
+	});
 	return () => {
+		passing.forget();
 		const { branchId, title } = recipe();
 		return (what, why) => {
-			const stays = here && !onTheWayOut() && !recipe().leaving;
-			if (stays && recipe().branchId === branchId) return false;
-			sayLater({ branchId, title: title ? what({ title }) : m.unsaid_recipe_left(), why });
+			const refused = {
+				branchId,
+				title: title ? what({ title }) : m.unsaid_recipe_left(),
+				why,
+			};
+			if (here && !recipe().leaving && recipe().branchId === branchId) {
+				saidOn = branchId;
+				passing.said(() => sayLater(refused));
+				return false;
+			}
+			sayLater(refused);
 			return true;
 		};
 	};

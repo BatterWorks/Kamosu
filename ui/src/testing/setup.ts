@@ -10,7 +10,8 @@
 import '@testing-library/jest-dom/vitest';
 import { afterAll, afterEach, beforeAll, vi } from 'vitest';
 import { cleanup } from '@testing-library/svelte';
-import { arrived, kept, went } from './navigation';
+import { arrived } from './navigating.svelte';
+import { kept, went } from './navigation';
 import { forgetArrival } from '#lib/arrival.svelte.js';
 import { mistake } from '#lib/mistake.svelte.js';
 import { forgetPresses } from '#lib/listed-amounts.js';
@@ -40,7 +41,7 @@ vi.mock('$app/navigation', async () => ({
 }));
 vi.mock('$app/state', async (real) => ({
 	...(await real<object>()),
-	navigating: (await import('./navigation')).navigating,
+	navigating: (await import('./navigating.svelte')).navigating,
 }));
 
 /**

@@ -111,7 +111,7 @@
 	recipe?". Those are not questions to answer in the same glance.
 -->
 <script lang="ts">
-	import { tick, untrack } from 'svelte';
+	import { onDestroy, tick, untrack } from 'svelte';
 	import { SvelteSet } from 'svelte/reactivity';
 	import { cutToFit, longest } from '#lib/longest.js';
 	import Refusal from '#lib/Refusal.svelte';
@@ -144,14 +144,7 @@
 	import { drafted as splitPaste, readPasted } from '#lib/pasted.svelte.js';
 	import { joined, split } from '#lib/duration.js';
 	import { stillOnThePage } from './still-here';
-	import {
-		onTheWayOut,
-		putAway,
-		type Refused,
-		sayLater,
-		saySavedInPart,
-		whileEditing,
-	} from '#lib/unsaid.svelte.js';
+	import { saidInPassing, sayLater, saySavedInPart, whileEditing } from '#lib/unsaid.svelte.js';
 
 	type Content = GetRecipeOutput['versions'][number]['content'];
 	type Cooking = GetRecipeOutput['versions'][number]['cooking'];
@@ -319,6 +312,8 @@
 
 	const kamosu = useKamosu();
 	const stillHere = stillOnThePage();
+	const passing = saidInPassing();
+	onDestroy(passing.gone);
 	const sendPhotograph = usePhotograph();
 	const uid = $props.id();
 	/** Ties the Cook box to the line beneath the strip that says what goes in it (#118). */
@@ -1395,9 +1390,6 @@
 		void save();
 	}
 
-	/** What the last save left to be said elsewhere. */
-	let kept: Refused | undefined;
-
 	async function save() {
 		// Belt and braces: both controls are already disabled while `wrong` is
 		// set, and the reason is on screen beside them. So they are while a
@@ -1412,13 +1404,11 @@
 		endDrag();
 		saving = true;
 		failed = undefined;
-		// Kept as the cook set off for a page that never came: this save answers it.
-		if (kept) putAway(kept);
-		kept = undefined;
+		passing.forget();
 		try {
 			if (await movedOn()) {
 				saving = false;
-				if (!stillHere() || onTheWayOut()) keepForLater({ meanwhile });
+				keepWhereLeft({ meanwhile });
 				return;
 			}
 			if (beside) {
@@ -1494,7 +1484,7 @@
 			failed = error.message;
 			asking = false;
 			meanwhile = undefined;
-			if (!stillHere() || onTheWayOut()) keepForLater({ refused: error.message });
+			keepWhereLeft({ refused: error.message });
 		}
 	}
 
@@ -1505,14 +1495,19 @@
 	 * Nothing was saved and the cook has left this screen (#945): it is said on
 	 * the page they are on, which can open this one again as it was.
 	 */
+	/** On the card now where the cook has left, and else only if this screen goes unread. */
+	function keepWhereLeft(why: Pick<HeldDraft, 'refused' | 'meanwhile'>) {
+		if (stillHere()) passing.said(() => keepForLater(why));
+		else keepForLater(why);
+	}
+
 	function keepForLater(why: Pick<HeldDraft, 'refused' | 'meanwhile'>) {
-		kept = {
+		sayLater({
 			branchId: draftOf,
 			title: m.unsaid_saved({ title: openedOn.content.title }),
 			why: why.refused ?? m.unsaid_changed_meanwhile(),
 			draft: { openedOn, written: written(), ...why },
-		};
-		sayLater(kept);
+		});
 	}
 
 	/** Everything written here, as it stands. */

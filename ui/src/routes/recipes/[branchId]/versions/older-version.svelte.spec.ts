@@ -10,6 +10,8 @@ import { tick } from 'svelte';
 import { standIn, type Answered, type Answers } from '#lib/api/stand-in.js';
 import type { ChangedSinceOutput } from '#lib/api/catalogue.js';
 import OlderVersionTestHarness from './OlderVersionTestHarness.svelte';
+import { m } from '#lib/paraglide/messages.js';
+import { setOff } from '../../../../testing/navigating.svelte';
 import { goesOn, saidThere } from '../../../../testing/gone-on';
 import { heldBack } from '../../../../testing/held-back';
 import { cookbookLabel, recipeAnswer } from '../../../../testing/recipes';
@@ -1122,4 +1124,42 @@ describe('an act on an older version refused once the reader has gone (#945)', (
 			'That could not be saved.',
 		);
 	});
+
+	it.each(['refused', 'stopped because the recipe changed'])(
+		'says lines %s while the next page is still being fetched',
+		async (how) => {
+			const saved = heldBack<Answered<'edit_recipe'>>();
+			const read = heldBack<Answered<'changed_since'>>();
+			const { kamosu } = renderOlder({ edit_recipe: () => saved.answer });
+			await fireEvent.click(await screen.findByText('Coat the chicken.'));
+			await fireEvent.click(
+				screen.getByRole('button', { name: 'Write this line back into the recipe' }),
+			);
+			if (how !== 'refused') kamosu.answer('changed_since', () => read.answer);
+			await fireEvent.click(screen.getByRole('button', { name: 'Save a Version' }));
+			await fireEvent.click(
+				within(await screen.findByRole('dialog')).getByRole('button', { name: 'Save a Version' }),
+			);
+			if (how === 'refused') await asked(kamosu, 'edit_recipe');
+
+			setOff('/recipes/b_1/versions/v_then', '/cooked');
+			if (how === 'refused') saved.release({ refuse: 'internal', message: 'The disk is full.' });
+			else {
+				const newer = compared();
+				newer.mine = side('v_newer', NOW, [
+					{ kind: 'step', text: 'Coat it and rest it overnight.', photo: null },
+					STEPS_NOW[1]!,
+				]);
+				newer.steps[0] = { ...newer.steps[0]!, mine: step('Coat it and rest it overnight.', 0) };
+				read.release(newer);
+			}
+			await new Promise((resolve) => setTimeout(resolve, 20));
+			goesOn();
+			expect(
+				await saidThere('Your changes were not kept in Korean Fried Chicken'),
+			).toHaveTextContent(
+				how === 'refused' ? 'That could not be saved.' : m.divergence_recipe_changed(),
+			);
+		},
+	);
 });

@@ -14,7 +14,7 @@ import { noteAdded } from '#lib/adding/added.js';
 import { putMistakeAway, wentWrong } from '#lib/mistake.svelte.js';
 import { m } from '#lib/paraglide/messages.js';
 import { sessionBegan, signedOutHere } from '#lib/offline/library.svelte.js';
-import { arrived, setOff } from '../../../testing/navigation';
+import { arrived, setOff } from '../../../testing/navigating.svelte';
 import { heldBack } from '../../../testing/held-back';
 import { changedSince } from '../../../testing/changed-since';
 import { went } from '../../../testing/navigation';
@@ -273,6 +273,35 @@ describe('a save refused once the cook has gone to another recipe (#945)', () =>
 		noCard(NOT_SAVED);
 	});
 
+	it('is said where the cook set off a moment after, with no time to read it', async () => {
+		const page = await onTheFirst({ save_recipe_version: REFUSED });
+		await inMore('Edit this recipe');
+		await saveATitle('Miso Soup with clams');
+		await screen.findAllByText('The disk is full.');
+		setsOffFor('/cooked');
+		await settle();
+		await page.goElsewhere();
+		expect(await card(NOT_SAVED)).toHaveTextContent('The disk is full.');
+	});
+
+	it('is not said again to a cook whose next page never came, and who read it', async () => {
+		const saved = heldBack<Answered<'save_recipe_version'>>();
+		const page = await onTheFirst({ save_recipe_version: () => saved.answer });
+		await inMore('Edit this recipe');
+		await saveATitle('Miso Soup with clams');
+		await vi.waitFor(() => expect(page.sent()).toHaveLength(1));
+		setsOffFor('/cooked');
+		await settle();
+		saved.release(REFUSED);
+		expect((await screen.findAllByText('The disk is full.'))[0]).toBeInTheDocument();
+		arrived();
+		await settle();
+		await press(m.write_back());
+		await press('Cancel');
+		await settle();
+		noCard(NOT_SAVED);
+	});
+
 	it('is said on the page where only its address changed', async () => {
 		const saved = heldBack<Answered<'save_recipe_version'>>();
 		const page = await onTheFirst({ save_recipe_version: () => saved.answer });
@@ -281,7 +310,7 @@ describe('a save refused once the cook has gone to another recipe (#945)', () =>
 		await vi.waitFor(() => expect(page.sent()).toHaveLength(1));
 		setsOffFor(`/recipes/${FIRST}?servings=4`);
 		saved.release(REFUSED);
-		await settle();
+		expect((await screen.findAllByText('The disk is full.'))[0]).toBeInTheDocument();
 		await page.goElsewhere();
 		noCard(NOT_SAVED);
 	});
@@ -422,7 +451,10 @@ describe('a save refused once the cook has gone to another recipe (#945)', () =>
 		expect(await screen.findByLabelText('Call the variation')).toHaveValue('Red miso');
 	});
 
-	it('says of a save that landed what did not follow it', async () => {
+	it.each([
+		['once the cook has gone', false],
+		['while the next page is still being fetched', true],
+	])('says of a save that landed what did not follow it, %s', async (_, fetching) => {
 		const pointed = heldBack<Answered<'set_reading'>>();
 		const page = await onTheFirst(
 			{
@@ -438,8 +470,15 @@ describe('a save refused once the cook has gone to another recipe (#945)', () =>
 		page.kamosu.answer('get_recipe', FIRST_RECIPE);
 		await saveATitle('Miso Soup with clams');
 		await vi.waitFor(() => expect(page.sent().at(-1)?.operation).toBe('set_reading'));
-		await page.goElsewhere();
-		pointed.release(REFUSED);
+		if (fetching) {
+			setsOffFor('/cooked');
+			pointed.release(REFUSED);
+			await settle();
+			await page.goElsewhere();
+		} else {
+			await page.goElsewhere();
+			pointed.release(REFUSED);
+		}
 
 		expect(await card('Miso Soup with clams was saved, but not all of it')).toHaveTextContent(
 			m.write_components_failed(),
@@ -448,7 +487,10 @@ describe('a save refused once the cook has gone to another recipe (#945)', () =>
 });
 
 describe('a save that finds the recipe changed, once the cook has gone (#945)', () => {
-	it('is said on the next one, and asks its question again over the words written', async () => {
+	it.each([
+		['on the next one', false],
+		['while the next page is still being fetched', true],
+	])('is said %s, and asks its question again over the words written', async (_, fetching) => {
 		const moved = heldBack<Answered<'changed_since'>>();
 		const page = await onTheFirst({
 			changed_since: () => moved.answer,
@@ -459,9 +501,18 @@ describe('a save that finds the recipe changed, once the cook has gone (#945)', 
 		await vi.waitFor(() =>
 			expect(page.kamosu.calls.map((call) => call.operation)).toContain('changed_since'),
 		);
-		await page.walkOn();
-		await page.land();
-		moved.release(changedSince({ title: 'Miso Soup' }, { note: 'Rinse the clams twice.' }));
+		const changed = changedSince({ title: 'Miso Soup' }, { note: 'Rinse the clams twice.' });
+		if (fetching) {
+			setsOffFor('/cooked');
+			moved.release(changed);
+			await settle();
+			await page.goElsewhere();
+			arrived();
+		} else {
+			await page.walkOn();
+			await page.land();
+			moved.release(changed);
+		}
 
 		expect(await card(NOT_SAVED)).toHaveTextContent(
 			'It changed while you were editing. What you wrote is still here.',
@@ -713,7 +764,10 @@ describe('any other act refused once the cook has gone (#945)', () => {
 		expect(await card(act.said)).toHaveTextContent(act.why ?? 'The disk is full.');
 	});
 
-	it('says a corrected line on the next recipe', async () => {
+	it.each([
+		['on the next recipe', false],
+		['while the next page is still being fetched', true],
+	])('says a corrected line %s', async (_, fetching) => {
 		const [head] = FIRST_RECIPE.versions;
 		const corrected = heldBack<Answered<'set_reading'>>();
 		const page = await onTheFirst({ set_reading: () => corrected.answer }, undefined, {
@@ -737,9 +791,16 @@ describe('any other act refused once the cook has gone (#945)', () => {
 		});
 		await press(m.reading_save());
 		await vi.waitFor(() => expect(page.sent()).toHaveLength(1));
-		await page.walkOn();
-		await page.land();
-		corrected.release(REFUSED);
+		if (fetching) {
+			setsOffFor('/cooked');
+			corrected.release(REFUSED);
+			await settle();
+			await page.goElsewhere();
+		} else {
+			await page.walkOn();
+			await page.land();
+			corrected.release(REFUSED);
+		}
 
 		expect(await card('A line of Miso Soup was not corrected')).toHaveTextContent(
 			m.reading_failed(),

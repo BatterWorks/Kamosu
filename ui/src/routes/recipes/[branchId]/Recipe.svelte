@@ -200,7 +200,12 @@
 	import { aSheetIsOpen } from '#lib/SheetFrame.svelte';
 	import { stillOnThePage } from './still-here';
 	import type { HeldDraft, OpenedOn } from './held-draft';
-	import { onTheWayOut, refusedElsewhere, saySavedInPart, takeDraft } from '#lib/unsaid.svelte.js';
+	import {
+		refusedElsewhere,
+		saidInPassing,
+		saySavedInPart,
+		takeDraft,
+	} from '#lib/unsaid.svelte.js';
 	import Promotion from './Promotion.svelte';
 	import Tags from './Tags.svelte';
 	import RelatedRecipes from './RelatedRecipes.svelte';
@@ -514,6 +519,7 @@
 		if (copiedAwayFrom === saidFor && !writing) copiedAwayFrom = undefined;
 		// A save of another version's lines still on its way is over for this page (#945).
 		divergent.reset();
+		passing.gone();
 	});
 
 	/**
@@ -614,6 +620,8 @@
 	}
 
 	const pageHere = stillOnThePage();
+	/** What a save said here that did not all follow it. */
+	const passing = saidInPassing();
 	/** For a line corrected here: this page goes on standing when its box is closed. */
 	const lineElsewhere = refusedElsewhere(() => ({ branchId, title: content?.title }));
 	/** Whether the cook is on this page, and not on its edit screen or another one. */
@@ -882,6 +890,7 @@
 				// it, onto a page that has nothing to compare (#131).
 				divergence = undefined;
 				divergent.reset();
+				passing.gone();
 				choosingHowMuch = false;
 				howMuchFailed = undefined;
 				// A sheet asked for on the last recipe would act on this one (#935).
@@ -1375,7 +1384,9 @@
 				// This page is gone too, and says nothing any more (#945). Nor does it
 				// of a translation, which opens as a recipe of its own.
 				const onItsOwn = landed.branch_id !== branchId && !landed.copied;
-				if (!pageHere() || onTheWayOut() || onItsOwn) saySavedInPart(landed);
+				if (!pageHere() || onItsOwn) saySavedInPart(landed);
+				// A Copy's own page says it.
+				else if (landed.branch_id === branchId) passing.said(() => saySavedInPart(landed));
 				afterSave(landed, stillHere);
 			}}
 		/>
