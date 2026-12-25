@@ -249,15 +249,7 @@
 	import { openLines } from './open-lines.svelte';
 	import { keysOf } from './known-line';
 	import { corrections, type OpenCorrector, type Slot } from './corrections.svelte';
-	import {
-		askedSince,
-		handedByKamosu,
-		handedByThePhone,
-		LONG_AGO,
-		thisMoment,
-		type Asked,
-		type Moment,
-	} from './moments';
+	import { askedSince, LONG_AGO, thisMoment, type Asked, type Moment } from './moments';
 	import { marking } from './marking.svelte';
 	import { myPictures } from './my-pictures.svelte';
 	import { languageFamily } from './language-family';
@@ -308,12 +300,10 @@
 		at: undefined,
 	});
 	/** How an answer that just landed was asked of Kamosu: by the page then, or by the phone before. */
-	const howAsked = (answer: object, moment: Moment): Asked => {
-		const byItsClock = askedByThePhone(answer);
-		return answeredByThePhone(answer)
-			? handedByThePhone(byItsClock ?? 0)
-			: handedByKamosu(moment, byItsClock);
-	};
+	const howAsked = (answer: object, moment: Moment): Asked =>
+		answeredByThePhone(answer)
+			? { copyAskedAt: askedByThePhone(answer) ?? 0 }
+			: { askedAt: moment };
 	/** Whether what is on screen is the recipe `branchId` names, not the last one. */
 	const readHere = $derived(recipe !== undefined && readFor === branchId);
 	/** The recipe whose words are on screen, which is the last one's until the next answers. */

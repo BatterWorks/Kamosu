@@ -40,7 +40,13 @@ import { changedSince } from '../../../testing/changed-since';
 import { heldBack } from '../../../testing/held-back';
 import { outlivingTheWait, withTheClockFaked } from '../../../testing/jobs';
 import { cookbookLabel, threadBranch, writtenByMe } from '../../../testing/recipes';
-import { HOUR, keptCopy, phoneClock } from '../../../testing/the-phone';
+import {
+	HOUR,
+	countsCorrections,
+	keptCopy,
+	phoneClock,
+	phonesPlace,
+} from '../../../testing/the-phone';
 import { holdPaste, takePaste } from '#lib/pasted.svelte.js';
 import { noteAdded, takeAdded, takeTakenOut } from '#lib/adding/added.js';
 
@@ -1054,6 +1060,7 @@ describe('a Divergence', () => {
 				}),
 				'theirs',
 			);
+			countsCorrections(kamosu.client);
 			await compared();
 			await open[1]![1]();
 			await type('250');
@@ -1062,7 +1069,7 @@ describe('a Divergence', () => {
 
 			clock.putBack(HOUR);
 			clock.pass(1_000);
-			const asked = Date.now();
+			const asked = phonesPlace();
 			kamosu.client.divergence = async () =>
 				keptCopy('divergence', after as DivergenceOutput, asked);
 			answeredOtherwise('get_recipe');

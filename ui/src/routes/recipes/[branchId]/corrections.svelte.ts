@@ -20,6 +20,7 @@
  * wherever the list on screen now has it, or are not drawn.
  */
 import type { GetRecipeOutput } from '#lib/api/catalogue.js';
+import { askedByThePhone, savedByThePhone } from '#lib/api/client.js';
 import type { NamedRecipe } from './ComponentPicker.svelte';
 import { reading } from './divergence';
 import { lineAt, placeOf, type KnownLine as Known } from './known-line';
@@ -83,6 +84,8 @@ export class OpenCorrector {
 	saving = $state(false);
 	/** When what is typed was last sent to Kamosu. */
 	sentAt = LONG_AGO;
+	/** When Kamosu was heard to have saved it. */
+	savedAt = LONG_AGO;
 	/** What a failed correction said, a Demo's refusal or the screen's own words. */
 	failed = $state<string | undefined>(undefined);
 
@@ -105,6 +108,12 @@ export class OpenCorrector {
 		this.saving = true;
 		this.failed = undefined;
 		this.sentAt = thisMoment();
+	}
+
+	/** Kamosu saved what was sent, and this is its answer. */
+	saved(answer: object) {
+		this.sentAt = { ...this.sentAt, onThePhone: askedByThePhone(answer) };
+		this.savedAt = thisMoment(savedByThePhone(answer));
 	}
 
 	/** What the picker chose. */
@@ -285,7 +294,7 @@ export function corrections(page: Page): Corrections {
 					reading,
 					measured,
 					title: box.namedRecipe?.title ?? null,
-					savedAt: thisMoment(),
+					savedAt: box.savedAt,
 				},
 			];
 			return placeOfBox(box);

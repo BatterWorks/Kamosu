@@ -15,7 +15,7 @@
 import { CATALOGUE, METHOD_NAMES, type KamosuClient, type OperationName } from './catalogue';
 import { wentWrong } from '../mistake.svelte';
 import { OperationError, type ErrorKind } from './refusal';
-import { ASKED_HEADER, KEPT_HEADER } from '../offline/reads';
+import { ASKED_HEADER, KEPT_HEADER, SAVED_HEADER } from '../offline/reads';
 
 // A refusal's own declaration lives next door so that the module saying what a
 // *mistake* is can name it without the two importing each other in a circle
@@ -89,8 +89,9 @@ export function httpTransport(options: TransportOptions = {}): Transport {
 
 /** The answers read here that the phone kept, for as long as a screen holds one. */
 const keptAnswers = new WeakSet<object>();
-/** When the phone asked Kamosu for each answer that came through it, for as long. */
+/** Where in the phone's count each answer that came through it was asked, and saved, for as long. */
 const askedAt = new WeakMap<object, number>();
+const savedAt = new WeakMap<object, number>();
 
 /**
  * Whether an answer is a copy the phone kept, given in place of the server's:
@@ -100,12 +101,14 @@ const askedAt = new WeakMap<object, number>();
 export const answeredByThePhone = (answer: object): boolean => keptAnswers.has(answer);
 
 /**
- * When the phone asked Kamosu for an answer, in milliseconds by its clock, or
- * `undefined` where the service worker had no part in it. Anything saved since
- * may not be in it (#962). A copy the phone kept says the same as the answer it
- * was kept from (#981).
+ * The place in the phone's count at which it asked Kamosu for a copy it kept, or
+ * sent a write, by the write's answer. `undefined` where the service worker had
+ * no part in it. Anything saved at a later place may not be in the copy (#984).
  */
 export const askedByThePhone = (answer: object): number | undefined => askedAt.get(answer);
+
+/** The place in the same count at which the phone heard that a write was saved, by its answer. */
+export const savedByThePhone = (answer: object): number | undefined => savedAt.get(answer);
 
 /**
  * The answer inside the envelope every Door route answers with — an
@@ -140,6 +143,7 @@ export async function readEnvelope(operation: string, response: Response): Promi
 		if (kept) keptAnswers.add(result);
 		if (kept || headers.has(ASKED_HEADER))
 			askedAt.set(result, Number(headers.get(ASKED_HEADER) ?? 0));
+		if (headers.has(SAVED_HEADER)) savedAt.set(result, Number(headers.get(SAVED_HEADER)));
 	}
 	return result;
 }

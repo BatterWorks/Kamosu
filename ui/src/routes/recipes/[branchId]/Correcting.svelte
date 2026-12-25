@@ -112,6 +112,7 @@
 				line_index: index,
 				...next,
 			});
+			sent.saved(answered);
 			onDone(sent, answered.reading, answered.measured);
 		} catch (error) {
 			if (!(error instanceof OperationError)) throw error;

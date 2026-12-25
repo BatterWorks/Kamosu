@@ -68,8 +68,10 @@ interface Kept {
 	 */
 	refill?: boolean;
 	/**
-	 * The upgrade, by when its worker noted it, the library has already let
-	 * go of (#838), so a clock put back never lets it go of the same one again.
+	 * The last upgrade the library knows of, by when its worker noted it: it
+	 * arrived after that one, or has let go of what that one emptied (#838). 0 is
+	 * none. A note of any other is an upgrade since, whatever the clock says
+	 * (#984). Absent where a device kept its library before it saved this.
 	 */
 	emptiedSeen?: number;
 }
@@ -225,7 +227,9 @@ export class Library {
 	async #forgetIfEmptied(): Promise<void> {
 		const emptied = await readsEmptiedAt();
 		if (emptied === undefined || emptied === this.#emptiedSeen) return;
-		if (!this.filledAt || emptied < this.filledAt.getTime()) return;
+		if (!this.filledAt) return;
+		// Nothing says which upgrade the library knew of, so the clock does.
+		if (this.#emptiedSeen === undefined && emptied < this.filledAt.getTime()) return;
 		this.#emptiedSeen = emptied;
 		this.filledAt = undefined;
 		this.#refill = true;
@@ -356,7 +360,6 @@ export class Library {
 	/** `again`: this is the one fill again after an upgrade emptied the last (#838). */
 	async #fill(owed: boolean, again = false): Promise<Checked> {
 		const was = this.phase;
-		const began = Date.now();
 		const queue = [...this.#entries];
 		// Counted as Recipes counts: one per shelf card, each done once every
 		// version of it is in, so the total never moves under the cook (#809).
@@ -364,6 +367,7 @@ export class Library {
 		this.done = 0;
 		if (!owed) this.phase = 'filling';
 		void persist();
+		const emptiedBefore = await readsEmptiedAt();
 
 		/** What stopped the fill, if anything has: the network, or the Session. */
 		let stopped: Checked | undefined;
@@ -453,14 +457,14 @@ export class Library {
 		// An upgrade emptied the reads while this ran (#838): what it read
 		// before that went with them, so it is not all here. Read it again.
 		// Whether or not a start has seen the note since: a start meanwhile
-		// is handed this fill, not a new one. Only a note from while it ran,
-		// so a clock put back never has it fill again, and once only.
+		// is handed this fill, not a new one. Only a note this fill did not
+		// begin with, whatever the clock says (#984), and once only.
 		const emptied = await readsEmptiedAt();
-		if (!again && emptied !== undefined && emptied >= began && emptied <= Date.now()) {
-			this.#emptiedSeen = emptied;
+		if (!again && emptied !== undefined && emptied !== emptiedBefore) {
 			return this.#fill(false, true);
 		}
 		this.#refill = false;
+		this.#emptiedSeen = emptiedBefore ?? 0;
 		this.filledAt = new Date();
 		this.#remember();
 		this.phase = 'kept';

@@ -23,7 +23,6 @@ import { signingIn } from '#lib/shell/signing-in.svelte.js';
 import { forgetSlash } from '#lib/shell/slash.js';
 import { forgetDragHere } from '#lib/drop.svelte.js';
 import { forgetPaste } from '#lib/pasted.svelte.js';
-import { forgetMoments } from '../routes/recipes/[branchId]/moments';
 import { tooManyMainButtons } from './main-buttons';
 
 /**
@@ -72,7 +71,6 @@ function startAsIsolationWould(): void {
 	forgetSlash();
 	forgetDragHere();
 	forgetPaste();
-	forgetMoments();
 	forgetPresses();
 	// Cleared after every test below as well. This one catches a `goto` made in
 	// the last file's `afterAll`, which no `afterEach` follows.
