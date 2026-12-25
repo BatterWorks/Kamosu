@@ -5664,6 +5664,7 @@ describe("the recipe's acts (#649)", () => {
 		expect(kamosu.calls.find((call) => call.operation === 'add_to_shopping_list')?.input).toEqual({
 			branch_id: 'mine',
 			shopping_yield: { amount: '2', noun: '' },
+			listed_before: false,
 		});
 	});
 
