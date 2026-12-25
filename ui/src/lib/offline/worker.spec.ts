@@ -92,7 +92,7 @@ function world(
 	const announced: string[] = [];
 	const reached: boolean[] = [];
 	const gone: string[] = [];
-	const unkept: string[] = [];
+	const unkept: (string | undefined)[] = [];
 	const background: Promise<unknown>[] = [];
 	const worker = createWorker({
 		caches,
@@ -1382,6 +1382,18 @@ describe('a phone with no storage left (#986)', () => {
 		expect(signedIn!.status).toBe(200);
 		expect(w.stores.get(READS_CACHE)?.size ?? 0).toBe(0);
 		expect(w.stores.get(PHOTOGRAPHS_CACHE)?.size ?? 0).toBe(0);
+	});
+
+	it('tells every page when the shelf goes and cannot be kept anew', async () => {
+		let recipes = ['b_1'];
+		const w = world(() => ok({ recipes }));
+		await w.call('search_recipes');
+		recipes = ['b_1', 'b_2'];
+		w.phone.refuses = everything;
+		w.later();
+		await w.call('search_recipes');
+		await w.settle();
+		expect(w.unkept).toEqual([undefined]);
 	});
 
 	describe('filling the library', () => {

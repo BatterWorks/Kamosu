@@ -93,8 +93,11 @@ export type WorkerMessage =
 	| { type: 'kamosu:refreshed'; operation: string }
 	| { type: 'kamosu:reach'; reached: boolean }
 	| { type: 'kamosu:gone'; branch_id: string }
-	/** A copy of this recipe went, and the browser refused the one to replace it (#986). */
-	| { type: 'kamosu:unkept'; branch_id: string };
+	/**
+	 * A copy of this recipe went, or of a list of recipes where none is named, and
+	 * the browser refused the one to replace it (#986).
+	 */
+	| { type: 'kamosu:unkept'; branch_id?: string };
 
 interface Envelope {
 	ok?: boolean;
@@ -488,8 +491,10 @@ export function createWorker(world: WorkerWorld) {
 					},
 				}),
 			);
+			if (!standing || isKept) return;
 			const branchId = (input as { branch_id?: unknown } | null)?.branch_id;
-			if (standing && !isKept && aboutARecipe(operation) && typeof branchId === 'string') {
+			if (operation === 'search_recipes') world.tell({ type: 'kamosu:unkept' });
+			else if (aboutARecipe(operation) && typeof branchId === 'string') {
 				world.tell({ type: 'kamosu:unkept', branch_id: branchId });
 			}
 		}

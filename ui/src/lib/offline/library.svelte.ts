@@ -197,15 +197,16 @@ export class Library {
 	}
 
 	/**
-	 * The phone let go of a copy of this recipe that had changed, with no storage
-	 * left for the new one (#986). Unless it has been kept again since, the
-	 * library is not all here.
+	 * The phone let go of a copy of this recipe that had changed, or of a list of
+	 * recipes where none is named, with no storage left for the new one (#986).
+	 * Unless it has been kept again since, the library is not all here.
 	 */
-	async #unkept(branchId: string): Promise<void> {
-		if (!this.held.has(branchId)) return;
+	async #unkept(branchId?: string): Promise<void> {
+		if (branchId !== undefined && !this.held.has(branchId)) return;
 		// A fill under way ends first, and may bring it back.
 		await this.#running?.catch(() => {});
-		if (!this.filledAt || (await keptWhole(branchId))) return;
+		const here = branchId ? keptWhole(branchId) : isKept('search_recipes', shelfAsk());
+		if (!this.filledAt || (await here)) return;
 		this.#notAllHere();
 		if (this.phase === 'kept') this.phase = 'absent';
 	}
@@ -288,9 +289,11 @@ export class Library {
 	 * Where Kamosu did not say what the library is, whether all that arrived of it
 	 * is still on the phone. A copy let go of for want of storage while no page was
 	 * open, or by an upgrade that had none to note it, was never heard of here
-	 * (#986). What is missing is owed back.
+	 * (#986). It is owed back whole, the pictures still here not fetched again. A
+	 * Session that ended took it all, and there signing in is what there is to say.
 	 */
-	async #forgetIfGone(): Promise<void> {
+	async #forgetIfGone(surveyed: Checked): Promise<void> {
+		if (surveyed === 'signed-out') return;
 		const kept = this.filledAt && this.#brought && (await keptKeys());
 		if (!kept) return;
 		const stillHeld = this.#brought!.filter((id) => this.held.has(id));
@@ -345,7 +348,7 @@ export class Library {
 		// note an upgrade wrote meanwhile (#838).
 		await this.#forgetIfEmptied();
 		if (surveyed !== 'done') {
-			await this.#forgetIfGone();
+			await this.#forgetIfGone(surveyed);
 			// Signed out, or no server: nothing to fill, and nothing to offer. With
 			// no storage left, that is what there is to say (#986).
 			this.phase = this.filledAt ? 'kept' : surveyed === 'full' ? 'absent' : 'unavailable';
@@ -356,9 +359,9 @@ export class Library {
 			this.phase = 'kept';
 			if (byItself) await this.fill({ owed: true });
 		} else if ((wifi === true || this.#refill) && byItself) {
-			// An upgrade emptied it (#838), or some of it went (#986): what is
-			// missing comes back at once.
-			await this.fill({ owed: this.#refill });
+			// An upgrade emptied it (#838), or some of it went (#986): back at
+			// once, as it was.
+			await this.fill();
 		} else {
 			this.phase = 'absent';
 		}
@@ -385,15 +388,11 @@ export class Library {
 			this.#entries = found.recipes;
 		} catch (error) {
 			if (!(error instanceof OperationError)) throw error;
-			this.full = false;
 			return error.sessionEnded ? 'signed-out' : 'unreached';
 		}
 		// Answered from the kept shelf after all: Kamosu was not reached.
 		if (await stillBehind('search_recipes', asked)) {
-			if (await markReadBehind('search_recipes', asked, { on: false })) {
-				this.full = false;
-				return 'unreached';
-			}
+			if (await markReadBehind('search_recipes', asked, { on: false })) return 'unreached';
 			// Or it was, and the phone had no storage left for the same answer
 			// again, as it has none to take the mark off (#986).
 			this.full = true;
@@ -427,7 +426,7 @@ export class Library {
 		await this.#running;
 		const surveyed = await this.#survey();
 		if (surveyed === 'done') return this.fill();
-		await this.#forgetIfGone();
+		await this.#forgetIfGone(surveyed);
 		return surveyed;
 	}
 
@@ -445,8 +444,7 @@ export class Library {
 	/** `again`: this is the one fill again after an upgrade emptied the last (#838). */
 	async #fill(owed: boolean, again = false): Promise<Checked> {
 		const was = this.phase;
-		// Topping up what is here is not worth saying.
-		if (!owed || !this.filledAt) this.phase = 'filling';
+		if (!owed) this.phase = 'filling';
 		if (!this.#surveyed) {
 			// Never filled from a list that is not the library's (#986): with none,
 			// it would end at once and call the library kept.

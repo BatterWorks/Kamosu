@@ -531,13 +531,16 @@ describe('counting the library (#809)', () => {
 	});
 
 	it('says to sign in again when the Session has ended', async () => {
-		filled(['b_1', 'b_2']);
+		const phone = aPhoneKeeping();
+		filled(['b_1', 'b_2'], { brought: ['b_1', 'b_2'] });
 		const kamosu = show(library(), device(), 'phone', ThisDevice);
 		const bring = await screen.findByRole('button', { name: 'Bring it up to date' });
 		kamosu.answer('search_recipes', {
 			refuse: 'unauthorized',
 			reason: 'credential_names_nobody',
 		});
+		// The worker empties the reads with the Session.
+		phone.forget('search_recipes', shelfAsk());
 		await fireEvent.click(bring);
 		expect(
 			await screen.findByText(
@@ -1185,7 +1188,7 @@ describe('with no storage left (#986)', () => {
 		phone.forget('search_recipes', shelfAsk());
 		const kamosu = show(twoRecipes(), device(), 'phone', ThisDevice);
 		expect(await screen.findByText(/^2 recipes on this phone, updated/)).toBeInTheDocument();
-		expect(recipesRead(kamosu)).toEqual(['b_2']);
+		expect(recipesRead(kamosu).sort()).toEqual(['b_1', 'b_2']);
 	});
 
 	it('blames storage no more once Kamosu has answered with some to spare', async () => {
@@ -1199,6 +1202,20 @@ describe('with no storage left (#986)', () => {
 		sessionBegan('p_2');
 		expect(await screen.findAllByText(/^2 recipes and their pictures/)).toHaveLength(2);
 		expect(screen.queryByText(NO_ROOM)).not.toBeInTheDocument();
+	});
+
+	it('stops saying the library is here once the worker had to let the shelf go', async () => {
+		const phone = aPhoneKeeping();
+		await Promise.all([phone.recipe('b_1'), phone.recipe('b_2')]);
+		filled(['b_1', 'b_2']);
+		show(twoRecipes(), device(), 'phone', ThisDevice);
+		await screen.findByText(/on this phone, updated/);
+		for (const told of recipeUnkept) told();
+		await new Promise((resolve) => setTimeout(resolve, 20));
+		expect(screen.getByText(/on this phone, updated/)).toBeInTheDocument();
+		phone.forget('search_recipes', shelfAsk());
+		for (const told of recipeUnkept) told();
+		expect(await screen.findAllByText(NO_ROOM)).toHaveLength(2);
 	});
 
 	it('stops saying every recipe is here once the worker had to let one go', async () => {
