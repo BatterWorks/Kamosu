@@ -247,6 +247,7 @@
 	import { onThePhone } from './on-the-phone.svelte';
 	import { unfolding } from './unfolding.svelte';
 	import { openLines } from './open-lines.svelte';
+	import { keysOf } from './known-line';
 	import { corrections, thisMoment, type OpenCorrector, type Slot } from './corrections.svelte';
 	import { marking } from './marking.svelte';
 	import { myPictures } from './my-pictures.svelte';
@@ -1154,9 +1155,13 @@
 	 * is known by its photograph too.
 	 */
 	const photographs = openLines({
+		oneAtATime: true,
 		branchId: () => shownId,
 		lines: () =>
-			(content?.steps ?? []).map(({ kind, text, photo }) => ({ kind, text: `${text} ${photo}` })),
+			(content?.steps ?? []).map(({ kind, text, photo }) => ({
+				kind,
+				text: `${text.trim()} ${photo}`,
+			})),
 	});
 
 	// ---- correcting a Reading --------------------------------------------
@@ -1916,7 +1921,8 @@
 								{/each}
 							{:else}
 								{@const numbers = stepNumbers(content.steps)}
-								{#each content.steps as item, index (index)}
+								{@const keys = keysOf(content.steps)}
+								{#each content.steps as item, index (keys[index])}
 									{#if item.kind === 'section'}
 										<li class="border-b border-rule py-4 pb-1">
 											<h3 class="font-display text-label text-ink-2 uppercase">{item.text}</h3>

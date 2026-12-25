@@ -85,7 +85,7 @@ async function reading(first: GetRecipeOutput, over: Answers = {}) {
 		get_recipe: ({ branch_id }) =>
 			branch_id === 'b_1'
 				? now
-				: at('v_calzone', ['Dough'], { branch_id, steps: [step('Bake it.', 'p_calzone')] }),
+				: at('v_calzone', ['Dough'], { branch_id, steps: [step('Bake it.', 'p_bake')] }),
 		get_thread: {
 			lineage_id: 'l_1',
 			read_mark: 'm_1',
@@ -297,13 +297,39 @@ describe('the Steps when the recipe is read again (#972)', () => {
 	});
 
 	it('leave no photograph open on the next recipe, whose Step reads the same', async () => {
-		// The next recipe's Step is this one's, with a photograph of its own.
-		const page = await reading(at('v_1', [], { steps: [step('Bake it.', 'p_pizza')] }));
+		// As a Copy's is, its photograph too.
+		const page = await reading(at('v_1', [], { steps: [step('Bake it.', 'p_bake')] }));
 		await fireEvent.click(screen.getByRole('button', { name: m.step_photo_open({ number: 1 }) }));
 		await page.goTo('b_2', 'Calzone');
 		expect(
 			screen.getByRole('button', { name: m.step_photo_open({ number: 1 }) }),
 		).toBeInTheDocument();
 		expect(screen.queryByRole('dialog')).toBeNull();
+		await page.goTo('b_1', 'Pizza');
+		expect(screen.queryByRole('dialog')).toBeNull();
+	});
+
+	it('give the caret back to the photograph’s own Step, wherever that is by then', async () => {
+		const [weigh, knead] = [step('Weigh.', 'p_weigh'), step('Knead.', 'p_knead')];
+		const page = await reading(at('v_1', [], { steps: [knead] }));
+		const opener = screen.getByRole('button', { name: m.step_photo_open({ number: 1 }) });
+		opener.focus();
+		await fireEvent.click(opener);
+		await page.becomes(at('v_2', [], { steps: [weigh, knead] }));
+		await fireEvent.click(screen.getByRole('button', { name: m.photo_close() }));
+		await vi.waitFor(() =>
+			expect(screen.getByRole('button', { name: m.step_photo_open({ number: 2 }) })).toHaveFocus(),
+		);
+	});
+
+	it('have one photograph open at a time, and keep it through a space at a line’s end', async () => {
+		const [weigh, knead] = [step('Weigh.', 'p_weigh'), step('Knead.', 'p_knead')];
+		const page = await reading(at('v_1', [], { steps: [weigh, knead] }));
+		await fireEvent.click(screen.getByRole('button', { name: m.step_photo_open({ number: 2 }) }));
+		await page.becomes(at('v_2', [], { steps: [weigh] }));
+		await fireEvent.click(screen.getByRole('button', { name: m.step_photo_open({ number: 1 }) }));
+		await page.becomes(at('v_3', [], { steps: [step('Weigh. ', 'p_weigh'), knead] }));
+		expect(screen.getAllByRole('dialog')).toHaveLength(1);
+		expect(shown()).toBe('/api/photographs/p_weigh/page');
 	});
 });

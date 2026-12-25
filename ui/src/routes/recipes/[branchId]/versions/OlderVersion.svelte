@@ -234,9 +234,13 @@
 	 * is known by its photograph too.
 	 */
 	const photographs = openLines({
+		oneAtATime: true,
 		branchId: () => branchId,
 		lines: () =>
-			(content?.steps ?? []).map(({ kind, text, photo }) => ({ kind, text: `${text} ${photo}` })),
+			(content?.steps ?? []).map(({ kind, text, photo }) => ({
+				kind,
+				text: `${text.trim()} ${photo}`,
+			})),
 	});
 	/** Only read from: the one line beneath an Ingredient Line, as the recipe words it. */
 	const beneath = corrections({

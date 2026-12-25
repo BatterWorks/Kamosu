@@ -30,3 +30,7 @@ export function placeOf(line: KnownLine, lines: Line[]): number | null {
 	const places = lines.flatMap((each, index) => (alike(each, line) ? [index] : []));
 	return places[line.nth] ?? null;
 }
+
+/** A key for each line, for a list whose rows go with their lines: the caret then does too. */
+export const keysOf = (lines: Line[]): string[] =>
+	lines.map((line, index) => `${line.kind}:${lineAt(lines, index)?.nth}:${line.text.trim()}`);

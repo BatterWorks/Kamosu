@@ -20,6 +20,8 @@ export function openLines(page: {
 	branchId(): string;
 	/** The lines on screen. */
 	lines(): Line[];
+	/** Opening one closes any other, as a photograph across the screen does. */
+	oneAtATime?: boolean;
 }): OpenLines {
 	let opened = $state.raw<{ branchId: string; line: KnownLine }[]>([]);
 	const placeNow = ({ branchId, line }: (typeof opened)[number]) =>
@@ -29,7 +31,7 @@ export function openLines(page: {
 	return {
 		isOpen: (index) => places.has(index),
 		set(index, open) {
-			const others = opened.filter((each) => placeNow(each) !== index);
+			const others = page.oneAtATime ? [] : opened.filter((each) => placeNow(each) !== index);
 			const line = open && lineAt(page.lines(), index);
 			opened = line ? [...others, { branchId: page.branchId(), line }] : others;
 		},
