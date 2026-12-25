@@ -758,7 +758,7 @@
 			}
 			// One set since, on the list or on this recipe opened again, stands
 			// (#951), and a planned meal sent since is added to this one (#964).
-			await setUnlessNewer(asked, choice, wanted, (shopping_yield) => {
+			await setUnlessNewer(asked, choice, wanted, (shopping_yield, beside) => {
 				// A later choice here may have been read meanwhile, and sends its own.
 				if (newestAnswered.get(asked) !== choice) return;
 				// The recipe was opened again meanwhile, at what the list held, so the
@@ -768,7 +768,7 @@
 					choicesShown += 1;
 					reread += 1;
 				}
-				return kamosu.setShoppingYield({ branch_id: asked, shopping_yield });
+				return kamosu.setShoppingYield({ branch_id: asked, shopping_yield, ...beside });
 			});
 		} catch (error) {
 			if (!(error instanceof OperationError)) throw error;

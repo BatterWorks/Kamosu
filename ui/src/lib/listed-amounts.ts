@@ -20,12 +20,17 @@
  * A place in the order is counted, not timed: a time off the phone's clock is
  * wrong by as much as the clock is, and one moved onto the server's clock
  * (`sent_at`) by as long as the request took, which is what goes wrong on a
- * slow connection. A change made on another device is not seen here, nor what a
- * send adds that the phone holds until it has a connection: a late amount does
- * not wait for that one, since closing Kamosu meanwhile would lose it.
+ * slow connection. A change made on another device is not seen here.
+ *
+ * What a send adds is not known while the phone holds it, whether it never left
+ * or only its answer was lost (#975). A late write does not wait for that, since
+ * closing Kamosu meanwhile would lose it: it goes at once, naming the sends
+ * pressed after it, and Kamosu adds what each of them added. Where only such a
+ * send can say whether the list held the recipe before, the write says what it
+ * needs, and Kamosu decides.
  */
 
-import type { SendToShoppingListOutput } from '#lib/api/catalogue.js';
+import type { SendToShoppingListOutput, SetShoppingYieldInput } from '#lib/api/catalogue.js';
 import { sendable, type Wanted, type Written } from '#lib/how-much.js';
 import { addedTo } from '#lib/offline/shopping.js';
 
@@ -54,11 +59,13 @@ interface History {
 	on: number;
 	/** When it was last taken off. */
 	off: number;
+	/** When an amount last reached the list, 0 once taken off. */
+	amountAt: number;
 }
 
 const histories = new Map<string, History>();
 function historyOf(branchId: string): History {
-	const history = histories.get(branchId) ?? { set: 0, sends: [], on: 0, off: 0 };
+	const history = histories.get(branchId) ?? { set: 0, sends: [], on: 0, off: 0, amountAt: 0 };
 	histories.set(branchId, history);
 	return history;
 }
@@ -74,19 +81,40 @@ const writes = new Map<string, Promise<unknown>>();
 let sends: Promise<unknown> = Promise.resolve();
 const presses = new Map<string, Promise<unknown>>();
 
+/** Every send whose answer the phone does not have, by its id, and its place. */
+const unanswered = new Map<string, number>();
+
+/** Forget every press, for a new Session: none of it is theirs. */
+export function forgetPresses(): void {
+	histories.clear();
+	writes.clear();
+	presses.clear();
+	unanswered.clear();
+	sends = Promise.resolve();
+}
+
+/** The unanswered sends that may have added to what the list holds of a recipe. */
+const unansweredFor = (history: History) => [...unanswered].filter(([, at]) => at > history.off);
+/** Those of them pressed since `place`, by id. */
+const unansweredSince = (history: History, place: number): string[] =>
+	unansweredFor(history)
+		.filter(([, at]) => at > place)
+		.map(([id]) => id);
+
 /** `work` beside what was on its way before it. */
 const beside = (before: Promise<unknown> | undefined, work: Promise<unknown>): Promise<unknown> =>
 	Promise.all([before, work.catch(() => {})]);
 
 /**
  * Note a write that sets a recipe's amount on the list, and its place in the
- * order: the newest, unless given. One that fails set nothing. Answers the
- * write.
+ * order: the newest, unless given. One that fails set nothing, and one Kamosu
+ * may have left undone is not `sure`. Answers the write.
  */
 export function noteAmount<T>(
 	branchId: string,
 	write: Promise<T>,
 	place = nextInOrder(),
+	sure = true,
 ): Promise<T> {
 	const landed = write.then(() => {
 		const history = historyOf(branchId);
@@ -95,6 +123,7 @@ export function noteAmount<T>(
 			.filter((send) => send.place > history.set)
 			.map((send) => ({ ...send, putItOn: false }));
 		history.on = nextInOrder();
+		if (sure) history.amountAt = history.on;
 	});
 	writes.set(branchId, beside(writes.get(branchId), landed));
 	return write;
@@ -105,44 +134,72 @@ export function noteTakenOff<T>(branchIds: string[], write: Promise<T>): Promise
 	const place = nextInOrder();
 	for (const branchId of branchIds) {
 		const landed = write.then(() =>
-			histories.set(branchId, { set: 0, sends: [], on: 0, off: place }),
+			histories.set(branchId, { set: 0, sends: [], on: 0, off: place, amountAt: 0 }),
 		);
 		writes.set(branchId, beside(writes.get(branchId), landed));
 	}
 	return write;
 }
 
-/** Note a send of the Meal Plan, whose answer says what it added to each recipe. */
+/**
+ * Note a send of the Meal Plan, by the `send_id` it was made with. Its answer
+ * says what it added to each recipe, or that the phone holds it: then
+ * `noteLandedSend` hears it.
+ */
 export function noteSend(
 	answer: Promise<SendToShoppingListOutput>,
+	sendId: string,
 ): Promise<SendToShoppingListOutput> {
-	const place = nextInOrder();
-	const landed = answer.then(({ sent }) => {
-		for (const each of sent) added(each, place);
-	});
+	unanswered.set(sendId, nextInOrder());
+	const landed = answer.then(
+		(answered) => {
+			if (answered.outcome !== 'waiting') noteLandedSend(sendId, answered);
+		},
+		() => unanswered.delete(sendId),
+	);
 	sends = beside(sends, landed);
 	return answer;
 }
 
+/** Note the sends the phone still holds as Kamosu opens, each pressed before anything here. */
+export function noteHeldSends(sendIds: string[]): void {
+	for (const id of sendIds) unanswered.set(id, nextInOrder());
+}
+
+/** Note what a send came to, once Kamosu has answered it. Refused, it has no answer. */
+export function noteLandedSend(sendId: string, answer?: SendToShoppingListOutput): void {
+	const place = unanswered.get(sendId);
+	if (place === undefined) return;
+	unanswered.delete(sendId);
+	for (const each of answer?.sent ?? []) added(each, place);
+}
+
 function added(each: SendToShoppingListOutput['sent'][number], place: number): void {
 	const history = historyOf(each.branch_id);
+	// Taken off since, and what this added with it.
+	if (history.off > place) return;
 	const send: Send = {
 		place,
 		factor: each.added_factor,
 		written: each.written_yield,
-		putItOn: !each.was_on_list,
+		// An amount written since the press stands, whatever put the recipe on.
+		putItOn: !each.was_on_list && history.amountAt < place,
 	};
 	// Off the list by then, what was sent before went with it.
 	history.sends = send.putItOn ? [send] : [...history.sends, send];
 	history.on = nextInOrder();
 }
 
+/** What a late write says of the unanswered sends beside it, empty where none matters. */
+type BesideSends = Pick<SetShoppingYieldInput, 'before_sends' | 'listed_before'>;
+type LateWrite<T> = (amount: Wanted, beside: BesideSends) => Promise<T> | undefined;
+
 /**
  * Make a write that comes late, for what was pressed at `place`, unless
  * `overtaken` says something pressed since stands. `awaited` is what it has to
  * know of first: one still on its way may yet be refused. `write` is given the
- * amount with every send since `place` added to it, and may answer nothing, to
- * leave the list alone.
+ * amount with every answered send since `place` added to it, and what to tell
+ * Kamosu of the unanswered ones. It may answer nothing, to leave the list alone.
  *
  * Nothing is waited for between the last look and the note, so of two that
  * waited on the same write, the second sees the first.
@@ -156,7 +213,11 @@ async function writeLate<T>(
 		notedAt?: number;
 		awaited?: () => Promise<unknown> | undefined;
 		overtaken: (history: History) => boolean;
-		write: (amount: Wanted) => Promise<T> | undefined;
+		/** What the list must have held before the unanswered sends, where only they can say. */
+		listedBefore: (history: History) => boolean | undefined;
+		/** Whether the list holds the recipe once this is written, whatever it held. */
+		putsItOn: boolean;
+		write: LateWrite<T>;
 	},
 ): Promise<T | undefined> {
 	const { place, notedAt = place } = late;
@@ -172,10 +233,17 @@ async function writeLate<T>(
 	const since = history.sends.filter((send) => send.place > place);
 	const factor = since.reduce((sum, send) => sum + send.factor, 0);
 	const last = since.at(-1);
+	const before_sends = unansweredSince(history, place);
+	const listed_before = late.listedBefore(history);
 	const write = late.write(
 		last ? sendable(addedTo(wanted, last.written, factor), last.written) : wanted,
+		{
+			...(before_sends.length > 0 ? { before_sends } : {}),
+			...(listed_before === undefined ? {} : { listed_before }),
+		},
 	);
-	return write && noteAmount(branchId, write, notedAt);
+	const sure = late.putsItOn || listed_before === undefined;
+	return write && noteAmount(branchId, write, notedAt, sure);
 }
 
 /**
@@ -189,7 +257,7 @@ export async function setUnlessNewer(
 	branchId: string,
 	place: number,
 	wanted: Wanted,
-	write: (amount: Wanted) => Promise<unknown> | undefined,
+	write: LateWrite<unknown>,
 ): Promise<void> {
 	await writeLate(branchId, wanted, {
 		place,
@@ -198,6 +266,11 @@ export async function setUnlessNewer(
 			history.set > place ||
 			(history.off > place && history.on === 0) ||
 			putOnSince(history, place),
+		// One of those sends may be all that put it on, and the amount was not
+		// for that, unless an amount has reached the list from here.
+		listedBefore: (history) =>
+			history.amountAt === 0 && unansweredSince(history, place).length > 0 ? true : undefined,
+		putsItOn: false,
 		write,
 	});
 }
@@ -205,7 +278,7 @@ export async function setUnlessNewer(
 /** What a press of the Shopping list button came to. */
 export type Pressed<T> =
 	| { kind: 'added'; answer: T }
-	/** The list held the recipe already, so nothing was added (#834). */
+	/** The list held the recipe already, or may have, so there is nothing to undo (#834). */
 	| { kind: 'already on it' }
 	/** An amount set or added since stands, or the recipe was taken off since. */
 	| { kind: 'overtaken' };
@@ -223,29 +296,54 @@ export function putOnTheList<T>(
 	press: {
 		openedAt: number;
 		onIt: () => Promise<boolean>;
-		write: (amount: Wanted) => Promise<T>;
+		write: LateWrite<T>;
 	},
 ): Promise<Pressed<T>> {
 	const place = nextInOrder();
 	const work = (async (): Promise<Pressed<T>> => {
 		// A send before the press may be what puts it on the list.
 		await sends;
-		if (await press.onIt()) {
-			await sends;
-			// Where a send since the press did, the press still came first, and
-			// the send adds to it.
-			if (!putOnSince(historyOf(branchId), place)) {
-				historyOf(branchId).on = nextInOrder();
-				return { kind: 'already on it' };
-			}
+		const found = await press.onIt();
+		await sends;
+		// Where a send since the press put it on, the press still came first, and
+		// the send adds to it. Where one unanswered may have, only Kamosu knows.
+		const onItBefore = (history: History) =>
+			found &&
+			!putOnSince(history, place) &&
+			(history.amountAt > 0 || unansweredSince(history, place).length === 0);
+		// The list as read lacks what a send from before the press put on, where
+		// the phone holds that send, or could only read the list it had kept.
+		const sentBefore = (history: History) =>
+			[
+				...unansweredFor(history).map(([, at]) => at),
+				...history.sends.map((send) => send.place),
+			].some((at) => at < place);
+		if (!onItBefore(historyOf(branchId))) {
+			let mayBeLeft = false;
+			const answer = await writeLate(branchId, wanted, {
+				place,
+				notedAt: press.openedAt,
+				overtaken: (history) => onItBefore(history) || Math.max(history.set, history.off) > place,
+				// The button adds a recipe that is off the list. What was read may
+				// be from before a send, or show what one since put on, so Kamosu
+				// is asked to look, unless an amount from here, no send after it, has
+				// reached it since.
+				listedBefore: (history) => {
+					const putOnFromHere = history.amountAt > place && !sentBefore(history);
+					if (putOnSince(history, place) || putOnFromHere) return undefined;
+					mayBeLeft = found || sentBefore(history);
+					return false;
+				},
+				putsItOn: true,
+				write: press.write,
+			});
+			// Left as it was, Undo would take off what the list held (#834).
+			if (answer !== undefined)
+				return mayBeLeft ? { kind: 'already on it' } : { kind: 'added', answer };
+			if (!onItBefore(historyOf(branchId))) return { kind: 'overtaken' };
 		}
-		const answer = await writeLate(branchId, wanted, {
-			place,
-			notedAt: press.openedAt,
-			overtaken: (history) => Math.max(history.set, history.off) > place,
-			write: press.write,
-		});
-		return answer === undefined ? { kind: 'overtaken' } : { kind: 'added', answer };
+		historyOf(branchId).on = nextInOrder();
+		return { kind: 'already on it' };
 	})();
 	presses.set(branchId, beside(presses.get(branchId), work));
 	return work;
