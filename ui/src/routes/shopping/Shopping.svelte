@@ -58,7 +58,8 @@
 	import Empty from '#lib/shell/Empty.svelte';
 	import { rereads } from '#lib/offline/device.svelte.js';
 	import { yieldScale } from '#lib/offline/shopping.js';
-	import { noteAmount, noteTakenOff } from '#lib/listed-amounts.js';
+	import { noteAmount, noteItems, noteTakenOff } from '#lib/listed-amounts.js';
+	import { shownList } from '#lib/shown-list.svelte.js';
 	import {
 		counts,
 		isMultiplier,
@@ -81,14 +82,15 @@
 	type Row = List['rows'][number];
 	type Chosen = List['chosen'][number];
 
-	let list = $state<List | undefined>(undefined);
 	/**
-	 * The last read or write failed: `'unreached'` where Kamosu could not be
-	 * reached and the phone holds no copy of the list to answer with (#834).
+	 * Every one of the list's Operations answers the whole list, and `shownList`
+	 * shows the newest answer, with the amounts still on their way laid over it,
+	 * and says where one was refused (#987). Every change here goes through
+	 * `listed-amounts.ts`, which tells it. Nothing computed is stored, which is
+	 * the guarantee the Core has.
 	 */
-	let failed = $state<false | 'refused' | 'unreached'>(false);
-	/** Why an Operation failed, as `failed` says it. */
-	const failure = (error: OperationError) => (error.reached ? 'refused' : 'unreached');
+	shownList.open();
+	const list = $derived(shownList.list);
 	/** The row whose written lines are open. One at a time: this is a shop. */
 	let opened = $state<string | null>(null);
 	let typing = $state(false);
@@ -134,63 +136,8 @@
 
 	$effect(() => {
 		void reread.count;
-		let current = true;
-		kamosu
-			.getShoppingList({})
-			.then((answered) => {
-				if (current) {
-					take(answered);
-					failed = false;
-				}
-			})
-			.catch((error: unknown) => {
-				if (!(error instanceof OperationError)) throw error;
-				if (current) failed = failure(error);
-			});
-		return () => {
-			current = false;
-		};
+		return shownList.read(kamosu.getShoppingList({}));
 	});
-
-	/**
-	 * What − and + have shown for a recipe while a tap of theirs waits for its
-	 * answer: the amount on screen, and the one Kamosu last said it holds. Not
-	 * state: the list drawn is what carries it.
-	 */
-	const tapped: Record<string, { shown: Wanted; held: Wanted; waiting: number }> = {};
-
-	/**
-	 * Put an answered list on screen. An answer to an earlier tap does not take
-	 * back a later one still on its way, so the next tap steps from what is on
-	 * screen (#906).
-	 */
-	function take(answered: List) {
-		for (const entry of answered.chosen) {
-			const taps = tapped[entry.branch_id];
-			if (!taps) continue;
-			taps.held = entry.shopping_yield;
-			entry.shopping_yield = taps.shown;
-		}
-		list = answered;
-	}
-
-	/**
-	 * Every one of the list's Operations answers the whole list, so acting on it
-	 * is one call and one assignment. There is no local copy to keep in step,
-	 * which is the same guarantee the Core has: nothing computed is stored.
-	 * It answers whether the Operation did.
-	 */
-	async function act(work: () => Promise<List>): Promise<boolean> {
-		try {
-			take(await work());
-			failed = false;
-			return true;
-		} catch (error: unknown) {
-			if (!(error instanceof OperationError)) throw error;
-			failed = failure(error);
-			return false;
-		}
-	}
 
 	/**
 	 * Nothing chosen and nothing typed. The sentence still goes up, and so does
@@ -236,12 +183,14 @@
 		if (!text) return;
 		typed = '';
 		typing = false;
-		void act(() => kamosu.addLooseItem({ text }));
+		noteItems(kamosu.addLooseItem({ text }));
 	}
 
 	/** Set how much of a recipe is shopped for, over one chosen before and still on its way (#951). */
 	const setAmount = (branch_id: string, shopping_yield: Chosen['shopping_yield']) =>
-		noteAmount(branch_id, kamosu.setShoppingYield({ branch_id, shopping_yield }));
+		noteAmount(branch_id, kamosu.setShoppingYield({ branch_id, shopping_yield }), {
+			amount: shopping_yield,
+		});
 
 	/** Take a recipe off, and any amount of it still on its way (#964). */
 	const takeOff = (branch_id: string) =>
@@ -253,26 +202,15 @@
 	 * to count from (#906). The step is worked out where the recipe page's is,
 	 * and one that lands on what the recipe is written for goes back to `null`.
 	 */
-	function step(entry: Chosen, by: 1 | -1) {
-		const next = nextOf(entry, by);
+	function step({ branch_id }: Chosen, by: 1 | -1) {
+		// As the list says it now, which the row may not have drawn yet.
+		const entry = list?.chosen.find((each) => each.branch_id === branch_id);
+		const next = entry && nextOf(entry, by);
 		if (next === undefined) return;
 		sizing = null;
 		// Shown at once, before the Core answers, so that a second tap steps
 		// from where the first one landed and two quick taps are two servings.
-		// The answer to the last tap replaces the whole list, this with it.
-		const { branch_id } = entry;
-		const taps = (tapped[branch_id] ??= { shown: next, held: entry.shopping_yield, waiting: 0 });
-		taps.shown = next;
-		taps.waiting += 1;
-		entry.shopping_yield = next;
-		const answered = () => {
-			taps.waiting -= 1;
-			if (taps.waiting === 0) delete tapped[branch_id];
-		};
-		void act(() => setAmount(branch_id, next).finally(answered)).then((done) => {
-			const now = list?.chosen.find((each) => each.branch_id === branch_id);
-			if (!done && now && taps.waiting === 0) now.shopping_yield = taps.held;
-		});
+		void setAmount(branch_id, next);
 	}
 
 	/** Where one step from − or + lands, or `undefined` where there is none. */
@@ -329,7 +267,7 @@
 		const kept =
 			amount && noun ? { amount, noun } : amount && sizingTimes ? { amount, noun: '' } : null;
 		const written = list?.chosen.find((each) => each.branch_id === branch_id)?.written_yield;
-		void act(() => setAmount(branch_id, sendable(kept, written ?? null)));
+		void setAmount(branch_id, sendable(kept, written ?? null));
 	}
 
 	/**
@@ -383,12 +321,14 @@
 {/snippet}
 
 <Screen title={m.shopping_title()} blurb={m.shopping_blurb()} columns>
-	{#if failed === 'unreached' && list === undefined}
+	{#if shownList.unread === 'unreached' && list === undefined}
 		<p class="text-read text-support" role="alert">
 			{room.wide ? m.shopping_not_kept_device() : m.shopping_not_kept()}
 		</p>
-	{:else if failed}
+	{:else if shownList.unread}
 		<p class="text-read text-support" role="alert">{m.shopping_failed()}</p>
+	{:else if shownList.unsaved && list}
+		<p class="text-read text-support" role="alert">{m.shopping_unsaved()}</p>
 	{/if}
 
 	{#if empty && !room.wide}
@@ -517,7 +457,7 @@
 													? 'ml-auto whitespace-nowrap'
 													: ''}"
 												aria-label={m.shopping_take_off_named({ name: entry.title })}
-												onclick={() => act(() => takeOff(entry.branch_id))}
+												onclick={() => void takeOff(entry.branch_id)}
 											>
 												{room.wide ? m.shopping_take_off_short() : m.shopping_take_off()}
 											</button>
@@ -722,7 +662,7 @@
 											<button
 												type="button"
 												class="mt-3 text-label text-accent uppercase"
-												onclick={() => act(() => kamosu.removeLooseItem({ item_id: row.id }))}
+												onclick={() => noteItems(kamosu.removeLooseItem({ item_id: row.id }))}
 											>
 												{m.shopping_take_off()}
 											</button>
@@ -822,8 +762,9 @@
 											sent = 'no';
 											const holds = copied;
 											const gone = holds?.branch_ids ?? list?.chosen.map((each) => each.branch_id);
-											void act(() =>
-												noteTakenOff(gone ?? [], kamosu.emptyShoppingList(holds ? { holds } : {})),
+											void noteTakenOff(
+												gone ?? [],
+												kamosu.emptyShoppingList(holds ? { holds } : {}),
 											);
 										}}
 									>

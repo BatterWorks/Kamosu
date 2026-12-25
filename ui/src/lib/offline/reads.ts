@@ -51,6 +51,11 @@ export const SAVED_HEADER = 'x-kamosu-saved-place';
  * answers with it only when there is no network.
  */
 export const BEHIND_HEADER = 'x-kamosu-behind';
+/**
+ * The header on a copy kept from the answer to a write (#987). No page was told
+ * of it, so the next read tells them, though it finds nothing newer.
+ */
+export const WRITTEN_HEADER = 'x-kamosu-written';
 /** Where the worker notes when an upgrade emptied the kept reads (#838), in `NOTES_CACHE`. */
 export const EMPTIED_NOTE = '/__kamosu/reads-emptied';
 
@@ -181,7 +186,7 @@ const EXCEPTIONS: Partial<Record<OperationName, Policy>> = {
 	get_meal_plan: 'server-first',
 	// The Shopping List (#834), for the same reason: it is written from more
 	// than one device, and the recipe page offers to add a recipe the list
-	// already holds when its copy is old. Offline, the list last read stands.
+	// already holds when its copy is old. Offline, the list Kamosu last answered stands.
 	get_shopping_list: 'server-first',
 	// The list as text, copied and then offered to empty (#834). Never kept on
 	// its own: a kept text is older than the list the screen shows, and
@@ -210,6 +215,28 @@ const CHANGES_NO_RECIPE: Partial<Record<OperationName, readonly OperationName[]>
  */
 export function readsChangedBy(operation: string): readonly OperationName[] | undefined {
 	return CHANGES_NO_RECIPE[operation as OperationName];
+}
+
+/**
+ * The writes whose answer is the whole Shopping List. The phone keeps it in place
+ * of the list it last read, so with no network the list never goes back to
+ * before a change that was saved (#987).
+ */
+const ANSWERS_THE_LIST = new Set<string>([
+	'add_to_shopping_list',
+	'set_shopping_yield',
+	'remove_from_shopping_list',
+	'add_loose_item',
+	'remove_loose_item',
+	'empty_shopping_list',
+] satisfies OperationName[]);
+
+/** Where a write's answer holds the Shopping List, or `undefined` for one that does not. */
+export function listAnsweredBy(operation: string): ((result: unknown) => unknown) | undefined {
+	if (ANSWERS_THE_LIST.has(operation)) return (list) => list;
+	if (operation === 'send_to_shopping_list')
+		return (sent) => (sent as { shopping_list?: unknown }).shopping_list;
+	return undefined;
 }
 
 const READ_SET = new Set<string>(READS);

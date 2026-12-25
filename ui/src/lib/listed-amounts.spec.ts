@@ -470,7 +470,7 @@ describe('presses beside more than one send (#975)', () => {
 		const { realOutbox } = await import('./offline/outbox');
 		realOutbox();
 		localStorage.removeItem('kamosu.outbox');
-		const write = vi.fn(async () => ({}));
+		const write = vi.fn(async () => ({ chosen: [], rows: [] }));
 		const pressed = await amounts.putOnTheList('b_mine', servings(8), {
 			openedAt: amounts.nextInOrder(),
 			onIt: async () => false,

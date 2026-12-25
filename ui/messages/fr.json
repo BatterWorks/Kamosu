@@ -1193,6 +1193,7 @@
   "shopping_empty_offer": "Vider la liste ?",
   "shopping_empty_yes": "La vider",
   "shopping_failed": "Impossible de charger votre liste. Réessayez dans un instant.",
+  "shopping_unsaved": "Impossible de modifier votre liste. Réessayez dans un instant.",
   "shopping_not_kept": "Votre liste n'est pas encore sur ce téléphone. Elle s'affichera dès que Kamosu sera joignable.",
   "shopping_not_kept_device": "Votre liste n'est pas encore sur cet appareil. Elle s'affichera dès que Kamosu sera joignable.",
   "shopping_fewer_of": "Un de moins pour {recipe}",

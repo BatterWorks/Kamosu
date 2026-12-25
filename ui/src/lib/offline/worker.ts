@@ -45,6 +45,8 @@ import {
 	PHOTOGRAPHS_CACHE,
 	READS_CACHE,
 	SAVED_HEADER,
+	WRITTEN_HEADER,
+	listAnsweredBy,
 	markKept,
 	namesBranch,
 	readsChangedBy,
@@ -303,12 +305,49 @@ export function createWorker(world: WorkerWorld) {
 		world.tell({ type: 'kamosu:gone', branch_id: branchId });
 	}
 
+	/**
+	 * The place at which a write's list was last kept. A read asked before then
+	 * may be looking up the copy that stood as it was put there, so it looks here
+	 * as it keeps its own.
+	 */
+	let listKeptAt = 0;
+
+	/**
+	 * Keep the Shopping List a write answered in place of the copy a read left
+	 * (#987). Asked, as far as a read is concerned, as the write was saved: a read
+	 * asked before then may not hold it, and does not take its place. Where
+	 * storage refuses it, the older copy goes, rather than answer without it.
+	 */
+	async function keepTheList(store: Cache, list: unknown, saved: number): Promise<void> {
+		listKeptAt = Math.max(listKeptAt, saved);
+		const key = readKey(world.origin, 'get_shopping_list', {});
+		try {
+			await store.put(
+				key,
+				new Response(JSON.stringify({ ok: true, result: list }), {
+					headers: {
+						'content-type': 'application/json',
+						[KEPT_HEADER]: String(world.now()),
+						[ASKED_HEADER]: String(saved),
+						[WRITTEN_HEADER]: '1',
+					},
+				}),
+			);
+		} catch {
+			await store.delete(key).catch(() => false);
+		}
+	}
+
 	/** A write, or anything else not kept: straight to the server. */
 	async function passThrough(
 		request: Request,
 		operation: string,
 		write: boolean,
 	): Promise<Response> {
+		const listIn = listAnsweredBy(operation);
+		// Opened before the write leaves: should the Session end meanwhile, this
+		// store goes with it, and so does what is put in it.
+		const store = listIn && (await world.caches.open(READS_CACHE).catch(() => undefined));
 		const asked = write ? await nextPlace() : 0;
 		const response = await toServer(request);
 		const body = await response.clone().text();
@@ -317,6 +356,7 @@ export function createWorker(world: WorkerWorld) {
 			const saved = await nextPlace();
 			const changed = readsChangedBy(operation);
 			await (changed ? aged(changed, saved) : wrote(saved));
+			if (store) await keepTheList(store, listIn!(envelope.result), saved);
 			// Ending the Session in this phone's hand is signing out, and the
 			// server says whether it was (#291). Another device's leaves this
 			// phone signed in and its library where it is.
@@ -378,7 +418,8 @@ export function createWorker(world: WorkerWorld) {
 				const since = (place = 0) => place > asked;
 				const standing = Number((await store.match(key))?.headers.get(ASKED_HEADER) ?? 0);
 				// Two asks may land out of order, and the later one's answer stays.
-				if (!since(standing)) {
+				const overtaken = operation === 'get_shopping_list' && since(listKeptAt);
+				if (!since(standing) && !overtaken) {
 					await store.put(
 						key,
 						new Response(body, {
@@ -391,7 +432,8 @@ export function createWorker(world: WorkerWorld) {
 						}),
 					);
 				}
-				if (before !== undefined && before !== body) announce(operation);
+				if (before !== undefined && (before !== body || kept?.headers.has(WRITTEN_HEADER)))
+					announce(operation);
 			} else if (namesNobody(envelope)) {
 				await refused();
 			}
@@ -446,7 +488,8 @@ export function createWorker(world: WorkerWorld) {
 		try {
 			return await refresh();
 		} catch (error) {
-			if (kept) return kept;
+			// What stands now, where a write has kept a newer list meanwhile (#987).
+			if (kept) return (await store.match(key).catch(() => undefined)) ?? kept;
 			throw error;
 		}
 	}

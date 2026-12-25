@@ -1193,6 +1193,7 @@
   "shopping_empty_offer": "De lijst leegmaken?",
   "shopping_empty_yes": "Leegmaken",
   "shopping_failed": "Je lijst kon niet worden geladen. Probeer het zo opnieuw.",
+  "shopping_unsaved": "Je lijst kon niet worden gewijzigd. Probeer het zo opnieuw.",
   "shopping_not_kept": "Je lijst staat nog niet op deze telefoon. Hij verschijnt hier zodra Kamosu bereikbaar is.",
   "shopping_not_kept_device": "Je lijst staat nog niet op dit apparaat. Hij verschijnt hier zodra Kamosu bereikbaar is.",
   "shopping_fewer_of": "Eén minder van {recipe}",
