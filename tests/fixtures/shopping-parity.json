@@ -53,6 +53,20 @@
 {"scale":0.5,"wanted":{"amount":"½","noun":""},"written":{"amount":"4","noun":"servings"}},
 {"scale":1.0,"wanted":{"amount":"lots","noun":""},"written":null}
 ],
+"yields_added": [
+{"factor":1.0,"sum":{"amount":"16","noun":"servings"},"wanted":{"amount":"12","noun":"servings"},"written":{"amount":"4","noun":"servings"}},
+{"factor":0.5,"sum":{"amount":"6","noun":"servings"},"wanted":null,"written":{"amount":"4","noun":"servings"}},
+{"factor":0.5,"sum":null,"wanted":{"amount":"2","noun":"servings"},"written":{"amount":"4","noun":"servings"}},
+{"factor":1.5,"sum":{"amount":"14","noun":"servings"},"wanted":{"amount":"2","noun":""},"written":{"amount":"4","noun":"servings"}},
+{"factor":0.3333333333333333,"sum":{"amount":"6","noun":"servings"},"wanted":{"amount":"5","noun":"servings"},"written":{"amount":"3","noun":"servings"}},
+{"factor":0.3,"sum":{"amount":"5.2","noun":"servings"},"wanted":{"amount":"4","noun":"servings"},"written":{"amount":"4","noun":"servings"}},
+{"factor":0.123,"sum":{"amount":"4.86","noun":"servings"},"wanted":{"amount":"4","noun":"servings"},"written":{"amount":"7","noun":"servings"}},
+{"factor":1.0,"sum":{"amount":"2","noun":""},"wanted":null,"written":null},
+{"factor":0.7,"sum":{"amount":"1.2","noun":""},"wanted":{"amount":"½","noun":""},"written":null},
+{"factor":0.001,"sum":{"amount":"0.002","noun":""},"wanted":{"amount":"0.001","noun":""},"written":null},
+{"factor":1.0,"sum":{"amount":"2","noun":""},"wanted":{"amount":"8","noun":"servings"},"written":{"amount":"a dozen","noun":"servings"}},
+{"factor":10.0,"sum":{"amount":"1200","noun":"servings"},"wanted":{"amount":"200","noun":"servings"},"written":{"amount":"100","noun":"servings"}}
+],
 "cup_plurals": [
 {"language":"en","millilitres":118.29411825,"worded":"about ½ cup"},
 {"language":"en","millilitres":236.5882365,"worded":"about 1 cup"},

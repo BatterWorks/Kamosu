@@ -21,7 +21,7 @@
 	import { useKamosu } from '#lib/kamosu.js';
 	import { OperationError } from '#lib/api/client.js';
 	import type { Wanted } from '#lib/how-much.js';
-	import { noteAmount } from '#lib/listed-amounts.js';
+	import { putOnTheList } from '#lib/listed-amounts.js';
 	import ActIcon from './ActIcon.svelte';
 
 	interface Props {
@@ -67,27 +67,28 @@
 		const opened = openedAt();
 		adding = true;
 		try {
-			// The list again, as the tap is made (#834): another device may have
-			// put the recipe on it since the page read it, and adding it here
-			// would move its amount, and Undo would take it off. Then nothing is
-			// added, and the button says it is on the list.
-			const now = await kamosu.getShoppingList({});
-			if (now.chosen.some((entry) => entry.branch_id === asked)) {
-				onListed(asked, true);
-				return;
-			}
 			// At the amount on screen (#109): what the errands scaler is for.
-			const list = await noteAmount(
-				asked,
-				kamosu.addToShoppingList(
-					amount ? { branch_id: asked, shopping_yield: amount } : { branch_id: asked },
-				),
-				opened,
-			);
+			const pressed = await putOnTheList(asked, amount, {
+				openedAt: opened,
+				// The list again, as the tap is made (#834): another device may have
+				// put the recipe on it since the page read it, and adding it here
+				// would move its amount, and Undo would take it off. Then nothing is
+				// added, and the button says it is on the list.
+				onIt: async () =>
+					(await kamosu.getShoppingList({})).chosen.some((entry) => entry.branch_id === asked),
+				write: (shopping_yield) =>
+					kamosu.addToShoppingList(
+						shopping_yield ? { branch_id: asked, shopping_yield } : { branch_id: asked },
+					),
+			});
+			// What was pressed since stands, and has said so itself (#964).
+			if (pressed.kind === 'overtaken') return;
 			onListed(asked, true);
-			onAdded(
-				list.rows.flatMap((row) => row.lines).filter((line) => line.branch_id === asked).length,
-			);
+			if (pressed.kind === 'added')
+				onAdded(
+					pressed.answer.rows.flatMap((row) => row.lines).filter((line) => line.branch_id === asked)
+						.length,
+				);
 		} catch (error: unknown) {
 			if (!(error instanceof OperationError)) throw error;
 		} finally {

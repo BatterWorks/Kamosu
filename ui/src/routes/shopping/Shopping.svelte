@@ -51,7 +51,7 @@
 	import Section from '#lib/shell/Section.svelte';
 	import Empty from '#lib/shell/Empty.svelte';
 	import { rereads } from '#lib/offline/device.svelte.js';
-	import { noteAmount } from '#lib/listed-amounts.js';
+	import { noteAmount, noteTakenOff } from '#lib/listed-amounts.js';
 	import {
 		counts,
 		isMultiplier,
@@ -190,6 +190,10 @@
 	/** Set how much of a recipe is shopped for, over one chosen before and still on its way (#951). */
 	const setAmount = (branch_id: string, shopping_yield: Chosen['shopping_yield']) =>
 		noteAmount(branch_id, kamosu.setShoppingYield({ branch_id, shopping_yield }));
+
+	/** Take a recipe off, and any amount of it still on its way (#964). */
+	const takeOff = (branch_id: string) =>
+		noteTakenOff([branch_id], kamosu.removeFromShoppingList({ branch_id }));
 
 	/**
 	 * One serving more or fewer of a chosen recipe, from − and + on the wide
@@ -423,8 +427,7 @@
 													? 'ml-auto whitespace-nowrap'
 													: ''}"
 												aria-label={m.shopping_take_off_named({ name: entry.title })}
-												onclick={() =>
-													act(() => kamosu.removeFromShoppingList({ branch_id: entry.branch_id }))}
+												onclick={() => act(() => takeOff(entry.branch_id))}
 											>
 												{room.wide ? m.shopping_take_off_short() : m.shopping_take_off()}
 											</button>
@@ -695,7 +698,10 @@
 											offering = false;
 											sent = 'no';
 											const holds = copied;
-											void act(() => kamosu.emptyShoppingList(holds ? { holds } : {}));
+											const gone = holds?.branch_ids ?? list?.chosen.map((each) => each.branch_id);
+											void act(() =>
+												noteTakenOff(gone ?? [], kamosu.emptyShoppingList(holds ? { holds } : {})),
+											);
 										}}
 									>
 										{m.shopping_empty_yes()}

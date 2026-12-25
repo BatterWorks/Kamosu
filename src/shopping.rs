@@ -1622,6 +1622,34 @@ mod tests {
             json!({ "wanted": wanted, "written": written, "scale": scale })
         })
         .collect::<Vec<_>>();
+        // An amount with a planned meal's share of the recipe added to it (#964).
+        let servings = |amount: &str| json!({ "amount": amount, "noun": "servings" });
+        let times = |amount: &str| json!({ "amount": amount, "noun": "" });
+        let added = [
+            (servings("12"), servings("4"), 1.0),
+            (Value::Null, servings("4"), 0.5),
+            (servings("2"), servings("4"), 0.5),
+            (times("2"), servings("4"), 1.5),
+            (servings("5"), servings("3"), 1.0 / 3.0),
+            (servings("4"), servings("4"), 0.3),
+            (servings("4"), servings("7"), 0.123),
+            (Value::Null, Value::Null, 1.0),
+            (times("½"), Value::Null, 0.7),
+            (times("0.001"), Value::Null, 0.001),
+            (servings("8"), servings("a dozen"), 1.0),
+            (servings("200"), servings("100"), 10.0),
+        ]
+        .into_iter()
+        .map(|(wanted, written, factor)| {
+            let total = crate::core::yield_scale(&wanted, &written) + factor;
+            json!({
+                "wanted": wanted,
+                "written": written,
+                "factor": factor,
+                "sum": crate::core::yield_of(total, &written),
+            })
+        })
+        .collect::<Vec<_>>();
         let cup_plurals = units::CUP_PLURALS
             .iter()
             .map(|&(cups, language, _)| {
@@ -1674,13 +1702,14 @@ mod tests {
                 .join(",\n")
         };
         let said = format!(
-            "{{\"about\": {},\n\"folds\": [\n{}\n],\n\"amounts\": [\n{}\n],\n\"yield_scales\": [\n{}\n],\n\"cup_plurals\": [\n{}\n],\n\"decimal_marks\": [\n{}\n],\n\"cases\": [\n{}\n],\n\"texts\": [\n{}\n]}}\n",
+            "{{\"about\": {},\n\"folds\": [\n{}\n],\n\"amounts\": [\n{}\n],\n\"yield_scales\": [\n{}\n],\n\"yields_added\": [\n{}\n],\n\"cup_plurals\": [\n{}\n],\n\"decimal_marks\": [\n{}\n],\n\"cases\": [\n{}\n],\n\"texts\": [\n{}\n]}}\n",
             json!(
                 "Written by shopping_parity in src/shopping.rs (#77). Do not edit: rewrite it with KAMOSU_WRITE_PARITY=1 cargo test shopping_parity."
             ),
             lines(&folds),
             lines(&amounts),
             lines(&yields),
+            lines(&added),
             lines(&cup_plurals),
             lines(&decimal_marks),
             lines(&cases),

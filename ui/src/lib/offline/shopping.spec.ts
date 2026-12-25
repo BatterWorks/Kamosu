@@ -12,6 +12,7 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import {
+	addedTo,
 	asText,
 	fold,
 	parseAmount,
@@ -39,6 +40,11 @@ describe('the phone adds a Shopping List up as the server does', () => {
 	it('scales by a Yield only where the two Yields compare', () => {
 		for (const { wanted, written, scale } of parity.yield_scales)
 			expect(yieldScale(wanted, written)).toBe(scale);
+	});
+
+	it('adds a planned meal to an amount as the server does (#964)', () => {
+		for (const { wanted, written, factor, sum } of parity.yields_added)
+			expect(addedTo(wanted, written, factor)).toEqual(sum);
 	});
 
 	it('writes a cup in the singular or plural as each Language does', () => {

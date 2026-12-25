@@ -20,6 +20,7 @@
 	import { m } from '#lib/paraglide/messages.js';
 	import { useKamosu } from '#lib/kamosu.js';
 	import { OperationError } from '#lib/api/client.js';
+	import { noteTakenOff } from '#lib/listed-amounts.js';
 	import NoticeCard from '#lib/NoticeCard.svelte';
 	import { said, type Wanted, type Written, type YieldNouns } from '#lib/how-much.js';
 	import { weekOfWhere, type Where } from '#lib/plan-days.js';
@@ -95,7 +96,7 @@
 				// device knows: the button adds only after reading the list
 				// again and finding it off (#834). With no network that read
 				// is the list the phone last kept.
-				await kamosu.removeFromShoppingList({ branch_id: asked });
+				await noteTakenOff([asked], kamosu.removeFromShoppingList({ branch_id: asked }));
 				onListed(asked, false);
 				undone = { kind: 'unlisted' };
 			} else if (act.kind === 'planned' && act.id) {
