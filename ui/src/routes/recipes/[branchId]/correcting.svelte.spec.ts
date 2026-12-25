@@ -9,16 +9,16 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, within } from '@testing-library/svelte';
 import { tick } from 'svelte';
-import { readEnvelope } from '#lib/api/client.js';
+import { OperationError } from '#lib/api/client.js';
 import { standIn, type Answered, type Answers } from '#lib/api/stand-in.js';
 import type { GetRecipeOutput, GetShoppingListOutput } from '#lib/api/catalogue.js';
 import { refreshed } from '#lib/offline/device.svelte.js';
-import { ASKED_HEADER, KEPT_HEADER } from '#lib/offline/reads.js';
 import { m } from '#lib/paraglide/messages.js';
 import RecipeTestHarness from './RecipeTestHarness.svelte';
 import { heldBack } from '../../../testing/held-back';
 import { changedSince } from '../../../testing/changed-since';
 import { PROMOTED, recipeAnswer, threadBranch } from '../../../testing/recipes';
+import { HOUR, MINUTE, kamosusAnswer, keptCopy, phoneClock } from '../../../testing/the-phone';
 
 type Slot = GetRecipeOutput['versions'][number]['readings'][number];
 
@@ -201,6 +201,30 @@ async function open(
 	};
 }
 
+/** The phone answers with a copy it kept, asked of Kamosu at this moment. */
+const fromThePhone = (
+	page: Awaited<ReturnType<typeof open>>,
+	copy: GetRecipeOutput,
+	asked: number,
+) => {
+	page.kamosu.client.getRecipe = async () => {
+		page.kamosu.calls.push({ operation: 'get_recipe', input: {} });
+		return keptCopy('get_recipe', copy, asked);
+	};
+};
+
+/** Kamosu answers through the phone, which asked at this moment and keeps a copy. */
+const throughThePhone = (
+	page: Awaited<ReturnType<typeof open>>,
+	answer: GetRecipeOutput,
+	asked: number,
+) => {
+	page.kamosu.client.getRecipe = async () => {
+		page.kamosu.calls.push({ operation: 'get_recipe', input: {} });
+		return kamosusAnswer('get_recipe', answer, asked);
+	};
+};
+
 const row = (line: string) =>
 	screen.getAllByText(line, { selector: '.text-line' })[0]!.closest('li')!;
 const amountBox = () => screen.queryByLabelText<HTMLInputElement>(m.reading_amount());
@@ -341,19 +365,6 @@ describe('a line corrected while the page is being read (#962)', () => {
 		expect(amountBox()).toHaveValue('300');
 	});
 
-	/** The phone answers with a copy it kept, asked of Kamosu at this moment. */
-	const fromThePhone = (page: Awaited<ReturnType<typeof open>>, copy: object, asked: number) => {
-		page.kamosu.client.getRecipe = async () => {
-			page.kamosu.calls.push({ operation: 'get_recipe', input: {} });
-			return (await readEnvelope(
-				'get_recipe',
-				new Response(JSON.stringify({ ok: true, result: copy }), {
-					headers: { [KEPT_HEADER]: String(Date.now()), [ASKED_HEADER]: String(asked) },
-				}),
-			)) as GetRecipeOutput;
-		};
-	};
-
 	it('stands over an older copy the phone kept, which is not asked for again and again', async () => {
 		const page = await open();
 		const [before, asked] = [page.answerNow('12'), Date.now() - 60_000];
@@ -366,11 +377,32 @@ describe('a line corrected while the page is being read (#962)', () => {
 		expect(page.reads()).toBe(reads + 1);
 	});
 
+	it('gives way to a read as written, asked once the read at an amount had failed (#981)', async () => {
+		const page = await open();
+		await choose('Triple 12 servings');
+		let fail = () => {};
+		const failed = new Promise<never>((_, reject) => {
+			fail = () => reject(new OperationError('get_recipe', 'internal', '', { reached: false }));
+		});
+		page.kamosu.client.getRecipe = async ({ wanted_yield }) => {
+			page.kamosu.calls.push({ operation: 'get_recipe', input: {} });
+			return wanted_yield ? failed : page.answerNow(undefined);
+		};
+		await page.changedElsewhere();
+		await correct(MISO, '250');
+		page.held.readings[MISO]!.amount = '300';
+		fail();
+		await settle();
+		expect(row(MISO)).toHaveTextContent('300 g miso');
+	});
+
 	it('gives way to a copy the phone was given after it', async () => {
+		const clock = phoneClock();
 		const page = await open();
 		await correct(MISO, '250');
 		page.held.readings[MISO]!.amount = '300';
-		fromThePhone(page, page.answerNow(undefined), Date.now() + 1_000);
+		clock.pass(1_000);
+		fromThePhone(page, page.answerNow(undefined), Date.now());
 		await page.changedElsewhere();
 		await vi.waitFor(() => expect(row(MISO)).toHaveTextContent('300 g miso'));
 	});
@@ -517,5 +549,149 @@ describe('a correction on its way when the cook goes on (#962)', () => {
 		page.held.readings[MISO]!.amount = '250';
 		saved.release(answered);
 		await vi.waitFor(() => expect(row(MISO)).toHaveTextContent('250 g miso'));
+	});
+});
+
+describe('a line corrected on a phone whose clock is put back (#981)', () => {
+	beforeEach(() => refreshed.clear());
+
+	/** What Kamosu holds of the miso once it was changed elsewhere. */
+	const changedTo = (page: Awaited<ReturnType<typeof open>>, amount: string) => {
+		page.held.readings[MISO]!.amount = amount;
+		return page.answerNow(undefined);
+	};
+
+	it.each([
+		['an hour', HOUR, 2 * MINUTE],
+		['ten seconds', 10_000, 2_000],
+		['an hour, which has caught up since', HOUR, 2 * HOUR],
+	])('gives way to a copy asked for since, put back by %s', async (_, back, until) => {
+		const clock = phoneClock();
+		const page = await open();
+		await correct(MISO, '250');
+		clock.putBack(back);
+		const newer = changedTo(page, '300');
+		clock.pass(1_000);
+		const asked = Date.now();
+		clock.pass(until - 1_000);
+		fromThePhone(page, newer, asked);
+		await page.changedElsewhere();
+		expect(row(MISO)).toHaveTextContent('300 g miso');
+		expect(row(MISO)).not.toHaveTextContent('250 g miso');
+	});
+
+	it('gives way to the same copy again once the phone has slept', async () => {
+		const clock = phoneClock();
+		const page = await open();
+		await correct(MISO, '250');
+		clock.putBack(HOUR);
+		const newer = changedTo(page, '300');
+		clock.pass(MINUTE);
+		fromThePhone(page, newer, Date.now());
+		await page.changedElsewhere();
+		clock.sleep(20 * MINUTE);
+		await page.changedElsewhere();
+		expect(row(MISO)).toHaveTextContent('300 g miso');
+	});
+
+	it.each([
+		['the phone', fromThePhone],
+		['Kamosu', throughThePhone],
+	])('stands over a copy %s had handed the page, once the clock caught up', async (_, first) => {
+		const clock = phoneClock();
+		const page = await open();
+		const [older, asked] = [page.answerNow(undefined), Date.now()];
+		first(page, older, asked);
+		await page.changedElsewhere();
+		clock.pass(MINUTE);
+		await correct(MISO, '250');
+		clock.putBack(HOUR);
+		clock.pass(2 * HOUR);
+		fromThePhone(page, older, asked);
+		await page.changedElsewhere();
+		expect(row(MISO)).toHaveTextContent('250 g miso');
+	});
+
+	it('gives way to a copy of Kamosu’s newer answer, corrected long before', async () => {
+		const clock = phoneClock();
+		const page = await open();
+		await correct(MISO, '250');
+		clock.sleep(2 * HOUR);
+		const [newer, asked] = [changedTo(page, '300'), Date.now()];
+		throughThePhone(page, newer, asked);
+		await page.changedElsewhere();
+		expect(row(MISO)).toHaveTextContent('300 g miso');
+		clock.putBack(HOUR);
+		fromThePhone(page, newer, asked);
+		await page.changedElsewhere();
+		expect(row(MISO)).toHaveTextContent('300 g miso');
+	});
+
+	it('gives way to a copy asked for before the clock was put back', async () => {
+		const clock = phoneClock();
+		const page = await open();
+		await correct(MISO, '250');
+		clock.pass(MINUTE);
+		const [newer, asked] = [changedTo(page, '300'), Date.now()];
+		clock.putBack(HOUR);
+		fromThePhone(page, newer, asked);
+		await page.changedElsewhere();
+		expect(row(MISO)).toHaveTextContent('300 g miso');
+	});
+
+	it('stands over a copy asked for before it', async () => {
+		const clock = phoneClock();
+		const page = await open();
+		const [older, asked] = [page.answerNow(undefined), Date.now()];
+		clock.pass(MINUTE);
+		await correct(MISO, '250');
+		clock.putBack(HOUR);
+		fromThePhone(page, older, asked);
+		await page.changedElsewhere();
+		expect(row(MISO)).toHaveTextContent('250 g miso');
+	});
+
+	it('stands over a copy from before the clock was put back, corrected since', async () => {
+		const clock = phoneClock();
+		const page = await open();
+		clock.pass(MINUTE);
+		const [older, asked] = [page.answerNow(undefined), Date.now()];
+		clock.putBack(HOUR);
+		await correct(MISO, '250');
+		fromThePhone(page, older, asked);
+		await page.changedElsewhere();
+		expect(row(MISO)).toHaveTextContent('250 g miso');
+	});
+
+	it('stands over a copy that had landed before the clock was put back', async () => {
+		const clock = phoneClock();
+		const page = await open();
+		clock.pass(MINUTE);
+		fromThePhone(page, page.answerNow(undefined), Date.now());
+		await page.changedElsewhere();
+		clock.putBack(HOUR);
+		await correct(MISO, '250');
+		expect(row(MISO)).toHaveTextContent('250 g miso');
+	});
+
+	it('gives way to a copy read while its save was on its way', async () => {
+		const clock = phoneClock();
+		const saved = heldBack<Answered<'set_reading'>>();
+		const page = await open({ set_reading: () => saved.answer });
+		await correct(MISO, '250');
+		clock.putBack(HOUR);
+		const newer = changedTo(page, '300');
+		clock.pass(1_000);
+		const ask = page.kamosu.client.getRecipe;
+		fromThePhone(page, newer, Date.now());
+		await page.changedElsewhere();
+		page.kamosu.client.getRecipe = ask;
+		saved.release({
+			line_index: 0,
+			reading: { amount: '250', unit: 'g', target: 'miso', lineage_id: null },
+			measured: null,
+		});
+		await settle();
+		await vi.waitFor(() => expect(row(MISO)).toHaveTextContent('300 g miso'));
 	});
 });

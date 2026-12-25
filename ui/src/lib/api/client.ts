@@ -87,11 +87,10 @@ export function httpTransport(options: TransportOptions = {}): Transport {
 	};
 }
 
-/**
- * The answers read here that the phone kept, for as long as a screen holds one,
- * each with when it was asked of Kamosu.
- */
-const keptAnswers = new WeakMap<object, number>();
+/** The answers read here that the phone kept, for as long as a screen holds one. */
+const keptAnswers = new WeakSet<object>();
+/** When the phone asked Kamosu for each answer that came through it, for as long. */
+const askedAt = new WeakMap<object, number>();
 
 /**
  * Whether an answer is a copy the phone kept, given in place of the server's:
@@ -101,11 +100,12 @@ const keptAnswers = new WeakMap<object, number>();
 export const answeredByThePhone = (answer: object): boolean => keptAnswers.has(answer);
 
 /**
- * When a copy the phone kept was asked of Kamosu, in milliseconds, or
- * `undefined` for an answer that came from Kamosu just now. Anything saved
- * since may not be in it (#962).
+ * When the phone asked Kamosu for an answer, in milliseconds by its clock, or
+ * `undefined` where the service worker had no part in it. Anything saved since
+ * may not be in it (#962). A copy the phone kept says the same as the answer it
+ * was kept from (#981).
  */
-export const askedByThePhone = (answer: object): number | undefined => keptAnswers.get(answer);
+export const askedByThePhone = (answer: object): number | undefined => askedAt.get(answer);
 
 /**
  * The answer inside the envelope every Door route answers with — an
@@ -134,9 +134,12 @@ export async function readEnvelope(operation: string, response: Response): Promi
 		);
 	}
 	const { result } = envelope;
-	if (response.headers.has(KEPT_HEADER) && typeof result === 'object' && result !== null) {
+	if (typeof result === 'object' && result !== null) {
 		const { headers } = response;
-		keptAnswers.set(result, Number(headers.get(ASKED_HEADER) ?? 0));
+		const kept = headers.has(KEPT_HEADER);
+		if (kept) keptAnswers.add(result);
+		if (kept || headers.has(ASKED_HEADER))
+			askedAt.set(result, Number(headers.get(ASKED_HEADER) ?? 0));
 	}
 	return result;
 }

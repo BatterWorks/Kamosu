@@ -80,6 +80,7 @@
 	import { unfolding } from '../unfolding.svelte';
 	import { openLines } from '../open-lines.svelte';
 	import { corrections } from '../corrections.svelte';
+	import { LONG_AGO } from '../moments';
 	import { proseSince, sinceThen } from './older';
 	import NeedsServer from '#lib/offline/NeedsServer.svelte';
 	import Section from '#lib/shell/Section.svelte';
@@ -249,7 +250,7 @@
 		branchId: () => branchId,
 		versionId: () => then?.head_version_id,
 		// Nothing is corrected here, so nothing is ever laid over it.
-		askedAt: () => 0,
+		asked: () => ({ askedAt: LONG_AGO }),
 		atCookingAmount: () => true,
 		lines: () => content?.ingredients ?? [],
 	});

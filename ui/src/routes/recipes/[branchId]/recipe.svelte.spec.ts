@@ -21,9 +21,8 @@ import { tick, type ComponentProps } from 'svelte';
 import userEvent from '@testing-library/user-event';
 import { standIn, type Answered, type Answers } from '#lib/api/stand-in.js';
 import { realFiles } from '#lib/api/files.js';
-import { OperationError, readEnvelope } from '#lib/api/client.js';
+import { OperationError } from '#lib/api/client.js';
 import { reached, refreshed } from '#lib/offline/device.svelte.js';
-import { KEPT_HEADER } from '#lib/offline/reads.js';
 import type {
 	DivergenceOutput,
 	GetRecipeOutput,
@@ -41,6 +40,7 @@ import { changedSince } from '../../../testing/changed-since';
 import { heldBack } from '../../../testing/held-back';
 import { outlivingTheWait, withTheClockFaked } from '../../../testing/jobs';
 import { cookbookLabel, threadBranch, writtenByMe } from '../../../testing/recipes';
+import { HOUR, keptCopy, phoneClock } from '../../../testing/the-phone';
 import { holdPaste, takePaste } from '#lib/pasted.svelte.js';
 import { noteAdded, takeAdded, takeTakenOut } from '#lib/adding/added.js';
 
@@ -1040,6 +1040,38 @@ describe('a Divergence', () => {
 			);
 		});
 
+		it('gives way to a comparison the phone was given since, its clock put back (#981)', async () => {
+			const clock = phoneClock();
+			const after = withDashiOnTop();
+			after.theirs.readings[1] = { amount: '300', unit: 'g', target: 'starch', lineage_id: null };
+			const { kamosu } = renderRecipe(
+				onTheirs({
+					set_reading: ({ line_index }) => ({
+						line_index,
+						reading: { amount: '250', unit: 'g', target: 'starch', lineage_id: null },
+						measured: null,
+					}),
+				}),
+				'theirs',
+			);
+			await compared();
+			await open[1]![1]();
+			await type('250');
+			await fireEvent.click(screen.getByRole('button', { name: m.reading_save() }));
+			await screen.findByText('250 g starch');
+
+			clock.putBack(HOUR);
+			clock.pass(1_000);
+			const asked = Date.now();
+			kamosu.client.divergence = async () =>
+				keptCopy('divergence', after as DivergenceOutput, asked);
+			answeredOtherwise('get_recipe');
+			await screen.findByText('1 l dashi');
+			expect(screen.getByText('¾ cup potato starch').closest('li')).toHaveTextContent(
+				'300 g starch',
+			);
+		});
+
 		it('sends the Version of the lines on screen while the comparison is on its way', async () => {
 			const page = await comparedThen();
 			await page.changes();
@@ -1536,12 +1568,7 @@ describe('a Divergence', () => {
 
 		// The service worker hands over its copy where the server went wrong.
 		kamosu.client.divergence = async () =>
-			(await readEnvelope(
-				'divergence',
-				new Response(JSON.stringify({ ok: true, result: divergence() }), {
-					headers: { [KEPT_HEADER]: '1' },
-				}),
-			)) as DivergenceOutput;
+			keptCopy('divergence', divergence() as DivergenceOutput, 1);
 		await saveCarried();
 
 		expect(await screen.findByRole('alert')).toHaveTextContent('That could not be saved.');

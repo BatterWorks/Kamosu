@@ -346,6 +346,11 @@ export function createWorker(world: WorkerWorld) {
 					);
 				}
 				if (before !== undefined && before !== body) announce(operation);
+				// The page is told when this was asked, as it is of a kept copy, so it
+				// knows the copy again when it is handed that (#981).
+				const headers = new Headers(response.headers);
+				headers.set(ASKED_HEADER, String(asked));
+				return new Response(body, { headers });
 			} else if (namesNobody(envelope)) {
 				await refused();
 			}
