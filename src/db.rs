@@ -2815,6 +2815,25 @@ pub const MIGRATIONS: &[Migration] = &[
         "#,
         ..Migration::SQL_ONLY
     },
+    Migration {
+        version: 90,
+        description: "what each send of the plan added, by the id the phone gave it (#975)",
+        sql: r#"
+        -- A phone whose send reached Kamosu and lost its answer sends it
+        -- again, and is answered with what it added the first time. An amount
+        -- it chose before that send and writes after it names the send, so
+        -- that what it added is added to the amount. `answer` is the send's
+        -- own `sent`, `already_sent` and `skipped`, as JSON. Kept 90 days.
+        CREATE TABLE shopping_sends (
+            person_id TEXT NOT NULL REFERENCES people(id) ON DELETE CASCADE,
+            send_id   TEXT NOT NULL,
+            answer    TEXT NOT NULL,
+            kept_at   TEXT NOT NULL,
+            PRIMARY KEY (person_id, send_id)
+        );
+        "#,
+        ..Migration::SQL_ONLY
+    },
 ];
 
 /// Migration 41's Rust half: a correction carried forward by a later save.

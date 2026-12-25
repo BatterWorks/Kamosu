@@ -76,10 +76,12 @@
 				// added, and the button says it is on the list.
 				onIt: async () =>
 					(await kamosu.getShoppingList({})).chosen.some((entry) => entry.branch_id === asked),
-				write: (shopping_yield) =>
-					kamosu.addToShoppingList(
-						shopping_yield ? { branch_id: asked, shopping_yield } : { branch_id: asked },
-					),
+				write: (shopping_yield, before_sends) =>
+					kamosu.addToShoppingList({
+						branch_id: asked,
+						...(shopping_yield ? { shopping_yield } : {}),
+						...(before_sends ? { before_sends } : {}),
+					}),
 			});
 			// What was pressed since stands, and has said so itself (#964).
 			if (pressed.kind === 'overtaken') return;

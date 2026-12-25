@@ -49,6 +49,7 @@ import { getContext, setContext } from 'svelte';
 import { OperationError, httpTransport, type Transport } from '#lib/api/client.js';
 import { realPhotographUpload } from '#lib/api/upload.js';
 import { landedSend, noteReach, refreshed } from './device.svelte';
+import { noteLandedSend } from '#lib/listed-amounts.js';
 import { asText, rows, yieldScale, type List, type Row } from './shopping';
 import { mondayOf, type Day } from '#lib/plan-days.js';
 import { cookedVersion } from '#lib/cooked-version.js';
@@ -281,8 +282,11 @@ export interface World {
 	lock?: (work: () => Promise<void>) => Promise<void>;
 	/** Tell the screens that these reads may now say something different. */
 	told?: (operations: OperationName[]) => void;
-	/** A send to the Shopping List held with no network has landed, and this is what Kamosu answered (#488). */
-	landed?: (answer: SendToShoppingListOutput) => void;
+	/**
+	 * A send to the Shopping List held with no network has landed, and this is
+	 * what Kamosu answered (#488), with the `send_id` it was made with (#975).
+	 */
+	landed?: (answer: SendToShoppingListOutput, sendId: string) => void;
 }
 
 /** What a screen may ask of it: about photographs, and what is still waiting. */
@@ -763,7 +767,9 @@ export class Outbox implements Keeping {
 			case 'add_to_shopping_list': {
 				const chosen = state.chosen.find((entry) => entry.branch_id === branchId);
 				if (chosen) {
-					chosen.shopping_yield = wanted;
+					// One pressed before a send puts on only a recipe that was off,
+					// and Kamosu knows whether it was (#975).
+					if (!input.before_sends) chosen.shopping_yield = wanted;
 					break;
 				}
 				const basis = await this.#basis(branchId!);
@@ -1573,7 +1579,8 @@ export class Outbox implements Keeping {
 
 	/** Note that a waiting write has gone, and what the server named in answer. */
 	#sent(next: Pending, answer: unknown, refused?: unknown): void {
-		if (next.operation === SEND && answer) this.#world.landed?.(answer as SendToShoppingListOutput);
+		if (next.operation === SEND && answer)
+			this.#world.landed?.(answer as SendToShoppingListOutput, String(next.input.send_id ?? ''));
 		const after = this.#read();
 		if (next.operation === 'start_attempt' && answer) {
 			const given = next.input.attempt_id as string;
@@ -1798,8 +1805,9 @@ export function realOutbox(): Outbox {
 			for (const operation of operations)
 				refreshed.set(operation, (refreshed.get(operation) ?? 0) + 1);
 		},
-		landed: (answer) => {
+		landed: (answer, sendId) => {
 			landedSend.answer = answer;
+			noteLandedSend(sendId, answer);
 		},
 	});
 }

@@ -5799,6 +5799,7 @@ export type ShoppingBasisOutput = {
 
 /** Choose a recipe to shop for. It is chosen at a Yield, a multiplier (a Yield with an empty noun) or as it is written. It holds the Branch at its latest Version, never a Lineage and never pinned, so a recipe edited between the planning and the shopping is right in the shop. Choosing one already on the list is not an error and makes no second entry: it moves that entry to the Yield given here, or back to the recipe as written when none is. Answers the whole list. */
 export type AddToShoppingListInput = {
+	before_sends?: string[];
 	branch_id: string;
 	sent_at?: string;
 	shopping_yield?: {
@@ -5891,6 +5892,7 @@ export type RemoveFromShoppingListOutput = {
 
 /** Say how much of a chosen recipe you are shopping for. Send an amount and its noun, a multiplier (an amount with an empty noun: twice the recipe is `2`), or null for the recipe as written. Every amount it contributes moves with it. Answers the whole list. */
 export type SetShoppingYieldInput = {
+	before_sends?: string[];
 	branch_id: string;
 	sent_at?: string;
 	shopping_yield?: {
@@ -6352,6 +6354,7 @@ export type RemovePlannedMealOutput = {
 export type SendToShoppingListInput = {
 	any_day_of?: string[];
 	days?: string[];
+	send_id?: string;
 	sent_at?: string;
 	weeks?: string[];
 	written_at?: string;
@@ -37462,6 +37465,13 @@ export const CATALOGUE = [
 		"input_schema": {
 			"additionalProperties": false,
 			"properties": {
+				"before_sends": {
+					"description": "For a phone that writes this after sending its Meal Plan, though it was chosen before: the send_id of each such send whose answer it does not have. This then lands as though made before them. What they added to this recipe is added to the Yield given. Where the list held the recipe before them, add_to_shopping_list leaves it as it is; where one of them put it on the list, set_shopping_yield does. A send Kamosu does not know added nothing. Absent, the Yield given is the one the list holds.",
+					"items": {
+						"type": "string"
+					},
+					"type": "array"
+				},
 				"branch_id": {
 					"type": "string"
 				},
@@ -37916,6 +37926,13 @@ export const CATALOGUE = [
 		"input_schema": {
 			"additionalProperties": false,
 			"properties": {
+				"before_sends": {
+					"description": "For a phone that writes this after sending its Meal Plan, though it was chosen before: the send_id of each such send whose answer it does not have. This then lands as though made before them. What they added to this recipe is added to the Yield given. Where the list held the recipe before them, add_to_shopping_list leaves it as it is; where one of them put it on the list, set_shopping_yield does. A send Kamosu does not know added nothing. Absent, the Yield given is the one the list holds.",
+					"items": {
+						"type": "string"
+					},
+					"type": "array"
+				},
 				"branch_id": {
 					"type": "string"
 				},
@@ -40177,6 +40194,10 @@ export const CATALOGUE = [
 						"type": "string"
 					},
 					"type": "array"
+				},
+				"send_id": {
+					"description": "This send's own name, ss_ and sixteen lower-case hex digits, so that sending it again because no answer came is sending it once (#975): the second is answered with what the first sent. Kept 90 days. Absent, a send made twice answers its meals as already sent.",
+					"type": "string"
 				},
 				"sent_at": {
 					"description": "The sender's own clock at the moment it sent this, for a write it held with no network (#537), in the form written_at takes. Kamosu moves written_at, started_at and a held start's finished_at by the difference between this and its own clock, so a phone and a server whose clocks disagree still compare one write with another on one clock. Absent means the two clocks agree.",

@@ -894,7 +894,7 @@ describe('sending the plan to the Shopping List (#488)', () => {
 
 		expect(kamosu.calls).toContainEqual({
 			operation: 'send_to_shopping_list',
-			input: { days: [], weeks: [monday], any_day_of: [] },
+			input: { days: [], weeks: [monday], any_day_of: [], send_id: expect.any(String) },
 		});
 		const said = await screen.findByRole('status');
 		expect(said).toHaveTextContent('Sent to your Shopping List:');
@@ -931,7 +931,12 @@ describe('sending the plan to the Shopping List (#488)', () => {
 		);
 		expect(kamosu.calls).toContainEqual({
 			operation: 'send_to_shopping_list',
-			input: { days: [addDays(monday, 3)], weeks: [], any_day_of: [monday] },
+			input: {
+				days: [addDays(monday, 3)],
+				weeks: [],
+				any_day_of: [monday],
+				send_id: expect.any(String),
+			},
 		});
 		expect(await screen.findByRole('status')).toHaveTextContent(
 			'Nothing to send: no recipe is planned on what you chose.',

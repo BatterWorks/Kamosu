@@ -3195,6 +3195,15 @@ pub fn empty_shopping_list(
     core.empty_shopping_list(&caller.person_id, holds.as_ref(), written_at(&input))
 }
 
+/// The sends of the plan a late write was pressed before (#975).
+fn before_sends(input: &Value) -> Vec<&str> {
+    input
+        .get("before_sends")
+        .and_then(Value::as_array)
+        .map(|ids| ids.iter().filter_map(Value::as_str).collect())
+        .unwrap_or_default()
+}
+
 pub fn add_to_shopping_list(
     core: &Core,
     invocation: &Invocation,
@@ -3209,6 +3218,7 @@ pub fn add_to_shopping_list(
         &caller.person_id,
         branch_id,
         input.get("shopping_yield"),
+        &before_sends(&input),
         written_at(&input),
     )
 }
@@ -3240,6 +3250,7 @@ pub fn set_shopping_yield(
         &caller.person_id,
         branch_id,
         input.get("shopping_yield"),
+        &before_sends(&input),
         written_at(&input),
     )
 }
@@ -3391,6 +3402,7 @@ pub fn send_to_shopping_list(
         &dates("days"),
         &dates("weeks"),
         &dates("any_day_of"),
+        input.get("send_id").and_then(Value::as_str),
         written_at(&input),
     )
 }

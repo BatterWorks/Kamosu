@@ -24,6 +24,7 @@
 	import { addDays, mondayOf, today, weekOf, weeksFrom, type Day } from '#lib/plan-days.js';
 	import { weekInline } from '#lib/plan-where.js';
 	import { noteSend } from '#lib/listed-amounts.js';
+	import { mintHex } from '#lib/offline/outbox.js';
 	import { TICK, amountOf, factorOf, sentOf } from '#lib/plan-sent.js';
 
 	type Meal = GetMealPlanOutput['planned_meals'][number];
@@ -133,6 +134,9 @@
 		working = true;
 		const ticked = (kind: string) =>
 			chosen.filter((key) => key.startsWith(`${kind}:`)).map((key) => key.slice(kind.length + 1));
+		// Named, so that sending it again is sending it once, and an amount
+		// written late can say it came before this (#975).
+		const send_id = `ss_${mintHex()}`;
 		try {
 			onSent(
 				await noteSend(
@@ -140,7 +144,9 @@
 						days: ticked('day'),
 						weeks: ticked('week'),
 						any_day_of: ticked('any'),
+						send_id,
 					}),
+					send_id,
 				),
 			);
 		} catch (error: unknown) {

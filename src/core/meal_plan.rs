@@ -3,8 +3,8 @@
 //! ADR 0058).
 
 use super::shopping_list::{
-    add_to_choosing, follow_written_yield, read_stored, shopping_list, shopping_moment,
-    stored_against, stored_yield, yield_now,
+    add_to_choosing, answer_of_send, follow_written_yield, keep_answer_of_send, read_stored,
+    shopping_list, shopping_moment, stored_against, stored_yield, yield_now,
 };
 use super::*;
 
@@ -348,14 +348,24 @@ impl Core {
     /// **It is one write on the Shopping List's clock**: a send older than
     /// the list's last write, made with no network and sent after the list
     /// changed elsewhere, adds nothing and marks nothing, and says so.
+    ///
+    /// **Sent twice under one `send_id`, it is sent once** (#975): a phone
+    /// that lost the answer asks again, and is answered with what the first
+    /// one did, which it could not otherwise tell from a meal sent before.
     pub fn send_to_shopping_list(
         &self,
         person_id: &str,
         days: &[&str],
         weeks: &[&str],
         any_day_of: &[&str],
+        send_id: Option<&str>,
         written_at: Option<&str>,
     ) -> Result<Value, OpError> {
+        if send_id.is_some_and(|id| !is_minted_send_id(id)) {
+            return Err(OpError::bad_request(
+                "send_id must be ss_ followed by sixteen lower-case hex digits",
+            ));
+        }
         if days.is_empty() && weeks.is_empty() && any_day_of.is_empty() {
             return Err(OpError::bad_request(
                 "send at least one day or week to the Shopping List",
@@ -395,6 +405,19 @@ impl Core {
                         meals.push(meal);
                     }
                 }
+            }
+
+            if let Some(id) = send_id
+                && let Some(first) = answer_of_send(conn, person_id, id)?
+            {
+                return Ok(json!({
+                    "outcome": "sent",
+                    "sent": first["sent"],
+                    "already_sent": first["already_sent"],
+                    "skipped": first["skipped"],
+                    "planned_meals": meals,
+                    "shopping_list": shopping_list(conn, person_id)?,
+                }));
             }
 
             let mut skipped = Vec::new();
@@ -511,6 +534,17 @@ impl Core {
                     "written_yield": each.written_yield,
                     "yield_nouns": each.yield_nouns,
                 }));
+            }
+            // One that sent nothing is as good as new when it comes again.
+            if let Some(id) = send_id
+                && !sent.is_empty()
+            {
+                keep_answer_of_send(
+                    conn,
+                    person_id,
+                    id,
+                    &json!({ "sent": sent, "already_sent": already_sent, "skipped": skipped }),
+                )?;
             }
             transaction
                 .commit()
@@ -1112,6 +1146,11 @@ pub(super) fn plan_moment(
 /// mints its own in.
 fn is_minted_meal_id(id: &str) -> bool {
     id.strip_prefix("pm_").is_some_and(is_sixteen_hex)
+}
+
+/// Whether a send's id is one a phone may mint, as a Planned Meal's is.
+fn is_minted_send_id(id: &str) -> bool {
+    id.strip_prefix("ss_").is_some_and(is_sixteen_hex)
 }
 
 /// **A Planned Meal follows its recipe to the Branch kept** (#486), in the

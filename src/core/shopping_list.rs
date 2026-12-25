@@ -15,11 +15,17 @@ impl Core {
     /// written. Choosing one already on the list moves nothing and is not an
     /// error — a list is a set, and asking twice for the ratatouille is not two
     /// ratatouilles.
+    ///
+    /// **One that names sends in `before_sends` lands as though made before
+    /// them** (#975). It comes from a button that adds only a recipe that is
+    /// off the list, so where the list held it before those sends it stays as
+    /// it is; where one of them put it on, what they added is added to this.
     pub fn add_to_shopping_list(
         &self,
         person_id: &str,
         branch_id: &str,
         shopping_yield: Option<&Value>,
+        before_sends: &[&str],
         written_at: Option<&str>,
     ) -> Result<Value, OpError> {
         self.db().with_conn(|conn| {
@@ -30,6 +36,13 @@ impl Core {
             let Some(moment) = shopping_moment(conn, person_id, written_at)? else {
                 return shopping_list(conn, person_id);
             };
+            let since = added_by_sends(conn, person_id, branch_id, &written, before_sends)?;
+            if !before_sends.is_empty()
+                && !since.put_it_on
+                && list_holds(conn, person_id, branch_id)?
+            {
+                return shopping_list(conn, person_id);
+            }
             conn.execute(
                 // Choosing one already on the list makes no second entry — and
                 // it does not quietly ignore what was asked for either. The
@@ -49,13 +62,18 @@ impl Core {
                 params![
                     person_id,
                     branch_id,
-                    stored_yield(shopping_yield)?,
+                    since.over(shopping_yield, &written)?,
                     title.as_str(),
                     moment,
                     stored_against(&written)
                 ],
             )
             .map_err(|e| OpError::internal(format!("cannot choose a recipe to shop for: {e}")))?;
+            // The list held it before those sends from here on, for an amount
+            // that names them too. Last, so that one cut short is made again.
+            if since.put_it_on {
+                note_on_list_before_sends(conn, person_id, branch_id, before_sends)?;
+            }
             shopping_list(conn, person_id)
         })
     }
@@ -180,17 +198,28 @@ impl Core {
 
     /// Say how much of a chosen recipe is being shopped for. `None` is the
     /// recipe as written.
+    ///
+    /// **One that names sends in `before_sends` lands as though made before
+    /// them** (#975): what they added is added to it, and where one of them
+    /// put the recipe on the list there was nothing yet to say it of, so it
+    /// changes nothing.
     pub fn set_shopping_yield(
         &self,
         person_id: &str,
         branch_id: &str,
         shopping_yield: Option<&Value>,
+        before_sends: &[&str],
         written_at: Option<&str>,
     ) -> Result<Value, OpError> {
         self.db().with_conn(|conn| {
             let head = branch_head(conn, branch_id)?;
             ensure_sees_or_absent(conn, &head.cookbook_id, person_id, no_such_branch)?;
             if shopping_moment(conn, person_id, written_at)?.is_none() {
+                return shopping_list(conn, person_id);
+            }
+            let written = version_content(conn, &head.head_version_id)?["yield"].clone();
+            let since = added_by_sends(conn, person_id, branch_id, &written, before_sends)?;
+            if since.put_it_on {
                 return shopping_list(conn, person_id);
             }
             let changed = conn
@@ -201,9 +230,9 @@ impl Core {
                     params![
                         person_id,
                         branch_id,
-                        stored_yield(shopping_yield)?,
+                        since.over(shopping_yield, &written)?,
                         branch_title(conn, &head.head_version_id)?,
-                        stored_against(&version_content(conn, &head.head_version_id)?["yield"])
+                        stored_against(&written)
                     ],
                 )
                 .map_err(|e| OpError::internal(format!("cannot set the Yield: {e}")))?;
@@ -445,6 +474,150 @@ pub(super) fn add_to_choosing(
     })
 }
 
+/// Whether a Person's list holds a Branch.
+fn list_holds(conn: &Connection, person_id: &str, branch_id: &str) -> Result<bool, OpError> {
+    conn.query_row(
+        "SELECT EXISTS (SELECT 1 FROM shopping_choices WHERE person_id = ?1 AND branch_id = ?2)",
+        params![person_id, branch_id],
+        |row| row.get(0),
+    )
+    .map_err(|e| OpError::internal(format!("cannot read the Shopping List: {e}")))
+}
+
+/// What a send of the plan did, where Kamosu keeps it under this id (#975):
+/// its `sent`, `already_sent` and `skipped`.
+pub(super) fn answer_of_send(
+    conn: &Connection,
+    person_id: &str,
+    send_id: &str,
+) -> Result<Option<Value>, OpError> {
+    let kept: Option<String> = conn
+        .query_row(
+            "SELECT answer FROM shopping_sends WHERE person_id = ?1 AND send_id = ?2",
+            params![person_id, send_id],
+            |row| row.get(0),
+        )
+        .optional()
+        .map_err(|e| OpError::internal(format!("cannot read a send: {e}")))?;
+    kept.map(|kept| {
+        serde_json::from_str(&kept)
+            .map_err(|e| OpError::internal(format!("cannot read a send: {e}")))
+    })
+    .transpose()
+}
+
+/// Keep what a send did, and drop those kept over 90 days: long enough for a
+/// phone to have come back with the answer it lost.
+pub(super) fn keep_answer_of_send(
+    conn: &Connection,
+    person_id: &str,
+    send_id: &str,
+    answer: &Value,
+) -> Result<(), OpError> {
+    let cannot = |e: rusqlite::Error| OpError::internal(format!("cannot keep a send: {e}"));
+    conn.execute(
+        "INSERT INTO shopping_sends (person_id, send_id, answer, kept_at) \
+         VALUES (?1, ?2, ?3, strftime('%Y-%m-%dT%H:%M:%fZ','now')) \
+         ON CONFLICT (person_id, send_id) DO UPDATE SET answer = excluded.answer",
+        params![person_id, send_id, answer.to_string()],
+    )
+    .map_err(cannot)?;
+    conn.execute(
+        "DELETE FROM shopping_sends WHERE kept_at < strftime('%Y-%m-%dT%H:%M:%fZ','now','-90 days')",
+        [],
+    )
+    .map_err(cannot)?;
+    Ok(())
+}
+
+/// What the sends a late write names added for one Branch.
+#[derive(Default)]
+struct AddedBySends {
+    /// How much of the recipe as written now, all of them together.
+    factor: f64,
+    /// Whether the list held it only from one of them on.
+    put_it_on: bool,
+}
+
+impl AddedBySends {
+    /// `shopping_yield` with what the sends added, as the list stores it.
+    fn over(
+        &self,
+        shopping_yield: Option<&Value>,
+        written_yield: &Value,
+    ) -> Result<Option<String>, OpError> {
+        let chosen = stored_yield(shopping_yield)?;
+        if self.factor == 0.0 {
+            return Ok(chosen);
+        }
+        let total = yield_scale(&read_stored(&chosen), written_yield) + self.factor;
+        stored_yield(Some(&yield_of(total, written_yield)))
+    }
+}
+
+/// Read what each send in `before_sends` added for a Branch. One Kamosu does
+/// not hold added nothing: it was refused, or had nothing to send.
+fn added_by_sends(
+    conn: &Connection,
+    person_id: &str,
+    branch_id: &str,
+    written_yield: &Value,
+    before_sends: &[&str],
+) -> Result<AddedBySends, OpError> {
+    let mut added = AddedBySends::default();
+    for (_, answer) in sends_named(conn, person_id, before_sends)? {
+        for each in answer["sent"].as_array().into_iter().flatten() {
+            if each["branch_id"] != branch_id {
+                continue;
+            }
+            // Said against the Yield written then, as the list said it, so an
+            // edit to the recipe since leaves as many servings (#843).
+            let then = &each["written_yield"];
+            let gave = amount_of(each["added_factor"].as_f64().unwrap_or(0.0), then);
+            added.factor += yield_scale(&yield_now(&gave, then, written_yield), written_yield);
+            added.put_it_on |= each["was_on_list"] == false;
+        }
+    }
+    Ok(added)
+}
+
+/// An add that lands late was made before these sends, so the list held the
+/// Branch before each of them.
+fn note_on_list_before_sends(
+    conn: &Connection,
+    person_id: &str,
+    branch_id: &str,
+    before_sends: &[&str],
+) -> Result<(), OpError> {
+    for (id, mut answer) in sends_named(conn, person_id, before_sends)? {
+        for each in answer["sent"].as_array_mut().into_iter().flatten() {
+            if each["branch_id"] == branch_id {
+                each["was_on_list"] = Value::Bool(true);
+            }
+        }
+        keep_answer_of_send(conn, person_id, id, &answer)?;
+    }
+    Ok(())
+}
+
+/// Each send named that Kamosu holds, once, with its answer.
+fn sends_named<'a>(
+    conn: &Connection,
+    person_id: &str,
+    before_sends: &[&'a str],
+) -> Result<Vec<(&'a str, Value)>, OpError> {
+    let mut ids = before_sends.to_vec();
+    ids.sort_unstable();
+    ids.dedup();
+    let mut named = Vec::new();
+    for id in ids {
+        if let Some(answer) = answer_of_send(conn, person_id, id)? {
+            named.push((id, answer));
+        }
+    }
+    Ok(named)
+}
+
 /// `total` times the recipe as written, as the list holds it. The phone works
 /// the same out in `addedTo`, in `ui/src/lib/offline/shopping.ts` (#964), and
 /// `shopping_parity` holds the two to the same cases.
@@ -452,6 +625,11 @@ pub(crate) fn yield_of(total: f64, written_yield: &Value) -> Value {
     if (total - 1.0).abs() < 1e-9 {
         return Value::Null;
     }
+    amount_of(total, written_yield)
+}
+
+/// The same, said as an amount where it is the recipe once over too.
+fn amount_of(total: f64, written_yield: &Value) -> Value {
     let counted = written_yield["amount"]
         .as_str()
         .and_then(units::parse_amount)

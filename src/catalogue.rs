@@ -5012,6 +5012,7 @@ pub static OPERATIONS: LazyLock<Vec<Operation>> = LazyLock::new(|| {
                     // means "back to the recipe as written", a misspelling and
                     // a deliberate reset were the same request.
                     "shopping_yield": wanted_yield_schema(),
+                    "before_sends": before_sends_schema(),
                     "written_at": written_at_schema(),
                 },
                 "required": ["branch_id"],
@@ -5067,6 +5068,7 @@ pub static OPERATIONS: LazyLock<Vec<Operation>> = LazyLock::new(|| {
                     // Named as on `add_to_shopping_list` above, and for the
                     // same reason (#85).
                     "shopping_yield": wanted_yield_schema(),
+                    "before_sends": before_sends_schema(),
                     "written_at": written_at_schema(),
                 },
                 "required": ["branch_id"],
@@ -5481,6 +5483,10 @@ pub static OPERATIONS: LazyLock<Vec<Operation>> = LazyLock::new(|| {
                         "type": "array",
                         "items": { "type": "string" },
                         "description": "The Monday of each week whose meals with no day are sent, without its days.",
+                    },
+                    "send_id": {
+                        "type": "string",
+                        "description": "This send's own name, ss_ and sixteen lower-case hex digits, so that sending it again because no answer came is sending it once (#975): the second is answered with what the first sent. Kept 90 days. Absent, a send made twice answers its meals as already sent.",
                     },
                     "written_at": written_at_schema(),
                 },
@@ -9508,6 +9514,15 @@ fn written_at_schema() -> Value {
     json!({
         "type": "string",
         "description": "When this was really written, for a write a phone held while it had no network and sent later (#77): an ISO 8601 time such as 2026-09-19T14:05:00.000Z. Absent means now. Where the cook has since moved on, or the Shopping List or the Meal Plan has since been written, on another device, a write older than that changes nothing and the answer is how things stand. On a cooking already finished, a move changes nothing and a finish keeps the first finish's time, whenever either was written: a finished cooking is final. The one exception is a cooking its own held start wrote as finished (start_attempt's finished_at): the moves made before that finish still land until the finish itself arrives. A finish older than the cooking's last move does not end it (#833). A cooking's note, rating and list of Photographs each change only for a write newer than the last one to write it; Photographs added always land. An As Cooked, and a delete, change nothing where the cooking was finished, moved or written since, on another device (#833). A write to a cooking thrown away after it was written is refused as absent with the reason thrown_away_since. With sent_at, this is first moved onto the server's clock.",
+    })
+}
+
+/// **The sends of the Meal Plan a late amount was chosen before** (#975).
+fn before_sends_schema() -> Value {
+    json!({
+        "type": "array",
+        "items": { "type": "string" },
+        "description": "For a phone that writes this after sending its Meal Plan, though it was chosen before: the send_id of each such send whose answer it does not have. This then lands as though made before them. What they added to this recipe is added to the Yield given. Where the list held the recipe before them, add_to_shopping_list leaves it as it is; where one of them put it on the list, set_shopping_yield does. A send Kamosu does not know added nothing. Absent, the Yield given is the one the list holds.",
     })
 }
 
