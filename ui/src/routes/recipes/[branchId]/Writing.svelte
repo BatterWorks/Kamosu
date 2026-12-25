@@ -1495,6 +1495,12 @@
 	 * Nothing was saved and the cook has left this screen (#945): it is said on
 	 * the page they are on, which can open this one again as it was.
 	 */
+	/** Cancelled, a refusal said here included: it was read. */
+	function letGo() {
+		passing.forget();
+		onCancel();
+	}
+
 	/** On the card now where the cook has left, and else only if this screen goes unread. */
 	function keepWhereLeft(why: Pick<HeldDraft, 'refused' | 'meanwhile'>) {
 		if (stillHere()) passing.said(() => keepForLater(why));
@@ -1669,7 +1675,7 @@
 		over it would be the beginning of the second screen A refused.
 	-->
 	<div class="flex items-center gap-2 border-b border-rule px-gutter py-2">
-		<button type="button" class="text-body text-ink-2" onclick={onCancel}>
+		<button type="button" class="text-body text-ink-2" onclick={letGo}>
 			{m.write_cancel()}
 		</button>
 		<!--
@@ -2463,6 +2469,7 @@
 		{saving}
 		onKeep={keepMine}
 		onStartAgain={() => {
+			passing.forget();
 			if (meanwhile) onStartAgain(meanwhile.since);
 		}}
 		onBack={() => {

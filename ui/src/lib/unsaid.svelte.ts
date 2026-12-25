@@ -47,28 +47,31 @@ const UNREAD = 1000;
  * Call it once as the component is made.
  */
 export function saidInPassing() {
-	let owed: { sayAgain: () => void; at: number } | undefined;
+	let owed: { sayAgain: () => void; at: number }[] = [];
 	/** When the cook set off for the page on its way, where one is. */
 	let setOffAt: number | undefined;
 	$effect.pre(() => {
 		const { from, to } = navigating;
 		// An address that changes on the same page, as another amount does, is no other page.
 		const leaves = to !== null && to.url.pathname !== from?.url.pathname;
-		setOffAt = leaves ? performance.now() : undefined;
+		// Another link pressed on the way is the same leaving.
+		setOffAt = leaves ? (setOffAt ?? performance.now()) : undefined;
 	});
 	return {
 		said(sayAgain: () => void): void {
-			owed = { sayAgain, at: performance.now() };
+			owed.push({ sayAgain, at: performance.now() });
 		},
-		/** Another try is made: what the last one said is over. */
+		/** Another try is made, or it was read and let go: what was said is over. */
 		forget(): void {
-			owed = undefined;
+			owed = [];
 		},
 		/** The place it was said is gone. */
 		gone(): void {
 			const last = owed;
-			owed = undefined;
-			if (last && setOffAt !== undefined && last.at > setOffAt - UNREAD) last.sayAgain();
+			owed = [];
+			if (setOffAt === undefined) return;
+			const unread = setOffAt - UNREAD;
+			for (const each of last) if (each.at > unread) each.sayAgain();
 		},
 	};
 }

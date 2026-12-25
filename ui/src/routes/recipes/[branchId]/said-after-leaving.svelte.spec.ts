@@ -302,6 +302,60 @@ describe('a save refused once the cook has gone to another recipe (#945)', () =>
 		noCard(NOT_SAVED);
 	});
 
+	it('is not said again to a cook who read it, and then left', async () => {
+		const page = await onTheFirst({ save_recipe_version: REFUSED });
+		await inMore('Edit this recipe');
+		await saveATitle('Miso Soup with clams');
+		await screen.findAllByText('The disk is full.');
+		const readFor = vi.spyOn(performance, 'now').mockReturnValue(performance.now() + 5000);
+		try {
+			setsOffFor('/cooked');
+			await settle();
+			await page.goElsewhere();
+			await settle();
+			noCard(NOT_SAVED);
+		} finally {
+			readFor.mockRestore();
+		}
+	});
+
+	it('is said still where a second link was pressed on the way', async () => {
+		const saved = heldBack<Answered<'save_recipe_version'>>();
+		const page = await onTheFirst({ save_recipe_version: () => saved.answer });
+		await inMore('Edit this recipe');
+		await saveATitle('Miso Soup with clams');
+		await vi.waitFor(() => expect(page.sent()).toHaveLength(1));
+		setsOffFor('/cooked');
+		await settle();
+		saved.release(REFUSED);
+		await screen.findAllByText('The disk is full.');
+		const later = vi.spyOn(performance, 'now').mockReturnValue(performance.now() + 5000);
+		try {
+			setsOffFor('/plan');
+			await settle();
+			await page.goElsewhere();
+			expect(await card(NOT_SAVED)).toHaveTextContent('The disk is full.');
+		} finally {
+			later.mockRestore();
+		}
+	});
+
+	it('is not offered back to a cook who cancelled on the way out', async () => {
+		const saved = heldBack<Answered<'save_recipe_version'>>();
+		const page = await onTheFirst({ save_recipe_version: () => saved.answer });
+		await inMore('Edit this recipe');
+		await saveATitle('Miso Soup with clams');
+		await vi.waitFor(() => expect(page.sent()).toHaveLength(1));
+		setsOffFor('/cooked');
+		await settle();
+		saved.release(REFUSED);
+		await screen.findAllByText('The disk is full.');
+		await press(m.write_back());
+		await press('Cancel');
+		await settle();
+		noCard(NOT_SAVED);
+	});
+
 	it('is said on the page where only its address changed', async () => {
 		const saved = heldBack<Answered<'save_recipe_version'>>();
 		const page = await onTheFirst({ save_recipe_version: () => saved.answer });
@@ -746,6 +800,22 @@ describe('any other act refused once the cook has gone (#945)', () => {
 		await page.goElsewhere();
 		await card(act.said);
 	});
+
+	it.each(Object.keys(ACTS))(
+		'says %s while the next recipe’s page is still being fetched',
+		async (name) => {
+			const { act, page, refuse } = await pressed(name);
+			setsOffFor('/recipes/b_2');
+			await settle();
+			refuse();
+			await settle();
+			await page.walkOn();
+			await page.land();
+			await card(act.said);
+			arrived();
+			expect(screen.getAllByRole('alert')).toHaveLength(1);
+		},
+	);
 
 	it.each(Object.keys(ACTS))('says %s while the next recipe is still being read', async (name) => {
 		const { act, page, refuse } = await pressed(name);
