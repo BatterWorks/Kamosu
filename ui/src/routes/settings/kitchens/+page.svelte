@@ -18,6 +18,7 @@
 	(#648).
 -->
 <script lang="ts">
+	import { longest } from '#lib/longest.js';
 	import Refusal from '#lib/Refusal.svelte';
 	import { m } from '#lib/paraglide/messages.js';
 	import { useKamosu } from '#lib/kamosu.js';
@@ -324,6 +325,7 @@
 										name="name"
 										class="min-h-12 min-w-0 flex-1 rounded-sm border border-rule bg-ground px-3 text-body text-ink"
 										value={kitchen.name}
+										maxlength={longest('rename_kitchen', 'name')}
 									/>
 									<button class="second-button shrink-0" type="submit">{m.kitchen_rename()}</button>
 								</div>
@@ -353,6 +355,7 @@
 										class="min-h-12 min-w-0 flex-1 rounded-sm border border-rule bg-ground px-3 text-body text-ink"
 										placeholder={m.kitchen_nickname_placeholder()}
 										value={kitchen.nickname ?? ''}
+										maxlength={longest('set_kitchen_nickname', 'nickname')}
 									/>
 									<button class="second-button shrink-0" type="submit">{m.kitchen_save()}</button>
 								</div>
@@ -443,6 +446,7 @@
 				id="new-kitchen-name"
 				class="mt-2 min-h-12 w-full rounded-sm border border-rule bg-card px-3 text-body"
 				bind:value={newKitchenName}
+				maxlength={longest('create_kitchen', 'name')}
 				required
 			/>
 			{#if sheet.failed}

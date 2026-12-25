@@ -1316,6 +1316,7 @@
   "write_needs_minutes": "{field} lleva horas y minutos enteros, o nada.",
   "write_needs_nutrition": "La cifra de Nutrición tiene que ser un número, o quedarse vacía.",
   "write_needs_title": "Una receta necesita un título.",
+  "write_too_long": "{field}: más de {most} caracteres. Acorta el texto para guardar.",
   "write_note_label": "Una nota sobre esta receta",
   "write_nutrition_basis": "Qué cuenta la cifra",
   "write_nutrition_hint": "Opcional. Kamosu nunca la calcula a partir de las líneas de arriba.",

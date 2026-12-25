@@ -676,6 +676,9 @@ src/core/           the Core, one file per area, all adding to one `Core`:
   keeping_backups.rs
                     taking and listing Backups, the last failure, and
                     carrying on after a restore (#837)
+  limits.rs         how long a recipe's short texts and a name may be, what
+                    becomes of a longer one an Import or a web page brings,
+                    and a stored one a cooking could only send in part (#967)
   shared.rs         the few helpers several areas call and none owns
 src/cookbook_migration.rs
                     migration 36's Rust half: every recipe moved from the

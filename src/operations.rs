@@ -1292,7 +1292,7 @@ pub fn read_recipe_pdf(
     let paste = crate::pasting::read_printed(&text);
     // Text that is only list markers and blank lines is no text either, and
     // is refused as a scan is, at both Doors alike.
-    if paste.title.is_none() && paste.lines.is_empty() {
+    if paste.title.is_none() && paste.lines.is_empty() && paste.note.is_none() {
         return Err(crate::pdf::no_text());
     }
     Ok(pasted_answer(&paste))

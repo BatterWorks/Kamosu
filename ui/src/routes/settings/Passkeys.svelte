@@ -15,6 +15,7 @@
 	sentence says why none can be added or used here.
 -->
 <script lang="ts">
+	import { longest } from '#lib/longest.js';
 	import { m } from '#lib/paraglide/messages.js';
 	import Refusal from '#lib/Refusal.svelte';
 	import { aDate, aMoment } from '#lib/dates.js';
@@ -195,6 +196,7 @@
 									<input
 										class="min-h-12 w-full rounded-sm border border-rule bg-ground px-3 text-body text-ink"
 										bind:value={draftName}
+										maxlength={longest('rename_passkey', 'name')}
 										required
 										{@attach (node) => node.focus()}
 									/>

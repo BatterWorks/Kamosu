@@ -122,7 +122,10 @@ pub enum JobKey {
 /// of this. Every line is stored as typed and the whole list
 /// rebuilt on each change, so without a limit one write of the 40 MB a
 /// request may carry held the database for seconds, from a Demo visitor too.
-const LONGEST_LINE: usize = 2_000;
+/// It holds the other texts of a sentence or two as well (#967): a change
+/// note, what a Source says, a search, and what a line is matched to,
+/// which is read out of the line itself.
+const LONGEST_LINE: usize = crate::core::LONGEST_LINE;
 
 /// The most characters a cooking's note may hold (#538): a few pages of
 /// writing about one dinner, for the same reason as [`LONGEST_LINE`].
@@ -400,7 +403,7 @@ pub static OPERATIONS: LazyLock<Vec<Operation>> = LazyLock::new(|| {
             add_only_key: false,
             in_demo: InDemo::Refused,
             job_lane: JobLane::ByCaller,
-            input_schema: json!({ "type": "object", "properties": { "name": { "type": "string" } }, "required": ["name"], "additionalProperties": false }),
+            input_schema: json!({ "type": "object", "properties": { "name": name_input() }, "required": ["name"], "additionalProperties": false }),
             output_schema: json!({ "type": "object", "properties": { "name": { "type": "string" } }, "required": ["name"], "additionalProperties": false }),
             handler: crate::operations::rename_person,
         },
@@ -757,7 +760,7 @@ pub static OPERATIONS: LazyLock<Vec<Operation>> = LazyLock::new(|| {
             job_lane: JobLane::ByCaller,
             input_schema: json!({
                 "type": "object",
-                "properties": { "name": { "type": "string" } },
+                "properties": { "name": name_input() },
                 "required": ["name"],
                 "additionalProperties": false,
             }),
@@ -1219,7 +1222,7 @@ pub static OPERATIONS: LazyLock<Vec<Operation>> = LazyLock::new(|| {
             add_only_key: false,
             in_demo: InDemo::Refused,
             job_lane: JobLane::ByCaller,
-            input_schema: json!({ "type": "object", "properties": { "session_id": { "type": "string" }, "name": { "type": "string" } }, "required": ["session_id", "name"], "additionalProperties": false }),
+            input_schema: json!({ "type": "object", "properties": { "session_id": { "type": "string" }, "name": name_input() }, "required": ["session_id", "name"], "additionalProperties": false }),
             output_schema: json!({ "type": "object", "properties": { "id": { "type": "string" }, "name": { "type": "string" } }, "required": ["id", "name"], "additionalProperties": false }),
             handler: crate::operations::rename_session,
         },
@@ -1263,7 +1266,7 @@ pub static OPERATIONS: LazyLock<Vec<Operation>> = LazyLock::new(|| {
             input_schema: json!({
                 "type": "object",
                 "properties": {
-                    "name": { "type": "string" },
+                    "name": name_input(),
                     "read_only": { "type": "boolean", "default": false },
                     "operator": { "type": "boolean", "default": false },
                     "add_only": { "type": "boolean", "default": false },
@@ -1479,7 +1482,7 @@ pub static OPERATIONS: LazyLock<Vec<Operation>> = LazyLock::new(|| {
             add_only_key: false,
             in_demo: InDemo::Refused,
             job_lane: JobLane::ByCaller,
-            input_schema: json!({ "type": "object", "properties": { "passkey_id": { "type": "string" }, "name": { "type": "string" } }, "required": ["passkey_id", "name"], "additionalProperties": false }),
+            input_schema: json!({ "type": "object", "properties": { "passkey_id": { "type": "string" }, "name": name_input() }, "required": ["passkey_id", "name"], "additionalProperties": false }),
             output_schema: json!({ "type": "object", "properties": { "name": { "type": "string" } }, "required": ["name"], "additionalProperties": false }),
             handler: crate::operations::rename_passkey,
         },
@@ -1533,7 +1536,7 @@ pub static OPERATIONS: LazyLock<Vec<Operation>> = LazyLock::new(|| {
             add_only_key: false,
             in_demo: InDemo::Refused,
             job_lane: JobLane::ByCaller,
-            input_schema: json!({ "type": "object", "properties": { "ceremony_id": { "type": "string" }, "credential": { "type": "string" }, "name": { "type": "string" } }, "required": ["ceremony_id", "credential", "name"], "additionalProperties": false }),
+            input_schema: json!({ "type": "object", "properties": { "ceremony_id": { "type": "string" }, "credential": { "type": "string" }, "name": name_input() }, "required": ["ceremony_id", "credential", "name"], "additionalProperties": false }),
             output_schema: passkey_schema(),
             handler: crate::operations::finish_adding_passkey,
         },
@@ -1586,7 +1589,7 @@ pub static OPERATIONS: LazyLock<Vec<Operation>> = LazyLock::new(|| {
             add_only_key: false,
             in_demo: InDemo::Refused,
             job_lane: JobLane::ByCaller,
-            input_schema: json!({ "type": "object", "properties": { "name": { "type": "string" } }, "required": ["name"], "additionalProperties": false }),
+            input_schema: json!({ "type": "object", "properties": { "name": name_input() }, "required": ["name"], "additionalProperties": false }),
             output_schema: kitchen_schema(),
             handler: crate::operations::create_kitchen,
         },
@@ -1621,7 +1624,7 @@ pub static OPERATIONS: LazyLock<Vec<Operation>> = LazyLock::new(|| {
             add_only_key: false,
             in_demo: InDemo::Refused,
             job_lane: JobLane::ByCaller,
-            input_schema: json!({ "type": "object", "properties": { "kitchen_id": { "type": "string" }, "name": { "type": "string" } }, "required": ["kitchen_id", "name"], "additionalProperties": false }),
+            input_schema: json!({ "type": "object", "properties": { "kitchen_id": { "type": "string" }, "name": name_input() }, "required": ["kitchen_id", "name"], "additionalProperties": false }),
             output_schema: json!({ "type": "object", "properties": { "name": { "type": "string" } }, "required": ["name"], "additionalProperties": false }),
             handler: crate::operations::rename_kitchen,
         },
@@ -1638,7 +1641,7 @@ pub static OPERATIONS: LazyLock<Vec<Operation>> = LazyLock::new(|| {
             add_only_key: false,
             in_demo: InDemo::Refused,
             job_lane: JobLane::ByCaller,
-            input_schema: json!({ "type": "object", "properties": { "kitchen_id": { "type": "string" }, "nickname": { "type": ["string", "null"] } }, "required": ["kitchen_id", "nickname"], "additionalProperties": false }),
+            input_schema: json!({ "type": "object", "properties": { "kitchen_id": { "type": "string" }, "nickname": optional_name_input() }, "required": ["kitchen_id", "nickname"], "additionalProperties": false }),
             output_schema: json!({ "type": "object", "properties": { "nickname": { "type": ["string", "null"] } }, "required": ["nickname"], "additionalProperties": false }),
             handler: crate::operations::set_kitchen_nickname,
         },
@@ -1860,7 +1863,7 @@ pub static OPERATIONS: LazyLock<Vec<Operation>> = LazyLock::new(|| {
             add_only_key: false,
             in_demo: InDemo::Refused,
             job_lane: JobLane::ByCaller,
-            input_schema: json!({ "type": "object", "properties": { "name": { "type": ["string", "null"] } }, "required": ["name"], "additionalProperties": false }),
+            input_schema: json!({ "type": "object", "properties": { "name": optional_name_input() }, "required": ["name"], "additionalProperties": false }),
             output_schema: cookbook_schema(),
             handler: crate::operations::rename_cookbook,
         },
@@ -2309,7 +2312,7 @@ pub static OPERATIONS: LazyLock<Vec<Operation>> = LazyLock::new(|| {
             add_only_key: false,
             in_demo: InDemo::Refused,
             job_lane: JobLane::ByCaller,
-            input_schema: json!({ "type": "object", "properties": { "branch_id": { "type": "string" }, "name": { "type": "string" }, "version_id": { "type": "string" } }, "required": ["branch_id", "name"], "additionalProperties": false }),
+            input_schema: json!({ "type": "object", "properties": { "branch_id": { "type": "string" }, "name": name_input(), "version_id": { "type": "string" } }, "required": ["branch_id", "name"], "additionalProperties": false }),
             output_schema: recipe_schema(),
             handler: crate::operations::start_variation,
         },
@@ -2355,7 +2358,7 @@ pub static OPERATIONS: LazyLock<Vec<Operation>> = LazyLock::new(|| {
             add_only_key: false,
             in_demo: InDemo::Refused,
             job_lane: JobLane::ByCaller,
-            input_schema: json!({ "type": "object", "properties": { "branch_id": { "type": "string" }, "version_id": { "type": "string" }, "name": { "type": "string" } }, "required": ["branch_id", "version_id"], "additionalProperties": false }),
+            input_schema: json!({ "type": "object", "properties": { "branch_id": { "type": "string" }, "version_id": { "type": "string" }, "name": name_input() }, "required": ["branch_id", "version_id"], "additionalProperties": false }),
             output_schema: recipe_schema(),
             handler: crate::operations::keep_version_as_copy,
         },
@@ -2372,7 +2375,7 @@ pub static OPERATIONS: LazyLock<Vec<Operation>> = LazyLock::new(|| {
             add_only_key: false,
             in_demo: InDemo::Refused,
             job_lane: JobLane::ByCaller,
-            input_schema: json!({ "type": "object", "properties": { "branch_id": { "type": "string" }, "name": { "type": ["string", "null"] } }, "required": ["branch_id", "name"], "additionalProperties": false }),
+            input_schema: json!({ "type": "object", "properties": { "branch_id": { "type": "string" }, "name": optional_name_input() }, "required": ["branch_id", "name"], "additionalProperties": false }),
             output_schema: json!({ "type": "object", "properties": { "branch_id": { "type": "string" }, "name": { "type": ["string", "null"] } }, "required": ["branch_id", "name"], "additionalProperties": false }),
             handler: crate::operations::rename_branch,
         },
@@ -3380,7 +3383,7 @@ pub static OPERATIONS: LazyLock<Vec<Operation>> = LazyLock::new(|| {
                 "properties": {
                     "branch_id": { "type": "string" },
                     "sequence": { "type": "integer" },
-                    "name": { "type": ["string", "null"] },
+                    "name": optional_name_input(),
                 },
                 "required": ["branch_id", "sequence", "name"],
                 "additionalProperties": false,
@@ -3451,7 +3454,7 @@ pub static OPERATIONS: LazyLock<Vec<Operation>> = LazyLock::new(|| {
                 "properties": {
                     // Absent or empty is the whole shelf, not an error: the
                     // screen opens on it before anyone has typed anything.
-                    "query": { "type": ["string", "null"] },
+                    "query": { "type": ["string", "null"], "maxLength": LONGEST_LINE },
                     // The two filters, passed on every request and remembered
                     // nowhere. A filter that persists is a mode, and a mode you
                     // forgot you set is the Kitchen switcher wearing a hat.
@@ -3779,7 +3782,7 @@ pub static OPERATIONS: LazyLock<Vec<Operation>> = LazyLock::new(|| {
                 "type": "object",
                 "properties": {
                     "branch_id": { "type": "string" },
-                    "wanted_yield": wanted_yield_schema(),
+                    "wanted_yield": wanted_yield_input(),
                 },
                 "required": ["branch_id"],
                 "additionalProperties": false,
@@ -4053,7 +4056,7 @@ pub static OPERATIONS: LazyLock<Vec<Operation>> = LazyLock::new(|| {
                 "type": "object",
                 "properties": {
                     "branch_id": { "type": "string" },
-                    "wanted_yield": wanted_yield_schema(),
+                    "wanted_yield": wanted_yield_input(),
                 },
                 "required": ["branch_id"],
                 "additionalProperties": false,
@@ -4343,9 +4346,9 @@ pub static OPERATIONS: LazyLock<Vec<Operation>> = LazyLock::new(|| {
                     // The Version the caller read `line_index` in (#849).
                     "version_id": { "type": "string" },
                     "line_index": { "type": "integer", "minimum": 0 },
-                    "amount": { "type": ["string", "null"] },
-                    "unit": { "type": ["string", "null"] },
-                    "target": { "type": ["string", "null"] },
+                    "amount": optional_name_input(),
+                    "unit": optional_name_input(),
+                    "target": { "type": ["string", "null"], "maxLength": LONGEST_LINE },
                     // **The other kind of target** (ADR 0008): the Lineage of a
                     // Recipe, which makes this Ingredient a Component. It is
                     // exclusive with `target` — a Reading points at a Food or
@@ -4608,7 +4611,7 @@ pub static OPERATIONS: LazyLock<Vec<Operation>> = LazyLock::new(|| {
                         "items": { "type": "integer", "minimum": 0 },
                     },
                     "ticked_rests": ticked_rests_schema(),
-                    "cooking_yield": wanted_yield_schema(),
+                    "cooking_yield": wanted_yield_input(),
                     "written_at": written_at_schema(),
                 },
                 "required": ["attempt_id"],
@@ -4765,7 +4768,7 @@ pub static OPERATIONS: LazyLock<Vec<Operation>> = LazyLock::new(|| {
                         "minimum": 0,
                         "description": "The Step whose photo this becomes. Left out or null, the picture becomes the Main Photo.",
                     },
-                    "change_note": { "type": ["string", "null"] },
+                    "change_note": { "type": ["string", "null"], "maxLength": LONGEST_LINE },
                     "kitchen_id": ignored_kitchen_id(),
                 },
                 "required": ["attempt_id", "photograph_id", "branch_id"],
@@ -4854,8 +4857,8 @@ pub static OPERATIONS: LazyLock<Vec<Operation>> = LazyLock::new(|| {
                         "type": "string",
                         "description": "Which Branch of the cooked Lineage to promote into. An Attempt belongs to a Lineage rather than a Branch, so this says where the words land.",
                     },
-                    "name": { "type": ["string", "null"] },
-                    "change_note": { "type": ["string", "null"] },
+                    "name": optional_name_input(),
+                    "change_note": { "type": ["string", "null"], "maxLength": LONGEST_LINE },
                     "kitchen_id": ignored_kitchen_id(),
                 },
                 "required": ["attempt_id", "branch_id"],
@@ -5011,7 +5014,7 @@ pub static OPERATIONS: LazyLock<Vec<Operation>> = LazyLock::new(|| {
                     // because it is optional and its absence legitimately
                     // means "back to the recipe as written", a misspelling and
                     // a deliberate reset were the same request.
-                    "shopping_yield": wanted_yield_schema(),
+                    "shopping_yield": wanted_yield_input(),
                     "written_at": written_at_schema(),
                 },
                 "required": ["branch_id"],
@@ -5066,7 +5069,7 @@ pub static OPERATIONS: LazyLock<Vec<Operation>> = LazyLock::new(|| {
                     "branch_id": { "type": "string" },
                     // Named as on `add_to_shopping_list` above, and for the
                     // same reason (#85).
-                    "shopping_yield": wanted_yield_schema(),
+                    "shopping_yield": wanted_yield_input(),
                     "written_at": written_at_schema(),
                 },
                 "required": ["branch_id"],
@@ -5283,7 +5286,7 @@ pub static OPERATIONS: LazyLock<Vec<Operation>> = LazyLock::new(|| {
                     "branch_id": { "type": "string" },
                     "day": day_schema(),
                     "week": week_schema(),
-                    "planned_yield": wanted_yield_schema(),
+                    "planned_yield": wanted_yield_input(),
                     "planned_meal_id": planned_meal_id_schema(),
                     "written_at": written_at_schema(),
                 },
@@ -5311,7 +5314,7 @@ pub static OPERATIONS: LazyLock<Vec<Operation>> = LazyLock::new(|| {
                 "type": "object",
                 "properties": {
                     "planned_meal_id": { "type": "string" },
-                    "planned_yield": wanted_yield_schema(),
+                    "planned_yield": wanted_yield_input(),
                     "written_at": written_at_schema(),
                 },
                 "required": ["planned_meal_id", "planned_yield"],
@@ -5717,7 +5720,7 @@ pub static OPERATIONS: LazyLock<Vec<Operation>> = LazyLock::new(|| {
                 "properties": {
                     "food_id": { "type": "string" },
                     "language": { "enum": ["en", "fr", "es", "nl"] },
-                    "names": { "type": "array", "items": { "type": "string" } },
+                    "names": { "type": "array", "items": name_input() },
                 },
                 "required": ["food_id", "language", "names"],
                 "additionalProperties": false,
@@ -7437,7 +7440,11 @@ fn recipe_content_schema() -> Value {
 /// The same content properties, as an Operation *accepts* them rather than as
 /// it answers them.
 ///
-/// One field differs, and only one: a step's `photo`. The shared definition
+/// The title, the Yield and the Source are held to a length here and not in
+/// the answer (#967), since a recipe stored before the limit is still served
+/// whole.
+///
+/// One field differs in what it requires: a step's `photo`. The shared definition
 /// requires it, which is true of every step Kamosu answers with —
 /// `parse_step_list` normalises an absent photo to `null` and then always
 /// writes the field. It was never true of a step Kamosu is *given*: the same
@@ -7462,7 +7469,24 @@ fn recipe_content_input_properties() -> Value {
         .and_then(Value::as_object_mut)
         .expect("the shared content properties declare steps as a list of objects")
         .insert("required".to_string(), json!(["kind", "text"]));
+    for (at, most) in crate::core::RECIPE_LIMITS {
+        hold_to(&mut properties, at, most);
+    }
     properties
+}
+
+/// Hold the text at `at` of these declared properties to `most` characters.
+fn hold_to(properties: &mut Value, at: &[&str], most: usize) {
+    let (field, objects) = at.split_last().expect("a limit names a field");
+    objects
+        .iter()
+        .try_fold(properties, |held, object| {
+            held.get_mut(*object)?.get_mut("properties")
+        })
+        .and_then(|held| held.get_mut(*field))
+        .and_then(Value::as_object_mut)
+        .expect("a limit names a declared field")
+        .insert("maxLength".to_string(), json!(most));
 }
 
 /// `kitchen_id`, accepted and ignored since #131 (ADR 0041): a recipe is
@@ -7514,6 +7538,18 @@ fn tag_name() -> Value {
     json!({ "type": "string", "maxLength": crate::core::LONGEST_TAG_NAME })
 }
 
+/// A name a caller gives anything but a Tag, held to a length (#967). The
+/// answers that carry one back declare none, so a name stored before the
+/// limit is still served.
+fn name_input() -> Value {
+    json!({ "type": "string", "maxLength": crate::core::LONGEST_NAME })
+}
+
+/// [`name_input`], where null clears the name.
+fn optional_name_input() -> Value {
+    json!({ "type": ["string", "null"], "maxLength": crate::core::LONGEST_NAME })
+}
+
 /// The Cookbook a create or an Import lands in, where it is not the caller's
 /// own (#302).
 fn landing_cookbook_id() -> Value {
@@ -7562,8 +7598,11 @@ fn save_recipe_version_input_schema() -> Value {
     let map = properties.as_object_mut().expect("object schema");
     map.insert("kitchen_id".to_string(), ignored_kitchen_id());
     map.insert("branch_id".to_string(), json!({ "type": "string" }));
-    map.insert("name".to_string(), json!({ "type": "string" }));
-    map.insert("change_note".to_string(), json!({ "type": "string" }));
+    map.insert("name".to_string(), name_input());
+    map.insert(
+        "change_note".to_string(),
+        json!({ "type": "string", "maxLength": LONGEST_LINE }),
+    );
     map.insert(
         "translates_version_id".to_string(),
         json!({
@@ -7655,11 +7694,12 @@ fn start_translation_input_schema() -> Value {
                              source stands now.",
         }),
     );
-    map.insert("name".to_string(), json!({ "type": "string" }));
+    map.insert("name".to_string(), name_input());
     map.insert(
         "branch_name".to_string(),
         json!({
             "type": "string",
+            "maxLength": crate::core::LONGEST_NAME,
             "description": "What to call the new Branch. Left out, it is named only \
                              where the Cookbook already has a Branch of the recipe \
                              in this Language: after the translated Branch's own \
@@ -7667,7 +7707,10 @@ fn start_translation_input_schema() -> Value {
                              Version.",
         }),
     );
-    map.insert("change_note".to_string(), json!({ "type": "string" }));
+    map.insert(
+        "change_note".to_string(),
+        json!({ "type": "string", "maxLength": LONGEST_LINE }),
+    );
     json!({
         "type": "object",
         "properties": properties,
@@ -7689,6 +7732,7 @@ fn import_input_schema() -> Value {
         "foreign_id".to_string(),
         json!({
             "type": "string",
+            "maxLength": LONGEST_LINE,
             "description": "The id this recipe had in the place it came \
                              from. Held in this Import's ledger, never on \
                              the recipe, so a re-run matches instead of \
@@ -7711,6 +7755,7 @@ fn import_input_schema() -> Value {
         "properties": {
             "source_kind": {
                 "type": "string",
+                "maxLength": crate::core::LONGEST_NAME,
                 "description": "Which outside source these candidates came \
                                  from. One ledger is kept per Cookbook per \
                                  source kind.",
@@ -8873,6 +8918,21 @@ fn wanted_yield_schema() -> Value {
         "required": ["amount", "noun"],
         "additionalProperties": false,
     })
+}
+
+/// [`wanted_yield_schema`] as a caller sends it, held to a length (#967): the
+/// Shopping List and the Meal Plan send it back whole each time, and a Demo's
+/// visitor may write both.
+fn wanted_yield_input() -> Value {
+    let mut schema = wanted_yield_schema();
+    for field in ["amount", "noun"] {
+        hold_to(
+            &mut schema["properties"],
+            &[field],
+            crate::core::LONGEST_NAME,
+        );
+    }
+    schema
 }
 
 /// The rests ticked on their later Steps (#845), as an Attempt serves them and

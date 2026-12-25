@@ -14,6 +14,7 @@
  */
 import type { ReadonlyURLSearchParams } from '$app/state';
 import { m } from '#lib/paraglide/messages.js';
+import { cutToFit, longest } from '#lib/longest.js';
 import { parseAmount, yieldScale } from '#lib/offline/shopping.js';
 import type { GetRecipeOutput } from '#lib/api/catalogue.js';
 
@@ -77,9 +78,23 @@ export function timesOf(written: Written, times: number): Wanted {
 	if (times === 1) return null;
 	const count = writtenCount(written);
 	const counted = count === null ? null : count * times;
-	if (written && counted !== null && Number.isInteger(counted))
+	if (written && counted !== null && Number.isInteger(counted) && !tooLong(written.noun))
 		return { amount: String(counted), noun: written.noun };
 	return { amount: timesText(times), noun: '' };
+}
+
+/** Whether either half of a Yield is too long to send, as one stored before there was a limit may be (#967). */
+const tooLong = (part: string) =>
+	cutToFit(part, longest('plan_recipe', 'planned_yield.noun')) !== part;
+
+/**
+ * A choice as it can be sent: one counted in a noun too long to send is the
+ * multiplier it comes to, which scales the recipe the same.
+ */
+export function sendable(wanted: Wanted, written: Written): Wanted {
+	if (wanted === null || !(tooLong(wanted.noun) || tooLong(wanted.amount))) return wanted;
+	const times = Number(yieldScale(wanted, written).toFixed(4));
+	return times === 1 || times === 0 ? null : { amount: String(times), noun: '' };
 }
 
 /** One of the quick choices: what it is, and the two halves of its label. */
@@ -128,9 +143,13 @@ export function stepped(written: Written, wanted: Wanted, by: 1 | -1): Wanted | 
 			: wanted && wanted.noun === written.noun
 				? (parseAmount(wanted.amount) ?? count)
 				: count;
-	const next = Math.floor(now) + (by === -1 && !Number.isInteger(now) ? 0 : by);
+	// A multiplier `sendable` rounded to four figures comes back to the whole
+	// number it was, however many the recipe makes.
+	const rounded = Math.abs(now - Math.round(now)) <= count * 0.00005 + 1e-9;
+	const from = rounded ? Math.round(now) : now;
+	const next = Math.floor(from) + (by === -1 && !Number.isInteger(from) ? 0 : by);
 	if (next < 1) return undefined;
-	return next === count ? null : { amount: String(next), noun: written.noun };
+	return next === count ? null : sendable({ amount: String(next), noun: written.noun }, written);
 }
 
 /** Whether − and + mean anything for this recipe. */

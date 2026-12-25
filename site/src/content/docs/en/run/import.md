@@ -12,6 +12,7 @@ describes:
   - src/bar_assistant.rs
   - src/kitchenowl.rs
   - src/core/imports.rs
+  - src/core/limits.rs
   - ui/src/routes/settings/import/
 sidebar:
   order: 11
@@ -61,7 +62,9 @@ a computer.
 **You should see** *Sending…* with its size, *Looking inside the file…*, and
 then a report: how many recipes arrived, and what each app's export held that
 Kamosu left out, such as ratings, extra photos or a tag longer than 200
-characters.
+characters. A recipe whose title is longer than 200 characters arrives with it
+shortened, and the whole title at the top of its note. An amount it makes, or a
+source, that is too long to keep is in the note too.
 
 **If you see something else:**
 

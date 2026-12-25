@@ -59,6 +59,7 @@
 	names.
 -->
 <script lang="ts">
+	import { longest } from '#lib/longest.js';
 	import { m } from '#lib/paraglide/messages.js';
 	import Refusal from '#lib/Refusal.svelte';
 	import { useKamosu } from '#lib/kamosu.js';
@@ -246,6 +247,7 @@
 								<div class="mt-2 flex items-center gap-2">
 									<input
 										bind:value={drafts[index]}
+										maxlength={longest('set_food_names', 'names[]')}
 										aria-label={label}
 										class="w-full min-w-0 rounded-sm border border-rule bg-ground p-2 text-body"
 									/>
@@ -268,6 +270,7 @@
 							{/each}
 							<input
 								bind:value={another}
+								maxlength={longest('set_food_names', 'names[]')}
 								aria-label={m.food_name_another({ language: languageName(language) })}
 								placeholder={m.food_name_another({ language: languageName(language) })}
 								class="mt-2 w-full rounded-sm border border-rule bg-ground p-2 text-body"

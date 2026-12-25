@@ -6,6 +6,7 @@
 	say a Runner is there after its Key was revoked, or silent while it works.
 -->
 <script lang="ts">
+	import { longest } from '#lib/longest.js';
 	import Refusal from '#lib/Refusal.svelte';
 	import { howLongAgo } from '#lib/dates.js';
 	import { m } from '#lib/paraglide/messages.js';
@@ -163,6 +164,7 @@
 					{m.operator_runner_name()}
 					<input
 						bind:value={name}
+						maxlength={longest('mint_runner_key', 'name')}
 						required
 						class="mt-1 min-h-12 w-full rounded-sm border border-rule bg-ground px-3 text-body"
 					/>

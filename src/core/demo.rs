@@ -644,7 +644,7 @@ impl Core {
         if !self.is_demo() {
             return Err(OpError::not_found("nothing is at this address"));
         }
-        let session_name = required_text(session_name, "session_name")?;
+        let session_name = required_name(session_name, "session_name")?;
         let visitor: Option<String> = self.db().with_conn(|conn| {
             conn.query_row(
                 "SELECT id FROM people WHERE name = ?1 AND disabled = 0 AND deleted = 0",

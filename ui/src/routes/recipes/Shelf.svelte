@@ -53,6 +53,7 @@
 	answer can say that nothing was close enough and these are the nearest.
 -->
 <script lang="ts" module>
+	import { longest } from '#lib/longest.js';
 	import type { ListKitchensOutput, SearchRecipesInput } from '#lib/api/catalogue.js';
 
 	/** One way a recipe has been cooked, as the shelf filters by it (#445). */
@@ -639,6 +640,7 @@
 					type="search"
 					bind:value={typed}
 					{@attach recipeSearchBox}
+					maxlength={longest('search_recipes', 'query')}
 					placeholder={m.recipes_search()}
 					class="min-h-12 w-full rounded-sm border border-ink-2 bg-card pr-[44px] pl-[44px] text-body text-ink placeholder:text-ink-2 [&::-webkit-search-cancel-button]:hidden"
 				/>

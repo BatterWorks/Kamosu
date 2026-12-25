@@ -803,7 +803,10 @@ impl Core {
             // with. Otherwise a cooking as written would differ by its
             // pictures alone, and a kept one would take them off the recipe.
             let written = written.map(|content| match &cooked_content {
-                Some(cooked) => stored_version(&with_the_step_photos_cooked(&content, cooked)),
+                Some(cooked) => stored_version(&with_the_step_photos_cooked(
+                    &whole_where_cut(content, cooked),
+                    cooked,
+                )),
                 None => stored_version(&content),
             });
 

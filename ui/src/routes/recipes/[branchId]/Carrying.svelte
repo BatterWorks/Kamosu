@@ -5,6 +5,7 @@
 	state, since the reading page it sits on can be swapped out for writing.
 -->
 <script lang="ts">
+	import { longest } from '#lib/longest.js';
 	import { m } from '#lib/paraglide/messages.js';
 	import NeedsServer from '#lib/offline/NeedsServer.svelte';
 	import SheetFrame from '#lib/SheetFrame.svelte';
@@ -81,6 +82,7 @@
 			id="what-changed"
 			rows="3"
 			bind:value={marking.changeNote}
+			maxlength={longest('edit_recipe', 'change_note')}
 			class="mt-1 w-full rounded-sm border border-rule bg-card p-3 text-body"></textarea>
 		<p class="mt-2 text-read text-ink-2">
 			{say.saveHint}

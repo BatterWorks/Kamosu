@@ -21,6 +21,7 @@
 	moment that was true, and nothing can write it afterwards (#83).
 -->
 <script lang="ts">
+	import { longest } from '#lib/longest.js';
 	import { m } from '#lib/paraglide/messages.js';
 	import { aDate } from '#lib/dates.js';
 	import Refusal from '#lib/Refusal.svelte';
@@ -484,6 +485,7 @@
 						<input
 							class="min-h-12 w-full rounded-sm border border-rule bg-card px-3 text-body text-ink"
 							bind:value={draft}
+							maxlength={longest('rename_version', 'name')}
 							placeholder={m.thread_name_placeholder()}
 							{@attach (node) => node.focus()}
 						/>

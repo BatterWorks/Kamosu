@@ -1316,6 +1316,7 @@
   "write_needs_minutes": "{field} neemt hele uren en minuten, of niets.",
   "write_needs_nutrition": "De voedingswaarde moet een getal zijn, of leeg blijven.",
   "write_needs_title": "Een recept heeft een titel nodig.",
+  "write_too_long": "{field} is langer dan {most} tekens. Maak de tekst korter om op te slaan.",
   "write_note_label": "Een notitie bij dit recept",
   "write_nutrition_basis": "Waar het getal voor geldt",
   "write_nutrition_hint": "Optioneel. Kamosu rekent het nooit uit op basis van de regels hierboven.",

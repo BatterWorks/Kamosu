@@ -6,6 +6,7 @@
 	said in the one line under the box.
 -->
 <script lang="ts">
+	import { longest } from '#lib/longest.js';
 	import { m } from '#lib/paraglide/messages.js';
 	import { useKamosu } from '#lib/kamosu.js';
 	import { OperationError } from '#lib/api/client.js';
@@ -75,6 +76,7 @@
 				<input
 					class="min-h-12 w-full rounded-sm border border-rule bg-card px-3"
 					bind:value={draft}
+					maxlength={longest('rename_person', 'name')}
 					required
 				/>
 			</label>

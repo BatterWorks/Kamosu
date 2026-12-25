@@ -115,6 +115,7 @@
 - A recipe's steps are numbered from 1 when it changes while it is open. Before, a step or a heading added on another device could make them start at 2. [#972]
 - A recipe inside a recipe you unfold has its own method at the foot of the page, where its link leads. Before, the method was missing and the link did nothing. [#972]
 - A tag's name is at most 200 characters. In an import or a recipe file, a tag with only a longer name is left out, its recipe still arrives, and the Import Report says so. A longer tag you already have can still be renamed, merged and deleted. Before, one very long name could hold up everyone's requests, and came back with every list of tags. [#956]
+- A name, a title, a unit, and the amount and the word of what a recipe makes are each at most 200 characters, at both Doors, and the boxes on screen stop there. A note on what changed, what a recipe's source says and a search are at most 2,000, and a source's link 2,048. A web page or an import with a longer one still brings its recipe, with the whole text at the top of the recipe's note, and pasted text that opens on a longer line keeps that line in the note and asks for a title. Bundles arrive word for word, and a recipe you already have with a longer one still opens, cooks, changes and is deleted. Before, nothing held these, so one very long name was kept whole and came back with every list that showed it. [#967]
 
 [#830]: https://github.com/BatterWorks/Kamosu/issues/830
 [#832]: https://github.com/BatterWorks/Kamosu/issues/832
@@ -177,6 +178,7 @@
 [#960]: https://github.com/BatterWorks/Kamosu/issues/960
 [#962]: https://github.com/BatterWorks/Kamosu/issues/962
 [#964]: https://github.com/BatterWorks/Kamosu/issues/964
+[#967]: https://github.com/BatterWorks/Kamosu/issues/967
 [#972]: https://github.com/BatterWorks/Kamosu/issues/972
 
 ## v0.7.0 - 2026-12-04

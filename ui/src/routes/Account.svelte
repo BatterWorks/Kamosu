@@ -12,6 +12,7 @@
 	`link` and goes Home once this form has signed in (#126).
 -->
 <script lang="ts">
+	import { longest } from '#lib/longest.js';
 	import { m } from '#lib/paraglide/messages.js';
 	import Refusal from '#lib/Refusal.svelte';
 	import { useKamosu } from '#lib/kamosu.js';
@@ -315,6 +316,7 @@
 				<input
 					class="min-h-12 w-full rounded-sm border border-rule bg-card px-3"
 					bind:value={name}
+					maxlength={mode === 'login' ? undefined : longest('rename_person', 'name')}
 					required
 					autocomplete="username"
 				/>

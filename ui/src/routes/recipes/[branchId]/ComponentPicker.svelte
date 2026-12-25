@@ -41,6 +41,7 @@
 </script>
 
 <script lang="ts">
+	import { longest } from '#lib/longest.js';
 	import { m } from '#lib/paraglide/messages.js';
 	import SheetFrame from '#lib/SheetFrame.svelte';
 	import { useKamosu } from '#lib/kamosu.js';
@@ -98,6 +99,7 @@
 			<input
 				type="search"
 				bind:value={typed}
+				maxlength={longest('search_recipes', 'query')}
 				placeholder={m.component_pick_search()}
 				data-sheet-focus
 				class="min-h-12 w-full rounded-sm border border-rule bg-card px-3 text-body"
