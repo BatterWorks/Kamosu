@@ -3,7 +3,7 @@
 //! ADR 0058).
 
 use super::shopping_list::{
-    add_to_choosing, answer_of_send, follow_written_yield, keep_answer_of_send, read_stored,
+    SentOfOne, add_to_choosing, answer_of_send, follow_written_yield, keep_send, read_stored,
     shopping_list, shopping_moment, stored_against, stored_yield, yield_now,
 };
 use super::*;
@@ -491,6 +491,7 @@ impl Core {
                 moment
             };
             let mut sent = Vec::with_capacity(sending.len());
+            let mut of_each = Vec::with_capacity(sending.len());
             for each in &sending {
                 let added = add_to_choosing(
                     conn,
@@ -523,6 +524,12 @@ impl Core {
                     )
                     .map_err(|e| OpError::internal(format!("cannot mark a meal sent: {e}")))?;
                 }
+                of_each.push(SentOfOne {
+                    branch_id: each.branch_id.clone(),
+                    factor: each.factor,
+                    written_yield: each.written_yield.clone(),
+                    put_it_on: !added.was_on_list,
+                });
                 sent.push(json!({
                     "branch_id": each.branch_id,
                     "title": each.title,
@@ -539,11 +546,12 @@ impl Core {
             if let Some(id) = send_id
                 && !sent.is_empty()
             {
-                keep_answer_of_send(
+                keep_send(
                     conn,
                     person_id,
                     id,
                     &json!({ "sent": sent, "already_sent": already_sent, "skipped": skipped }),
+                    &of_each,
                 )?;
             }
             transaction
@@ -1149,7 +1157,7 @@ fn is_minted_meal_id(id: &str) -> bool {
 }
 
 /// Whether a send's id is one a phone may mint, as a Planned Meal's is.
-fn is_minted_send_id(id: &str) -> bool {
+pub(crate) fn is_minted_send_id(id: &str) -> bool {
     id.strip_prefix("ss_").is_some_and(is_sixteen_hex)
 }
 

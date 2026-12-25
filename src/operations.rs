@@ -3196,12 +3196,25 @@ pub fn empty_shopping_list(
 }
 
 /// The sends of the plan a late write was pressed before (#975).
-fn before_sends(input: &Value) -> Vec<&str> {
-    input
+fn beside_sends(input: &Value) -> Result<crate::core::BesideSends<'_>, OpError> {
+    let before_sends: Vec<&str> = input
         .get("before_sends")
         .and_then(Value::as_array)
         .map(|ids| ids.iter().filter_map(Value::as_str).collect())
-        .unwrap_or_default()
+        .unwrap_or_default();
+    // A name no send can have would add nothing and say nothing.
+    if !before_sends
+        .iter()
+        .all(|id| crate::core::is_minted_send_id(id))
+    {
+        return Err(OpError::bad_request(
+            "each of before_sends must be ss_ followed by sixteen lower-case hex digits",
+        ));
+    }
+    Ok(crate::core::BesideSends {
+        before_sends,
+        listed_before: input.get("listed_before").and_then(Value::as_bool),
+    })
 }
 
 pub fn add_to_shopping_list(
@@ -3218,7 +3231,7 @@ pub fn add_to_shopping_list(
         &caller.person_id,
         branch_id,
         input.get("shopping_yield"),
-        &before_sends(&input),
+        &beside_sends(&input)?,
         written_at(&input),
     )
 }
@@ -3250,7 +3263,7 @@ pub fn set_shopping_yield(
         &caller.person_id,
         branch_id,
         input.get("shopping_yield"),
-        &before_sends(&input),
+        &beside_sends(&input)?,
         written_at(&input),
     )
 }

@@ -467,7 +467,8 @@ export class Outbox implements Keeping {
 	async #writeOne(operation: OperationName, given: Input): Promise<unknown> {
 		const input = { ...given };
 		// Named here, always, so that the write means the same thing whether it
-		// is sent now or in an hour, and sending it twice is sending it once.
+		// is sent now or in an hour, and sending it twice is sending it once. A
+		// send of the plan comes named already, by the screen that notes it (#975).
 		if (operation === 'start_attempt' && input.attempt_id === undefined) {
 			input.attempt_id = `at_${this.#world.mint()}`;
 		}
@@ -767,9 +768,8 @@ export class Outbox implements Keeping {
 			case 'add_to_shopping_list': {
 				const chosen = state.chosen.find((entry) => entry.branch_id === branchId);
 				if (chosen) {
-					// One pressed before a send puts on only a recipe that was off,
-					// and Kamosu knows whether it was (#975).
-					if (!input.before_sends) chosen.shopping_yield = wanted;
+					// Only Kamosu knows whether this was off before a send (#975).
+					if (input.listed_before !== false) chosen.shopping_yield = wanted;
 					break;
 				}
 				const basis = await this.#basis(branchId!);

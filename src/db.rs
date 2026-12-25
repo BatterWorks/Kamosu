@@ -2823,7 +2823,8 @@ pub const MIGRATIONS: &[Migration] = &[
         -- again, and is answered with what it added the first time. An amount
         -- it chose before that send and writes after it names the send, so
         -- that what it added is added to the amount. `answer` is the send's
-        -- own `sent`, `already_sent` and `skipped`, as JSON. Kept 90 days.
+        -- own `sent`, `already_sent` and `skipped`, as JSON, for the asking
+        -- again. Kept 90 days.
         CREATE TABLE shopping_sends (
             person_id TEXT NOT NULL REFERENCES people(id) ON DELETE CASCADE,
             send_id   TEXT NOT NULL,
@@ -2831,6 +2832,22 @@ pub const MIGRATIONS: &[Migration] = &[
             kept_at   TEXT NOT NULL,
             PRIMARY KEY (person_id, send_id)
         );
+        -- What it added of each recipe, for the late amounts: a Yield and the
+        -- written Yield it is said against, both carried into the recipe's
+        -- terms when those change, as a Shopping List choice's are (#843).
+        CREATE TABLE shopping_sent (
+            person_id     TEXT NOT NULL,
+            send_id       TEXT NOT NULL,
+            branch_id     TEXT NOT NULL,
+            added_yield   TEXT NOT NULL,
+            yield_against TEXT,
+            -- Whether the list did not hold the recipe before it.
+            put_it_on     INTEGER NOT NULL,
+            PRIMARY KEY (person_id, send_id, branch_id),
+            FOREIGN KEY (person_id, send_id)
+                REFERENCES shopping_sends(person_id, send_id) ON DELETE CASCADE
+        );
+        CREATE INDEX shopping_sent_by_branch ON shopping_sent(branch_id);
         "#,
         ..Migration::SQL_ONLY
     },

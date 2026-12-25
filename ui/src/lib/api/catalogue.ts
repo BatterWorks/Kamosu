@@ -5801,6 +5801,7 @@ export type ShoppingBasisOutput = {
 export type AddToShoppingListInput = {
 	before_sends?: string[];
 	branch_id: string;
+	listed_before?: boolean;
 	sent_at?: string;
 	shopping_yield?: {
 		amount: string;
@@ -5894,6 +5895,7 @@ export type RemoveFromShoppingListOutput = {
 export type SetShoppingYieldInput = {
 	before_sends?: string[];
 	branch_id: string;
+	listed_before?: boolean;
 	sent_at?: string;
 	shopping_yield?: {
 		amount: string;
@@ -37466,7 +37468,7 @@ export const CATALOGUE = [
 			"additionalProperties": false,
 			"properties": {
 				"before_sends": {
-					"description": "For a phone that writes this after sending its Meal Plan, though it was chosen before: the send_id of each such send whose answer it does not have. This then lands as though made before them. What they added to this recipe is added to the Yield given. Where the list held the recipe before them, add_to_shopping_list leaves it as it is; where one of them put it on the list, set_shopping_yield does. A send Kamosu does not know added nothing. Absent, the Yield given is the one the list holds.",
+					"description": "For a phone that writes this after sending its Meal Plan, though it was chosen before (#975): the send_id of each such send whose answer the phone does not have. What those sends added of this recipe is added to the Yield given. A send Kamosu does not know added nothing. Absent, the list holds the Yield given.",
 					"items": {
 						"type": "string"
 					},
@@ -37474,6 +37476,10 @@ export const CATALOGUE = [
 				},
 				"branch_id": {
 					"type": "string"
+				},
+				"listed_before": {
+					"description": "For a phone that cannot tell whether a send it lost the answer to put this recipe on the list (#975). True makes the change only where the list held the recipe before the sends in before_sends, false only where it did not. Otherwise nothing changes, and the answer is the list as it stands. Absent, the change is made either way.",
+					"type": "boolean"
 				},
 				"sent_at": {
 					"description": "The sender's own clock at the moment it sent this, for a write it held with no network (#537), in the form written_at takes. Kamosu moves written_at, started_at and a held start's finished_at by the difference between this and its own clock, so a phone and a server whose clocks disagree still compare one write with another on one clock. Absent means the two clocks agree.",
@@ -37927,7 +37933,7 @@ export const CATALOGUE = [
 			"additionalProperties": false,
 			"properties": {
 				"before_sends": {
-					"description": "For a phone that writes this after sending its Meal Plan, though it was chosen before: the send_id of each such send whose answer it does not have. This then lands as though made before them. What they added to this recipe is added to the Yield given. Where the list held the recipe before them, add_to_shopping_list leaves it as it is; where one of them put it on the list, set_shopping_yield does. A send Kamosu does not know added nothing. Absent, the Yield given is the one the list holds.",
+					"description": "For a phone that writes this after sending its Meal Plan, though it was chosen before (#975): the send_id of each such send whose answer the phone does not have. What those sends added of this recipe is added to the Yield given. A send Kamosu does not know added nothing. Absent, the list holds the Yield given.",
 					"items": {
 						"type": "string"
 					},
@@ -37935,6 +37941,10 @@ export const CATALOGUE = [
 				},
 				"branch_id": {
 					"type": "string"
+				},
+				"listed_before": {
+					"description": "For a phone that cannot tell whether a send it lost the answer to put this recipe on the list (#975). True makes the change only where the list held the recipe before the sends in before_sends, false only where it did not. Otherwise nothing changes, and the answer is the list as it stands. Absent, the change is made either way.",
+					"type": "boolean"
 				},
 				"sent_at": {
 					"description": "The sender's own clock at the moment it sent this, for a write it held with no network (#537), in the form written_at takes. Kamosu moves written_at, started_at and a held start's finished_at by the difference between this and its own clock, so a phone and a server whose clocks disagree still compare one write with another on one clock. Absent means the two clocks agree.",

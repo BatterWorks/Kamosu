@@ -81,29 +81,28 @@ function phone(on: number | undefined) {
 		if (id) sends.set(id, { was_on_list, answer });
 		return answer;
 	};
-	/** What the sends a write names added, and whether one put the recipe on. */
-	const named = (ids: unknown) => {
-		const those = ((ids ?? []) as string[]).flatMap((id) => sends.get(id) ?? []);
+	/** What the sends a write names added, and whether it may be made beside them. */
+	const named = ({ before_sends, listed_before }: Record<string, unknown>) => {
+		const those = ((before_sends ?? []) as string[]).flatMap((id) => sends.get(id) ?? []);
 		return {
-			those,
 			servings: those.reduce((sum, each) => sum + 4 * each.answer.sent[0].added_factor, 0),
-			putItOn: those.some((each) => !each.was_on_list),
+			allowed:
+				listed_before === undefined ||
+				listed_before === (on !== undefined && those.every((each) => each.was_on_list)),
 		};
 	};
 	const amount = (input: Record<string, unknown>) =>
 		Number((input.shopping_yield as Wanted)?.amount ?? 4);
 	const kamosuDoes = (operation: OperationName, input: Record<string, unknown>): unknown => {
-		const sent = named(input.before_sends);
+		const sent = named(input);
 		switch (operation) {
 			case 'get_shopping_list':
 				return list();
 			case 'set_shopping_yield':
-				if (on !== undefined && !sent.putItOn) on = amount(input) + sent.servings;
+				if (on !== undefined && sent.allowed) on = amount(input) + sent.servings;
 				return list();
 			case 'add_to_shopping_list':
-				if (input.before_sends && on !== undefined && !sent.putItOn) return list();
-				on = amount(input) + sent.servings;
-				for (const each of sent.those) each.was_on_list = true;
+				if (sent.allowed) on = amount(input) + sent.servings;
 				return list();
 			case 'remove_from_shopping_list':
 				on = undefined;
@@ -183,7 +182,7 @@ function phone(on: number | undefined) {
 		reopen: () => (outbox = open()),
 		planAnother: () => (planned += 1),
 		sendThePlan: () => {
-			const send_id = `ss_${recipes}_${(minted += 1)}`;
+			const send_id = `ss_${(recipes * 1000 + (minted += 1)).toString(16).padStart(16, '0')}`;
 			return noteSend(kamosu.sendToShoppingList({ days: ['2026-12-26'], send_id }), send_id);
 		},
 		takeOff: () => noteTakenOff([branch_id], kamosu.removeFromShoppingList({ branch_id })),
@@ -191,11 +190,11 @@ function phone(on: number | undefined) {
 		choose: (amount: number) => {
 			const place = nextInOrder();
 			return () =>
-				setUnlessNewer(branch_id, place, servings(amount), (shopping_yield, before_sends) =>
+				setUnlessNewer(branch_id, place, servings(amount), (shopping_yield, beside) =>
 					kamosu.setShoppingYield({
 						branch_id,
 						shopping_yield,
-						...(before_sends ? { before_sends } : {}),
+						...beside,
 					}),
 				);
 		},
@@ -206,11 +205,11 @@ function phone(on: number | undefined) {
 			const pressed = putOnTheList(branch_id, servings(amount), {
 				openedAt: nextInOrder(),
 				onIt: () => listRead,
-				write: (shopping_yield, before_sends) =>
+				write: (shopping_yield, beside) =>
 					kamosu.addToShoppingList({
 						branch_id,
 						...(shopping_yield ? { shopping_yield } : {}),
-						...(before_sends ? { before_sends } : {}),
+						...beside,
 					}),
 			});
 			return async (says: boolean) => {
@@ -344,6 +343,58 @@ describe('a recipe the list holds only for a send whose answer was lost (#975)',
 	});
 });
 
+describe('presses beside more than one send (#975)', () => {
+	it('counts an add beside a send that was answered and one that was not', async () => {
+		const at = phone(undefined);
+		await at.read();
+		const theListIsRead = at.pressTheButton(8);
+		await at.sendThePlan();
+		at.planAnother();
+		at.goOffline();
+		await at.sendThePlan();
+		expect((await theListIsRead(false)).kind).toBe('added');
+		await at.reconnect();
+		expect(at.holds()).toBe(16);
+	});
+
+	it('leaves the newer of two adds made before a send', async () => {
+		const at = phone(undefined);
+		await at.read();
+		const theListIsRead = at.pressTheButton(4);
+		const theListIsReadAgain = at.pressTheButton(8);
+		at.goOffline();
+		await at.sendThePlan();
+		await theListIsRead(false);
+		await theListIsReadAgain(false);
+		await at.reconnect();
+		expect(at.holds()).toBe(12);
+	});
+
+	it('takes an amount chosen after the button, the list read once the send had landed', async () => {
+		const at = phone(undefined);
+		await at.read();
+		const theListIsRead = at.pressTheButton(8);
+		const twelveIsRead = at.choose(12);
+		at.loseTheAnswerTo('send_to_shopping_list');
+		await at.sendThePlan();
+		await theListIsRead(true);
+		await twelveIsRead();
+		await at.reconnect();
+		expect(at.holds()).toBe(16);
+	});
+
+	it('leaves a held send’s meal when the button is pressed after it', async () => {
+		const at = phone(undefined);
+		await at.read();
+		at.goOffline();
+		await at.sendThePlan();
+		// The phone's list does not hold it yet, so its button adds it.
+		await at.pressTheButton(8)(false);
+		await at.reconnect();
+		expect(at.holds()).toBe(4);
+	});
+});
+
 describe('a recipe the list held before the send (#975)', () => {
 	it('keeps its amount when its button was pressed before the send', async () => {
 		const at = phone(8);
@@ -351,7 +402,7 @@ describe('a recipe the list held before the send (#975)', () => {
 		const theListIsRead = at.pressTheButton(4);
 		at.goOffline();
 		await at.sendThePlan();
-		await theListIsRead(true);
+		expect((await theListIsRead(true)).kind).toBe('already on it');
 		expect((await at.read()).chosen[0].shopping_yield).toEqual(servings(8));
 		await at.reconnect();
 		await vi.waitFor(() => expect(at.holds()).toBe(12));

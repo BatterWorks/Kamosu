@@ -93,6 +93,7 @@ pub(crate) use keeping_photographs::photograph_seen_by;
 use keeping_photographs::*;
 use kitchens::*;
 pub use meal_plan::Place;
+pub(crate) use meal_plan::is_minted_send_id;
 use meal_plan::{Whose, repoint_planned_meals};
 pub use originals::*;
 use read_marks::*;
@@ -108,9 +109,9 @@ pub(crate) use shared::*;
 pub use sharing::*;
 pub use sheets::*;
 use shelves::*;
-pub use shopping_list::Holds;
 #[cfg(test)]
 pub(crate) use shopping_list::yield_of;
+pub use shopping_list::{BesideSends, Holds};
 pub use tags::LONGEST_TAG_NAME;
 use tags::*;
 use translation::*;

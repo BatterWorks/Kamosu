@@ -5013,6 +5013,7 @@ pub static OPERATIONS: LazyLock<Vec<Operation>> = LazyLock::new(|| {
                     // a deliberate reset were the same request.
                     "shopping_yield": wanted_yield_schema(),
                     "before_sends": before_sends_schema(),
+                    "listed_before": listed_before_schema(),
                     "written_at": written_at_schema(),
                 },
                 "required": ["branch_id"],
@@ -5069,6 +5070,7 @@ pub static OPERATIONS: LazyLock<Vec<Operation>> = LazyLock::new(|| {
                     // same reason (#85).
                     "shopping_yield": wanted_yield_schema(),
                     "before_sends": before_sends_schema(),
+                    "listed_before": listed_before_schema(),
                     "written_at": written_at_schema(),
                 },
                 "required": ["branch_id"],
@@ -9522,7 +9524,15 @@ fn before_sends_schema() -> Value {
     json!({
         "type": "array",
         "items": { "type": "string" },
-        "description": "For a phone that writes this after sending its Meal Plan, though it was chosen before: the send_id of each such send whose answer it does not have. This then lands as though made before them. What they added to this recipe is added to the Yield given. Where the list held the recipe before them, add_to_shopping_list leaves it as it is; where one of them put it on the list, set_shopping_yield does. A send Kamosu does not know added nothing. Absent, the Yield given is the one the list holds.",
+        "description": "For a phone that writes this after sending its Meal Plan, though it was chosen before (#975): the send_id of each such send whose answer the phone does not have. What those sends added of this recipe is added to the Yield given. A send Kamosu does not know added nothing. Absent, the list holds the Yield given.",
+    })
+}
+
+/// **What the list must have held for a late write to be made** (#975).
+fn listed_before_schema() -> Value {
+    json!({
+        "type": "boolean",
+        "description": "For a phone that cannot tell whether a send it lost the answer to put this recipe on the list (#975). True makes the change only where the list held the recipe before the sends in before_sends, false only where it did not. Otherwise nothing changes, and the answer is the list as it stands. Absent, the change is made either way.",
     })
 }
 
