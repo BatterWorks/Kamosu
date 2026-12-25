@@ -400,6 +400,13 @@ export function createWorker(world: WorkerWorld) {
 	let listAnsweredAt = 0;
 
 	/**
+	 * The place of the last such list a read told the pages of. With no storage left
+	 * the copy keeps its mark, and told each time it is read, a page would read it
+	 * for ever (#986).
+	 */
+	let listToldAt = 0;
+
+	/**
 	 * Keep the Shopping List a write answered in place of the copy a read left
 	 * (#987). Asked, as far as a read is concerned, as the write was saved: a read
 	 * asked before then may not hold it, and does not take its place. Where
@@ -501,8 +508,9 @@ export function createWorker(world: WorkerWorld) {
 			const envelope = parse(body);
 			if (envelope?.ok) {
 				await inTurn(key, () => keepUnlessLater(body, asked));
-				if (before !== undefined && (before !== body || kept?.headers.has(WRITTEN_HEADER)))
-					announce(operation);
+				const untold = kept?.headers.has(WRITTEN_HEADER) && placeOf(kept) > listToldAt;
+				if (untold) listToldAt = placeOf(kept);
+				if (before !== undefined && (before !== body || untold)) announce(operation);
 			} else if (namesNobody(envelope)) {
 				await refused();
 			}

@@ -495,6 +495,17 @@ describe('a change to the Shopping List (#987)', () => {
 		await expect(call('get_shopping_list')).rejects.toThrow();
 	});
 
+	it('is told of once, though the phone has no storage left to keep it read (#986)', async () => {
+		const { call, announced, phone } = shopping();
+		await call('get_shopping_list');
+		await call('set_shopping_yield', { branch_id: 'b_1' });
+		phone.refuses = () => true;
+		// Told, the page reads again, and must not be told by that.
+		await call('get_shopping_list');
+		await call('get_shopping_list');
+		expect(announced).toEqual(['get_shopping_list']);
+	});
+
 	it('answers a read asked before it whose connection went', async () => {
 		let fail: () => void = () => {};
 		let slow = false;
