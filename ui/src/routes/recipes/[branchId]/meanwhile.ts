@@ -11,7 +11,7 @@
 import { m } from '#lib/paraglide/messages.js';
 import type { ChangedSinceOutput } from '#lib/api/catalogue.js';
 import { timeText } from '#lib/duration.js';
-import { fieldText, inOrder, numbering, type ListName } from './divergence';
+import { alike, fieldText, inOrder, numbering, type ListName } from './divergence';
 
 type Content = ChangedSinceOutput['mine']['content'];
 
@@ -58,9 +58,6 @@ const sourceText = (from: Content['source']): string | null =>
 const photoText = (was: unknown, now: unknown) =>
 	!was ? m.meanwhile_photo_added() : !now ? m.meanwhile_photo_out() : m.meanwhile_photo_changed();
 
-/** Two lines alike: their kind and their words, but for the space the screen trims. */
-const alike = (a: { kind: string; text: string }, b: { kind: string; text: string }) =>
-	a.kind === b.kind && a.text.trim() === b.text.trim();
 const trimmed = (text: string | null) => text?.trim() ?? null;
 
 /** One list's changes, in the order the recipe now reads. */

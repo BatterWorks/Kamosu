@@ -195,6 +195,7 @@
 	import MarkedRow from './MarkedRow.svelte';
 	import StepWords from '#lib/StepWords.svelte';
 	import Correcting from './Correcting.svelte';
+	import ComponentPicker from './ComponentPicker.svelte';
 	import Writing from './Writing.svelte';
 	import { aSheetIsOpen } from '#lib/SheetFrame.svelte';
 	import { stillOnThePage } from './still-here';
@@ -209,6 +210,7 @@
 	import MetaStrip from './MetaStrip.svelte';
 	import ComponentLine from './ComponentLine.svelte';
 	import Unfolded from './Unfolded.svelte';
+	import Refusal from '#lib/Refusal.svelte';
 	import Annexe from './Annexe.svelte';
 	import HowMuchRow from './HowMuchRow.svelte';
 	import Cooked from './Cooked.svelte';
@@ -242,7 +244,7 @@
 	import { sheet } from './sheet.svelte';
 	import { onThePhone } from './on-the-phone.svelte';
 	import { unfolding } from './unfolding.svelte';
-	import { corrections, type Slot } from './corrections.svelte';
+	import { corrections, type OpenCorrector, type Slot } from './corrections.svelte';
 	import { marking } from './marking.svelte';
 	import { myPictures } from './my-pictures.svelte';
 	import { languageFamily } from './language-family';
@@ -333,27 +335,22 @@
 		read: (on) => compareWithYours(on.mine.branch_id, on.theirs.branch_id),
 		lay: (newer) => {
 			divergence = newer;
-			// Both are keyed by a line's index, as below.
-			fixes.forget();
+			// It carries every correction made here since. An open corrector
+			// goes with its line (#960).
+			fixes.dropOverlay();
 			unfold.closeAll();
-			// The rest of the page still holds the Version before, which a
-			// Reading corrected here is counted against.
+			// The rest of the page still holds the Version before.
 			reread += 1;
 		},
 		otherKitchen: () => otherKitchen,
-		// The list is rebuilt from a different set of rows, so nothing keyed by
-		// a line's index or path may stay open.
-		onToggled: () => {
-			fixes.close();
-			unfold.closeAll();
-		},
+		onToggled: () => unfold.closeAll(),
 		// Your recipe has moved, so what shows it is read again (#928). A save
 		// that answers after the page went to another recipe reads that one
 		// again only where it is yours, or is compared with yours (#930).
 		onSaved: (onto, stillHere) => {
 			if (onto !== branchId && onto !== yoursId) return;
-			// A new Version can move a line's index, and corrections are keyed
-			// by index. Another version's own lines have not moved.
+			// What was corrected here is in the Version read next. Another
+			// version's own corrections are not in yours.
 			if (stillHere || onto === branchId) fixes.forget();
 			reread += 1;
 		},
@@ -543,7 +540,7 @@
 		if (landedOn !== branchId && mayLeave) return goto(`/recipes/${landedOn}`);
 		// This recipe has not changed, only the versions beside it. Read now, it
 		// may be compared with the new one, which draws every line afresh and
-		// loses what is typed in an open corrector.
+		// takes the caret out of an open corrector.
 		if (landedOn !== branchId && pageHere()) readOnceCorrected();
 		else readAgain();
 	}
@@ -652,10 +649,8 @@
 			else void goOrReadAgain(landed.branch_id, stillHere);
 			return;
 		}
-		// A save moves the head Version, and corrections are keyed by a line's
-		// index into the list that just changed underneath them. A corrector
-		// opened since the save closes too (#946): left open, it could write its
-		// Reading onto the line that took that place.
+		// What was corrected here is in the Version read next. A corrector
+		// opened since the save closes too (#946).
 		fixes.forget();
 		if (copiedAwayFrom === branchId) copiedAwayFrom = undefined;
 		// A save on a recipe the cook cannot change that answers the Version
@@ -827,10 +822,9 @@
 				// browser's Back button lands here too, and a writing screen
 				// left open would save A's words as a Version of B.
 				closeWriting();
-				// A correction is laid over a line by its index, and the same
-				// index on this recipe is another ingredient. A corrector left
-				// open holds the last recipe's Reading, and would write it onto
-				// this one's line (#559).
+				// A correction is laid over a line by its words, and this recipe
+				// may hold the same ones. A corrector left open holds the last
+				// recipe's Reading, and would send it to this one (#559).
 				fixes.forget();
 				// The comparison was the last version's. Walking along the strip
 				// to your own must not carry its marks, or anything taken from
@@ -985,6 +979,7 @@
 				more = false;
 				renaming = false;
 				sayingLanguage = false;
+				if (fixes.open) fixes.open.picking = false;
 			}
 		})();
 		return () => {
@@ -1103,9 +1098,12 @@
 	// ---- correcting a Reading --------------------------------------------
 
 	const fixes = corrections({
+		// The comparison is read after the recipe, and its lines are the ones on
+		// screen, so it is their Version and not the newest read (#960).
+		versionId: () => here?.head_version_id ?? recipe?.head_version_id,
+		lines: () => content?.ingredients ?? [],
 		readings: () => readings,
 		measured: () => measured,
-		written: (index) => content?.ingredients?.[index]?.text ?? '',
 	});
 
 	/**
@@ -1125,11 +1123,16 @@
 	 */
 	const correctable = $derived(readHere);
 
-	function corrected(index: number, reading: Slot, measuredLine: string | null) {
+	function corrected(box: OpenCorrector, reading: Slot, measuredLine: string | null) {
+		if (!pageHere()) return;
 		// On a page read at a named amount the answer's line was worded at the
 		// cooking's amount instead, so none is laid over until the page is read
 		// again at its own — rather than a figure for the wrong amount (#109).
-		fixes.lay(index, reading, named === undefined ? measuredLine : null);
+		//
+		// Cancelling closes the corrector, but a request already in flight still
+		// lands, and then nothing is laid: somebody had backed out of it.
+		const index = fixes.lay(box, reading, named === undefined ? measuredLine : null);
+		if (index === null) return;
 
 		// **A correction on a line that is, or was, a Component re-reads the
 		// recipe** (#87). Everything else a correction changes is laid over the
@@ -1505,6 +1508,7 @@
 			{#snippet ingredientLine(text: string, at: number)}
 				{@const readable = correctable && at >= 0}
 				{@const component = unfold.at([], at)}
+				{@const box = fixes.openOn(at)}
 				<li class="flex gap-3 border-b border-rule py-3">
 					<!--
 					Matcha rather than indigo where the line names a recipe (#50). The
@@ -1526,7 +1530,7 @@
 								type="button"
 								class={['block w-full text-left', !component && 'tap-tall']}
 								aria-expanded={fixes.correcting === at}
-								onclick={() => fixes.toggle(at)}
+								onclick={() => fixes.toggle(at, component?.title)}
 							>
 								{@render written(text, at, Boolean(component))}
 							</button>
@@ -1540,15 +1544,12 @@
 								toggle={() => unfold.toggle(component.path)}
 							/>
 						{/if}
-						{#if readable && fixes.correcting === at}
+						{#if readable && box}
 							<Correcting
 								{branchId}
-								versionId={recipe?.head_version_id}
-								lineIndex={at}
-								line={text}
+								{box}
 								reading={fixes.readingAt(at)}
-								componentTitle={component?.title}
-								onDone={(next, converted) => corrected(at, next, converted)}
+								onDone={corrected}
 								onCancel={fixes.close}
 							/>
 						{/if}
@@ -1718,19 +1719,17 @@
 												onToggle={() => divergent.toggle(key)}
 												onCarry={(what) => divergent.carry(key, what)}
 												onFixReading={correctable && own
-													? () => fixes.toggle(own.index)
+													? () => fixes.toggle(own.index, marked?.title)
 													: undefined}
 											/>
-											{#if correctable && own && fixes.correcting === own.index}
+											{@const box = own ? fixes.openOn(own.index) : undefined}
+											{#if correctable && own && box}
 												<li class="border-b border-rule pb-3 pl-3">
 													<Correcting
 														{branchId}
-														versionId={recipe?.head_version_id}
-														lineIndex={own.index}
-														line={own.text}
+														{box}
 														reading={fixes.readingAt(own.index)}
-														componentTitle={marked?.title}
-														onDone={(next, converted) => corrected(own.index, next, converted)}
+														onDone={corrected}
 														onCancel={fixes.close}
 													/>
 												</li>
@@ -1749,6 +1748,23 @@
 									{/each}
 								{/if}
 							</ul>
+							<!-- Apart from the corrector it is chosen for, which is drawn
+						     afresh where its line moves (#960). -->
+							{#if correctable && fixes.open?.picking}
+								{@const box = fixes.open}
+								<ComponentPicker
+									line={box.line.text}
+									onChoose={(chosen) => box.name(chosen)}
+									onCancel={() => (box.picking = false)}
+								/>
+							{/if}
+							<!-- Its line changed while the save was on its way, and took the
+						     box with it (#960). -->
+							{#if fixes.refusedUnseen}
+								<p class="mt-2 text-read text-support" role="alert">
+									<Refusal words={fixes.refusedUnseen} />
+								</p>
+							{/if}
 
 							<!--
 			THE NUTRITION FIGURE CLOSES THE LIST (#84). This was chosen on

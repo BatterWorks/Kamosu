@@ -8,6 +8,7 @@
  * answer that comes once what asked for it is gone closes nothing opened since
  * and takes the cook nowhere, on the same recipe too (#946). Nor can a word be
  * written on the edit screen that its own save, on its way, would lose (#959).
+ * And a line being corrected stays that line when the recipe is read again (#960).
  */
 
 import { describe, expect, it, vi } from 'vitest';
@@ -945,7 +946,7 @@ describe('an answer that comes once what asked for it is gone (#946)', () => {
 	});
 
 	it.each([
-		// Its lines may have moved, and it would correct whichever took its place.
+		// The save is the cook's own, and what it changed is read afresh.
 		['closes', 'on the recipe', { ...PROMOTED, foods_created: [] }, false],
 		['keeps', 'on a Copy', COPY, true],
 	])('%s a corrector opened since when the save lands %s', async (_, __, landed, stays) => {
@@ -1406,6 +1407,301 @@ describe('the edit screen while its own save is on its way (#959)', () => {
 		expect(await screen.findByRole('alert')).toBeInTheDocument();
 		expect(title).toHaveValue('Miso Soup with clams');
 		expect(await write(title, 'Miso Soup with mussels')).toBe(true);
+	});
+});
+
+describe('a line being corrected when the recipe is read again (#960)', () => {
+	/** The first recipe as it reads at a Version, each line with what Kamosu read of it. */
+	const at = (
+		version_id: string,
+		lines: string[],
+		readings: GetRecipeOutput['versions'][number]['readings'] = lines.map(() => null),
+	): GetRecipeOutput => {
+		const [head] = FIRST_RECIPE.versions;
+		const ingredients = lines.map((text) => ({ kind: 'ingredient' as const, text }));
+		return {
+			...FIRST_RECIPE,
+			head_version_id: version_id,
+			versions: [
+				{
+					...head!,
+					version_id,
+					content: { ...head!.content, ingredients },
+					readings,
+					measured: { ...head!.measured, ingredients: lines.map(() => null) },
+				},
+			],
+		};
+	};
+
+	/** The page on the first recipe with these lines, which another device can change. */
+	async function reading(lines: string[], over: Answers = {}) {
+		let now = at('v_1', lines);
+		const page = await onTheFirst({
+			get_recipe: ({ wanted_yield }) => ({
+				...now,
+				versions: now.versions.map((version) => ({ ...version, scaled_to: wanted_yield ?? null })),
+			}),
+			...over,
+		});
+		return {
+			...page,
+			/** The recipe is saved elsewhere, and the phone, which kept it, hears so. */
+			async becomes(version_id: string, changed: string[]) {
+				now = at(version_id, changed);
+				const before = readsOf(page);
+				refreshed.set('get_recipe', (refreshed.get('get_recipe') ?? 0) + 1);
+				await vi.waitFor(() => expect(readsOf(page)).toBeGreaterThan(before));
+				await settle();
+			},
+			/** The recipe is saved elsewhere, and nothing says so yet. */
+			savedElsewhere: (version_id: string, changed: string[]) => (now = at(version_id, changed)),
+		};
+	}
+
+	const amountBox = () => screen.queryByLabelText<HTMLInputElement>(m.reading_amount());
+	/** The ingredient lines the page draws, in order, each with all that stands under it. */
+	const rows = () =>
+		[...document.querySelectorAll('.ingredient-marker')].map((marker) => marker.closest('li')!);
+	/** Which row the box stands in, counted from the top. */
+	const boxStandsIn = () => rows().findIndex((row) => row.contains(amountBox()));
+
+	/** Tap the line at this place in the list and type an amount. */
+	async function correct(place: number, amount = '250') {
+		await fireEvent.click(within(rows()[place]!).getAllByRole('button')[0]!);
+		await fireEvent.input(await screen.findByLabelText(m.reading_amount()), {
+			target: { value: amount },
+		});
+	}
+	const answered = (line_index: number, amount = '250') => ({
+		line_index,
+		reading: { amount, unit: 'g', target: 'miso', lineage_id: null },
+		measured: null,
+	});
+	const corrections = (page: Awaited<ReturnType<typeof onTheFirst>>) =>
+		page.sent().map(({ operation, input }) => {
+			const { version_id, line_index, amount } = input as Record<string, unknown>;
+			return { operation, version_id, line_index, amount };
+		});
+	const SENT = { operation: 'set_reading', version_id: 'v_1', line_index: 0, amount: '250' };
+
+	it('follows its line, keeps what was typed, and is sent for that line', async () => {
+		const page = await reading(['200 g miso'], { set_reading: answered(1) });
+		await correct(0);
+		await page.becomes('v_2', ['1 l dashi', '200 g miso']);
+
+		expect(boxStandsIn()).toBe(1);
+		expect(amountBox()).toHaveValue('250');
+		await press(m.reading_save());
+		expect(corrections(page)).toEqual([SENT]);
+
+		// What it now reads stands under that line, and the box is closed.
+		await vi.waitFor(() => expect(amountBox()).toBeNull());
+		expect(rows()[0]).not.toHaveTextContent('250 g miso');
+		expect(rows()[1]).toHaveTextContent('250 g miso');
+	});
+
+	it('is still sent for the line it was opened on after the recipe changes twice', async () => {
+		const page = await reading(['200 g miso'], { set_reading: answered(2) });
+		await correct(0);
+		await page.becomes('v_2', ['1 l dashi', '200 g miso']);
+		await page.becomes('v_3', ['1 l dashi', '1 leek', '200 g miso']);
+		expect(boxStandsIn()).toBe(2);
+		await press(m.reading_save());
+		expect(corrections(page)).toEqual([SENT]);
+	});
+
+	it.each([
+		['changed', ['1 l dashi', '300 g miso']],
+		['gone', ['1 l dashi']],
+	])('closes where its line is %s, and has its words when the line is back', async (_, changed) => {
+		const page = await reading(['200 g miso'], { set_reading: answered(0) });
+		await correct(0);
+		await page.becomes('v_2', changed);
+		expect(amountBox()).toBeNull();
+		// As it is once an older copy the phone kept has been shown for a moment.
+		await page.becomes('v_1', ['200 g miso']);
+		expect(amountBox()).toHaveValue('250');
+		await press(m.reading_save());
+		expect(corrections(page)).toEqual([SENT]);
+	});
+
+	it('is over once saved, wherever its line is when the answer comes', async () => {
+		const saved = heldBack<Answered<'set_reading'>>();
+		const page = await reading(['200 g miso'], { set_reading: () => saved.answer });
+		await correct(0);
+		await press(m.reading_save());
+		await page.becomes('v_2', ['1 l dashi']);
+		saved.release(answered(0));
+		await settle();
+		await page.becomes('v_1', ['200 g miso']);
+		expect(amountBox()).toBeNull();
+	});
+
+	it('says a save was refused, though its line changed before the answer', async () => {
+		const saved = heldBack<Answered<'set_reading'>>();
+		const page = await reading(['200 g miso'], { set_reading: () => saved.answer });
+		await correct(0);
+		await press(m.reading_save());
+		await page.becomes('v_2', ['300 g miso']);
+		expect(amountBox()).toBeNull();
+		expect(screen.queryByRole('alert')).toBeNull();
+		saved.release({ refuse: 'bad_request' });
+		expect(await screen.findByRole('alert')).toHaveTextContent(m.reading_failed());
+	});
+
+	it('closes the recipe picker when the save it was opened during lands', async () => {
+		const saved = heldBack<Answered<'set_reading'>>();
+		await reading(['200 g miso'], {
+			set_reading: () => saved.answer,
+			search_recipes: { query: null, closest: false, recipes: [] },
+		});
+		await correct(0);
+		await press(m.reading_save());
+		await press(m.reading_is_recipe());
+		await screen.findByRole('dialog');
+		saved.release(answered(0));
+		await vi.waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+		expect(rows()[0]).toHaveTextContent('250 g miso');
+	});
+
+	it('follows its line when it was opened before what the page’s own save changed was read', async () => {
+		const read = heldBack<void>();
+		let saved = false;
+		const page = await onTheFirst({
+			get_recipe: async () => {
+				if (!saved) return at('v_1', ['200 g miso']);
+				await read.answer;
+				return at('v_2', ['1 l dashi', '200 g miso']);
+			},
+			save_recipe_version: () => {
+				saved = true;
+				return { ...PROMOTED, foods_created: [] };
+			},
+			set_reading: answered(1),
+		});
+		await inMore('Edit this recipe');
+		await saveTheEdit();
+		await screen.findByText('Saved.');
+		await correct(0);
+		read.release();
+		await screen.findByRole('button', { name: '1 l dashi' });
+		expect(boxStandsIn()).toBe(1);
+		await press(m.reading_save());
+		expect(corrections(page).at(-1)).toEqual(SENT);
+	});
+
+	it('tells two lines of the same words apart, as the Core does', async () => {
+		const page = await reading(['1 tsp salt', '200 g miso', '1 tsp salt']);
+		await correct(2);
+		await page.becomes('v_2', ['1 l dashi', '1 tsp salt', '1 tsp salt ', '200 g miso']);
+		expect(boxStandsIn()).toBe(2);
+		await page.becomes('v_3', ['1 l dashi', '1 tsp salt', '200 g miso']);
+		expect(amountBox()).toBeNull();
+	});
+
+	it('follows its line when the page is read at another amount', async () => {
+		const page = await reading(['200 g miso']);
+		await correct(0);
+		page.savedElsewhere('v_2', ['1 l dashi', '200 g miso']);
+		await press('Change amounts');
+		await fireEvent.click(await screen.findByRole('radio', { name: 'Double 8 servings' }));
+		await screen.findByRole('button', { name: '1 l dashi' });
+		expect(boxStandsIn()).toBe(1);
+		expect(amountBox()).toHaveValue('250');
+	});
+
+	it('lands on its line when the recipe changes while it is on its way', async () => {
+		const saved = heldBack<Answered<'set_reading'>>();
+		const page = await reading(['200 g miso'], { set_reading: () => saved.answer });
+		await correct(0);
+		await press(m.reading_save());
+		await page.becomes('v_2', ['1 l dashi', '200 g miso']);
+		// Still on its way, so not to be sent again.
+		expect(await press(m.reading_save())).toBe(false);
+
+		saved.release(answered(1));
+		await vi.waitFor(() => expect(amountBox()).toBeNull());
+		expect(rows()[0]).not.toHaveTextContent('250 g miso');
+		expect(rows()[1]).toHaveTextContent('250 g miso');
+		expect(corrections(page)).toEqual([SENT]);
+	});
+
+	it('says on its line that it could not be saved, wherever that is by then', async () => {
+		const saved = heldBack<Answered<'set_reading'>>();
+		const page = await reading(['200 g miso'], { set_reading: () => saved.answer });
+		await correct(0);
+		await press(m.reading_save());
+		await page.becomes('v_2', ['1 l dashi', '200 g miso']);
+		saved.release({ refuse: 'internal' });
+		expect(await within(rows()[1]!).findByRole('alert')).toBeInTheDocument();
+		expect(amountBox()).toHaveValue('250');
+	});
+
+	it('moves a correction already saved with its line, and drops it where that changed', async () => {
+		const page = await reading(['200 g miso', '1 leek'], { set_reading: answered(0) });
+		await correct(0);
+		await press(m.reading_save());
+		await vi.waitFor(() => expect(rows()[0]).toHaveTextContent('250 g miso'));
+
+		await page.becomes('v_2', ['1 l dashi', '200 g miso', '1 leek']);
+		expect(rows()[0]).not.toHaveTextContent('250 g miso');
+		expect(rows()[1]).toHaveTextContent('250 g miso');
+		expect(rows()[2]).not.toHaveTextContent('250 g miso');
+
+		await page.becomes('v_3', ['1 l dashi', '300 g miso', '1 leek']);
+		for (const row of rows()) expect(row).not.toHaveTextContent('250 g miso');
+		// Not even once the line reads as it did: what Kamosu now holds is what was read.
+		await page.becomes('v_2', ['1 l dashi', '200 g miso', '1 leek']);
+		for (const row of rows()) expect(row).not.toHaveTextContent('250 g miso');
+	});
+
+	it.each([
+		['the recipe could not be read', 'refused'],
+		['its line was out of the recipe', 'gone'],
+	])('does not open the recipe picker again after %s', async (_, how) => {
+		let refused = false;
+		const lines = ['200 g miso'];
+		let now = at('v_1', lines);
+		const page = await onTheFirst({
+			search_recipes: { query: null, closest: false, recipes: [] },
+			get_recipe: () => (refused ? { refuse: 'internal' } : now),
+		});
+		const again = async () => {
+			const before = readsOf(page);
+			refreshed.set('get_recipe', (refreshed.get('get_recipe') ?? 0) + 1);
+			await vi.waitFor(() => expect(readsOf(page)).toBeGreaterThan(before));
+			await settle();
+		};
+		await correct(0);
+		await press(m.reading_is_recipe());
+		await screen.findByRole('dialog');
+
+		if (how === 'refused') refused = true;
+		else now = at('v_2', ['1 l dashi']);
+		await again();
+		expect(screen.queryByRole('dialog')).toBeNull();
+		refused = false;
+		now = at('v_1', lines);
+		await again();
+		expect(amountBox()).toHaveValue('250');
+		expect(screen.queryByRole('dialog')).toBeNull();
+	});
+
+	it('leaves the recipe picker open, and names the recipe on the line it was opened for', async () => {
+		const page = await reading(['200 g miso'], {
+			search_recipes: { query: null, closest: false, recipes: [searchEntry('b_dashi', 'Dashi')] },
+			set_reading: answered(1),
+		});
+		await correct(0);
+		await press(m.reading_is_recipe());
+		const sheet = await screen.findByRole('dialog');
+		await page.becomes('v_2', ['1 l dashi', '200 g miso']);
+		expect(sheet).toBeInTheDocument();
+		await fireEvent.click(await within(sheet).findByRole('button', { name: 'Dashi' }));
+		expect(
+			within(rows()[1]!).getByText(m.reading_will_name({ title: 'Dashi' })),
+		).toBeInTheDocument();
 	});
 });
 

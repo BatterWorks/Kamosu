@@ -399,6 +399,10 @@ export interface Choice {
 	own: string | null;
 }
 
+/** Two lines alike: their kind and their words, but for the space around them. */
+export const alike = (a: { kind: string; text: string }, b: { kind: string; text: string }) =>
+	a.kind === b.kind && a.text.trim() === b.text.trim();
+
 /** The recipe a chosen line is a line of. */
 const sideOf = (what: Taken): Side => (what === 'write' ? 'theirs' : 'mine');
 

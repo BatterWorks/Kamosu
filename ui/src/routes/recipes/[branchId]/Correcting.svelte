@@ -56,58 +56,32 @@
 	import { demoRefusalOr } from '#lib/demo.svelte.js';
 	import { useKamosu } from '#lib/kamosu.js';
 	import { OperationError } from '#lib/api/client.js';
-	import type { GetRecipeOutput } from '#lib/api/catalogue.js';
-	import ComponentPicker, { type NamedRecipe } from './ComponentPicker.svelte';
-
-	/** One slot of the `readings` array: what Kamosu understood, or nothing. */
-	type Slot = GetRecipeOutput['versions'][number]['readings'][number];
+	import type { OpenCorrector, Slot } from './corrections.svelte';
 
 	interface Props {
 		branchId: string;
-		/**
-		 * The Version on screen, which `lineIndex` counts in. A save made
-		 * elsewhere since moves the correction with its line, or refuses it
-		 * where the line changed (#849). Unknown, the line counts in the newest.
-		 */
-		versionId: string | undefined;
-		/** Which Ingredient Line this is, counted over the written list. */
-		lineIndex: number;
-		/** The written line itself, which the picker says it was opened for. */
-		line: string;
+		/** The line it is open on, and what is typed in it (`corrections.svelte.ts`). */
+		box: OpenCorrector;
 		/** The Reading as it stands, or null where Kamosu recorded none. */
 		reading: Slot;
 		/**
 		 * The corrected Reading and the one subordinate line it now produces,
 		 * handed back so the page redraws the whole row. The converted line is
-		 * the Core's answer rather than anything worked out here (#49).
+		 * the Core's answer rather than anything worked out here (#49). The box
+		 * it was saved from comes too, since it may be closed by then.
 		 */
-		onDone: (reading: Slot, measured: string | null) => void;
+		onDone: (box: OpenCorrector, reading: Slot, measured: string | null) => void;
 		onCancel: () => void;
-		/** The Recipe this line names, where it names one and this instance has it. */
-		componentTitle?: string | null;
 	}
 
-	let { branchId, versionId, lineIndex, line, reading, componentTitle, onDone, onCancel }: Props =
-		$props();
+	let { branchId, box, reading, onDone, onCancel }: Props = $props();
 
 	const kamosu = useKamosu();
 
-	/**
-	 * The Recipe this line names, as the box currently stands: seeded from the
-	 * Reading and then changed by the picker and by *this line is not a
-	 * recipe*. It is a draft like the three fields below it — nothing is
-	 * written until the Reading is saved — which is why *not a recipe* only
-	 * puts the target field back rather than writing anything.
-	 */
-	// svelte-ignore state_referenced_locally
-	let namedRecipe = $state<NamedRecipe | null>(
-		reading?.lineage_id ? { lineageId: reading.lineage_id, title: componentTitle ?? null } : null,
-	);
 	/** Whether this line names a Recipe rather than a Food (ADR 0008). */
-	const isComponent = $derived(namedRecipe !== null);
+	const isComponent = $derived(box.namedRecipe !== null);
 	/** Whether the pointer in the box is not the one that is saved. */
-	const changed = $derived((namedRecipe?.lineageId ?? null) !== (reading?.lineage_id ?? null));
-	let picking = $state(false);
+	const changed = $derived((box.namedRecipe?.lineageId ?? null) !== (reading?.lineage_id ?? null));
 
 	/**
 	 * The way in to the library, in matcha — the colour of a Reading that
@@ -116,29 +90,6 @@
 	 * (#666), with `matcha` as `loses` gives it beni.
 	 */
 	const MATCHA = 'second-button matcha';
-
-	/**
-	 * The three fields are a draft, seeded ONCE from the Reading as it stands
-	 * when the corrector opens — deliberately not bound to the prop, so a redraw
-	 * cannot overwrite what somebody is halfway through typing. The component is
-	 * created and destroyed with the row it opens on, which is what makes
-	 * seeding-once correct rather than merely convenient.
-	 */
-	// svelte-ignore state_referenced_locally
-	let amount = $state(reading?.amount ?? '');
-	// svelte-ignore state_referenced_locally
-	let unit = $state(reading?.unit ?? '');
-	// svelte-ignore state_referenced_locally
-	let target = $state(reading?.target ?? '');
-	let saving = $state(false);
-	/** What a failed correction said, a Demo's refusal or the screen's own words. */
-	let failed = $state<string | undefined>(undefined);
-	/** Set when the corrector is closed under a request still in flight. */
-	let abandoned = false;
-
-	$effect(() => () => {
-		abandoned = true;
-	});
 
 	/** A field's value, or null where nothing was written. `set_reading`
 	 *  distinguishes the two, and an empty string is not a quantity. */
@@ -150,35 +101,34 @@
 		target: string | null;
 		lineage_id: string | null;
 	}) {
-		saving = true;
-		failed = undefined;
+		// The box on the page may be another by the time this answers.
+		const sent = box;
+		const { versionId, index } = sent.openedOn;
+		sent.saving = true;
+		sent.failed = undefined;
 		try {
 			const answered = await kamosu.setReading({
 				branch_id: branchId,
 				...(versionId ? { version_id: versionId } : {}),
-				line_index: lineIndex,
+				line_index: index,
 				...next,
 			});
-			// Cancelling closes the corrector, but a request already in flight
-			// still lands. Reporting it then would write a Reading onto the page
-			// that somebody had already backed out of.
-			if (!abandoned) onDone(answered.reading, answered.measured);
+			onDone(sent, answered.reading, answered.measured);
 		} catch (error) {
 			if (!(error instanceof OperationError)) throw error;
-			if (abandoned) return;
-			failed = demoRefusalOr(error, m.reading_failed());
-			saving = false;
+			sent.failed = demoRefusalOr(error, m.reading_failed());
+			sent.saving = false;
 		}
 	}
 
 	const save = () =>
 		send({
-			amount: orNothing(amount),
-			unit: orNothing(unit),
+			amount: orNothing(box.amount),
+			unit: orNothing(box.unit),
 			// The two are exclusive, and the Core refuses a Reading claiming to
 			// be both. A Component keeps its pointer and offers no word to type.
-			target: isComponent ? null : orNothing(target),
-			lineage_id: namedRecipe?.lineageId ?? null,
+			target: isComponent ? null : orNothing(box.target),
+			lineage_id: box.namedRecipe?.lineageId ?? null,
 		});
 	const clear = () => send({ amount: null, unit: null, target: null, lineage_id: null });
 </script>
@@ -197,7 +147,7 @@
 			<label class="block">
 				<span class="block text-label text-ink-2 uppercase">{m.reading_amount()}</span>
 				<input
-					bind:value={amount}
+					bind:value={box.amount}
 					inputmode="decimal"
 					class="mt-1 w-full rounded-sm border border-rule bg-ground p-2 text-body"
 				/>
@@ -205,7 +155,7 @@
 			<label class="block">
 				<span class="block text-label text-ink-2 uppercase">{m.reading_unit()}</span>
 				<input
-					bind:value={unit}
+					bind:value={box.unit}
 					class="mt-1 w-full rounded-sm border border-rule bg-ground p-2 text-body"
 				/>
 			</label>
@@ -218,11 +168,11 @@
 				<div class="col-span-2">
 					<p class="text-read text-support-2">
 						{changed
-							? m.reading_will_name({ title: namedRecipe?.title ?? '' })
-							: m.reading_names_recipe({ title: namedRecipe?.title ?? '' })}
+							? m.reading_will_name({ title: box.namedRecipe?.title ?? '' })
+							: m.reading_names_recipe({ title: box.namedRecipe?.title ?? '' })}
 					</p>
 					<div class="mt-2 flex flex-wrap gap-2">
-						<button type="button" class={MATCHA} onclick={() => (picking = true)}>
+						<button type="button" class={MATCHA} onclick={() => (box.picking = true)}>
 							{m.reading_change_recipe()}
 						</button>
 						<!--
@@ -235,7 +185,7 @@
 						<button
 							type="button"
 							class="quiet-button text-ink-2"
-							onclick={() => (namedRecipe = null)}
+							onclick={() => (box.namedRecipe = null)}
 						>
 							{m.reading_not_recipe()}
 						</button>
@@ -245,7 +195,7 @@
 				<label class="col-span-2 block">
 					<span class="block text-label text-ink-2 uppercase">{m.reading_target()}</span>
 					<input
-						bind:value={target}
+						bind:value={box.target}
 						class="mt-1 w-full rounded-sm border border-rule bg-ground p-2 text-body"
 					/>
 				</label>
@@ -255,14 +205,14 @@
 				library, and it suggests nothing: ADR 0008 refuses guessing which
 				recipe a line means.
 			-->
-				<button type="button" class="col-span-2 {MATCHA}" onclick={() => (picking = true)}>
+				<button type="button" class="col-span-2 {MATCHA}" onclick={() => (box.picking = true)}>
 					{m.reading_is_recipe()}
 				</button>
 			{/if}
 		</div>
 
 		<div class="mt-3 flex gap-2">
-			<button type="submit" disabled={saving} class="second-button flex-1">
+			<button type="submit" disabled={box.saving} class="second-button flex-1">
 				{m.reading_save()}
 			</button>
 			<button type="button" onclick={onCancel} class="quiet-button self-center text-ink-2">
@@ -297,24 +247,18 @@
 		</a>
 	{/if}
 
-	<button type="button" onclick={clear} disabled={saving} class="mt-2 second-button w-full loses">
+	<button
+		type="button"
+		onclick={clear}
+		disabled={box.saving}
+		class="mt-2 second-button w-full loses"
+	>
 		{m.reading_clear()}
 	</button>
 
-	{#if failed}
-		<p class="mt-2 text-read text-support" role="alert"><Refusal words={failed} /></p>
+	{#if box.failed}
+		<p class="mt-2 text-read text-support" role="alert"><Refusal words={box.failed} /></p>
 	{:else}
 		<p class="mt-2 text-read text-ink-2">{m.reading_no_version()}</p>
 	{/if}
 </div>
-
-{#if picking}
-	<ComponentPicker
-		{line}
-		onChoose={(chosen) => {
-			namedRecipe = chosen;
-			picking = false;
-		}}
-		onCancel={() => (picking = false)}
-	/>
-{/if}
