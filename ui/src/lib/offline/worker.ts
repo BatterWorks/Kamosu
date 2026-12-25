@@ -162,10 +162,6 @@ export async function emptyKeptReads(storage: CacheStorage, now: number): Promis
 	await storage.delete(READS_CACHE);
 }
 
-/** Keep this, or go without where storage refuses it, being full: it is still the answer. */
-const keepIfThereIsRoom = (store: Cache, request: Request, response: Response) =>
-	store.put(request, response.clone()).catch(() => undefined);
-
 export function createWorker(world: WorkerWorld) {
 	const announce = (operation: string) => world.tell({ type: 'kamosu:refreshed', operation });
 
@@ -320,8 +316,7 @@ export function createWorker(world: WorkerWorld) {
 		if (envelope?.ok && write) {
 			const saved = await nextPlace();
 			const changed = readsChangedBy(operation);
-			// Kamosu saved it, so storage refusing the note is no failure of it.
-			await (changed ? aged(changed, saved) : wrote(saved)).catch(() => undefined);
+			await (changed ? aged(changed, saved) : wrote(saved));
 			// Ending the Session in this phone's hand is signing out, and the
 			// server says whether it was (#291). Another device's leaves this
 			// phone signed in and its library where it is.
@@ -384,7 +379,7 @@ export function createWorker(world: WorkerWorld) {
 				const standing = Number((await store.match(key))?.headers.get(ASKED_HEADER) ?? 0);
 				// Two asks may land out of order, and the later one's answer stays.
 				if (!since(standing)) {
-					const copy = store.put(
+					await store.put(
 						key,
 						new Response(body, {
 							headers: {
@@ -395,9 +390,6 @@ export function createWorker(world: WorkerWorld) {
 							},
 						}),
 					);
-					// Storage refused it, being full: this answer still stands, and the
-					// copy it is newer than goes, or the page would be handed that again.
-					await copy.catch(() => store.delete(key));
 				}
 				if (before !== undefined && before !== body) announce(operation);
 			} else if (namesNobody(envelope)) {
@@ -469,7 +461,7 @@ export function createWorker(world: WorkerWorld) {
 		const kept = await store.match(request);
 		if (kept) return kept;
 		const response = await toServer(request);
-		if (response.status === 200) await keepIfThereIsRoom(store, request, response);
+		if (response.status === 200) await store.put(request, response.clone());
 		return response;
 	}
 
@@ -478,7 +470,7 @@ export function createWorker(world: WorkerWorld) {
 		const store = await world.caches.open(ASSETS_CACHE);
 		const kept = await store.match(request);
 		const refresh = toServer(request).then(async (response) => {
-			if (response.status === 200) await keepIfThereIsRoom(store, request, response);
+			if (response.status === 200) await store.put(request, response.clone());
 			return response;
 		});
 		if (kept) {
@@ -493,7 +485,7 @@ export function createWorker(world: WorkerWorld) {
 		const store = await world.caches.open(cache);
 		try {
 			const response = await toServer(request);
-			if (response.status === 200) await keepIfThereIsRoom(store, request, response);
+			if (response.status === 200) await store.put(request, response.clone());
 			return response;
 		} catch (error) {
 			const kept = await store.match(request);
