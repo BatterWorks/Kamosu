@@ -14,6 +14,7 @@ import { noteAdded } from '#lib/adding/added.js';
 import { putMistakeAway, wentWrong } from '#lib/mistake.svelte.js';
 import { m } from '#lib/paraglide/messages.js';
 import { sessionBegan, signedOutHere } from '#lib/offline/library.svelte.js';
+import { arrived, setOff } from '../../../testing/navigation';
 import { heldBack } from '../../../testing/held-back';
 import { changedSince } from '../../../testing/changed-since';
 import { went } from '../../../testing/navigation';
@@ -34,6 +35,9 @@ import {
 	tag,
 	thread,
 } from './two-recipes';
+
+/** The cook has pressed a link whose page is still being fetched: this one is still drawn. */
+const setsOffFor = (path: string) => setOff(`/recipes/${FIRST}`, path);
 
 /** The card about an act of the first recipe, by what it is called. */
 const card = (name: string) => screen.findByRole('alert', { name });
@@ -231,6 +235,55 @@ describe('a save refused once the cook has gone to another recipe (#945)', () =>
 		expect(await card('Soupe miso was saved, but not all of it')).toHaveTextContent(
 			m.write_components_failed(),
 		);
+	});
+
+	it('is said, and its words kept, where the next page was still being fetched', async () => {
+		const saved = heldBack<Answered<'save_recipe_version'>>();
+		const page = await onTheFirst({ save_recipe_version: () => saved.answer });
+		await inMore('Edit this recipe');
+		await saveATitle('Miso Soup with clams');
+		await vi.waitFor(() => expect(page.sent()).toHaveLength(1));
+		setsOffFor('/cooked');
+		saved.release(REFUSED);
+		await settle();
+		await page.goElsewhere();
+
+		await onTheCard(NOT_SAVED, 'Open my changes');
+		arrived();
+		await page.walkBack({ writing: true });
+		expect(await screen.findByDisplayValue('Miso Soup with clams')).toBeInTheDocument();
+	});
+
+	it('is not said again once a cook who never left has saved after all', async () => {
+		const saved = heldBack<Answered<'save_recipe_version'>>();
+		const page = await onTheFirst({ save_recipe_version: () => saved.answer });
+		await inMore('Edit this recipe');
+		await saveATitle('Miso Soup with clams');
+		await vi.waitFor(() => expect(page.sent()).toHaveLength(1));
+		setsOffFor('/cooked');
+		saved.release(REFUSED);
+		await settle();
+		// The page never came, and the cook saves again.
+		arrived();
+		page.kamosu.answer('save_recipe_version', { ...PROMOTED, foods_created: [] });
+		await saveTheEdit();
+		await vi.waitFor(() => expect(page.sent()).toHaveLength(2));
+		await page.goElsewhere();
+		await settle();
+		noCard(NOT_SAVED);
+	});
+
+	it('is said on the page where only its address changed', async () => {
+		const saved = heldBack<Answered<'save_recipe_version'>>();
+		const page = await onTheFirst({ save_recipe_version: () => saved.answer });
+		await inMore('Edit this recipe');
+		await saveATitle('Miso Soup with clams');
+		await vi.waitFor(() => expect(page.sent()).toHaveLength(1));
+		setsOffFor(`/recipes/${FIRST}?servings=4`);
+		saved.release(REFUSED);
+		await settle();
+		await page.goElsewhere();
+		noCard(NOT_SAVED);
 	});
 
 	it('gives a translation back as the translation it was', async () => {
@@ -632,6 +685,15 @@ describe('any other act refused once the cook has gone (#945)', () => {
 		await onTheCard(act.said, 'Open the recipe');
 		expect(went).toHaveBeenCalledWith(`/recipes/${FIRST}`);
 		noCard(act.said);
+	});
+
+	it.each(Object.keys(ACTS))('says %s while the next page is still being fetched', async (name) => {
+		const { act, page, refuse } = await pressed(name);
+		setsOffFor('/cooked');
+		refuse();
+		await settle();
+		await page.goElsewhere();
+		await card(act.said);
 	});
 
 	it.each(Object.keys(ACTS))('says %s while the next recipe is still being read', async (name) => {

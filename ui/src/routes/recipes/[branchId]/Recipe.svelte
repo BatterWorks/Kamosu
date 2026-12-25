@@ -200,7 +200,7 @@
 	import { aSheetIsOpen } from '#lib/SheetFrame.svelte';
 	import { stillOnThePage } from './still-here';
 	import type { HeldDraft, OpenedOn } from './held-draft';
-	import { refusedElsewhere, saySavedInPart, takeDraft } from '#lib/unsaid.svelte.js';
+	import { onTheWayOut, refusedElsewhere, saySavedInPart, takeDraft } from '#lib/unsaid.svelte.js';
 	import Promotion from './Promotion.svelte';
 	import Tags from './Tags.svelte';
 	import RelatedRecipes from './RelatedRecipes.svelte';
@@ -1375,7 +1375,7 @@
 				// This page is gone too, and says nothing any more (#945). Nor does it
 				// of a translation, which opens as a recipe of its own.
 				const onItsOwn = landed.branch_id !== branchId && !landed.copied;
-				if (!pageHere() || onItsOwn) saySavedInPart(landed);
+				if (!pageHere() || onTheWayOut() || onItsOwn) saySavedInPart(landed);
 				afterSave(landed, stillHere);
 			}}
 		/>

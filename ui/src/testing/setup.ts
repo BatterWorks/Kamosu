@@ -10,7 +10,7 @@
 import '@testing-library/jest-dom/vitest';
 import { afterAll, afterEach, beforeAll, vi } from 'vitest';
 import { cleanup } from '@testing-library/svelte';
-import { kept, went } from './navigation';
+import { arrived, kept, went } from './navigation';
 import { forgetArrival } from '#lib/arrival.svelte.js';
 import { mistake } from '#lib/mistake.svelte.js';
 import { forgetPresses } from '#lib/listed-amounts.js';
@@ -37,6 +37,10 @@ vi.mock('$app/navigation', async () => ({
 	snapshot: (await import('./navigation')).snapshot,
 	// jsdom navigates nowhere, so nothing is ever after a navigation.
 	afterNavigate: () => {},
+}));
+vi.mock('$app/state', async (real) => ({
+	...(await real<object>()),
+	navigating: (await import('./navigation')).navigating,
 }));
 
 /**
@@ -169,6 +173,7 @@ afterEach(async () => {
 	forgetUnsaid();
 	// Which waits behind Kamosu's own mistake, so that goes too.
 	putMistakeAway();
+	arrived();
 	went.mockClear();
 	await letThePendingSettle();
 	blame('during this test');

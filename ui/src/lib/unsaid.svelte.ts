@@ -12,6 +12,7 @@
  */
 
 import { onDestroy, untrack } from 'svelte';
+import { navigating } from '$app/state';
 import { m } from '#lib/paraglide/messages.js';
 import type { HeldDraft } from '../routes/recipes/[branchId]/held-draft.js';
 
@@ -30,6 +31,17 @@ let waiting = $state.raw<readonly Refused[]>([]);
 let wanted = $state.raw<Refused | undefined>(undefined);
 /** How many edit screens are open: the card waits, since it leads away from them. */
 let editing = $state(0);
+
+/**
+ * Another page is on its way. The one it replaces is drawn until that page's
+ * code and words are fetched, which on a slow connection is long enough for a
+ * refusal to be written on it and go with it. An address that changes on the
+ * same page, as another amount does, is no other page.
+ */
+export function onTheWayOut(): boolean {
+	const { from, to } = navigating;
+	return to !== null && to.url.pathname !== from?.url.pathname;
+}
 
 /** Say this on the next page the cook has in front of them. */
 export function sayLater(refused: Refused): void {
@@ -62,7 +74,8 @@ export function refusedElsewhere(
 	return () => {
 		const { branchId, title } = recipe();
 		return (what, why) => {
-			if (here && !recipe().leaving && recipe().branchId === branchId) return false;
+			const stays = here && !onTheWayOut() && !recipe().leaving;
+			if (stays && recipe().branchId === branchId) return false;
 			sayLater({ branchId, title: title ? what({ title }) : m.unsaid_recipe_left(), why });
 			return true;
 		};

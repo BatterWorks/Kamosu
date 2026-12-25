@@ -144,7 +144,14 @@
 	import { drafted as splitPaste, readPasted } from '#lib/pasted.svelte.js';
 	import { joined, split } from '#lib/duration.js';
 	import { stillOnThePage } from './still-here';
-	import { sayLater, saySavedInPart, whileEditing } from '#lib/unsaid.svelte.js';
+	import {
+		onTheWayOut,
+		putAway,
+		type Refused,
+		sayLater,
+		saySavedInPart,
+		whileEditing,
+	} from '#lib/unsaid.svelte.js';
 
 	type Content = GetRecipeOutput['versions'][number]['content'];
 	type Cooking = GetRecipeOutput['versions'][number]['cooking'];
@@ -1388,6 +1395,9 @@
 		void save();
 	}
 
+	/** What the last save left to be said elsewhere. */
+	let kept: Refused | undefined;
+
 	async function save() {
 		// Belt and braces: both controls are already disabled while `wrong` is
 		// set, and the reason is on screen beside them. So they are while a
@@ -1402,10 +1412,13 @@
 		endDrag();
 		saving = true;
 		failed = undefined;
+		// Kept as the cook set off for a page that never came: this save answers it.
+		if (kept) putAway(kept);
+		kept = undefined;
 		try {
 			if (await movedOn()) {
 				saving = false;
-				if (!stillHere()) keepForLater({ meanwhile });
+				if (!stillHere() || onTheWayOut()) keepForLater({ meanwhile });
 				return;
 			}
 			if (beside) {
@@ -1481,7 +1494,7 @@
 			failed = error.message;
 			asking = false;
 			meanwhile = undefined;
-			if (!stillHere()) keepForLater({ refused: error.message });
+			if (!stillHere() || onTheWayOut()) keepForLater({ refused: error.message });
 		}
 	}
 
@@ -1493,12 +1506,13 @@
 	 * the page they are on, which can open this one again as it was.
 	 */
 	function keepForLater(why: Pick<HeldDraft, 'refused' | 'meanwhile'>) {
-		sayLater({
+		kept = {
 			branchId: draftOf,
 			title: m.unsaid_saved({ title: openedOn.content.title }),
 			why: why.refused ?? m.unsaid_changed_meanwhile(),
 			draft: { openedOn, written: written(), ...why },
-		});
+		};
+		sayLater(kept);
 	}
 
 	/** Everything written here, as it stands. */

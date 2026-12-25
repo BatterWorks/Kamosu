@@ -21,7 +21,7 @@ import { answeredByThePhone, OperationError } from '#lib/api/client.js';
 import type { DivergenceOutput, KamosuClient } from '#lib/api/catalogue.js';
 import { timeText } from '#lib/duration.js';
 import { cutToFit, longest } from '#lib/longest.js';
-import { sayLater } from '#lib/unsaid.svelte.js';
+import { onTheWayOut, sayLater } from '#lib/unsaid.svelte.js';
 import {
 	choose,
 	draftVersion,
@@ -329,7 +329,7 @@ export function marking<Compared extends DivergenceOutput>(page: {
 			const here = () => asked === visit;
 			/** Said here, or on a card naming your recipe once the cook has gone (#945). */
 			const notSaved = (why: string) => {
-				if (here()) {
+				if (here() && !onTheWayOut()) {
 					saved = 'failed';
 					return;
 				}
