@@ -195,7 +195,7 @@ Everything runs through `just` at the repo root — never a hand-rolled
 
 ```sh
 just check      # fmt + clippy + prettier + eslint + svelte-check + the freshness gates (below) + the copy guard
-just test       # the behaviour suite (real Operations, real SQLite) + the screen tests
+just test       # the behaviour suite (real Operations, real SQLite) + the screen, dev tools' and docs site's tests
 just format     # apply Prettier to ui/ — the Svelte half of `cargo fmt`
 just audit      # every dependency tree against its advisory database (needs network)
 just css        # regenerate assets/app.css and the icon PNGs from ui/ (their source)
@@ -224,6 +224,9 @@ line says which mode** (#616). `ui/tools/gate.mjs` decides:
   with `dev`, committed or not, and on every run `just release-prepare` makes.
   Production's nightly has no test step, so this run is the last full check
   before production.
+  A full `just test` runs every part whatever the others did (#957), and ends
+  by naming each one that failed with the command that runs it alone. Only a
+  build that fails stops it at once.
 - **Site mode** runs when every changed path is documentation or the docs
   site's (#793): anything under `site/` but `site/describes.mjs`, which the
   gate itself runs and so counts as code (#800), and `CHANGELOG.md`, which the

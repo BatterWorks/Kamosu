@@ -438,28 +438,83 @@ test:
     @node ui/tools/gate.mjs test
 
 # The whole of `just test`: the behaviour suite, the interface's screen-seam
-# tests, and the docs site's own (#793). The interface is built first because the behaviour suite
-# serves it: the tests drive what is actually shipped, never a stand-in for
-# it. The test-jobs feature adds `probe_job`, a demonstration Job, so slow work
-# is provable end-to-end before real Jobs (Import, Sheets) arrive in later
-# tickets.
-_test-full: ui-build && ui-test _site-test
-    cargo test --features test-jobs
+# tests, the dev tools' tests and the docs site's own (#793). The interface is
+# built first because the behaviour suite serves it: the tests drive what is
+# actually shipped, never a stand-in for it. The test-jobs feature adds
+# `probe_job`, a demonstration Job, so slow work is provable end-to-end before
+# real Jobs (Import, Sheets) arrive in later tickets.
+#
+# A build that fails stops the run at once. After it, every part runs whatever
+# the others did, and the run ends by naming each part that failed, with the
+# command that runs it alone (#957). A new part goes in the list here, never
+# behind `&&`, where one failure would hide it.
+_test-full: ui-build
+    #!/usr/bin/env bash
+    set -euo pipefail
+    cargo test --features test-jobs --no-run
+    # Ctrl-C ends the run, not only the part it lands in.
+    trap 'exit 130' INT
+    failed=()
+    # Cargo names each program that failed on its error stream, so that stream
+    # is read here and shown as it comes. The tests' own output goes straight
+    # to the terminal. The reading stops at the line saying cargo ended, never
+    # at the end of the stream: a process a test left behind holds that open.
+    # `lastpipe` runs the loop in this shell, which keeps what it finds.
+    shopt -s lastpipe
+    code=1
+    exec 3>&1
+    {
+        ended=0
+        cargo test --features test-jobs --no-fail-fast 2>&1 >&3 3>&- || ended=$?
+        echo "cargo ended: $ended"
+    } | while IFS= read -r line; do
+        if [[ "$line" == *"cargo ended: "* ]]; then
+            code="${line##*: }"
+            break
+        fi
+        printf '%s\n' "$line" >&2
+        if [[ "$line" == *'to rerun pass `'* ]]; then
+            flag="${line#*to rerun pass \`}"
+            failed+=("the Rust tests, cargo test --features test-jobs ${flag%%\`*}")
+        fi
+    done
+    exec 3>&-
+    if (( code != 0 && ${#failed[@]} == 0 )); then failed=("the Rust tests"); fi
+    just _screen-test || failed+=("the screen tests, just _screen-test")
+    just _tools-test || failed+=("the dev tools' tests, just _tools-test")
+    just _site-test || failed+=("the docs site's tests, just _site-test")
+    if (( ${#failed[@]} > 0 )); then
+        noun=parts
+        if (( ${#failed[@]} == 1 )); then noun=part; fi
+        echo "just test: ${#failed[@]} $noun failed:" >&2
+        printf '  %s\n' "${failed[@]}" >&2
+        exit 1
+    fi
 
-# The interface's own tests: Svelte screens against a Catalogue-derived stand-in
-# (ADR 0012). They are the only thing between a bad-day component and a kitchen.
-ui-test:
+# The interface's own tests, then the dev tools', by hand: the first of the two
+# to fail ends it.
+ui-test: _screen-test _tools-test
+
+# Internal: Svelte screens against a Catalogue-derived stand-in (ADR 0012).
+# They are the only thing between a bad-day component and a kitchen.
+_screen-test:
     #!/usr/bin/env bash
     set -euo pipefail
     just _npm-deps
     cd ui && npm run --silent test
-    # The release commands' tests (#234). They drive the two scripts against
-    # throwaway git repositories and stand-ins for `gh`, `just` and the release
-    # hook, so they run under Node's own test runner, outside jsdom. The Docker
-    # Hub page's limits (#235), `just audit`'s npm judgement (#374), the
-    # gate that picks `just check` and `just test`'s mode (#616) and the build
-    # cache's size (#953) run beside them.
-    node --test tools/*.test.mjs
+
+# Internal: the tests of the scripts in ui/tools/. The release commands' (#234)
+# drive the two scripts against throwaway git repositories and stand-ins for
+# `gh`, `just` and the release hook, so they run under Node's own test runner,
+# outside jsdom. The Docker Hub page's limits (#235), `just audit`'s npm
+# judgement (#374), the gate that picks `just check` and `just test`'s mode
+# (#616), the build cache's size (#953) and the parts of `just test` (#957) run
+# beside them.
+_tools-test:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    just _npm-deps
+    cd ui && node --test tools/*.test.mjs
 
 # Decides as `just test` does (#616). Docs-only mode runs nothing, since no
 # check below reads documentation. Its first line names the mode.
