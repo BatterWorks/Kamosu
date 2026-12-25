@@ -18,6 +18,7 @@ import { version } from '$app/env';
 import { assets, immutable } from '$app/manifest';
 import { createWorker, emptyKeptReads } from '#lib/offline/worker.js';
 import { ASSETS_CACHE } from '#lib/offline/reads.js';
+import { keepCopy } from '#lib/offline/storage.js';
 
 /** This build's own files. Named by version, so an upgrade replaces them whole. */
 const SHELL = `kamosu-shell-${version}`;
@@ -41,17 +42,21 @@ const PRECACHED = [...BUILT, ...assets.map((file) => served(file.path))];
 /**
  * What the binary serves beside the app and every screen needs: the stylesheet
  * (whose fonts are read out of it, so no list of them lives here to fall
- * behind) and the mark in the header.
+ * behind) and the mark in the header. One the browser refuses to keep takes the
+ * last build's out with it, so an old one never stands beside this app (#986).
  */
 async function keepAssets(): Promise<void> {
 	const store = await caches.open(ASSETS_CACHE);
 	const sheet = await fetch('/assets/app.css');
 	if (sheet.status !== 200) return;
 	const css = await sheet.clone().text();
-	await store.put('/assets/app.css', sheet);
+	await keepCopy(store, '/assets/app.css', sheet);
 	const named = [...css.matchAll(/url\(\s*["']?(\/assets\/[^"')]+)["']?\s*\)/g)].map((m) => m[1]);
 	await Promise.allSettled(
-		[...new Set([...named, '/assets/img/kamosu-mark.svg'])].map((path) => store.add(path)),
+		[...new Set([...named, '/assets/img/kamosu-mark.svg'])].map(async (path) => {
+			const asset = await fetch(path);
+			if (asset.status === 200) await keepCopy(store, path, asset);
+		}),
 	);
 }
 

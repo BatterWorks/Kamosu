@@ -628,6 +628,7 @@
   "offline_library_body": [{"declarations": ["input count", "input size", "local countPlural = count: plural"], "selectors": ["countPlural"], "match": {"countPlural=one": "{count} recept en de foto's, ongeveer {size}. Het best via wifi.", "countPlural=other": "{count} recepten en hun foto's, ongeveer {size}. Het best via wifi."}}],
   "offline_library_fetch": "Nu ophalen",
   "offline_library_filling": "Je bibliotheek ophalen · {done} van {total}",
+  "offline_library_full": "Dit apparaat heeft geen opslagruimte meer voor je bibliotheek. Maak ruimte vrij en haal hem opnieuw op.",
   "offline_library_later": "Als ik op wifi zit",
   "offline_library_title": "Je bibliotheek staat nog niet op deze telefoon",
   "offline_library_title_device": "Je bibliotheek staat nog niet op dit apparaat",

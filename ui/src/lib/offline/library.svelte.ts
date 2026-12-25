@@ -11,11 +11,14 @@
  * starts by itself; an iPhone cannot tell, so there it waits for a tap. After
  * that, each start only fetches what the phone does not hold yet, and every
  * recipe saved or corrected since the phone kept it (#838, #869).
+ *
+ * Reading is keeping only while the phone has storage left (#986), so a fill
+ * looks for each answer it read, and stops at the first the phone did not keep.
  */
 
 import { getContext, setContext } from 'svelte';
 import { SvelteSet } from 'svelte/reactivity';
-import type { KamosuClient } from '#lib/api/catalogue.js';
+import type { KamosuClient, OperationName } from '#lib/api/catalogue.js';
 import { OperationError } from '#lib/api/client.js';
 import {
 	MARKED,
@@ -28,7 +31,7 @@ import {
 	stillBehind,
 } from './reads';
 import { forgetEverythingHeld } from './outbox';
-import { recipeGone } from './device.svelte';
+import { recipeGone, recipeUnkept } from './device.svelte';
 import { yoursAmong } from '#lib/cookbook.js';
 import { shelfAsk } from '#lib/search.svelte.js';
 
@@ -111,9 +114,12 @@ export type Phase = 'unknown' | 'unavailable' | 'absent' | 'filling' | 'kept';
 /**
  * How bringing the library over ended (#809): `done`, with all of it on the
  * device, or stopped because Kamosu was `unreached` or the Session ended
- * (`signed-out`).
+ * (`signed-out`), or because the phone had no storage left (`full`, #986).
  */
-export type Checked = 'done' | 'unreached' | 'signed-out';
+export type Checked = 'done' | 'unreached' | 'signed-out' | 'full';
+
+/** Read from Kamosu, and not on the phone afterwards: it has no storage left (#986). */
+class NoStorage extends Error {}
 
 /**
  * One version of a recipe the library keeps, with the read mark the server
@@ -162,11 +168,40 @@ export class Library {
 	#refill = false;
 	/** See `Kept.emptiedSeen`. */
 	#emptiedSeen: number | undefined;
+	/**
+	 * Whether the last look at the library, or fill of it, stopped because the
+	 * phone had no storage left (#986).
+	 */
+	full = $state(false);
+	/** The shelf could not be asked of Kamosu, so `#entries` is not what the library is now. */
+	#unsurveyed = false;
 
 	constructor(kamosu: KamosuClient) {
 		this.#kamosu = kamosu;
 		this.#recall();
 		recipeGone.add((branchId) => this.#gone(branchId));
+		recipeUnkept.add((branchId) => void this.#unkept(branchId));
+	}
+
+	/**
+	 * The phone let go of a copy of this recipe that had changed, with no storage
+	 * left for the new one (#986). Unless it has been kept again since, the
+	 * library is not all here.
+	 */
+	async #unkept(branchId: string): Promise<void> {
+		if (!this.held.has(branchId)) return;
+		// A fill under way ends first, and may bring it back.
+		await this.#running?.catch(() => {});
+		if (!this.filledAt || (await keptWhole(branchId))) return;
+		this.#notAllHere();
+		if (this.phase === 'kept') this.phase = 'absent';
+	}
+
+	/** Part of the library is not on the phone, which has no storage left for it (#986). */
+	#notAllHere(): void {
+		this.full = true;
+		this.filledAt = undefined;
+		this.#remember();
 	}
 
 	/**
@@ -277,8 +312,9 @@ export class Library {
 		// note an upgrade wrote meanwhile (#838).
 		await this.#forgetIfEmptied();
 		if (surveyed !== 'done') {
-			// Signed out, or no server: nothing to fill, and nothing to offer.
-			this.phase = this.filledAt ? 'kept' : 'unavailable';
+			// Signed out, or no server: nothing to fill, and nothing to offer. With
+			// no storage left, that is what there is to say (#986).
+			this.phase = this.filledAt ? 'kept' : surveyed === 'full' ? 'absent' : 'unavailable';
 			return;
 		}
 
@@ -304,7 +340,9 @@ export class Library {
 		const asked = shelfAsk();
 		// Asked of Kamosu, not answered from the shelf the phone kept, whose
 		// marks are the old copies' own and would find nothing behind (#838).
-		await markReadBehind('search_recipes', asked);
+		this.#unsurveyed = !(await markReadBehind('search_recipes', asked));
+		this.full = this.#unsurveyed;
+		if (this.#unsurveyed) return 'full';
 		try {
 			const found = await this.#kamosu.searchRecipes(asked);
 			this.#entries = found.recipes;
@@ -314,8 +352,11 @@ export class Library {
 		}
 		// Answered from the kept shelf after all: Kamosu was not reached.
 		if (await stillBehind('search_recipes', asked)) {
-			await markReadBehind('search_recipes', asked, { on: false });
-			return 'unreached';
+			if (await markReadBehind('search_recipes', asked, { on: false })) return 'unreached';
+			// Or it was, and the phone had no storage left for the same answer
+			// again, as it has none to take the mark off (#986).
+			this.#unsurveyed = this.full = true;
+			return 'full';
 		}
 		this.count = this.#entries.length;
 		const photographs = new Set(this.#entries.flatMap((e) => (e.main_photo ? [e.main_photo] : [])));
@@ -348,7 +389,8 @@ export class Library {
 	/**
 	 * Bring the whole library onto the phone now. `owed` fetches only what is
 	 * missing. Answers how it ended: `done` once the whole library is on the
-	 * phone, otherwise whether the network or the Session went first.
+	 * phone, otherwise whether the network, the Session or the phone's storage
+	 * went first.
 	 */
 	fill(options: { owed?: boolean } = {}): Promise<Checked> {
 		this.#running ??= this.#fill(options.owed ?? false).finally(() => (this.#running = undefined));
@@ -357,6 +399,11 @@ export class Library {
 
 	/** `again`: this is the one fill again after an upgrade emptied the last (#838). */
 	async #fill(owed: boolean, again = false): Promise<Checked> {
+		if (this.#unsurveyed) {
+			const surveyed = await this.#survey();
+			if (surveyed !== 'done') return surveyed;
+		}
+		this.full = false;
 		const was = this.phase;
 		const queue = [...this.#entries];
 		// Counted as Recipes counts: one per shelf card, each done once every
@@ -367,20 +414,31 @@ export class Library {
 		void persist();
 		const emptiedBefore = await readsEmptiedAt();
 
-		/** What stopped the fill, if anything has: the network, or the Session. */
+		/**
+		 * Whether what was just read is not on the phone. Read as an upgrade
+		 * emptied the reads, it went with them and not for want of storage: this
+		 * fill then runs again, below (#838).
+		 */
+		const refused = async (isKept: Promise<unknown>) =>
+			!(await isKept) && (await readsEmptiedAt()) === emptiedBefore;
+
+		/** What stopped the fill, if anything has: the network, the Session or the storage. */
 		let stopped: Checked | undefined;
-		const stopping = (error: OperationError | TypeError): Checked | undefined =>
-			error instanceof TypeError || !error.reached
-				? 'unreached'
-				: error.sessionEnded
-					? 'signed-out'
-					: undefined;
+		const stopping = (error: OperationError | TypeError | NoStorage): Checked | undefined =>
+			error instanceof NoStorage
+				? 'full'
+				: error instanceof TypeError || !error.reached
+					? 'unreached'
+					: error.sessionEnded
+						? 'signed-out'
+						: undefined;
 		// Reads kept for screens that read no recipe, each asked on its own, so
 		// one refused leaves the other asked. Only a network gone stops the fill.
-		const keep = async (read: () => Promise<unknown>) => {
+		const keep = async (operation: OperationName, read: () => Promise<unknown>) => {
 			if (stopped) return;
 			try {
 				await read();
+				if (await refused(isKept(operation, {}))) stopped ??= 'full';
 			} catch (error) {
 				if (!(error instanceof OperationError)) throw error;
 				stopped ??= stopping(error);
@@ -391,19 +449,20 @@ export class Library {
 		// change made online is what the next offline list follows; a screen
 		// that never opened Settings would otherwise leave nothing kept, and
 		// the list would fall back to American measures in English.
-		await keep(() => this.#kamosu.getReadingPreferences());
+		await keep('get_reading_preferences', () => this.#kamosu.getReadingPreferences());
 		// The Shopping List itself (#834). With none kept, the phone offline had
 		// no list to show or to change but an empty one, and an empty sent from
 		// it wiped what other devices had added. Read at every fill, like the
 		// preferences, so the copy is the one last seen online.
-		await keep(() => this.#kamosu.getShoppingList({}));
+		await keep('get_shopping_list', () => this.#kamosu.getShoppingList({}));
 		// Home's shelves, asked as Home asks them (#812). Home's own first read
 		// on a first visit goes out before the service worker takes the page,
 		// so it is never kept, and offline Home would have nothing to show.
 		// Only when the phone holds none: Home keeps its own copy fresh each
 		// time it opens online, and asking again would refresh it behind and
 		// reshuffle *never cooked* under a cook looking at Home.
-		if (!(await keptAt('home_shelves', {}))) await keep(() => this.#kamosu.homeShelves({}));
+		if (!(await keptAt('home_shelves', {})))
+			await keep('home_shelves', () => this.#kamosu.homeShelves({}));
 		const reader = async () => {
 			for (let card = queue.shift(); card && !stopped; card = queue.shift()) {
 				// The shelf's card, then every other version of it the shelf
@@ -417,22 +476,36 @@ export class Library {
 				// the copy it holds, so they are marked behind first, and the
 				// worker asks Kamosu (#838).
 				const behind = owes.includes('behind');
-				if (behind) for (const entry of versions) await markBehind(entry.branch_id);
+				if (behind) {
+					for (const entry of versions) {
+						// Unmarked, the old copy would answer in Kamosu's place (#986).
+						if (!(await markBehind(entry.branch_id))) stopped ??= 'full';
+					}
+				}
 				// Kamosu not reached: the marks come off, so each copy answers at
 				// once as it did, and the next start finds them behind again.
 				const unmark = async () => {
-					if (behind)
-						for (const entry of versions) await markBehind(entry.branch_id, { on: false });
+					if (!behind) return;
+					for (const entry of versions) {
+						// Kamosu may have answered the same, with no storage left to keep
+						// it unmarked, as there is none to take the mark off (#986).
+						if (!(await markBehind(entry.branch_id, { on: false }))) stopped = 'full';
+					}
 				};
 				for (const [at, entry] of versions.entries()) {
 					if (stopped) break;
 					if (owed && !behind && owes[at] === 'nothing') continue;
 					try {
-						await this.#read(entry);
+						await this.#read(entry, refused);
 						// Kamosu did not answer, and the old copy did.
 						if (behind && (await answeredFromTheCopy(entry.branch_id))) stopped ??= 'unreached';
 					} catch (error) {
-						if (!(error instanceof OperationError) && !(error instanceof TypeError)) throw error;
+						if (
+							!(error instanceof OperationError) &&
+							!(error instanceof TypeError) &&
+							!(error instanceof NoStorage)
+						)
+							throw error;
 						// The network went, or the Session did: stop, and let the next
 						// start pick up the rest. A single recipe refused, deleted
 						// while this ran, is simply skipped.
@@ -446,6 +519,10 @@ export class Library {
 		};
 		await Promise.all(Array.from({ length: AT_ONCE }, reader));
 
+		if (stopped === 'full') {
+			this.full = true;
+			if (await this.#anyMissing()) this.#notAllHere();
+		}
 		if (stopped) {
 			// Kept only where it still is: an upgrade's refill stopped part
 			// way leaves nothing to call kept, and offers it again (#838).
@@ -469,28 +546,56 @@ export class Library {
 		return 'done';
 	}
 
+	/** Whether any recipe of the library is not on the phone. */
+	async #anyMissing(): Promise<boolean> {
+		for (const card of this.#entries) {
+			for (const entry of versionsOf(card)) {
+				if ((await owing(entry)) === 'missing') return true;
+			}
+		}
+		return false;
+	}
+
 	/**
 	 * One recipe, read as the recipe screen reads it on opening — the recipe,
 	 * its pictures at the two sizes the shelf and the page show, its Thread,
 	 * and every other version of it laid over the reader's own, which is what
 	 * the switch compares against (#131) — so that opening any of them with no
-	 * network finds every answer that screen asks for.
+	 * network finds every answer that screen asks for. Throws `NoStorage` at the
+	 * first of them the phone did not keep.
 	 */
-	async #read(entry: Entry): Promise<void> {
-		const recipe = await this.#kamosu.getRecipe({ branch_id: entry.branch_id });
+	async #read(entry: Entry, refused: (isKept: Promise<unknown>) => Promise<boolean>) {
+		const about = { branch_id: entry.branch_id };
+		const mustBeKept = async (operation: OperationName, input: unknown = about) => {
+			if (await refused(isKept(operation, input))) throw new NoStorage(operation);
+		};
+		const picture = async (path: string) => {
+			const response = await fetch(path);
+			// Read to the end, so the worker has finished keeping it.
+			await response.arrayBuffer();
+			if (response.status === 200 && (await refused(isPictureKept(path)))) {
+				throw new NoStorage(path);
+			}
+		};
+		const recipe = await this.#kamosu.getRecipe(about);
+		await mustBeKept('get_recipe');
 		// What it puts on a Shopping List, so the list's rows can be worked out
 		// here with no network (#77, ADR 0024).
 		// Refused, the list simply waits for the server to add this recipe up;
 		// only a network gone stops the fill.
-		await this.#kamosu.shoppingBasis({ branch_id: entry.branch_id }).catch((error: unknown) => {
+		try {
+			await this.#kamosu.shoppingBasis(about);
+			await mustBeKept('shopping_basis');
+		} catch (error) {
 			if (!(error instanceof OperationError) || unreachable(error)) throw error;
-		});
+		}
 		const page = recipe.versions.at(-1)?.content.main_photo;
 		await Promise.all([
 			entry.main_photo ? picture(`/api/photographs/${entry.main_photo}/card`) : undefined,
 			page ? picture(`/api/photographs/${page}/page`) : undefined,
 		]);
-		const thread = await this.#kamosu.getThread({ branch_id: entry.branch_id });
+		const thread = await this.#kamosu.getThread(about);
+		await mustBeKept('get_thread');
 		// The page's own rule for which versions go on the switch: those that
 		// share a Version with this one, which no Translation does.
 		const held = new Map<string, Set<string>>();
@@ -508,10 +613,9 @@ export class Library {
 		for (const other of family) {
 			if (!yours || other.branch_id === yours.branch_id) continue;
 			try {
-				await this.#kamosu.divergence({
-					branch_id: yours.branch_id,
-					other_branch_id: other.branch_id,
-				});
+				const compared = { branch_id: yours.branch_id, other_branch_id: other.branch_id };
+				await this.#kamosu.divergence(compared);
+				await mustBeKept('divergence', compared);
 			} catch (error) {
 				// Refused, the page will be refused the same, and nothing else
 				// about this recipe depends on it. Only a network gone stops the fill.
@@ -612,18 +716,34 @@ async function owing(entry: Entry): Promise<'nothing' | 'missing' | 'behind'> {
 		const mark = await keptMark(operation, entry.branch_id);
 		if (mark !== undefined && mark !== entry.read_mark) return 'behind';
 	}
-	if (!(await keptAt('shopping_basis', { branch_id: entry.branch_id }))) return 'missing';
+	if (!(await keptWhole(entry.branch_id))) return 'missing';
 	if (!entry.main_photo) return 'nothing';
-	const cached = await caches.match(`/api/photographs/${entry.main_photo}/card`, {
-		cacheName: PHOTOGRAPHS_CACHE,
-	});
-	return cached === undefined ? 'missing' : 'nothing';
+	const card = await isPictureKept(`/api/photographs/${entry.main_photo}/card`);
+	return card ? 'nothing' : 'missing';
 }
 
-async function picture(url: string): Promise<void> {
-	const response = await fetch(url);
-	// Read to the end, so the worker has finished keeping it.
-	await response.arrayBuffer();
+/**
+ * Whether an answer is on the phone. Outside a secure page there is no cache to
+ * look in, and no worker either, so nothing is claimed to be missing.
+ */
+async function isKept(operation: OperationName, input: unknown): Promise<boolean> {
+	return typeof caches === 'undefined' || (await keptAt(operation, input)) !== undefined;
+}
+
+/** The same of a picture. */
+async function isPictureKept(path: string): Promise<boolean> {
+	if (typeof caches === 'undefined') return true;
+	try {
+		return (await caches.match(path, { cacheName: PHOTOGRAPHS_CACHE })) !== undefined;
+	} catch {
+		return false;
+	}
+}
+
+/** Whether every answer the library counts on for this recipe is on the phone. */
+async function keptWhole(branchId: string): Promise<boolean> {
+	const kept = await Promise.all(MARKED.map((each) => isKept(each, { branch_id: branchId })));
+	return kept.every(Boolean);
 }
 
 /**

@@ -153,7 +153,9 @@
 		]}
 	>
 		<p>
-			{m.offline_library_body({ count: library.count, size: readableSize(library.bytes) })}
+			{library.full
+				? m.offline_library_full()
+				: m.offline_library_body({ count: library.count, size: readableSize(library.bytes) })}
 		</p>
 	</Notice>
 {:else if card === 'filling'}

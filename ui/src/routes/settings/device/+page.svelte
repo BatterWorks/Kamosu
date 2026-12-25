@@ -36,6 +36,7 @@
 		done: m.offline_phone_checked,
 		unreached: m.instance_unreachable,
 		'signed-out': m.offline_phone_signed_out,
+		full: m.offline_library_full,
 	};
 
 	/** Whether there is anything to say about the copy yet: none while it is unknown. */
@@ -65,10 +66,12 @@
 					{/if}
 				{:else if library.phase === 'absent'}
 					<p>
-						{m.offline_library_body({
-							count: library.count,
-							size: readableSize(library.bytes),
-						})}
+						{library.full
+							? m.offline_library_full()
+							: m.offline_library_body({
+									count: library.count,
+									size: readableSize(library.bytes),
+								})}
 					</p>
 					<button type="button" onclick={() => void library.fill()} class="main-button">
 						{m.offline_library_fetch()}

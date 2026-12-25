@@ -16,6 +16,7 @@ import { heldBack } from '../../testing/held-back';
 import { HOUR } from '../../testing/the-phone';
 import {
 	ASKED_HEADER,
+	ASSETS_CACHE,
 	COUNT_CACHE,
 	KEPT_HEADER,
 	NOTES_CACHE,
@@ -63,20 +64,35 @@ function fakeServer(script: (path: string, input: unknown) => Answer | Promise<A
 	return { asked, fetch: fetch as typeof globalThis.fetch };
 }
 
+/** Kamosu as a page asks it, through this worker. */
+const asked = (worker: ReturnType<typeof createWorker>) =>
+	createClient(
+		httpTransport({
+			fetch: async (path, init) => {
+				const request = new Request(new URL(String(path), location.origin), init);
+				return (await worker.handle(request, () => undefined))!;
+			},
+		}),
+	);
+
 /** The two path lists a worker is given: what was compiled, and what the shell cache holds. */
 type BuildLists = { built?: readonly string[]; precached?: readonly string[] };
 
 function world(
 	script: (path: string, input: unknown) => Answer | Promise<Answer>,
-	shared = { ...fakeCaches(ORIGIN), clock: { at: 1000 } },
+	shared: ReturnType<typeof fakeCaches> & { clock: { at: number } } = {
+		...fakeCaches(ORIGIN),
+		clock: { at: 1000 },
+	},
 	lists: BuildLists = {},
 	origin = ORIGIN,
 ) {
-	const { stores, caches, clock } = shared;
+	const { stores, caches, clock, phone } = shared;
 	const server = fakeServer(script);
 	const announced: string[] = [];
 	const reached: boolean[] = [];
 	const gone: string[] = [];
+	const unkept: string[] = [];
 	const background: Promise<unknown>[] = [];
 	const worker = createWorker({
 		caches,
@@ -91,7 +107,9 @@ function world(
 				? announced.push(message.operation)
 				: message.type === 'kamosu:reach'
 					? reached.push(message.reached)
-					: gone.push(message.branch_id),
+					: message.type === 'kamosu:gone'
+						? gone.push(message.branch_id)
+						: unkept.push(message.branch_id),
 	});
 	const call = async (operation: string, input: unknown = {}) => {
 		const request = new Request(`${origin}/api/op/${operation}`, {
@@ -113,12 +131,14 @@ function world(
 	return {
 		worker,
 		stores,
+		phone,
 		clock,
 		caches,
 		server,
 		announced,
 		reached,
 		gone,
+		unkept,
 		call,
 		settle,
 		restarted,
@@ -787,14 +807,7 @@ describe('an answer a write overtook (#962)', () => {
 		it('does not make it say Kamosu is unreachable', async () => {
 			const w = overtaken(location.origin);
 			vi.stubGlobal('caches', w.caches);
-			const client = createClient(
-				httpTransport({
-					fetch: async (path, init) => {
-						const request = new Request(new URL(String(path), location.origin), init);
-						return (await w.worker.handle(request, () => undefined))!;
-					},
-				}),
-			);
+			const client = asked(w.worker);
 			const library = new Library(client);
 			// The shelf is on the phone already, so the library marks it behind.
 			await library.bringUpToDate();
@@ -1115,5 +1128,263 @@ describe('a recipe the server says is not there (#537)', () => {
 			`${ORIGIN}/api/photographs/p_shared/card`,
 		]);
 		expect((await w.call('get_recipe', { branch_id: 'b_gone' })).ok).toBe(false);
+	});
+});
+
+describe('a phone with no storage left (#986)', () => {
+	const recipe = { branch_id: 'b_1' };
+	const everything = () => true;
+
+	/** A Kamosu holding one amount, which `set_reading` changes, on a phone of its own. */
+	function kitchen(script: (path: string) => Answer | undefined = () => undefined) {
+		const kamosu = { amount: '200 g', reachable: true };
+		const w = world((path) => {
+			if (!kamosu.reachable) return 'unreachable';
+			if (path.endsWith('set_reading')) {
+				kamosu.amount = '250 g';
+				return ok({});
+			}
+			return script(path) ?? ok({ amount: kamosu.amount });
+		});
+		return { ...w, kamosu };
+	}
+	const get = (w: ReturnType<typeof world>, path: string) =>
+		w.worker.handle(new Request(`${ORIGIN}${path}`), () => undefined)!;
+
+	it('hands over the answer to a write', async () => {
+		const w = kitchen();
+		w.phone.refuses = everything;
+		expect((await w.call('set_reading', recipe)).ok).toBe(true);
+		expect((await w.call('note_recipe_opened', recipe)).ok).toBe(true);
+	});
+
+	it('hands over a read it cannot keep', async () => {
+		const w = kitchen();
+		w.phone.refuses = everything;
+		expect((await w.call('get_recipe', recipe)).result).toEqual({ amount: '200 g' });
+		expect(w.unkept).toEqual([]);
+	});
+
+	it('hands over a photograph, a shared recipe and an asset it cannot keep', async () => {
+		const w = world(() => ({ body: 'bytes' }));
+		w.phone.refuses = everything;
+		for (const path of ['/api/photographs/p_1/card', '/s/abc', '/assets/app.css']) {
+			expect(await (await get(w, path)).json()).toBe('bytes');
+		}
+	});
+
+	it('hands over what Kamosu answers where not even a cache opens', async () => {
+		const w = kitchen((path) => (path.startsWith('/auth/') ? ok({}) : undefined));
+		await w.worker.handle(
+			new Request(`${ORIGIN}/auth/login`, { method: 'POST', body: '{}' }),
+			() => undefined,
+		);
+		w.caches.open = async () => {
+			throw new DOMException('Unexpected internal error.', 'UnknownError');
+		};
+		expect((await w.call('get_recipe', recipe)).result).toEqual({ amount: '200 g' });
+		expect((await w.call('set_reading', recipe)).ok).toBe(true);
+		expect((await get(w, '/api/photographs/p_1/card')).status).toBe(200);
+		expect((await get(w, '/assets/app.css')).status).toBe(200);
+	});
+
+	it('drops a copy changed elsewhere, and tells the page', async () => {
+		const w = kitchen();
+		await w.call('get_recipe', recipe);
+		w.phone.refuses = everything;
+		w.kamosu.amount = '300 g';
+		w.later();
+		expect((await w.call('get_recipe', recipe)).result).toEqual({ amount: '200 g' });
+		await w.settle();
+		expect(w.announced).toEqual(['get_recipe']);
+		expect(w.unkept).toEqual(['b_1']);
+		expect((await w.call('get_recipe', recipe)).result).toEqual({ amount: '300 g' });
+		w.kamosu.reachable = false;
+		await expect(w.call('get_recipe', recipe)).rejects.toThrow();
+	});
+
+	it('makes way for the new copy with the old one, where that is room enough', async () => {
+		const w = kitchen();
+		await w.call('get_recipe', recipe);
+		w.phone.refuses = (cache) => (w.stores.get(cache)?.size ?? 0) > 0;
+		w.kamosu.amount = '300 g';
+		w.later();
+		await w.call('get_recipe', recipe);
+		await w.settle();
+		w.kamosu.reachable = false;
+		expect((await w.call('get_recipe', recipe)).result).toEqual({ amount: '300 g' });
+		expect(w.unkept).toEqual([]);
+	});
+
+	it('leaves a copy that is still right, which answers with no network', async () => {
+		const w = kitchen();
+		await w.call('get_recipe', recipe);
+		await w.call('get_shopping_list');
+		await get(w, '/assets/app.css');
+		w.phone.refuses = everything;
+		w.later();
+		await w.call('get_recipe', recipe);
+		await w.call('get_shopping_list');
+		await get(w, '/assets/app.css');
+		await w.settle();
+		w.kamosu.reachable = false;
+		expect((await w.call('get_recipe', recipe)).result).toEqual({ amount: '200 g' });
+		expect((await w.call('get_shopping_list')).result).toEqual({ amount: '200 g' });
+		expect((await get(w, '/assets/app.css')).status).toBe(200);
+		expect(w.unkept).toEqual([]);
+	});
+
+	it('never drops a newer copy for an older answer that lands after it', async () => {
+		const first = heldBack<Answer>();
+		let asks = 0;
+		let reachable = true;
+		const w = world(() => {
+			if (!reachable) return 'unreachable';
+			asks += 1;
+			return asks === 1 ? first.answer : ok({ amount: '300 g' });
+		});
+		const slow = w.call('get_recipe', recipe);
+		await vi.waitFor(() => expect(asks).toBe(1));
+		await w.call('get_recipe', recipe);
+		w.phone.refuses = everything;
+		first.release(ok({ amount: '200 g' }));
+		await slow;
+		reachable = false;
+		expect((await w.call('get_recipe', recipe)).result).toEqual({ amount: '300 g' });
+	});
+
+	it('shows a worker started since no copy from before a write it could not note', async () => {
+		const w = kitchen();
+		await w.call('get_recipe', recipe);
+		await w.call('get_recipe', { branch_id: 'b_2' });
+		w.phone.refuses = everything;
+		await w.call('set_reading', recipe);
+		const started = w.restarted();
+		expect((await started.call('get_recipe', recipe)).result).toEqual({ amount: '250 g' });
+		// The other copies are still there for when there is no network.
+		w.kamosu.reachable = false;
+		expect((await started.call('get_recipe', { branch_id: 'b_2' })).result).toEqual({
+			amount: '200 g',
+		});
+	});
+
+	it('still answers from the phone first in a worker started since nothing was written', async () => {
+		const w = kitchen();
+		await w.call('get_recipe', recipe);
+		w.kamosu.amount = '300 g';
+		expect((await w.restarted().call('get_recipe', recipe)).result).toEqual({ amount: '200 g' });
+	});
+
+	it('refreshes Home behind after a recipe is opened, though the copy takes no mark', async () => {
+		let opened: string[] = [];
+		const w = kitchen((path) => (path.endsWith('home_shelves') ? ok({ opened }) : undefined));
+		await w.call('home_shelves');
+		w.phone.refuses = everything;
+		await w.call('note_recipe_opened', recipe);
+		opened = ['b_1'];
+		await w.call('home_shelves');
+		await w.settle();
+		expect((await w.call('home_shelves')).result).toEqual({ opened: ['b_1'] });
+	});
+
+	it('gives out no place twice when the count of workers takes no note', async () => {
+		const w = kitchen();
+		const ask = async (from: ReturnType<typeof world>, operation: string, seen = 0) =>
+			(await from.worker.handle(
+				new Request(`${ORIGIN}/api/op/${operation}`, {
+					method: 'POST',
+					body: JSON.stringify(recipe),
+					headers: seen ? { [ASKED_HEADER]: String(seen) } : {},
+				}),
+				() => undefined,
+			))!;
+		const place = (response: Response, header: string) => Number(response.headers.get(header));
+
+		await w.call('get_recipe', { branch_id: 'b_2' });
+		w.phone.refuses = (cache) => cache === COUNT_CACHE;
+		const uncounted = w.restarted();
+		await uncounted.call('get_recipe', recipe);
+		w.kamosu.reachable = false;
+		const kept = place(await ask(uncounted, 'get_recipe'), ASKED_HEADER);
+		w.kamosu.reachable = true;
+		// One started since goes on above every copy that one kept…
+		const sent = await ask(uncounted.restarted(), 'set_reading');
+		expect(place(sent, ASKED_HEADER)).toBeGreaterThan(kept);
+		// …and above what an open page heard, with nothing kept to go by.
+		const saved = place(sent, SAVED_HEADER);
+		w.stores.clear();
+		const next = await ask(w.restarted(), 'set_reading', saved);
+		expect(place(next, ASKED_HEADER)).toBeGreaterThan(saved);
+	});
+
+	it('tells the page of a copy the browser itself let go of', async () => {
+		// A full disk: the refused `put` takes the old copy with it.
+		const w = kitchen();
+		await w.call('get_recipe', recipe);
+		w.phone.refuses = (cache, url) => {
+			w.stores.get(cache)?.delete(url);
+			return true;
+		};
+		w.later();
+		await w.call('get_recipe', recipe);
+		await w.settle();
+		expect(w.unkept).toEqual(['b_1']);
+	});
+
+	it('leaves no old asset beside the new app when its replacement is refused', async () => {
+		let sheet = 'old';
+		let reachable = true;
+		const w = world(() => (reachable ? { body: sheet } : 'unreachable'));
+		await get(w, '/assets/app.css');
+		sheet = 'new';
+		w.phone.refuses = everything;
+		await get(w, '/assets/app.css');
+		await vi.waitFor(() => expect(w.stores.get(ASSETS_CACHE)?.size).toBe(0));
+		expect(await (await get(w, '/assets/app.css')).json()).toBe('new');
+		reachable = false;
+		await expect(get(w, '/assets/app.css')).rejects.toThrow();
+	});
+
+	it('empties the kept reads at an update that cannot note it, and notes it in their room', async () => {
+		const w = kitchen();
+		await w.call('get_recipe', recipe);
+		w.phone.refuses = () => w.stores.has(READS_CACHE);
+		await emptyKeptReads(w.caches, 5_000);
+		expect(w.stores.has(READS_CACHE)).toBe(false);
+		expect(await readsEmptiedAt(w.caches)).toBe(5_000);
+
+		await w.call('get_recipe', recipe);
+		w.phone.refuses = everything;
+		await emptyKeptReads(w.caches, 6_000);
+		expect(w.stores.has(READS_CACHE)).toBe(false);
+	});
+
+	describe('filling the library', () => {
+		beforeEach(() => {
+			localStorage.clear();
+			localStorage.setItem('kamosu.signed-in-as', 'p_1');
+		});
+		afterEach(() => vi.unstubAllGlobals());
+
+		it.each([
+			['no storage at all', () => true, 'full'],
+			[
+				'none for the last thing read',
+				(_: string, url: string) => url.includes('get_thread'),
+				'full',
+			],
+			['storage enough', () => false, 'done'],
+		])('with %s ends as it went', async (_, refuses, ended) => {
+			const shared = { ...fakeCaches(location.origin), clock: { at: 1000 } };
+			shared.phone.refuses = refuses;
+			const recipes = [{ branch_id: 'b_1', main_photo: null, read_mark: 'm_1', branches: [] }];
+			const answers = { recipes, versions: [], branches: [], read_mark: 'm_1' };
+			const w = world(() => ok(answers), shared, {}, location.origin);
+			vi.stubGlobal('caches', w.caches);
+			const library = new Library(asked(w.worker));
+			expect(await library.bringUpToDate()).toBe(ended);
+			expect(library.full).toBe(ended === 'full');
+			expect(library.filledAt !== undefined).toBe(ended === 'done');
+		});
 	});
 });

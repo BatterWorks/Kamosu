@@ -628,6 +628,7 @@
   "offline_library_body": [{"declarations": ["input count", "input size", "local countPlural = count: plural"], "selectors": ["countPlural"], "match": {"countPlural=one": "{count} recette et ses photos, environ {size}. Mieux vaut le wifi.", "countPlural=other": "{count} recettes et leurs photos, environ {size}. Mieux vaut le wifi."}}],
   "offline_library_fetch": "La récupérer maintenant",
   "offline_library_filling": "Récupération de votre bibliothèque · {done} sur {total}",
+  "offline_library_full": "Cet appareil n'a plus assez de place pour votre bibliothèque. Libérez-en, puis récupérez-la à nouveau.",
   "offline_library_later": "Quand j'aurai le wifi",
   "offline_library_title": "Votre bibliothèque n'est pas encore sur ce téléphone",
   "offline_library_title_device": "Votre bibliothèque n'est pas encore sur cet appareil",

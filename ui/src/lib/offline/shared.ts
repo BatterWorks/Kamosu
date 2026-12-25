@@ -16,6 +16,7 @@
  */
 
 import type { ReadonlyURLSearchParams } from '$app/state';
+import { found, keepCopy, opened } from './storage';
 
 /** Where Android sends a share, and where the page that answers it is. */
 export const SHARED_PATH = '/shared';
@@ -37,24 +38,46 @@ export interface SharedAnswer {
 export const SHARED_CACHE = 'kamosu-shared';
 const KEPT_AT = '/__kamosu/shared/';
 
+/**
+ * The latest answer, where the phone had no storage left to keep it (#986): the
+ * worker holds it for as long as it runs, and the page asks the worker for it.
+ */
+let held: { at: string; answer: SharedAnswer } | undefined;
+
 /** Keep an answer for the page, and say the page's address that names it. */
 export async function keepAnswer(caches: CacheStorage, answer: SharedAnswer): Promise<string> {
-	await caches.delete(SHARED_CACHE);
+	await caches.delete(SHARED_CACHE).catch(() => false);
 	const id = crypto.randomUUID();
-	const store = await caches.open(SHARED_CACHE);
-	await store.put(`${KEPT_AT}${id}`, new Response(JSON.stringify(answer)));
+	const at = `${KEPT_AT}${id}`;
+	const kept = await keepCopy(
+		await opened(caches, SHARED_CACHE),
+		at,
+		new Response(JSON.stringify(answer)),
+	);
+	held = kept ? undefined : { at, answer };
 	return `${SHARED_PATH}?answer=${id}`;
+}
+
+/** What the worker answers a page asking at this path for an answer it holds. */
+export function heldAnswer(path: string): Response | undefined {
+	return held?.at === path ? Response.json(held.answer) : undefined;
 }
 
 /** The answer the page's address names, or none where it names none still kept. */
 export async function readAnswer(
 	caches: CacheStorage,
 	search: ReadonlyURLSearchParams,
+	ask: (path: string) => Promise<Response> = (path) => fetch(path),
 ): Promise<SharedAnswer | undefined> {
 	const id = search.get('answer');
 	if (!id) return undefined;
-	const kept = await (await caches.open(SHARED_CACHE)).match(`${KEPT_AT}${id}`);
-	return kept ? ((await kept.json()) as SharedAnswer) : undefined;
+	const at = `${KEPT_AT}${encodeURIComponent(id)}`;
+	const kept = await found(await opened(caches, SHARED_CACHE), at);
+	if (kept) return (await kept.json()) as SharedAnswer;
+	// The worker's to answer. Anything else that does is not one of its answers.
+	const answer = await ask(at).catch(() => undefined);
+	const said = answer?.headers.get('content-type')?.includes('application/json');
+	return answer?.ok && said ? ((await answer.json()) as SharedAnswer) : undefined;
 }
 
 interface Envelope {

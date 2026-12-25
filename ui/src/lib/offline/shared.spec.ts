@@ -4,7 +4,8 @@
  */
 
 import { describe, expect, it } from 'vitest';
-import { readAnswer, receiveShare } from './shared';
+import { heldAnswer, readAnswer, receiveShare } from './shared';
+import { fakeCaches } from '../../testing/fake-caches';
 
 const ORIGIN = 'https://kamosu.example';
 
@@ -128,6 +129,38 @@ describe('a share from Android', () => {
 		);
 		expect(response.headers.get('location')).toBe(`${ORIGIN}/`);
 		expect(sent).toEqual([]);
+	});
+
+	it('says what Kamosu said on a phone with no storage left to keep it (#986)', async () => {
+		const full = fakeCaches(ORIGIN);
+		full.phone.refuses = () => true;
+		const { send } = server({
+			outcome: 'added',
+			message: 'Added.',
+			branch_id: 'b_1',
+			title: 'Tart',
+		});
+		const response = await receiveShare(
+			shared({ url: 'https://example.com/tart' }),
+			send,
+			ORIGIN,
+			full.caches,
+		);
+		expect(response.status).toBe(303);
+		const search = new URL(response.headers.get('location')!).searchParams;
+		// The page asks, and the worker answers what it holds or leaves it to
+		// Kamosu, which answers any address with the app.
+		const ask = async (path: string) =>
+			heldAnswer(path) ??
+			new Response('<!doctype html>', { headers: { 'content-type': 'text/html' } });
+		expect(await readAnswer(full.caches, search, ask)).toEqual({
+			outcome: 'added',
+			message: 'Added.',
+			branchId: 'b_1',
+			title: 'Tart',
+		});
+		const elsewhere = new URLSearchParams({ answer: 'made-up' });
+		expect(await readAnswer(full.caches, elsewhere, ask)).toBeUndefined();
 	});
 
 	it('shows nothing an address made elsewhere says', async () => {

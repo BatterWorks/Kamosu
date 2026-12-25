@@ -53,6 +53,14 @@ quick. Until it is back, the box at the top says *Fetching your library*,
 and offline Kamosu says *Your library isn't on this phone yet, only what
 you've opened*.
 
+## When the phone is full
+
+With no storage left, Kamosu cannot keep the whole copy. It says *This
+device has no storage left for your library. Free some up, then fetch it
+again*. Delete something you no longer need on the phone, then tap
+**Fetch it now**, or **Bring it up to date** in **Settings**. Until then
+Kamosu works as usual with a connection, and what you save is saved.
+
 ## Cook with no connection
 
 When the connection goes, Kamosu says *You're offline* at the top, and goes
