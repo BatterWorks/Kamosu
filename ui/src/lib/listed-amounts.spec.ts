@@ -138,7 +138,7 @@ function phone(on: number | undefined) {
 				}
 				if (refuseSend && operation === 'send_to_shopping_list') {
 					refuseSend = false;
-					throw new OperationError(operation, 'bad_request', 'No.', { status: 400 });
+					throw new OperationError(operation, 'bad_request', 'No.');
 				}
 				const answer = structuredClone(
 					kamosuDoes(operation, (input ?? {}) as Record<string, unknown>),
@@ -434,6 +434,19 @@ describe('presses beside more than one send (#975)', () => {
 		await at.sendThePlan();
 		at.goOffline();
 		expect((await at.pressTheButton(4)(false)).kind).toBe('already on it');
+		await at.reconnect();
+		expect(at.holds()).toBe(12);
+	});
+
+	it('leaves both when they were answered only once the button was pressed', async () => {
+		const at = phone(undefined);
+		await at.read();
+		const added = at.pressTheButton(8)(false);
+		const sent = at.sendThePlan();
+		const theListIsRead = at.pressTheButton(4);
+		await Promise.all([added, sent]);
+		at.goOffline();
+		await theListIsRead(false);
 		await at.reconnect();
 		expect(at.holds()).toBe(12);
 	});

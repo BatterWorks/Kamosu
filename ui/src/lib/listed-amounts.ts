@@ -314,9 +314,11 @@ export function putOnTheList<T>(
 				overtaken: (history) => onItBefore(history) || Math.max(history.set, history.off) > place,
 				// The button adds a recipe that is off the list. What was read may
 				// be from before a send, or show what one since put on, so Kamosu
-				// is asked to look, unless an amount from here reached it since.
+				// is asked to look, unless an amount from here, no send after it, has
+				// reached it since.
 				listedBefore: (history) => {
-					if (putOnSince(history, place) || history.amountAt > place) return undefined;
+					const putOnFromHere = history.amountAt > place && !sentBefore(history);
+					if (putOnSince(history, place) || putOnFromHere) return undefined;
 					mayBeLeft = found || sentBefore(history);
 					return false;
 				},
