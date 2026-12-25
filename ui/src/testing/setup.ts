@@ -22,6 +22,7 @@ import { signingIn } from '#lib/shell/signing-in.svelte.js';
 import { forgetSlash } from '#lib/shell/slash.js';
 import { forgetDragHere } from '#lib/drop.svelte.js';
 import { forgetPaste } from '#lib/pasted.svelte.js';
+import { forgetMoments } from '../routes/recipes/[branchId]/corrections.svelte';
 import { tooManyMainButtons } from './main-buttons';
 
 /**
@@ -49,9 +50,9 @@ vi.mock('$app/navigation', async () => ({
  * `afterAll` of the one before it.
  *
  * A new module-level `$state`, a `SvelteMap` or `SvelteSet` made at module
- * scope, or a plain module variable a window listener writes, belongs in this
- * list. A leak it leaves out does not fail where it is made: it fails some
- * later file, and a different one each run.
+ * scope, or a plain module variable that a window listener writes or that a test
+ * leaves holding a time, belongs in this list. A leak it leaves out does not
+ * fail where it is made: it fails some later file, and a different one each run.
  */
 function startAsIsolationWould(): void {
 	emptied(standing);
@@ -70,6 +71,7 @@ function startAsIsolationWould(): void {
 	forgetSlash();
 	forgetDragHere();
 	forgetPaste();
+	forgetMoments();
 	// Cleared after every test below as well. This one catches a `goto` made in
 	// the last file's `afterAll`, which no `afterEach` follows.
 	went.mockClear();

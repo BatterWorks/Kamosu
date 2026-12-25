@@ -41,6 +41,9 @@ let lastMoment = 0;
  */
 export const thisMoment = (): number => (lastMoment = Math.max(lastMoment + 1, Date.now()));
 
+/** As a fresh page starts, for the tests: one that moves the clock on leaves its moment here (#977). */
+export const forgetMoments = (): void => void (lastMoment = 0);
+
 /**
  * A line corrected here: the Reading as it now stands, and the one
  * subordinate line it now produces. They travel together because
