@@ -2254,5 +2254,14 @@
   "unsaid_import_related": "De verwante recepten in je import zijn niet allemaal gewijzigd",
   "unsaid_import_household": "De recepten van het huishouden dat je koos, zijn niet binnengehaald",
   "unsaid_sent_again": "Wat je naar de AI-agent stuurde, is niet opnieuw gestuurd",
+  "unsaid_added": "{title} is niet toegevoegd",
+  "unsaid_added_page": "De webpagina is niet toegevoegd",
+  "unsaid_added_text": "Het recept dat je plakte, is niet toegevoegd",
+  "unsaid_to_agent": "Je recept is niet naar de AI-agent gestuurd",
+  "unsaid_import_app": "De recepten in {title} zijn niet binnengehaald",
+  "unsaid_unchecked": "Kamosu heeft het gelezen, maar je ging weg voordat je het had nagekeken. Voeg het opnieuw toe om het na te kijken.",
+  "unsaid_unsent": "Je ging weg voordat je het naar de AI-agent stuurde. Kies het opnieuw om het te sturen.",
+  "unsaid_lines_wait": "{title} is toegevoegd met alleen de titel",
+  "unsaid_lines_wait_why": "Je ging weg voordat je de rest had opgeslagen. Die wacht voorlopig op de pagina van het recept: open het recept en sla het op.",
   "unsaid_copy_words": "Kopieer wat ik heb getypt"
 }

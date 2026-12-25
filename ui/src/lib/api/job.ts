@@ -10,6 +10,7 @@
  */
 
 import type { GetJobOutput, KamosuClient } from './catalogue';
+import { OperationError } from './client';
 
 /** What asking for a Job answers, immediately, whatever the Job is. */
 export interface JobAsk {
@@ -56,6 +57,11 @@ const ENDED = ['completed', 'failed', 'cancelled'] as const;
  * the last answer read, and the Job itself carries on — only the reading of it
  * stops.
  *
+ * `unwatched` says nobody is looking any more, though how the Job ends is still
+ * to be told (#998). A read that never got an answer is then tried again, since
+ * it says nothing about the Job, which carries on. Nor does the wait run out
+ * then, until no read has been answered for the whole of it.
+ *
  * `answersWhenFailed` returns a failed Job instead of raising it, for the one
  * caller that reads a failure as a result: an agent's Job that read a file is
  * its own Import, and ends failed with a Report saying why (#276).
@@ -71,6 +77,7 @@ export async function waitForJob(
 		giveUpAfter = 120_000,
 		whileWaiting,
 		stopped,
+		unwatched,
 		answersWhenFailed,
 		answersWhenCancelled,
 	}: {
@@ -78,22 +85,31 @@ export async function waitForJob(
 		giveUpAfter?: number;
 		whileWaiting?: (job: GetJobOutput) => void;
 		stopped?: () => boolean;
+		unwatched?: () => boolean;
 		answersWhenFailed?: (job: GetJobOutput) => boolean;
 		answersWhenCancelled?: (job: GetJobOutput) => boolean;
 	} = {},
 ): Promise<GetJobOutput> {
-	const until = Date.now() + giveUpAfter;
+	let since = Date.now();
 	for (;;) {
-		const job = await kamosu.getJob({ job_id: jobId });
-		if ((ENDED as readonly string[]).includes(job.status)) {
+		const job = await kamosu.getJob({ job_id: jobId }).catch((error: unknown) => {
+			if (error instanceof OperationError && error.kind === 'internal' && unwatched?.())
+				return null;
+			throw error;
+		});
+		if (job && (ENDED as readonly string[]).includes(job.status)) {
 			if (job.status === 'completed') return job;
 			if (job.status === 'failed' && answersWhenFailed?.(job)) return job;
 			if (job.status === 'cancelled' && answersWhenCancelled?.(job)) return job;
 			throw new Error(job.error ?? `the job ${job.status}`);
 		}
-		whileWaiting?.(job);
-		if (stopped?.()) return job;
-		if (Date.now() > until) throw new StillRunning();
+		if (job) {
+			whileWaiting?.(job);
+			if (stopped?.()) return job;
+		}
+		// Nobody is there to be told it is still going, only how it ends.
+		if (job && unwatched?.()) since = Date.now();
+		if (Date.now() > since + giveUpAfter) throw new StillRunning();
 		await new Promise((wake) => setTimeout(wake, every));
 	}
 }

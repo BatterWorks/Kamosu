@@ -119,26 +119,22 @@
 	const elsewhere = refusedElsewhere(() => ({ title: '' }));
 	const mayMove = stillToMove();
 
-	/** `ask` answers where to go, or a refusal it was told rather than thrown. */
+	/** `ask` answers where to go, if anywhere. */
 	async function act(
 		row: Sent,
 		what: (of: { title: string }) => string,
-		ask: () => Promise<{ at?: string; refused?: string }>,
+		ask: () => Promise<string | undefined>,
 		on?: ActedOn,
 	) {
 		const sayElsewhere = elsewhere(on);
-		const refuse = (words: string) => {
-			if (!sayElsewhere(what, words)) said = { jobId: row.job_id, words };
-		};
 		acting = row.job_id;
 		said = undefined;
 		try {
-			const { at, refused } = await ask();
-			if (refused) refuse(refused);
-			else if (at && mayMove()) await goto(at);
+			const at = await ask();
+			if (at && mayMove()) await goto(at);
 		} catch (error) {
 			if (!(error instanceof OperationError)) throw error;
-			refuse(error.message);
+			if (!sayElsewhere(what, error.message)) said = { jobId: row.job_id, words: error.message };
 		} finally {
 			acting = undefined;
 		}
@@ -150,7 +146,7 @@
 			m.unsaid_read_again,
 			async () => {
 				const asked = await kamosu.readRecipeAgain({ branch_id: row.recipe?.branch_id ?? '' });
-				return { at: `/imports/${asked.job_id}` };
+				return `/imports/${asked.job_id}`;
 			},
 			{ branchId: row.recipe?.branch_id, title: row.recipe?.title },
 		);
@@ -158,16 +154,24 @@
 	const sendAgain = (row: Sent) =>
 		act(row, m.unsaid_sent_again, async () => {
 			const asked = await kamosu.readJobAgain({ job_id: row.job_id });
-			if (asked.job_id) return { at: `/imports/${asked.job_id}` };
-			return asked.branch_id ? { at: `/recipes/${asked.branch_id}` } : {};
+			if (asked.job_id) return `/imports/${asked.job_id}`;
+			return asked.branch_id ? `/recipes/${asked.branch_id}` : undefined;
 		});
 
-	/** A link sent again goes as the add sheet sends one, and lands where it does. */
-	const sendLinkAgain = (row: Sent) =>
-		act(row, m.unsaid_sent_again, async () => {
-			await adding.send({ link: row.link ?? '' }, mayMove);
-			return { refused: adding.failed };
-		});
+	/**
+	 * A link sent again goes as the add sheet sends one, and lands where it does.
+	 * `adding` says itself what is refused once the cook has left (#998).
+	 */
+	async function sendLinkAgain(row: Sent) {
+		acting = row.job_id;
+		said = undefined;
+		try {
+			await adding.send({ link: row.link ?? '' }, { again: true });
+			if (adding.failed) said = { jobId: row.job_id, words: adding.failed };
+		} finally {
+			acting = undefined;
+		}
+	}
 
 	/** The pickers another photo or PDF is chosen with, as the add sheet chooses one. */
 	let photoPicker = $state<FilePicker | undefined>(undefined);

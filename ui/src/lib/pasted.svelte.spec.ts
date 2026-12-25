@@ -16,6 +16,8 @@ const draft: PastedDraft = {
 describe('a held paste', () => {
 	it('is taken once, by the recipe it was held for', () => {
 		holdPaste('b_new', draft);
+		// Another made before the first is opened (#998).
+		holdPaste('b_second', { ...draft, title: 'Second' });
 		expect(takePaste('b_other')).toBeUndefined();
 		expect(takePaste('b_new')).toEqual(draft);
 		expect(takePaste('b_new')).toBeUndefined();

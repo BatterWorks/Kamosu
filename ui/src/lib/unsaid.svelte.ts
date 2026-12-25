@@ -2,8 +2,8 @@
  * What Kamosu refused once the cook had gone on (#945, option A of its
  * prototype).
  *
- * An act on a recipe, a cooking, the plan, a Food, an import or a send to the
- * AI agent (#995) says a refusal where it was pressed.
+ * An act on a recipe, a cooking, the plan, a Food, an import, a send to the
+ * AI agent (#995) or a recipe being added (#998) says a refusal where it was pressed.
  * The answer can come after that place is gone: the page shows another recipe,
  * or none, or the sheet was closed. It is handed here instead, and
  * `Unsaid.svelte` says it at the top of whatever page is open, naming what it
@@ -80,6 +80,18 @@ export function saidInPassing() {
 	};
 }
 
+/** Counted up each time what is held is forgotten. */
+let forgotten = 0;
+
+/**
+ * Whether nobody has signed out, nor anybody else in, since this was called.
+ * What was asked before is then not theirs to be told of (#998).
+ */
+export function sameCook(): () => boolean {
+	const then = forgotten;
+	return () => then === forgotten;
+}
+
 /** Say this on the next page the cook has in front of them. */
 export function sayLater(refused: Refused): void {
 	waiting = [...waiting, refused];
@@ -140,6 +152,7 @@ export function refusedElsewhere(
 		passing.forget();
 		const { branchId, title } = on;
 		const place = placeNow();
+		const stillTheirs = sameCook();
 		return (what, why, typed) => {
 			const refused = {
 				branchId,
@@ -152,7 +165,7 @@ export function refusedElsewhere(
 				passing.said(() => sayLater(refused));
 				return false;
 			}
-			sayLater(refused);
+			if (stillTheirs()) sayLater(refused);
 			return true;
 		};
 	};
@@ -192,6 +205,7 @@ export function whileEditing(): () => void {
 
 /** Nothing held: somebody else is signing in, or a test file is over. */
 export function forgetUnsaid(): void {
+	forgotten += 1;
 	waiting = [];
 	wanted = undefined;
 }

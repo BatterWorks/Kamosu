@@ -151,6 +151,7 @@
 	import AddRecipe from '#lib/adding/AddRecipe.svelte';
 	import AddButton from '#lib/adding/AddButton.svelte';
 	import { useAdding } from '#lib/adding/adding.svelte.js';
+	import { stillToMove } from '#lib/still-here.js';
 	import DropARecipe from './DropARecipe.svelte';
 	import { Online } from '#lib/offline/device.svelte.js';
 	import NoticeCard from '#lib/NoticeCard.svelte';
@@ -558,11 +559,12 @@
 		window.scrollTo(0, to);
 	});
 
+	const mayMove = stillToMove();
 	/**
 	 * Adding a recipe, from the sheet beside the title, a file or a link
 	 * dropped on the screen (#204), or a search that found nothing (#650).
 	 */
-	const adding = useAdding();
+	const adding = useAdding(mayMove);
 	const online = new Online();
 	let addRecipe = $state<AddRecipe | undefined>(undefined);
 
@@ -870,7 +872,7 @@
 			     (#632, chosen on #671), with the offers under it. -->
 			<Empty>{m.recipes_nothing_title({ query: unmatched })}</Empty>
 			<div class="mt-4">
-				<AddOrImport title={unmatched} onlink={() => addRecipe?.open('link')} />
+				<AddOrImport title={unmatched} onlink={() => addRecipe?.open('link')} {mayMove} />
 			</div>
 			<!--
 				Offered here rather than buried in settings: this is the moment a

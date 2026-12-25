@@ -18,6 +18,10 @@
  * a file are one recipe each and open it; a title *is* a recipe (#6), so
  * writing one opens it too. Nobody is asked where it goes: a recipe written or
  * brought in lands in its writer's own Cookbook (ADR 0041).
+ *
+ * **An answer that comes once the cook has gone to another page moves nobody**
+ * (#998). What was made is in the library, and what was refused is said on the
+ * card (`#lib/unsaid`), with the text or the address they gave to copy.
  */
 
 import { goto } from '$app/navigation';
@@ -26,14 +30,28 @@ import { useKamosu } from '#lib/kamosu.js';
 import { useUpload, type Uploader } from '#lib/api/upload.js';
 import { OperationError } from '#lib/api/client.js';
 import { StillRunning, waitForJob } from '#lib/api/job.js';
-import { receiveStaged } from '#lib/receive.js';
+import { receiveStaged, type Asker } from '#lib/receive.js';
+import {
+	refusedElsewhere,
+	putAway,
+	sameCook,
+	sayLater,
+	type SayElsewhere,
+} from '#lib/unsaid.svelte.js';
+import { stillOnThePage, stillToMove } from '#lib/still-here.js';
 import type {
 	ImportWebLinkOutput,
 	KamosuClient,
 	ListReplaysOutput,
 	ReadPastedRecipeOutput,
 } from '#lib/api/catalogue.js';
-import { holdPaste, readPdf, type PageReading, type PastedDraft } from '#lib/pasted.svelte.js';
+import {
+	holdPaste,
+	readPdf,
+	wordsOf,
+	type PageReading,
+	type PastedDraft,
+} from '#lib/pasted.svelte.js';
 import { noteArrival } from '#lib/arrival.svelte.js';
 import { noteAdded } from './added';
 
@@ -51,6 +69,20 @@ export type Act = 'link' | 'file' | 'pdf' | 'picture' | 'video' | 'write' | 'pas
 export interface ToSend {
 	files: File[];
 	kind: 'picture' | 'pdf';
+}
+
+/** What an act is, for the card to say it did not happen (#998). */
+interface ActWords {
+	what: (of: { title: string }) => string;
+	/** What it was on, by name, where `what` names one. */
+	title?: string;
+	/** What the cook typed or pasted for it, to copy. */
+	typed?: string;
+}
+
+/** Where the cook is as an answer comes, and how a refusal is said to one who has gone. */
+export interface Following extends Asker {
+	elsewhere: (on: { title: string }) => SayElsewhere;
 }
 
 /** The most photos one recipe may be, as the server holds it (`MOST_PAGES`). */
@@ -110,21 +142,29 @@ export class Adding {
 
 	#kamosu: KamosuClient;
 	#upload: Uploader;
+	#cook: Following;
 
-	constructor(kamosu: KamosuClient, upload: Uploader) {
+	constructor(kamosu: KamosuClient, upload: Uploader, cook: Following) {
 		this.#kamosu = kamosu;
 		this.#upload = upload;
+		this.#cook = cook;
 	}
+
+	/** For what is asked beside these acts: a refusal said on the card once the page is gone (#998). */
+	elsewhere = (title = '') => this.#cook.elsewhere({ title });
 
 	/** Reading a web page is slow, so importing is a Job (ADR 0032). */
 	link = (url: string) =>
-		this.#run('link', async () => {
+		this.#run('link', { what: m.unsaid_added_page, typed: url.trim() }, async (sayIfGone) => {
 			const asked = await this.#kamosu.importWebLink({ url: url.trim() });
-			const finished = await waitForJob(this.#kamosu, asked.job_id);
+			const finished = await waitForJob(this.#kamosu, asked.job_id, {
+				unwatched: this.#cook.unwatched,
+			});
 			const result = finished.result as ImportWebLinkOutput;
 			// Nothing landed: the page was read from its own text, and waits
 			// to be checked before anything is made of it (#301).
 			if (result.to_check) {
+				if (sayIfGone(m.unsaid_unchecked())) return undefined;
 				this.fromLink = result.to_check;
 				return undefined;
 			}
@@ -134,6 +174,7 @@ export class Adding {
 			const landed =
 				result.arrived?.find((row) => row.subject) ?? result.arrived?.[0] ?? result.offered?.[0];
 			if (landed) {
+				if (!this.#cook.mayMove()) return undefined;
 				// A web page that made a new recipe says so on it, with Undo
 				// (#650). Not one already here, which a second import of the
 				// same address lands on, nor a Share Link's, which brings others
@@ -161,7 +202,9 @@ export class Adding {
 	 * asked with the id that answers (#93, ADR 0001).
 	 */
 	file = (file: File) =>
-		this.#run('file', async () => receiveStaged(this.#kamosu, await this.#upload(file)));
+		this.#run('file', { what: m.unsaid_added, title: file.name }, async () =>
+			receiveStaged(this.#kamosu, await this.#upload(file), this.#cook),
+		);
 
 	/**
 	 * A recipe PDF (#176), sent as its own bytes the way a Bundle is and read
@@ -170,9 +213,10 @@ export class Adding {
 	 * that sheet's "Make this recipe".
 	 */
 	pdf = (file: File) =>
-		this.#run('pdf', async () => {
+		this.#run('pdf', { what: m.unsaid_added, title: file.name }, async (sayIfGone) => {
 			const answer = await readPdf(this.#kamosu, await this.#upload(file));
 			if (typeof answer === 'string') return answer;
+			if (sayIfGone(m.unsaid_unchecked())) return undefined;
 			this.fromPdf = answer;
 			return undefined;
 		});
@@ -219,8 +263,10 @@ export class Adding {
 	 */
 	pdfChosen = (file: File) =>
 		this.#chosen(async () => {
-			if (await this.readRunner()) this.offer({ files: [file], kind: 'pdf' });
-			else await this.pdf(file);
+			const sayElsewhere = this.elsewhere(file.name);
+			if (!(await this.readRunner())) await this.pdf(file);
+			else if (!sayElsewhere(m.unsaid_added, m.unsaid_unsent()))
+				this.offer({ files: [file], kind: 'pdf' });
 		});
 
 	/**
@@ -232,10 +278,13 @@ export class Adding {
 	pictureChosen = (files: File[]) =>
 		this.#chosen(async () => {
 			if (files.length === 0) return;
+			const sayElsewhere = this.elsewhere(files[0].name);
 			if (await this.readRunner()) {
+				if (sayElsewhere(m.unsaid_added, m.unsaid_unsent())) return;
 				this.offer({ files: files.slice(0, MOST_PAGES), kind: 'picture' });
 				if (files.length > MOST_PAGES) this.failed = m.send_too_many({ count: MOST_PAGES });
-			} else this.refuse(m.drop_recipes_refused());
+			} else if (!sayElsewhere(m.unsaid_added, m.drop_recipes_refused()))
+				this.refuse(m.drop_recipes_refused());
 		});
 
 	/**
@@ -307,14 +356,16 @@ export class Adding {
 	 * the examples it replays instead (#406). A file is refused at its
 	 * upload, which a Demo refuses as it refuses the Operation.
 	 *
-	 * `mayMove` is asked as the answer comes: where the cook has gone on, it
-	 * takes them nowhere (#995).
+	 * `again` is a link the list of sends still shows (#995), so the card does
+	 * not hand it back.
 	 */
 	send = (
 		handed: { text: string } | { link: string } | { files: File[] },
-		mayMove: () => boolean = () => true,
-	) =>
-		this.#run('send', async () => {
+		{ again = false }: { again?: boolean } = {},
+	) => {
+		const typed = 'text' in handed ? handed.text : 'link' in handed ? handed.link : undefined;
+		const said = again ? { what: m.unsaid_sent_again } : { what: m.unsaid_to_agent, typed };
+		return this.#run('send', said, async () => {
 			// What was handed over, and the words a Demo refuses it in.
 			const [handOver, refused] =
 				'text' in handed
@@ -341,7 +392,7 @@ export class Adding {
 				return refused();
 			}
 			this.toSend = null;
-			if (!mayMove()) return undefined;
+			if (!this.#cook.mayMove()) return undefined;
 			if (answer.job_id) {
 				await goto(`/imports/${answer.job_id}`);
 				return undefined;
@@ -357,16 +408,17 @@ export class Adding {
 			}
 			return undefined;
 		});
+	};
 
 	/**
 	 * A recipe needs only a title (#6), so the title *is* the recipe. A title of
 	 * nothing but spaces is not one, and asks nothing.
 	 */
 	write = (title: string) =>
-		this.#run('write', async () => {
+		this.#run('write', { what: m.unsaid_added, title: title.trim() }, async () => {
 			if (title.trim() === '') return undefined;
 			const made = await this.#kamosu.createRecipe({ title: title.trim() });
-			await goto(`/recipes/${made.branch_id}`);
+			if (this.#cook.mayMove()) await goto(`/recipes/${made.branch_id}`);
 			return undefined;
 		});
 
@@ -375,18 +427,30 @@ export class Adding {
 	 * its title alone, like writing one, and opens on its writing screen with
 	 * the lines filled in and NOT saved: they wait for Save, as a paste made
 	 * on that screen does (#83). Nothing about the lines can be refused here,
-	 * so only the title's refusal is this act's to say.
+	 * so only the title's refusal is this act's to say. A cook who has gone on
+	 * is told the recipe holds its title alone, and finds the lines on its page.
 	 */
-	paste = (title: string, draft: PastedDraft) =>
-		this.#run('paste', async () => {
+	paste = (title: string, draft: PastedDraft) => {
+		const said = { what: m.unsaid_added, title: title.trim(), typed: wordsOf(draft) };
+		return this.#run('paste', said, async () => {
 			if (title.trim() === '') return undefined;
+			const stillTheirs = sameCook();
 			const made = await this.#kamosu.createRecipe({ title: title.trim() });
-			holdPaste(made.branch_id, { ...draft, title: title.trim() });
+			if (!stillTheirs()) return undefined;
+			const waiting = {
+				branchId: made.branch_id,
+				title: m.unsaid_lines_wait({ title: title.trim() }),
+				why: m.unsaid_lines_wait_why(),
+			};
+			const lines = { ...draft, title: title.trim() };
+			holdPaste(made.branch_id, lines, () => putAway(waiting));
 			this.fromPdf = null;
 			this.fromLink = null;
-			await goto(`/recipes/${made.branch_id}`);
+			if (this.#cook.mayMove()) await goto(`/recipes/${made.branch_id}`);
+			else sayLater(waiting);
 			return undefined;
 		});
+	};
 
 	/**
 	 * Say why nothing was started, where an act would have said it (#204):
@@ -420,16 +484,27 @@ export class Adding {
 	 * a person who has just chosen a file or pasted a link is owed a sentence,
 	 * never a silence (#93). An ended Share Link is the first kind: its Job
 	 * fails in the share page's own words, which the reader is owed (#169).
+	 *
+	 * It is said on the card instead where the place that asked is gone (#998).
+	 * `sayIfGone` does that for an act that ends in something to check, which
+	 * nobody is there to check.
 	 */
-	async #run(act: Act, perform: () => Promise<string | undefined>) {
+	async #run(
+		act: Act,
+		{ what, title = '', typed }: ActWords,
+		perform: (sayIfGone: (why: string) => boolean) => Promise<string | undefined>,
+	) {
 		if (this.working) return;
+		const sayElsewhere = this.elsewhere(title);
+		const sayIfGone = (why: string) => sayElsewhere(what, why, typed);
 		this.working = act;
 		this.failed = undefined;
 		this.refusedInDemo = false;
 		this.waiting = undefined;
 		this.stillGoing = false;
 		try {
-			this.failed = await perform();
+			const nothingLanded = await perform(sayIfGone);
+			if (nothingLanded !== undefined && !sayIfGone(nothingLanded)) this.failed = nothingLanded;
 		} catch (error) {
 			if (!(error instanceof Error)) throw error;
 			// Writing, pasting and sending are one Operation each and no Job
@@ -444,14 +519,23 @@ export class Adding {
 			)
 				throw error;
 			if (error instanceof StillRunning) this.stillGoing = true;
-			else this.failed = error.message;
+			else if (!sayIfGone(error.message)) this.failed = error.message;
 		} finally {
 			this.working = null;
 		}
 	}
 }
 
-/** An `Adding` on this screen's client and uploader. Call it while the component is being made. */
-export function useAdding(): Adding {
-	return new Adding(useKamosu(), useUpload());
+/**
+ * An `Adding` on this screen's client and uploader. Call it while the component
+ * is being made. `mayMove` is the page's, where this is a piece of one that can
+ * go while the page stays.
+ */
+export function useAdding(mayMove: () => boolean = stillToMove()): Adding {
+	const stillHere = stillOnThePage();
+	return new Adding(useKamosu(), useUpload(), {
+		mayMove,
+		unwatched: () => !stillHere() || !mayMove(),
+		elsewhere: refusedElsewhere(() => ({ title: '' })),
+	});
 }

@@ -1659,3 +1659,69 @@ describe('an act on the Import Report answered once the cook has gone on (#995)'
 		expect(went).toHaveBeenCalledWith(ACTS[name].opens);
 	});
 });
+
+describe('relating several pairs with one refused (#998)', () => {
+	/** The same import opened again: what this device kept is still there. */
+	function openAgain(answers: Answers) {
+		cleanup();
+		const kamosu = standIn(answers);
+		render(ReportTestHarness, { props: { client: kamosu.client, jobId: 'j_1' } });
+		return kamosu;
+	}
+	const asks = (kamosu: ReturnType<typeof open>) =>
+		kamosu.calls
+			.filter((call) => call.operation === 'set_related_recipe')
+			.map((call) => call.input);
+
+	async function secondRefused() {
+		let asked = 0;
+		open({
+			get_job: job(),
+			set_related_recipe: () =>
+				++asked === 2
+					? { refuse: 'internal', message: 'The disk is full.' }
+					: { related_recipes: [] },
+		});
+		for (const box of await screen.findAllByRole('checkbox')) await fireEvent.click(box);
+		await fireEvent.click(screen.getByRole('button', { name: 'Relate 2 pairs' }));
+		await screen.findByText(/The disk is full/);
+	}
+
+	it('shows the related one as related when opened again, and the other to tick', async () => {
+		await secondRefused();
+		const kamosu = openAgain({ get_job: job(), set_related_recipe: { related_recipes: [] } });
+
+		const [first, second] = await screen.findAllByRole('checkbox');
+		expect(first).toBeChecked();
+		expect(second).not.toBeChecked();
+
+		await fireEvent.click(second!);
+		await fireEvent.click(screen.getByRole('button', { name: 'Relate 2 pairs' }));
+		await screen.findByText(/^Linked: Beef Bourguignon, Korean Fried Chicken\./);
+		// Only what was still to do.
+		expect(asks(kamosu)).toEqual([
+			{ branch_id: 'b_kfc1', related_branch_id: 'b_kfc2', related: true },
+		]);
+	});
+
+	it('takes the relation off when the related one is unticked and answered again', async () => {
+		await secondRefused();
+		const kamosu = openAgain({ get_job: job(), set_related_recipe: { related_recipes: [] } });
+
+		await fireEvent.click((await screen.findAllByRole('checkbox'))[0]!);
+		await fireEvent.click(screen.getByRole('button', { name: 'None of them' }));
+		await screen.findByText(/None linked/);
+		expect(asks(kamosu)).toEqual([
+			{ branch_id: 'b_beef1', related_branch_id: 'b_beef2', related: false },
+		]);
+	});
+
+	it('still opens settled on a Report answered before a refusal was remembered', async () => {
+		localStorage.setItem(
+			'kamosu.import-report.j_1',
+			JSON.stringify({ related: ['b_beef1+b_beef2'] }),
+		);
+		openAgain({ get_job: job() });
+		expect(await screen.findByText(/^Linked: Beef Bourguignon\./)).toBeInTheDocument();
+	});
+});

@@ -2254,5 +2254,14 @@
   "unsaid_import_related": "The related recipes in your import were not all changed",
   "unsaid_import_household": "The recipes of the household you chose were not brought in",
   "unsaid_sent_again": "What you sent to the AI agent was not sent again",
+  "unsaid_added": "{title} was not added",
+  "unsaid_added_page": "The web page was not added",
+  "unsaid_added_text": "The recipe you pasted was not added",
+  "unsaid_to_agent": "Your recipe was not sent to the AI agent",
+  "unsaid_import_app": "The recipes in {title} were not brought in",
+  "unsaid_unchecked": "Kamosu read it, but you left before checking what it made of it. Add it again to check it.",
+  "unsaid_unsent": "You left before sending it to the AI agent. Choose it again to send it.",
+  "unsaid_lines_wait": "{title} was added with only its title",
+  "unsaid_lines_wait_why": "You left before saving the rest. It waits on the recipe’s page for now: open the recipe and save it.",
   "unsaid_copy_words": "Copy what I wrote"
 }

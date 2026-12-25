@@ -98,18 +98,28 @@ export function drafted(
 	};
 }
 
+/** The words of a paste as they were split, to be copied where it was not made (#998). */
+export const wordsOf = ({ note, source, ingredients, steps }: PastedDraft): string =>
+	[note, ...[...ingredients, ...steps].map((line) => line.text), source?.link]
+		.filter((words) => words != null)
+		.join('\n');
+
 /**
  * A paste on its way from the add sheet to the writing screen of the recipe it just
  * made. It has to survive one `goto`, so it is held here rather than in the
  * URL, the way a recipe file's arrival line is (`arrival.svelte.ts`). It is
  * NOT saved: the recipe the add sheet made holds only its title, and the pasted lines
  * wait on the writing screen for Save, as they do when pasted there (#83).
+ * Each recipe's own: a cook who went on may make another before opening it (#998).
  */
-let held = $state<{ branchId: string; draft: PastedDraft } | undefined>(undefined);
+let held = $state<Record<string, { draft: PastedDraft; taken?: () => void }>>({});
 
-/** Said by the add sheet just before it opens the recipe it made. */
-export function holdPaste(branchId: string, draft: PastedDraft): void {
-	held = { branchId, draft };
+/**
+ * Said by the add sheet just before it opens the recipe it made. `taken` is
+ * called once the recipe's page has the lines.
+ */
+export function holdPaste(branchId: string, draft: PastedDraft, taken?: () => void): void {
+	held[branchId] = { draft, taken };
 }
 
 /**
@@ -118,16 +128,16 @@ export function holdPaste(branchId: string, draft: PastedDraft): void {
  * opens the recipe as it is saved.
  */
 export function takePaste(branchId: string): PastedDraft | undefined {
-	if (held?.branchId !== branchId) return undefined;
-	const { draft } = held;
-	held = undefined;
-	return draft;
+	const kept = held[branchId];
+	delete held[branchId];
+	kept?.taken?.();
+	return kept?.draft;
 }
 
 /**
- * Nothing held. A test file's paste may outlive the file, and the next file
+ * Nothing held: somebody else is signing in, or a test file is over. A test file's paste may outlive the file, and the next file
  * shares the page (#509).
  */
 export function forgetPaste(): void {
-	held = undefined;
+	held = {};
 }

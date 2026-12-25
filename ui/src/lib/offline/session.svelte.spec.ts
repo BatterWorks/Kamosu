@@ -8,6 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { KamosuClient } from '#lib/api/catalogue.js';
 import { Library, sessionBegan, signedOutHere } from './library.svelte';
 import { recipeGone } from './device.svelte';
+import { holdPaste, takePaste } from '#lib/pasted.svelte.js';
 
 const HELD = JSON.stringify({ queue: [{ id: 'w_1', operation: 'add_loose_item' }] });
 
@@ -36,6 +37,17 @@ describe('a sign-in', () => {
 		localStorage.setItem('kamosu.outbox', HELD);
 		sessionBegan('p_carl');
 		expect(localStorage.getItem('kamosu.outbox')).toBeNull();
+	});
+
+	it('gives nobody else the lines of a paste still waiting to be saved (#998)', () => {
+		const draft = { title: 'Lemon loaf', note: null, source: null, ingredients: [], steps: [] };
+		sessionBegan('p_carl');
+		holdPaste('b_new', draft);
+		sessionBegan('p_olga');
+		expect(takePaste('b_new')).toBeUndefined();
+		holdPaste('b_new', draft);
+		signedOutHere();
+		expect(takePaste('b_new')).toBeUndefined();
 	});
 
 	it('lets go of what nobody can say whose it is', () => {

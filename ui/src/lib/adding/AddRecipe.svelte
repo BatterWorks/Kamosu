@@ -48,7 +48,7 @@
 	import { Online } from '#lib/offline/device.svelte.js';
 	import SheetFrame from '#lib/SheetFrame.svelte';
 	import type { ReadPastedRecipeOutput } from '#lib/api/catalogue.js';
-	import { useAdding, type Adding } from './adding.svelte';
+	import type { Adding } from './adding.svelte';
 	import AddressForm from './AddressForm.svelte';
 	import TitleForm from './TitleForm.svelte';
 	import PasteForm from './PasteForm.svelte';
@@ -60,13 +60,13 @@
 	import { ICON, WATCH_ICON, waitsForServer, type Source } from './sources.js';
 
 	interface Props {
-		/** The acts, where the screen shares them with something else of its own: a drop zone. */
-		adding?: Adding;
+		/** The acts, which are the page's: it may share them with a drop zone. */
+		adding: Adding;
 		/** Whether `?add` in the address opens the sheet: Recipes answers it (#412). */
 		opensOnAddQuery?: boolean;
 	}
 
-	let { adding = useAdding(), opensOnAddQuery = false }: Props = $props();
+	let { adding, opensOnAddQuery = false }: Props = $props();
 
 	const online = new Online();
 	const heading = $props.id();

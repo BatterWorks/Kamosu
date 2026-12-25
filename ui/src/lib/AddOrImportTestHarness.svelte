@@ -14,8 +14,7 @@
 	import type { KamosuClient } from '#lib/api/catalogue.js';
 	import type { Uploader } from '#lib/api/upload.js';
 	import Kamosu from '#lib/shell/Kamosu.svelte';
-	import AddOrImport from './AddOrImport.svelte';
-	import AddRecipe from './adding/AddRecipe.svelte';
+	import AddOrImportTestPage from './AddOrImportTestPage.svelte';
 	import Arrived from './Arrived.svelte';
 
 	interface Props {
@@ -26,12 +25,9 @@
 	}
 
 	let { client, upload, pathname = '/recipes' }: Props = $props();
-
-	let addRecipe = $state<AddRecipe | undefined>(undefined);
 </script>
 
 <Kamosu {client} {upload}>
 	<Arrived {pathname} />
-	<AddRecipe bind:this={addRecipe} />
-	<AddOrImport title="Chicken curry" onlink={() => addRecipe?.open('link')} />
+	<AddOrImportTestPage />
 </Kamosu>

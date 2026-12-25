@@ -28,11 +28,13 @@
 		title: string;
 		/** Open the add sheet at its address field. */
 		onlink: () => void;
+		/** Whether an answer may still open the recipe. The page's: another search puts this away. */
+		mayMove: () => boolean;
 	}
 
-	let { title, onlink }: Props = $props();
+	let { title, onlink, mayMove }: Props = $props();
 
-	const adding = useAdding();
+	const adding = useAdding(() => mayMove());
 
 	let picker = $state<FilePicker | undefined>(undefined);
 </script>

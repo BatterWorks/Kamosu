@@ -32,6 +32,8 @@
 	import { OperationError } from '#lib/api/client.js';
 	import { StillRunning, waitForJob } from '#lib/api/job.js';
 	import { useUpload } from '#lib/api/upload.js';
+	import { refusedElsewhere } from '#lib/unsaid.svelte.js';
+	import { stillOnThePage, stillToMove } from '#lib/still-here.js';
 	import Section from '#lib/shell/Section.svelte';
 	import { FilePlace, type FileKind } from '#lib/drop.svelte.js';
 	import { drawnFor } from '#lib/drop-drawings.js';
@@ -67,11 +69,10 @@
 		| undefined
 	>(undefined);
 	let lastJob = $state<string | undefined>(undefined);
-	/** Whether the page is still open: one left while it looks moves nobody. */
-	let open = true;
-	$effect(() => () => {
-		open = false;
-	});
+	/** A page left while it looks moves nobody, and says on the card what is refused (#998). */
+	const stillHere = stillOnThePage();
+	const mayMove = stillToMove();
+	const elsewhere = refusedElsewhere(() => ({ title: '' }));
 
 	/** Either way in brings a library: the Crouton button's Imports are this place's too. */
 	const IMPORTS = ['import_from_another_app', 'import_crouton'];
@@ -101,6 +102,7 @@
 	}
 
 	async function bring(file: File) {
+		const sayElsewhere = elsewhere({ title: file.name });
 		failed = undefined;
 		refused = undefined;
 		asking = undefined;
@@ -109,7 +111,7 @@
 			await look(await upload(file), file.name);
 		} catch (error) {
 			if (!(error instanceof OperationError)) throw error;
-			failed = error.message;
+			if (!sayElsewhere(m.unsaid_import_app, error.message)) failed = error.message;
 		} finally {
 			working = undefined;
 		}
@@ -118,6 +120,7 @@
 	/** Bring in the household the cook chose, from the upload kept for it. */
 	async function chooseHousehold(household: string) {
 		const { uploadId, file } = asking!;
+		const sayElsewhere = elsewhere();
 		asking = undefined;
 		failed = undefined;
 		working = 'looking';
@@ -125,7 +128,7 @@
 			await look(uploadId, file, household);
 		} catch (error) {
 			if (!(error instanceof OperationError)) throw error;
-			failed = error.message;
+			if (!sayElsewhere(m.unsaid_import_household, error.message)) failed = error.message;
 		} finally {
 			working = undefined;
 		}
@@ -148,15 +151,17 @@
 			whileWaiting: (read) => {
 				recognised = read.progress.total !== null;
 			},
-			stopped: () => recognised || !open,
+			unwatched: () => !mayMove(),
+			stopped: () => recognised || !stillHere(),
 			// A failure is the Report's to say, as for any import.
 			answersWhenFailed: () => true,
 		}).catch((error: unknown) => {
-			// Still waiting for its turn: the Report shows the wait.
-			if (error instanceof StillRunning) return undefined;
+			// Still waiting for its turn: the Report shows the wait. And once the
+			// cook has gone, a read that failed is no import that was refused.
+			if (error instanceof StillRunning || !stillHere()) return undefined;
 			throw error;
 		});
-		if (!open) return;
+		if (!stillHere()) return;
 		const answer = job?.status === 'completed' ? (job.result as ImportFromAnotherAppOutput) : null;
 		if (answer?.refused) {
 			refused = { answer: answer.refused, file: fileName };
@@ -166,7 +171,7 @@
 			asking = { households: answer.which_household.households, uploadId, file: fileName };
 			return;
 		}
-		await goto(`/imports/${asked.job_id}`);
+		if (mayMove()) await goto(`/imports/${asked.job_id}`);
 	}
 
 	/** Any one file: which app made it is the server's to say, by what is in it. */
