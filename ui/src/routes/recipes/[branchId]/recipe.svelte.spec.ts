@@ -29,8 +29,10 @@ import type {
 	GetRecipeOutput,
 	GetShoppingListOutput,
 	GetThreadOutput,
+	SendToShoppingListOutput,
 } from '#lib/api/catalogue.js';
 import RecipeTestHarness from './RecipeTestHarness.svelte';
+import PlanPage from '../../plan/+page.svelte';
 import ShoppingPage from '../../shopping/+page.svelte';
 import Harness from '../../../testing/Harness.svelte';
 import MoreSheet from './MoreSheet.svelte';
@@ -2577,6 +2579,15 @@ describe('the recipe screen', () => {
 		});
 	});
 
+	/** Set *mine* to an amount of servings on the Shopping List. */
+	async function setOnTheList(amount: string) {
+		await fireEvent.click(
+			await screen.findByRole('button', { name: 'How much of Korean Fried Chicken' }),
+		);
+		await fireEvent.input(screen.getByLabelText('How many'), { target: { value: amount } });
+		await fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+	}
+
 	describe('an amount that reaches the list after one set since (#951)', () => {
 		const six = { branch_id: 'mine', shopping_yield: { amount: '6', noun: 'servings' } };
 
@@ -2612,15 +2623,6 @@ describe('the recipe screen', () => {
 				openTheRecipe: (branchId = 'mine') =>
 					render(RecipeTestHarness, { props: { client: kamosu.client, branchId } }),
 			};
-		}
-
-		/** Set *mine* to an amount of servings on the Shopping List. */
-		async function setOnTheList(amount: string) {
-			await fireEvent.click(
-				await screen.findByRole('button', { name: 'How much of Korean Fried Chicken' }),
-			);
-			await fireEvent.input(screen.getByLabelText('How many'), { target: { value: amount } });
-			await fireEvent.click(screen.getByRole('button', { name: 'Save' }));
 		}
 
 		it('leaves the one set on the Shopping List', async () => {
@@ -2731,6 +2733,389 @@ describe('the recipe screen', () => {
 			});
 			expect(await screen.findByText('Amounts for 12 servings')).toBeInTheDocument();
 			await vi.waitFor(() => expect(toldTheList(kamosu)).toEqual([twelve]));
+		});
+	});
+
+	describe('amounts in the order they were pressed (#964)', () => {
+		const off: GetShoppingListOutput = { chosen: [], rows: [] };
+		const servings = (amount: number | null) =>
+			amount === null ? null : { amount: String(amount), noun: 'servings' };
+
+		const chicken: GetShoppingListOutput['rows'][number] = {
+			id: 'r_chicken',
+			kind: 'line',
+			lines: [{ branch_id: 'mine', recipe: 'Korean Fried Chicken', text: 'chicken' }],
+			name: 'chicken',
+			name_language: null,
+			parts: [{ kind: 'as_written', sources: [], text: 'chicken' }],
+			said: null,
+		};
+
+		/** The day planned for four servings of *mine*, a recipe for four. */
+		const plannedMeal = {
+			planned_meal_id: 'pm_0000000000000001',
+			week: mondayOf(today()),
+			day: today(),
+			position: 0,
+			branch_id: 'mine',
+			words: null,
+			title: 'Korean Fried Chicken',
+			gone: false,
+			planned_yield: null,
+			written_yield: { amount: '4', noun: 'servings' },
+			yield_nouns: { one: 'serving', many: 'servings' },
+			main_photo: null,
+			sent_factor: null,
+			sent_at: null,
+			cooked: false,
+		};
+
+		/**
+		 * *mine* on a Shopping List that keeps what it is told, as the Core does:
+		 * an add or a set replaces the servings, a plan adds four to them. `gates`
+		 * hold back a call by its Operation, the first of each first, and
+		 * `get_recipe` only at twelve servings. Writes reach the list one at a time
+		 * in the order they are made, as the outbox sends them (#833).
+		 */
+		function slowly(start: number | undefined) {
+			const plain = solo().get_recipe as GetRecipeOutput;
+			let on = start;
+			const gates: Record<string, Promise<void>[]> = {};
+			const holdNext = (operation: string) => {
+				const gate = heldBack<void>();
+				(gates[operation] ??= []).push(gate.answer);
+				return async () => {
+					gate.release();
+					await settled();
+				};
+			};
+			const reaches = (operation: string) => gates[operation]?.shift();
+			let line: Promise<unknown> = Promise.resolve();
+			const inTurn = <T>(write: () => Promise<T>): Promise<T> => {
+				const turn = line.then(write);
+				line = turn;
+				return turn;
+			};
+			const list = (): GetShoppingListOutput =>
+				on === undefined
+					? off
+					: {
+							chosen: [
+								{ ...listedAtEight.chosen[0], shopping_yield: servings(on === 4 ? null : on) },
+							],
+							rows: [chicken],
+						};
+			let noConnection = false;
+			const sentNothing = () => ({
+				sent: [] as SendToShoppingListOutput['sent'],
+				already_sent: [],
+				skipped: [],
+				planned_meals: [],
+				shopping_list: list(),
+			});
+			const theSendLands = (): SendToShoppingListOutput => {
+				const was_on_list = on !== undefined;
+				on = (on ?? 0) + 4;
+				const sent = {
+					branch_id: 'mine',
+					title: 'Korean Fried Chicken',
+					added_factor: 1,
+					raised: false,
+					planned_meals: [plannedMeal.planned_meal_id],
+					was_on_list,
+					shopping_yield: servings(on === 4 ? null : on),
+					written_yield: plannedMeal.written_yield,
+					yield_nouns: plannedMeal.yield_nouns,
+				};
+				return { ...sentNothing(), outcome: 'sent', sent: [sent] };
+			};
+			const { kamosu, goTo } = scalable({
+				get_reading_preferences: { reading_language: 'en', reading_measures: 'us' },
+				get_recipe: async ({ branch_id, wanted_yield }) => {
+					if (wanted_yield?.amount === '12') await reaches('get_recipe');
+					const scaled_to = wanted_yield ?? null;
+					return { ...plain, branch_id, versions: [{ ...plain.versions[0], scaled_to }] };
+				},
+				// Read as it stands when asked, and answered when let go.
+				get_shopping_list: async () => {
+					const asked = list();
+					await reaches('get_shopping_list');
+					return asked;
+				},
+				add_to_shopping_list: ({ shopping_yield }) =>
+					inTurn(async () => {
+						await reaches('add_to_shopping_list');
+						on = Number(shopping_yield?.amount ?? 4);
+						return list();
+					}),
+				set_shopping_yield: ({ shopping_yield }) =>
+					inTurn(async () => {
+						await reaches('set_shopping_yield');
+						if (on === undefined) return { refuse: 'not_found' as const };
+						on = Number(shopping_yield?.amount ?? 4);
+						return list();
+					}),
+				// Off as soon as it is asked: what is held back is the answer.
+				remove_from_shopping_list: () =>
+					inTurn(async () => {
+						on = undefined;
+						await reaches('remove_from_shopping_list');
+						return off;
+					}),
+				shopping_list_as_text: { text: '', holds: { branch_ids: ['mine'], item_ids: [] } },
+				empty_shopping_list: () =>
+					inTurn(async () => {
+						on = undefined;
+						return off;
+					}),
+				get_meal_plan: { planned_meals: [plannedMeal] },
+				send_to_shopping_list: () =>
+					inTurn(async () => {
+						await reaches('send_to_shopping_list');
+						if (noConnection) return { ...sentNothing(), outcome: 'waiting' as const };
+						return theSendLands();
+					}),
+			});
+			const leave = async () => {
+				await settled();
+				cleanup();
+			};
+			return {
+				kamosu,
+				goTo,
+				holdNext,
+				/** The phone holds a send from here. */
+				connectionGone: () => (noConnection = true),
+				/** The servings the list holds, or undefined with the recipe off it. */
+				holds: () => on,
+				openAgain: async () => {
+					await leave();
+					render(RecipeTestHarness, { props: { client: kamosu.client, branchId: 'mine' } });
+				},
+				openTheList: async () => {
+					await leave();
+					render(Harness, { props: { component: ShoppingPage, client: kamosu.client } });
+				},
+				/** Leave for the plan, and send the week holding the planned meal. */
+				sendThePlan: async () => {
+					await leave();
+					render(Harness, { props: { component: PlanPage, client: kamosu.client } });
+					await fireEvent.click(await screen.findByRole('button', { name: 'Send to shopping' }));
+					const sheet = within(await screen.findByRole('dialog'));
+					await fireEvent.click(await sheet.findByRole('button', { name: /^This week/ }));
+					await fireEvent.click(sheet.getByRole('button', { name: 'Send 1 recipe to shopping' }));
+					await settled();
+				},
+			};
+		}
+
+		const add = async () => {
+			const button = await screen.findByRole('button', { name: 'Shopping list' });
+			await vi.waitFor(() => expect(button).toBeEnabled());
+			await fireEvent.click(button);
+			await settled();
+		};
+
+		const takeOff = async () => {
+			await fireEvent.click(
+				await screen.findByRole('button', { name: 'Take Korean Fried Chicken off the list' }),
+			);
+			await settled();
+		};
+
+		const emptyIt = async () => {
+			Object.assign(navigator, { clipboard: { writeText: async () => {} } });
+			await fireEvent.click(await screen.findByRole('button', { name: 'Copy the list' }));
+			await fireEvent.click(await screen.findByRole('button', { name: 'Empty it' }));
+			await settled();
+		};
+
+		it('holds an amount read while the recipe is being added', async () => {
+			const { holdNext, holds } = slowly(undefined);
+			const readTwelve = holdNext('get_recipe');
+			const letTheAddGo = holdNext('add_to_shopping_list');
+			await choose('Triple 12 servings');
+			await add();
+			await readTwelve();
+			expect(await screen.findByText('Amounts for 12 servings')).toBeInTheDocument();
+			await letTheAddGo();
+			expect(await screen.findByRole('link', { name: 'On the list' })).toBeInTheDocument();
+			expect(holds()).toBe(12);
+		});
+
+		it('holds an amount read once the recipe was added and its page left', async () => {
+			const { holdNext, holds, goTo } = slowly(undefined);
+			const readTwelve = holdNext('get_recipe');
+			await choose('Triple 12 servings');
+			await add();
+			expect(holds()).toBe(4);
+			await goTo('another');
+			await settled();
+			await readTwelve();
+			expect(holds()).toBe(12);
+		});
+
+		it('tells the list nothing of an amount read once Undo took the recipe off it', async () => {
+			const { kamosu, holdNext, holds } = slowly(undefined);
+			const readTwelve = holdNext('get_recipe');
+			await choose('Triple 12 servings');
+			await add();
+			await fireEvent.click(await screen.findByRole('button', { name: 'Undo' }));
+			await settled();
+			await readTwelve();
+			expect(holds()).toBeUndefined();
+			expect(toldTheList(kamosu)).toEqual([]);
+			// Put back on, it goes at the amount on screen.
+			await add();
+			expect(holds()).toBe(12);
+		});
+
+		it('leaves the newer of two adds, when the older one’s read of the list lands last', async () => {
+			const { holdNext, holds, openAgain } = slowly(undefined);
+			await screen.findByText('Amounts for 4 servings');
+			await settled();
+			const readTheList = holdNext('get_shopping_list');
+			await add();
+			await openAgain();
+			await choose('Double 8 servings');
+			await add();
+			expect(holds()).toBe(8);
+			await readTheList();
+			expect(holds()).toBe(8);
+		});
+
+		it('leaves the newer of two adds, when the older one is still on its way', async () => {
+			const { holdNext, holds, openAgain } = slowly(undefined);
+			const letTheAddGo = holdNext('add_to_shopping_list');
+			await add();
+			await openAgain();
+			await choose('Double 8 servings');
+			await add();
+			await letTheAddGo();
+			expect(holds()).toBe(8);
+		});
+
+		it('counts a planned meal sent after an amount that is read late', async () => {
+			const { kamosu, holdNext, holds, sendThePlan } = slowly(8);
+			const readTwelve = holdNext('get_recipe');
+			await screen.findByText('Amounts for 8 servings');
+			await choose('Triple 12 servings');
+			await sendThePlan();
+			expect(holds()).toBe(12);
+			await readTwelve();
+			expect(holds()).toBe(16);
+			expect(toldTheList(kamosu)).toEqual([{ branch_id: 'mine', shopping_yield: servings(16) }]);
+		});
+
+		it('counts a planned meal still on its way when the amount is read', async () => {
+			const { holdNext, holds, sendThePlan } = slowly(8);
+			const readTwelve = holdNext('get_recipe');
+			const letThePlanGo = holdNext('send_to_shopping_list');
+			await screen.findByText('Amounts for 8 servings');
+			await choose('Triple 12 servings');
+			await sendThePlan();
+			await readTwelve();
+			await letThePlanGo();
+			expect(holds()).toBe(16);
+		});
+
+		it.each([
+			['before', [8, 16]],
+			['after', [4, 16]],
+		])(
+			'counts a planned meal beside a late add and an amount, the add landing %s the amount',
+			async (order, [then, atLast]) => {
+				const { holdNext, holds, sendThePlan } = slowly(undefined);
+				await screen.findByText('Amounts for 4 servings');
+				await settled();
+				const readTwelve = holdNext('get_recipe');
+				const readTheList = holdNext('get_shopping_list');
+				await choose('Triple 12 servings');
+				await add();
+				await sendThePlan();
+				expect(holds()).toBe(4);
+				await (order === 'before' ? readTheList : readTwelve)();
+				expect(holds()).toBe(then);
+				await (order === 'before' ? readTwelve : readTheList)();
+				expect(holds()).toBe(atLast);
+			},
+		);
+
+		it('does not hold a late add back for a send the phone holds', async () => {
+			const { holdNext, holds, sendThePlan, connectionGone } = slowly(undefined);
+			await screen.findByText('Amounts for 4 servings');
+			await settled();
+			const readTheList = holdNext('get_shopping_list');
+			await add();
+			connectionGone();
+			await sendThePlan();
+			await readTheList();
+			expect(holds()).toBe(4);
+		});
+
+		it('leaves an amount set on the Shopping List since a late add', async () => {
+			const { holdNext, holds, sendThePlan, openTheList } = slowly(undefined);
+			await screen.findByText('Amounts for 4 servings');
+			await settled();
+			const readTheList = holdNext('get_shopping_list');
+			await add();
+			await sendThePlan();
+			await openTheList();
+			await setOnTheList('6');
+			await settled();
+			await readTheList();
+			expect(holds()).toBe(6);
+		});
+
+		it.each([
+			['taken off', () => takeOff()],
+			['emptied off', () => emptyIt()],
+		])('leaves a recipe off that was %s the list since a late add', async (_, goes) => {
+			const { holdNext, holds, sendThePlan, openTheList } = slowly(undefined);
+			await screen.findByText('Amounts for 4 servings');
+			await settled();
+			const readTheList = holdNext('get_shopping_list');
+			await add();
+			await sendThePlan();
+			await openTheList();
+			await goes();
+			await readTheList();
+			expect(holds()).toBeUndefined();
+		});
+
+		it('leaves a recipe off that was taken off while a plan was on its way', async () => {
+			const { holdNext, holds, sendThePlan, openTheList } = slowly(8);
+			const letTheSetGo = holdNext('set_shopping_yield');
+			await openTheList();
+			await setOnTheList('6');
+			await sendThePlan();
+			await openTheList();
+			await takeOff();
+			await letTheSetGo();
+			expect(holds()).toBeUndefined();
+		});
+
+		it('adds a recipe again while Undo is still being answered', async () => {
+			const { holdNext, holds, openAgain } = slowly(undefined);
+			await add();
+			const undoAnswers = holdNext('remove_from_shopping_list');
+			await fireEvent.click(await screen.findByRole('button', { name: 'Undo' }));
+			await openAgain();
+			await settled();
+			const readTheList = holdNext('get_shopping_list');
+			await add();
+			await undoAnswers();
+			await readTheList();
+			expect(holds()).toBe(4);
+		});
+
+		it('leaves a recipe only the plan put on the list at what was planned', async () => {
+			const { holdNext, holds, sendThePlan } = slowly(undefined);
+			const readTwelve = holdNext('get_recipe');
+			await choose('Triple 12 servings');
+			await sendThePlan();
+			await readTwelve();
+			expect(holds()).toBe(4);
 		});
 	});
 
@@ -5055,10 +5440,10 @@ describe("the recipe's acts (#649)", () => {
 		const { kamosu } = renderRecipe(forked(shopping()));
 		await fireEvent.click(await screen.findByRole('button', { name: 'Shopping list' }));
 
+		const went = await screen.findByText('3 ingredients added to the shopping list.');
 		expect(kamosu.calls.find((call) => call.operation === 'add_to_shopping_list')?.input).toEqual({
 			branch_id: 'mine',
 		});
-		const went = await screen.findByText('3 ingredients added to the shopping list.');
 		// The same card as after planning: a way to see it, and Undo (#654).
 		expect(
 			within(went.closest('section')!).getByRole('link', { name: 'See the list' }),

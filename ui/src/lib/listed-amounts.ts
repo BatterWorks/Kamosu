@@ -1,26 +1,82 @@
 /**
- * Which amount on the Shopping List was chosen last (#951).
+ * The amounts on the Shopping List, in the order they were pressed (#951, #964).
  *
- * An amount chosen on a recipe reaches the list only once the recipe has been
- * read at it, and on a slow connection the cook may by then have set another
- * one on the list itself, or on the recipe opened again. A write sent as it is
- * made says no time, so the server takes the last to arrive for the last
- * chosen. So the order they were chosen in is kept here, across the screens of
- * one open Kamosu, and an amount read late is sent only if none newer went.
+ * The outbox hands one phone's writes to the server in the order they are made
+ * (#833), but two are made late. An amount chosen on a recipe is written only
+ * once the recipe has been read at it, and a recipe is added only once the list
+ * has been read. On a slow connection the cook may by then have set another
+ * amount, added the recipe again, sent a Planned Meal of it or taken it off. So
+ * the order of the presses is kept here, across the screens of one open Kamosu,
+ * and the list ends where it would have, had each been answered at once:
  *
- * Counted, not timed: a time off the phone's clock is wrong by as much as the
- * clock is, and one moved onto the server's clock (`sent_at`) by as long as
- * the request took, which is what goes wrong on a slow connection. A change
- * made on another device is not seen here.
+ * - A late amount gives way to one set or added since, and to the recipe being
+ *   taken off.
+ * - A Planned Meal adds to what the list holds, so one sent since is added to
+ *   the late amount, which would otherwise take its place.
+ *
+ * Only a late write waits, for those made before it that it has to know of.
+ * Every other is made as it is pressed, and only noted here.
+ *
+ * A place in the order is counted, not timed: a time off the phone's clock is
+ * wrong by as much as the clock is, and one moved onto the server's clock
+ * (`sent_at`) by as long as the request took, which is what goes wrong on a
+ * slow connection. A change made on another device is not seen here, nor what a
+ * send adds that the phone holds until it has a connection: a late amount does
+ * not wait for that one, since closing Kamosu meanwhile would lose it.
  */
+
+import type { SendToShoppingListOutput } from '#lib/api/catalogue.js';
+import type { Wanted, Written } from '#lib/how-much.js';
+import { addedTo } from '#lib/offline/shopping.js';
 
 let count = 0;
 
-/** For each recipe, where its newest amount on the list stands in the order, once every write on its way is answered. */
-const newest = new Map<string, Promise<number>>();
-
 /** The next place in the order: greater than every one given before. */
 export const nextInOrder = (): number => (count += 1);
+
+/** What one send of the Meal Plan added to a recipe on the list. */
+interface Send {
+	place: number;
+	/** How much of the recipe as written: 2 is twice it over. */
+	factor: number;
+	written: Written;
+	/** It put the recipe on the list, which did not hold it. */
+	putItOn: boolean;
+}
+
+/** What has happened to one recipe on the list, each a place in the order. */
+interface History {
+	/** The newest amount set or added. */
+	set: number;
+	/** The sends after that one. */
+	sends: Send[];
+	/** When the list was last known to hold it, 0 once taken off. */
+	on: number;
+	/** When it was last taken off. */
+	off: number;
+}
+
+const histories = new Map<string, History>();
+function historyOf(branchId: string): History {
+	const history = histories.get(branchId) ?? { set: 0, sends: [], on: 0, off: 0 };
+	histories.set(branchId, history);
+	return history;
+}
+
+/** Whether a send since `place` put the recipe on the list. */
+const putOnSince = (history: History, place: number): boolean =>
+	history.sends.some((send) => send.putItOn && send.place > place);
+
+// What is on its way, none of which ever fails: every amount set or added and
+// every taking off, for each recipe; every send; and for each recipe, every
+// press of its Shopping list button not yet done with.
+const writes = new Map<string, Promise<unknown>>();
+let sends: Promise<unknown> = Promise.resolve();
+const presses = new Map<string, Promise<unknown>>();
+
+/** `work` beside what was on its way before it. */
+const beside = (before: Promise<unknown> | undefined, work: Promise<unknown>): Promise<unknown> =>
+	Promise.all([before, work.catch(() => {})]);
 
 /**
  * Note a write that sets a recipe's amount on the list, and its place in the
@@ -32,36 +88,174 @@ export function noteAmount<T>(
 	write: Promise<T>,
 	place = nextInOrder(),
 ): Promise<T> {
-	const before = newest.get(branchId) ?? Promise.resolve(0);
-	const set = write.then(
-		() => place,
-		() => 0,
-	);
-	newest.set(
-		branchId,
-		Promise.all([before, set]).then((places) => Math.max(...places)),
-	);
+	const landed = write.then(() => {
+		const history = historyOf(branchId);
+		history.set = Math.max(history.set, place);
+		history.sends = history.sends
+			.filter((send) => send.place > history.set)
+			.map((send) => ({ ...send, putItOn: false }));
+		history.on = nextInOrder();
+	});
+	writes.set(branchId, beside(writes.get(branchId), landed));
 	return write;
 }
 
+/** Note a write that takes recipes off the list, and what was set on them with it. */
+export function noteTakenOff<T>(branchIds: string[], write: Promise<T>): Promise<T> {
+	const place = nextInOrder();
+	for (const branchId of branchIds) {
+		const landed = write.then(() =>
+			histories.set(branchId, { set: 0, sends: [], on: 0, off: place }),
+		);
+		writes.set(branchId, beside(writes.get(branchId), landed));
+	}
+	return write;
+}
+
+/** Note a send of the Meal Plan, whose answer says what it added to each recipe. */
+export function noteSend(
+	answer: Promise<SendToShoppingListOutput>,
+): Promise<SendToShoppingListOutput> {
+	const place = nextInOrder();
+	const landed = answer.then(({ sent }) => {
+		for (const each of sent) added(each, place);
+	});
+	sends = beside(sends, landed);
+	return answer;
+}
+
+function added(each: SendToShoppingListOutput['sent'][number], place: number): void {
+	const history = historyOf(each.branch_id);
+	const send: Send = {
+		place,
+		factor: each.added_factor,
+		written: each.written_yield,
+		putItOn: !each.was_on_list,
+	};
+	// Off the list by then, what was sent before went with it.
+	history.sends = send.putItOn ? [send] : [...history.sends, send];
+	history.on = nextInOrder();
+}
+
 /**
- * Send an amount read late, unless the recipe's amount on the list was set by
- * one that comes after it. One still on its way is waited for, since it may be
- * refused. `send` may answer nothing, to leave the list alone.
+ * Make a write that comes late, for what was pressed at `place`, unless
+ * `overtaken` says something pressed since stands. `awaited` is what it has to
+ * know of first: one still on its way may yet be refused. `write` is given the
+ * amount with every send since `place` added to it, and may answer nothing, to
+ * leave the list alone.
  *
  * Nothing is waited for between the last look and the note, so of two that
  * waited on the same write, the second sees the first.
  */
-export async function sendUnlessNewer<T>(
+async function writeLate<T>(
+	branchId: string,
+	wanted: Wanted,
+	late: {
+		place: number;
+		/** Where the amount stands once written, where that is not `place`. */
+		notedAt?: number;
+		awaited?: () => Promise<unknown> | undefined;
+		overtaken: (history: History) => boolean;
+		write: (amount: Wanted) => Promise<T> | undefined;
+	},
+): Promise<T | undefined> {
+	const { place, notedAt = place } = late;
+	const onTheirWay = () => [sends, writes.get(branchId), late.awaited?.()];
+	for (;;) {
+		const before = onTheirWay();
+		await Promise.all(before);
+		const now = onTheirWay();
+		if (now.every((each, at) => each === before[at])) break;
+	}
+	const history = historyOf(branchId);
+	if (late.overtaken(history)) return undefined;
+	const since = history.sends.filter((send) => send.place > place);
+	const factor = since.reduce((sum, send) => sum + send.factor, 0);
+	const last = since.at(-1);
+	const write = late.write(last ? addedTo(wanted, last.written, factor) : wanted);
+	return write && noteAmount(branchId, write, notedAt);
+}
+
+/**
+ * Set the amount chosen at `place` on a recipe the list held, unless another
+ * was set since, or the recipe was taken off. Where a send has put it on again,
+ * the amount went when it was taken off, unless a press of its Shopping list
+ * button not yet done with came before that send: then the send adds to it, and
+ * the amount stands over it.
+ */
+export async function setUnlessNewer(
 	branchId: string,
 	place: number,
-	send: () => Promise<T> | undefined,
+	wanted: Wanted,
+	write: (amount: Wanted) => Promise<unknown> | undefined,
 ): Promise<void> {
-	for (;;) {
-		const known = newest.get(branchId);
-		if (((await known) ?? 0) > place) return;
-		if (newest.get(branchId) === known) break;
-	}
-	const write = send();
-	if (write) await noteAmount(branchId, write, place);
+	await writeLate(branchId, wanted, {
+		place,
+		awaited: () => (putOnSince(historyOf(branchId), place) ? presses.get(branchId) : undefined),
+		overtaken: (history) =>
+			history.set > place ||
+			(history.off > place && history.on === 0) ||
+			putOnSince(history, place),
+		write,
+	});
+}
+
+/** What a press of the Shopping list button came to. */
+export type Pressed<T> =
+	| { kind: 'added'; answer: T }
+	/** The list held the recipe already, so nothing was added (#834). */
+	| { kind: 'already on it' }
+	/** An amount set or added since stands, or the recipe was taken off since. */
+	| { kind: 'overtaken' };
+
+/**
+ * Put a recipe on the list, as its button was pressed, at the amount on screen.
+ * `onIt` reads whether the list holds it already.
+ *
+ * The amount on screen is noted at `openedAt`, when the recipe was opened: one
+ * chosen on the page since, and still being read, comes after it.
+ */
+export function putOnTheList<T>(
+	branchId: string,
+	wanted: Wanted,
+	press: {
+		openedAt: number;
+		onIt: () => Promise<boolean>;
+		write: (amount: Wanted) => Promise<T>;
+	},
+): Promise<Pressed<T>> {
+	const place = nextInOrder();
+	const work = (async (): Promise<Pressed<T>> => {
+		// A send before the press may be what puts it on the list.
+		await sends;
+		if (await press.onIt()) {
+			await sends;
+			// Where a send since the press did, the press still came first, and
+			// the send adds to it.
+			if (!putOnSince(historyOf(branchId), place)) {
+				historyOf(branchId).on = nextInOrder();
+				return { kind: 'already on it' };
+			}
+		}
+		const answer = await writeLate(branchId, wanted, {
+			place,
+			notedAt: press.openedAt,
+			overtaken: (history) => Math.max(history.set, history.off) > place,
+			write: press.write,
+		});
+		return answer === undefined ? { kind: 'overtaken' } : { kind: 'added', answer };
+	})();
+	presses.set(branchId, beside(presses.get(branchId), work));
+	return work;
+}
+
+/**
+ * Whether this Kamosu has put a recipe on the list, or found it there, since a
+ * place in the order. What is on its way to do so is waited for.
+ */
+export async function onTheListSince(branchId: string, place: number): Promise<boolean> {
+	const known = () => historyOf(branchId).on > place;
+	if (known()) return true;
+	await Promise.all([sends, presses.get(branchId)]);
+	return known();
 }

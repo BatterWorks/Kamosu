@@ -420,18 +420,7 @@ pub(super) fn add_to_choosing(
         yield_scale(&now, written_yield)
     });
     let total = before.unwrap_or(0.0) + factor;
-    let shopping_yield = if (total - 1.0).abs() < 1e-9 {
-        Value::Null
-    } else {
-        let counted = written_yield["amount"]
-            .as_str()
-            .and_then(units::parse_amount)
-            .filter(|amount| *amount > 0.0);
-        match (counted, written_yield["noun"].as_str()) {
-            (Some(amount), Some(noun)) => json!({ "amount": figure(total * amount), "noun": noun }),
-            _ => json!({ "amount": figure(total), "noun": "" }),
-        }
-    };
+    let shopping_yield = yield_of(total, written_yield);
     conn.execute(
         "INSERT INTO shopping_choices \
              (person_id, branch_id, shopping_yield, known_as, chosen_at, yield_against) \
@@ -454,6 +443,23 @@ pub(super) fn add_to_choosing(
         was_on_list: held.is_some(),
         shopping_yield,
     })
+}
+
+/// `total` times the recipe as written, as the list holds it. The phone works
+/// the same out in `addedTo`, in `ui/src/lib/offline/shopping.ts` (#964), and
+/// `shopping_parity` holds the two to the same cases.
+pub(crate) fn yield_of(total: f64, written_yield: &Value) -> Value {
+    if (total - 1.0).abs() < 1e-9 {
+        return Value::Null;
+    }
+    let counted = written_yield["amount"]
+        .as_str()
+        .and_then(units::parse_amount)
+        .filter(|amount| *amount > 0.0);
+    match (counted, written_yield["noun"].as_str()) {
+        (Some(amount), Some(noun)) => json!({ "amount": figure(total * amount), "noun": noun }),
+        _ => json!({ "amount": figure(total), "noun": "" }),
+    }
 }
 
 /// A sum written as a cook writes one, in eighths or thirds, where one says

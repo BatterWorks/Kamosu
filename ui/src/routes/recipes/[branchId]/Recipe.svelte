@@ -229,7 +229,7 @@
 	import { thisDevice, type Device } from '#lib/offline/device.svelte.js';
 	import { SHEET, sharesFiles, useFiles } from '#lib/api/files.js';
 	import { same, toSearch, type Wanted } from '#lib/how-much.js';
-	import { nextInOrder, sendUnlessNewer } from '#lib/listed-amounts.js';
+	import { nextInOrder, onTheListSince, setUnlessNewer } from '#lib/listed-amounts.js';
 	import { takePaste, type PastedDraft } from '#lib/pasted.svelte.js';
 	import {
 		between,
@@ -743,24 +743,29 @@
 		}
 		try {
 			// `onTheList` is about the recipe the page is on now, so once that is
-			// another, what counts is what was known when the amount was chosen. A
-			// list that had not answered yet is asked.
-			const listed =
-				(askedOn === visit ? onTheList : listedThen) ??
-				(await kamosu.getShoppingList({})).chosen.some((entry) => entry.branch_id === asked);
-			if (!listed) return;
-			// One set since, on the list or on this recipe opened again, stands (#951).
-			await sendUnlessNewer(asked, choice, () => {
+			// another, what counts is what was known when the amount was chosen.
+			const known = () => (askedOn === visit ? onTheList : listedThen);
+			// It may be going on the list as this is read, or have gone since (#964).
+			if (!known() && !(await onTheListSince(asked, askedOn))) {
+				// A list that had not answered yet is asked.
+				const listed =
+					known() ??
+					(await kamosu.getShoppingList({})).chosen.some((entry) => entry.branch_id === asked);
+				if (!listed) return;
+			}
+			// One set since, on the list or on this recipe opened again, stands
+			// (#951), and a planned meal sent since is added to this one (#964).
+			await setUnlessNewer(asked, choice, wanted, (shopping_yield) => {
 				// A later choice here may have been read meanwhile, and sends its own.
 				if (newestAnswered.get(asked) !== choice) return;
 				// The recipe was opened again meanwhile, at what the list held, so the
 				// page moves with the list. A planned amount is the Plan's to say (#486).
 				if (askedOn !== visit && asked === branchId && openAt === undefined) {
-					named = wanted;
+					named = shopping_yield;
 					choicesShown += 1;
 					reread += 1;
 				}
-				return kamosu.setShoppingYield({ branch_id: asked, shopping_yield: wanted });
+				return kamosu.setShoppingYield({ branch_id: asked, shopping_yield });
 			});
 		} catch (error) {
 			if (!(error instanceof OperationError)) throw error;

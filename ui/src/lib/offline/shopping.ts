@@ -176,6 +176,27 @@ export function yieldScale(wanted: Yield, written: Yield): number {
 	return 1;
 }
 
+/**
+ * An amount with `factor` times the recipe as written added to it, as a
+ * planned meal adds to what the list holds — `core::yield_of` of the sum.
+ */
+export function addedTo(wanted: Yield, written: Yield, factor: number): Yield {
+	const total = yieldScale(wanted, written) + factor;
+	if (Math.abs(total - 1) < 1e-9) return null;
+	const count = written ? parseAmount(written.amount) : null;
+	return written && count !== null && count > 0
+		? { amount: figure(total * count), noun: written.noun }
+		: { amount: figure(total), noun: '' };
+}
+
+/** `core::figure`: a sum as a cook writes one, or to two places where that is not it. */
+function figure(total: number): string {
+	const written = plainNumber(total);
+	const read = parseAmount(written);
+	if (read !== null && Math.abs(read - total) < 0.01) return written;
+	return String(Math.max(roundHalfAway(total * 100) / 100, 0.01));
+}
+
 // --- The closed set of Units, as far as adding up needs it ------------------
 
 type Family = 'mass' | 'volume';

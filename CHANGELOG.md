@@ -107,6 +107,7 @@
 - On a slow connection, a save that lands after you left the edit screen no longer closes the one you opened since, or loses what you typed there. The same goes for the sheets that name a version, set the language or plan the recipe. A change that starts your own copy, a translation or a delete no longer takes you off a screen you opened meanwhile, such as the cooking screen, and the recipe says when the change went to your own copy. Before, the late answer closed whatever was open, and a translation said *Saved.* on the original. [#946]
 - An amount you choose on a recipe that is on your Shopping List stays on the page, however slow the connection. Before, an amount chosen as soon as the recipe opened could give way to the list's old one, while the list took the new one and nothing said so. [#950]
 - On a slow connection, an amount you set on the Shopping List, or on the recipe opened again, stays when one you chose on the recipe before it reaches the list late. Before, the older amount took its place and nothing said so. [#951]
+- On a slow connection, the Shopping List counts every amount in the order you pressed. An amount you chose just before pressing *Shopping list* is the one the list holds, a recipe added again keeps the second amount when the first arrives late, a planned meal you send is added to an amount still on its way, and a recipe you take off stays off. Before, an amount was lost, or the recipe came back, and nothing said so. [#964]
 - While a recipe's save is on its way, nothing more can be typed on the edit screen until Kamosu has answered. Go back to the text meanwhile and it is faded, and *Cancel* still leaves it at once. If the save is refused, you go on where you were. Before, on a slow connection, you could go back to the text after pressing **Save** and go on typing, and those words were lost when the save landed, under a page saying *Saved.* [#959]
 - A line you are correcting stays that line when the recipe changes meanwhile, on another device or by a Co-author. The box moves with its line and keeps what you typed, and it goes from the page where the line was changed or taken out. A correction already saved stays under its own line too. Before, the box stayed at the same place in the list, and *Save the Reading* wrote your correction onto whichever ingredient had taken that place. [#960]
 - An ingredient you correct stays corrected on the page while the recipe is still being read, such as at another amount on a slow connection. That holds too when you close its box before it is saved, and a correction Kamosu could not save says so under its line. Before, the old amount could come back though Kamosu had yours, and a newer correction made on another device could stay hidden behind it. [#962]
@@ -172,6 +173,7 @@
 [#959]: https://github.com/BatterWorks/Kamosu/issues/959
 [#960]: https://github.com/BatterWorks/Kamosu/issues/960
 [#962]: https://github.com/BatterWorks/Kamosu/issues/962
+[#964]: https://github.com/BatterWorks/Kamosu/issues/964
 
 ## v0.7.0 - 2026-12-04
 

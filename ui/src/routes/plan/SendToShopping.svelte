@@ -23,6 +23,7 @@
 	import { aPlannedDay, aPlannedWeek } from '#lib/dates.js';
 	import { addDays, mondayOf, today, weekOf, weeksFrom, type Day } from '#lib/plan-days.js';
 	import { weekInline } from '#lib/plan-where.js';
+	import { noteSend } from '#lib/listed-amounts.js';
 	import { TICK, amountOf, factorOf, sentOf } from '#lib/plan-sent.js';
 
 	type Meal = GetMealPlanOutput['planned_meals'][number];
@@ -134,11 +135,13 @@
 			chosen.filter((key) => key.startsWith(`${kind}:`)).map((key) => key.slice(kind.length + 1));
 		try {
 			onSent(
-				await kamosu.sendToShoppingList({
-					days: ticked('day'),
-					weeks: ticked('week'),
-					any_day_of: ticked('any'),
-				}),
+				await noteSend(
+					kamosu.sendToShoppingList({
+						days: ticked('day'),
+						weeks: ticked('week'),
+						any_day_of: ticked('any'),
+					}),
+				),
 			);
 		} catch (error: unknown) {
 			if (!(error instanceof OperationError)) throw error;
