@@ -108,16 +108,46 @@
 	const chosen = $derived((sent ?? []).filter((row) => shows(row, showing)));
 	const days = $derived(byDay(chosen.slice(0, shown)));
 
-	/** The row a button was pressed on, while what it asked is under way. */
-	let acting = $state<string | undefined>(undefined);
-	/** Why what was asked on a row was refused, under that row. */
-	let said = $state<{ jobId: string; words: string } | undefined>(undefined);
+	/** One of this page's own acts is under way. */
+	let acting = $state(false);
+	/** Why this page's own act on a row was refused, and the words that say it did not happen. */
+	let said = $state<{ jobId: string; undone: string; words: string } | undefined>(undefined);
 	/** The row whose recipe is being pasted instead, under it. */
 	let pasting = $state<string | undefined>(undefined);
+	/** What was pasted under each row, kept while its box is closed (#1000). */
+	const pastedText = $state<Record<string, string>>({});
+
+	/** The row something was last asked on. */
+	let askedOn = $state<string | undefined>(undefined);
+	const drawn = $derived(new Set(chosen.slice(0, shown).map((row) => row.job_id)));
+	/** What `adding` refused, unless a sheet of its own says it. */
+	const turnedAway = $derived(
+		adding.failed && askedOn && !adding.onASheet
+			? { jobId: askedOn, undone: adding.asked?.undone, words: adding.failed }
+			: undefined,
+	);
+	/** It was pasted, and the box it was pasted in is in view and says it. */
+	const saidInTheBox = $derived(
+		turnedAway !== undefined &&
+			adding.asked?.way === 'paste' &&
+			pasting === askedOn &&
+			drawn.has(turnedAway.jobId),
+	);
+	/** Every other refusal, said under its row (#1000), or over the list where the cook has hidden the row. */
+	const refusals = $derived(
+		[said, saidInTheBox ? undefined : turnedAway].filter((each) => each !== undefined),
+	);
 
 	/** What was sent need not have made a recipe, so what is said elsewhere may name none (#995). */
 	const elsewhere = refusedElsewhere(() => ({ title: '' }));
 	const mayMove = stillToMove();
+
+	/** Something new is asked on a row: what the last one said goes. */
+	function askedFrom(row: Sent) {
+		said = undefined;
+		adding.quiet();
+		askedOn = row.job_id;
+	}
 
 	/** `ask` answers where to go, if anywhere. */
 	async function act(
@@ -127,16 +157,19 @@
 		on?: ActedOn,
 	) {
 		const sayElsewhere = elsewhere(on);
-		acting = row.job_id;
-		said = undefined;
+		acting = true;
+		askedFrom(row);
 		try {
 			const at = await ask();
 			if (at && mayMove()) await goto(at);
 		} catch (error) {
 			if (!(error instanceof OperationError)) throw error;
-			if (!sayElsewhere(what, error.message)) said = { jobId: row.job_id, words: error.message };
+			if (!sayElsewhere(what, error.message)) {
+				const undone = what({ title: on?.title ?? '' });
+				said = { jobId: row.job_id, undone, words: error.message };
+			}
 		} finally {
-			acting = undefined;
+			acting = false;
 		}
 	}
 
@@ -162,15 +195,9 @@
 	 * A link sent again goes as the add sheet sends one, and lands where it does.
 	 * `adding` says itself what is refused once the cook has left (#998).
 	 */
-	async function sendLinkAgain(row: Sent) {
-		acting = row.job_id;
-		said = undefined;
-		try {
-			await adding.send({ link: row.link ?? '' }, { again: true });
-			if (adding.failed) said = { jobId: row.job_id, words: adding.failed };
-		} finally {
-			acting = undefined;
-		}
+	function sendLinkAgain(row: Sent) {
+		askedFrom(row);
+		void adding.send({ link: row.link ?? '' }, { again: true });
 	}
 
 	/** The pickers another photo or PDF is chosen with, as the add sheet chooses one. */
@@ -192,11 +219,15 @@
 		send_link_again: { label: () => m.sent_try_again(), run: sendLinkAgain },
 		choose_another: {
 			label: (row) => (row.kind === 'pdf' ? m.sent_choose_pdf() : m.sent_choose_photo()),
-			run: (row) => (row.kind === 'pdf' ? pdfPicker : photoPicker)?.open(),
+			run: (row) => {
+				askedFrom(row);
+				(row.kind === 'pdf' ? pdfPicker : photoPicker)?.open();
+			},
 		},
 		paste_instead: {
 			label: () => m.sent_paste_instead(),
 			run: (row) => {
+				pastedText[row.job_id] ??= '';
 				pasting = pasting === row.job_id ? undefined : row.job_id;
 				// The paste box says what it does by whether there is an agent,
 				// which the add sheet reads as it opens and this page has not.
@@ -258,6 +289,13 @@
 	>
 {/snippet}
 
+{#snippet refusal(words: string, undone?: string)}
+	<p class="mt-2 text-read text-support" role="alert">
+		{#if undone}<strong class="block font-semibold">{undone}</strong>{/if}
+		<Refusal {words} />
+	</p>
+{/snippet}
+
 {#snippet whatNext(row: Sent)}
 	{#if row.next.length > 0}
 		<span class="mt-2 flex flex-wrap gap-2">
@@ -275,7 +313,7 @@
 					<NeedsServer
 						label={NEXT[next].label(row)}
 						waiting={m.report_again_waits()}
-						disabled={acting !== undefined || adding.working !== null}
+						disabled={acting || adding.busy}
 						onclick={() => NEXT[next].run(row)}
 						shapeClass={BUTTON}
 						lookClass=""
@@ -284,15 +322,21 @@
 			{/each}
 		</span>
 	{/if}
-	{#if said?.jobId === row.job_id}
-		<p class="mt-2 text-read text-support" role="alert"><Refusal words={said.words} /></p>
-	{/if}
+	{#each refusals.filter(({ jobId }) => jobId === row.job_id) as { words }, at (at)}
+		{@render refusal(words)}
+	{/each}
 	{#if pasting === row.job_id}
 		<div class="mt-3">
 			{#if row.link}
 				<p class="mb-2 text-read text-ink-2">{m.sent_paste_for({ link: shortLink(row.link) })}</p>
 			{/if}
-			<PasteForm {adding} />
+			<PasteForm
+				{adding}
+				bind:text={pastedText[row.job_id]}
+				mine={askedOn === row.job_id}
+				says={saidInTheBox}
+				onsend={() => askedFrom(row)}
+			/>
 		</div>
 	{/if}
 {/snippet}
@@ -362,6 +406,10 @@
 		{/each}
 	</div>
 
+	<!-- Named here, with no row beside it to say what it was. -->
+	{#each refusals.filter(({ jobId }) => !drawn.has(jobId)) as { words, undone }, at (at)}
+		{@render refusal(words, undone)}
+	{/each}
 	{#if days.length === 0}
 		<p class="mt-4 text-body text-ink-2">{m.sent_none_showing()}</p>
 	{/if}

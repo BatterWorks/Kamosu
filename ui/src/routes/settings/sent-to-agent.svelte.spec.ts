@@ -4,7 +4,7 @@
  */
 
 import { describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, screen, within } from '@testing-library/svelte';
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/svelte';
 import Settings from './+page.svelte';
 import SentPage from './agent/+page.svelte';
 import { renderScreen } from '../../testing/render';
@@ -12,7 +12,8 @@ import { went } from '../../testing/navigation';
 import { goesOn, saidThere } from '../../testing/gone-on';
 import { heldBack } from '../../testing/held-back';
 import { setOff } from '../../testing/navigating.svelte';
-import type { Answers } from '#lib/api/stand-in.js';
+import Harness from '../../testing/Harness.svelte';
+import { standIn, type Answers } from '#lib/api/stand-in.js';
 import type { Sent } from '#lib/sent-to-agent.js';
 
 const today = (hour: number, minute = 0) => {
@@ -610,5 +611,206 @@ describe('pasting the text instead, answered once the cook has gone on (#998)', 
 		const stayed = await pasted();
 		await stayed.accept();
 		expect(went).toHaveBeenCalledWith('/imports/j_new');
+	});
+});
+
+describe('refused to a cook still on the list (#1000)', () => {
+	const TEXT = 'Korean fried chicken\n1 kg wings';
+	const FULL = 'The disk is full.';
+	const REFUSED = { refuse: 'internal', message: FULL } as never;
+	const NO_AGENT = { has_runner: false, last_asked_at: null };
+	const READ = {
+		title: 'Wings',
+		lines: [{ kind: 'line', text: '1 kg wings' }],
+		boundary: 1,
+		note: null,
+	} as never;
+	const OTHER = sent({
+		job_id: 'j_other',
+		created_at: daysAgo(1),
+		ended_at: daysAgo(1),
+		status: 'failed',
+		link: 'https://www.instagram.com/reel/other',
+		next: ['send_link_again', 'paste_instead'],
+	});
+	const PHOTO = sent({
+		job_id: 'j_photo',
+		created_at: daysAgo(1),
+		ended_at: daysAgo(1),
+		status: 'failed',
+		kind: 'picture',
+		reason: 'The picture you sent is solid black.',
+		next: ['choose_another'],
+	});
+	const PDF = { ...PHOTO, job_id: 'j_pdf', kind: 'pdf' as const, reason: 'The PDF is empty.' };
+
+	/** The list, where a file can be sent. */
+	function withFiles(jobs: Sent[], more: Answers) {
+		const { client } = standIn({ ...signedIn, list_agent_jobs: { jobs }, ...more });
+		render(Harness, { props: { component: SentPage, client, upload: async () => 'u_staged' } });
+	}
+	const reel = () => rowOf('instagram.com/reel/C8kqZr3t0Lm');
+	const other = () => rowOf('instagram.com/reel/other');
+	const boxOf = (row: HTMLElement) =>
+		within(row).getByRole('button', { name: 'Paste the text instead' });
+	const pick = (accept: string, name: string, type: string) =>
+		fireEvent.change(document.querySelector(`input[type="file"][accept*="${accept}"]`)!, {
+			target: { files: [new File(['x'], name, { type })] },
+		});
+	/** Said once on the page, in this row. */
+	async function saidUnder(row: () => HTMLElement, words: string) {
+		expect(await within(row()).findByRole('alert')).toHaveTextContent(words);
+		expect(screen.getAllByRole('alert')).toHaveLength(1);
+	}
+
+	/** A text pasted under the reel's row and sent, its answer held back. */
+	async function pastedUnderTheReel(operation = 'import_by_agent', more: Answers = {}) {
+		const held = heldBack<never>();
+		const { kamosu } = sentPage([REEL, OTHER], { [operation]: () => held.answer, ...more });
+		await screen.findByText('instagram.com/reel/other');
+		await fireEvent.click(boxOf(reel()));
+		await fireEvent.input(await within(reel()).findByRole('textbox'), { target: { value: TEXT } });
+		await fireEvent.submit(within(reel()).getByRole('textbox').closest('form')!);
+		if (operation === 'create_recipe')
+			await fireEvent.click(await screen.findByRole('button', { name: 'Make this recipe' }));
+		await vi.waitFor(() =>
+			expect(kamosu.calls.some((call) => call.operation === operation)).toBe(true),
+		);
+		return held;
+	}
+	const READERS: [string, string, Answers][] = [
+		['sent to the agent', 'import_by_agent', {}],
+		['Kamosu reads itself', 'read_pasted_recipe', { runner_status: NO_AGENT }],
+	];
+
+	it.each(READERS)('says a text %s was refused in its open box', async (_, operation, more) => {
+		const held = await pastedUnderTheReel(operation, more);
+		held.release(REFUSED);
+		await saidUnder(reel, FULL);
+		expect(within(reel()).getByRole('textbox')).toHaveValue(TEXT);
+	});
+
+	it.each(READERS)(
+		'says a text %s was refused under its row with the box closed, and keeps it',
+		async (_, operation, more) => {
+			const held = await pastedUnderTheReel(operation, more);
+			await fireEvent.click(boxOf(reel()));
+			held.release(REFUSED);
+			await saidUnder(reel, FULL);
+			expect(screen.queryByRole('textbox')).toBeNull();
+
+			await fireEvent.click(boxOf(reel()));
+			await saidUnder(reel, FULL);
+			expect(within(reel()).getByRole('textbox')).toHaveValue(TEXT);
+		},
+	);
+
+	it.each(READERS)(
+		"says a text %s was refused under its row with another row's box open",
+		async (_, operation, more) => {
+			const held = await pastedUnderTheReel(operation, more);
+			await fireEvent.click(boxOf(other()));
+			// The other box sent nothing, and does not say it does.
+			const waits = within(other()).getByRole('button', { name: /^(Send|Read it)$/ });
+			expect(waits).toBeDisabled();
+			expect(waits).not.toHaveAttribute('aria-busy');
+			held.release(REFUSED);
+			await saidUnder(reel, FULL);
+			expect(within(other()).getByRole('textbox')).toHaveValue('');
+			await fireEvent.click(boxOf(reel()));
+			expect(within(reel()).getByRole('textbox')).toHaveValue(TEXT);
+		},
+	);
+
+	it.each(READERS)(
+		'says a text %s was refused over the list, its row hidden with the box open',
+		async (_, operation, more) => {
+			const held = await pastedUnderTheReel(operation, more);
+			await fireEvent.click(screen.getByRole('button', { name: 'Still working 0' }));
+			held.release(REFUSED);
+			const said = await screen.findByRole('alert');
+			expect(said).toHaveTextContent(FULL);
+			expect(said).toHaveTextContent(
+				/Your recipe was not sent|The recipe you pasted was not added/,
+			);
+			await fireEvent.click(screen.getByRole('button', { name: 'All 2' }));
+			await saidUnder(reel, FULL);
+			expect(within(reel()).getByRole('textbox')).toHaveValue(TEXT);
+		},
+	);
+
+	it('says what was refused on the sheet a text is checked on there only', async () => {
+		const held = await pastedUnderTheReel('create_recipe', {
+			runner_status: NO_AGENT,
+			read_pasted_recipe: READ,
+		});
+		held.release(REFUSED);
+		expect(await within(screen.getByRole('dialog')).findByRole('alert')).toHaveTextContent(FULL);
+		expect(screen.getAllByRole('alert')).toHaveLength(1);
+		await fireEvent.click(screen.getByRole('button', { name: 'Back' }));
+		expect(screen.queryByRole('alert')).toBeNull();
+		expect(within(reel()).getByRole('textbox')).toHaveValue(TEXT);
+	});
+
+	it('shows what Kamosu read to be checked, its box closed meanwhile', async () => {
+		const held = await pastedUnderTheReel('read_pasted_recipe', { runner_status: NO_AGENT });
+		await fireEvent.click(boxOf(reel()));
+		held.release(READ);
+		expect(await screen.findByRole('button', { name: 'Make this recipe' })).toBeVisible();
+		expect(screen.queryByRole('alert')).toBeNull();
+	});
+
+	it("says a link refused under its row alone, with another row's box open", async () => {
+		sentPage([REEL, OTHER], { import_by_agent: REFUSED });
+		await screen.findByText('instagram.com/reel/other');
+		await fireEvent.click(boxOf(other()));
+		await within(other()).findByRole('button', { name: 'Send' });
+		await fireEvent.click(within(reel()).getByRole('button', { name: 'Try again' }));
+		await saidUnder(reel, FULL);
+	});
+
+	it('says another photo was turned away, with no agent any more, under its row', async () => {
+		sentPage([PDF, PHOTO], { runner_status: NO_AGENT });
+		await fireEvent.click(await screen.findByRole('button', { name: 'Choose another photo' }));
+		await pick('image', 'card.jpg', 'image/jpeg');
+		await saidUnder(
+			() => rowOf(/solid black/),
+			'Recipes takes a PDF, a Kamosu zip file, or a link to a web page.',
+		);
+	});
+
+	it('says another PDF Kamosu could not read under its row', async () => {
+		withFiles([PDF, PHOTO], {
+			runner_status: NO_AGENT,
+			read_recipe_pdf: { refuse: 'bad_request', message: 'This PDF is locked.' },
+		});
+		await fireEvent.click(await screen.findByRole('button', { name: 'Choose another PDF' }));
+		await pick('pdf', 'loaf.pdf', 'application/pdf');
+		await saidUnder(() => rowOf(/The PDF is empty/), 'This PDF is locked.');
+	});
+
+	it('says what was refused on the photo sheet there only', async () => {
+		withFiles([PHOTO], { import_by_agent: REFUSED });
+		await fireEvent.click(await screen.findByRole('button', { name: 'Choose another photo' }));
+		await pick('image', 'card.jpg', 'image/jpeg');
+		await fireEvent.click(await screen.findByRole('button', { name: 'Send' }));
+		expect(await within(screen.getByRole('dialog')).findByRole('alert')).toHaveTextContent(FULL);
+		expect(screen.getAllByRole('alert')).toHaveLength(1);
+		await fireEvent.click(screen.getByRole('button', { name: 'Back' }));
+		expect(screen.queryByRole('dialog')).toBeNull();
+		expect(screen.queryByRole('alert')).toBeNull();
+	});
+
+	it('says a refusal over the list while its row is not shown', async () => {
+		const held = heldBack<never>();
+		sentPage([PHOTOS, JUMBLE], { read_job_again: () => held.answer });
+		await fireEvent.click(await screen.findByRole('button', { name: 'Send the same text again' }));
+		await fireEvent.click(screen.getByRole('button', { name: 'Still working 1' }));
+		held.release(REFUSED);
+		const said = await screen.findByRole('alert');
+		expect(said).toHaveTextContent(FULL);
+		expect(said).toHaveTextContent('What you sent to the AI agent was not sent again');
+		await fireEvent.click(screen.getByRole('button', { name: 'All 2' }));
+		await saidUnder(() => rowOf(/Korean Fried Chicken/), FULL);
 	});
 });

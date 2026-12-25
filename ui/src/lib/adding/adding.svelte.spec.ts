@@ -14,6 +14,7 @@ import { forgetPaste, takePaste } from '#lib/pasted.svelte.js';
 import Unsaid from '#lib/Unsaid.svelte';
 import { signedOutHere } from '#lib/offline/library.svelte.js';
 import { takeAdded } from './added';
+import { Adding } from './adding.svelte';
 import { goesOn, saidThere } from '../../testing/gone-on';
 import { heldBack } from '../../testing/held-back';
 import { arrived, setOff } from '../../testing/navigating.svelte';
@@ -108,6 +109,28 @@ async function pick(label: string, name: string, kind: string) {
 	});
 }
 
+/** A way that asks for words in the sheet: its row, its field, and what was typed into it. */
+const TYPED: Record<string, { row: RegExp; field: string | RegExp; value: string }> = {
+	'a web page': { row: /From a web page/, field: /address/, value: PAGE },
+	'text Kamosu reads': {
+		row: /From text you copied/,
+		field: 'The recipe, pasted as text',
+		value: TEXT,
+	},
+	'a title': { row: /Write it yourself/, field: 'What is it called?', value: 'Granola' },
+	'text for the agent': {
+		row: /From text you copied/,
+		field: 'The recipe, pasted as text',
+		value: TEXT,
+	},
+	'a video': { row: /From a video/, field: "The video's web address", value: REEL },
+};
+async function ask(name: string) {
+	const { row, field, value } = TYPED[name];
+	await openAt(row);
+	await type(field, value);
+}
+
 interface Way {
 	/** The Operation held back. */
 	operation: keyof Answers;
@@ -126,10 +149,7 @@ const WAYS: Record<string, Way> = {
 	'a web page': {
 		operation: 'import_web_link',
 		answers: { get_job: finished('import_web_link', report()) as never },
-		press: async () => {
-			await openAt(/From a web page/);
-			await type(/address/, PAGE);
-		},
+		press: () => ask('a web page'),
 		yes: { job_id: 'j_9' },
 		said: 'The web page was not added',
 		typed: PAGE,
@@ -151,10 +171,7 @@ const WAYS: Record<string, Way> = {
 	},
 	'text Kamosu reads': {
 		operation: 'read_pasted_recipe',
-		press: async () => {
-			await openAt(/From text you copied/);
-			await type('The recipe, pasted as text', TEXT);
-		},
+		press: () => ask('text Kamosu reads'),
 		yes: READ,
 		said: 'The recipe you pasted was not added',
 		typed: TEXT,
@@ -174,10 +191,7 @@ const WAYS: Record<string, Way> = {
 	},
 	'a title': {
 		operation: 'create_recipe',
-		press: async () => {
-			await openAt(/Write it yourself/);
-			await type('What is it called?', 'Granola');
-		},
+		press: () => ask('a title'),
 		yes: MADE,
 		said: 'Granola was not added',
 		opens: '/recipes/b_made',
@@ -207,10 +221,7 @@ const WAYS: Record<string, Way> = {
 	'text for the agent': {
 		operation: 'import_by_agent',
 		agent: true,
-		press: async () => {
-			await openAt(/From text you copied/);
-			await type('The recipe, pasted as text', TEXT);
-		},
+		press: () => ask('text for the agent'),
 		yes: { job_id: 'j_new', source_kind: 'pasted_text' },
 		said: 'Your recipe was not sent to the AI agent',
 		typed: TEXT,
@@ -219,10 +230,7 @@ const WAYS: Record<string, Way> = {
 	'a video': {
 		operation: 'import_by_agent',
 		agent: true,
-		press: async () => {
-			await openAt(/From a video/);
-			await type("The video's web address", REEL);
-		},
+		press: () => ask('a video'),
 		yes: { job_id: 'j_new', source_kind: 'web' },
 		said: 'Your recipe was not sent to the AI agent',
 		typed: REEL,
@@ -417,14 +425,6 @@ describe('adding a recipe, answered once the cook has gone on (#998)', () => {
 		expect(went).not.toHaveBeenCalled();
 	});
 
-	it('says a text refused once its box was closed, with the page still open', async () => {
-		const { refuse } = await pressed('text Kamosu reads');
-		render(Unsaid, { props: { pathname: '/recipes' } });
-		await fireEvent.click(screen.getByRole('button', { name: 'Back' }));
-		refuse();
-		await saysIt('text Kamosu reads');
-	});
-
 	it('says a paste made after leaving holds its title alone, and keeps its lines', async () => {
 		const { accept } = await pressed('text once checked');
 		goesOn();
@@ -455,6 +455,162 @@ describe('adding a recipe, answered once the cook has gone on (#998)', () => {
 		await accept();
 		expect(screen.queryByRole('alert')).toBeNull();
 		expect(takePaste('b_made')).toBeUndefined();
+	});
+});
+
+const typedIn = Object.keys(TYPED);
+
+describe('adding a recipe, refused to a cook who went back in the sheet (#1000)', () => {
+	const back = async () => fireEvent.click(await screen.findByRole('button', { name: 'Back' }));
+	const choose = (row: RegExp) =>
+		fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: row }));
+
+	/** Said once, in the sheet, and on no card under it. */
+	async function saidInTheSheet(name: string) {
+		const said = await within(screen.getByRole('dialog')).findByRole('alert');
+		expect(said).toHaveTextContent(FULL);
+		expect(said).toHaveTextContent(WAYS[name].said);
+		expect(screen.getAllByRole('alert')).toHaveLength(1);
+	}
+	async function pressedWithTheCard(name: string) {
+		const way = await pressed(name);
+		render(Unsaid, { props: { pathname: '/recipes' } });
+		return way;
+	}
+
+	it.each(typedIn)('says %s on the list of ways, and keeps what was typed', async (name) => {
+		const { refuse } = await pressedWithTheCard(name);
+		await back();
+		refuse();
+		await saidInTheSheet(name);
+
+		await choose(TYPED[name].row);
+		expect(await screen.findByLabelText(TYPED[name].field)).toHaveValue(TYPED[name].value);
+		expect(screen.queryByRole('alert')).toBeNull();
+	});
+
+	it.each(typedIn)('names %s where another way is open by then', async (name) => {
+		const { refuse } = await pressedWithTheCard(name);
+		await back();
+		await choose(name === 'a title' ? /From text you copied/ : /Write it yourself/);
+		refuse();
+		await saidInTheSheet(name);
+	});
+
+	it.each(typedIn)('says %s with no name where its own way is still open', async (name) => {
+		const { refuse } = await pressedWithTheCard(name);
+		refuse();
+		const said = await within(screen.getByRole('dialog')).findByRole('alert');
+		expect(said.textContent?.trim()).toBe(FULL);
+		expect(screen.getAllByRole('alert')).toHaveLength(1);
+	});
+
+	it.each(typedIn)('says %s under the title once the sheet was closed', async (name) => {
+		const { refuse } = await pressedWithTheCard(name);
+		await fireEvent.click(screen.getByRole('button', { name: 'Close' }));
+		refuse();
+		expect(await screen.findByRole('alert')).toHaveTextContent(FULL);
+		expect(screen.queryByRole('dialog')).toBeNull();
+	});
+
+	it('names a file refused once the sheet was opened again', async () => {
+		const { refuse } = await pressedWithTheCard('a recipe file');
+		await fireEvent.click(screen.getByRole('button', { name: /Add one from a web page/ }));
+		await back();
+		refuse();
+		await saidInTheSheet('a recipe file');
+	});
+
+	it('says a text is still on its way in a box opened again meanwhile', async () => {
+		const { refuse } = await pressedWithTheCard('text for the agent');
+		await back();
+		await choose(/From text you copied/);
+		expect(screen.getByRole('button', { name: 'Sending…' })).toHaveAttribute('aria-busy', 'true');
+		refuse();
+		expect(await screen.findByRole('button', { name: 'Send' })).toBeEnabled();
+	});
+
+	it('still shows a text to check to a cook who went back', async () => {
+		const { accept } = await pressedWithTheCard('text Kamosu reads');
+		await back();
+		await accept();
+		expect(await screen.findByRole('button', { name: 'Make this recipe' })).toBeVisible();
+		expect(screen.queryByRole('alert')).toBeNull();
+	});
+
+	it('holds the sheet a text is checked on until its recipe is made or refused', async () => {
+		const { refuse } = await pressedWithTheCard('text once checked');
+		const sheetBack = screen.getByRole('button', { name: 'Back' });
+		expect(sheetBack).toBeDisabled();
+		expect(screen.getByRole('button', { name: 'Saving…' })).toHaveAttribute('aria-busy', 'true');
+		await fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' });
+		refuse();
+		expect(await within(screen.getByRole('dialog')).findByRole('alert')).toHaveTextContent(FULL);
+		expect(screen.getAllByRole('alert')).toHaveLength(1);
+
+		// Said once: the box it goes back to does not say it again.
+		await fireEvent.click(sheetBack);
+		expect(await screen.findByLabelText('The recipe, pasted as text')).toHaveValue(TEXT);
+		expect(screen.queryByRole('alert')).toBeNull();
+	});
+
+	it('keeps the sheet a text is checked on until the recipe it made has opened', async () => {
+		const { accept } = await pressedWithTheCard('text once checked');
+		const opening = heldBack<void>();
+		went.mockReturnValueOnce(opening.answer);
+		await accept();
+		expect(went).toHaveBeenCalledWith('/recipes/b_made');
+		expect(screen.getByRole('button', { name: 'Saving…' })).toBeInTheDocument();
+		opening.release();
+		await vi.waitFor(() => expect(screen.queryByRole('button', { name: 'Saving…' })).toBeNull());
+	});
+
+	it('takes a fault of its own for no refusal, while it reads a text', async () => {
+		const fault = new TypeError('no lines');
+		const { client } = standIn({ runner_status: { has_runner: false, last_asked_at: null } });
+		const broken = { ...client, readPastedRecipe: () => Promise.reject(fault) };
+		const adding = new Adding(broken, vi.fn(), {
+			mayMove: () => true,
+			unwatched: () => false,
+			elsewhere: () => () => false,
+		});
+		await expect(adding.text(TEXT)).rejects.toBe(fault);
+		expect(adding.failed).toBeUndefined();
+		expect(adding.busy).toBe(false);
+	});
+
+	it('says what was refused on the photo sheet there only', async () => {
+		const { refuse } = await pressedWithTheCard('a photo for the agent');
+		refuse();
+		expect(await within(screen.getByRole('dialog')).findByRole('alert')).toHaveTextContent(FULL);
+		await back();
+		expect(screen.queryByRole('dialog')).toBeNull();
+		expect(screen.queryByRole('alert')).toBeNull();
+	});
+
+	it('takes no other act while a chosen photo waits to hear of an agent', async () => {
+		const held = heldBack<never>();
+		let asked = 0;
+		const { client } = standIn({
+			// The sheet asks as it opens, and the photo asks again.
+			runner_status: () =>
+				++asked === 1 ? ({ has_runner: false, last_asked_at: null } as never) : held.answer,
+			list_replays: { replays: [] },
+		});
+		render(AddOrImportTestHarness, { props: { client, upload: vi.fn() } });
+		await openAt(/Write it yourself/);
+		await fireEvent.input(screen.getByLabelText('What is it called?'), {
+			target: { value: 'Granola' },
+		});
+		await pick("Send a photo of a page to Kamosu's AI agent", 'card.jpg', 'image/jpeg');
+		await vi.waitFor(() => expect(asked).toBe(2));
+		expect(screen.getByRole('button', { name: 'Write a recipe' })).toBeDisabled();
+		await back();
+		for (const row of [/From a recipe file/, /From a PDF/])
+			expect(screen.getByRole('button', { name: row })).toBeDisabled();
+		held.release({ has_runner: false, last_asked_at: null } as never);
+		expect(await screen.findByRole('alert')).toHaveTextContent('card.jpg was not added');
+		expect(screen.getByRole('button', { name: /From a PDF/ })).toBeEnabled();
 	});
 });
 

@@ -123,7 +123,7 @@
 		else act.run();
 	}
 
-	const zone = new DropZone(take, () => adding.working === null && !underASheet());
+	const zone = new DropZone(take, () => !adding.busy && !underASheet());
 	$effect(() => zone.listen(window));
 
 	/** A drag arriving is when to ask whether there is a Runner, so the cover can say. */

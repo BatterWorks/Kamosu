@@ -26,7 +26,7 @@
 	const empty = $derived(link.trim() === '');
 
 	function send() {
-		if (!empty && adding.working === null) adding.link(link);
+		if (!empty && !adding.busy) adding.link(link);
 	}
 </script>
 
@@ -58,7 +58,7 @@
 	></textarea>
 	<button
 		class="main-button w-full"
-		disabled={empty || adding.working !== null}
+		disabled={empty || adding.busy}
 		aria-busy={adding.working === 'link' ? 'true' : undefined}
 	>
 		{adding.working === 'link' ? m.recipes_import_working() : m.plus_link_add()}

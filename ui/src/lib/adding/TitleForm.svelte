@@ -11,11 +11,11 @@
 
 	interface Props {
 		adding: Adding;
+		/** What is typed, which the sheet keeps while this form goes and comes back (#1000). */
+		typed?: string;
 	}
 
-	let { adding }: Props = $props();
-
-	let typed = $state('');
+	let { adding, typed = $bindable('') }: Props = $props();
 </script>
 
 <form
@@ -43,7 +43,7 @@
 			class="min-h-12 w-full rounded-sm border border-ink-2 bg-card px-3 text-body text-ink"
 		/>
 	</label>
-	<button class="main-button w-full" disabled={adding.working !== null}>
+	<button class="main-button w-full" disabled={adding.busy}>
 		{m.add_write()}
 	</button>
 </form>

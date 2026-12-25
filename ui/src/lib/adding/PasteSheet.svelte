@@ -3,8 +3,8 @@
 	title in a field of its own, the split drawn by `PasteCheck`, and "Make
 	this recipe".
 
-	Three things raise it: text pasted into the add sheet (`PasteForm`), a PDF chosen
-	from it (#176), which `read_recipe_pdf` answers in the very shape a paste
+	Three things raise it: pasted text (`PasteForm`), a PDF chosen from the add
+	sheet (#176), which `read_recipe_pdf` answers in the very shape a paste
 	gets, and a link to a page with no recipe data on an instance with no
 	Runner (#301), read from the page's own text and carrying the page as its
 	Source. Neither saves anything until "Make this recipe" makes the recipe from
@@ -35,11 +35,9 @@
 		 * why a check is asked of somebody who expected a recipe (#301).
 		 */
 		why?: string;
-		/** Back to where it was raised from, making nothing. */
-		onback: () => void;
 	}
 
-	let { adding, pasted, heading, why, onback }: Props = $props();
+	let { adding, pasted, heading, why }: Props = $props();
 
 	const uid = $props.id();
 
@@ -51,15 +49,17 @@
 	let title = $state(pasted.title?.trim() ?? '');
 
 	/** What the button is held to, and Enter with it (#196). */
-	const makeable = $derived(title.trim() !== '' && adding.working === null);
+	const makeable = $derived(title.trim() !== '' && !adding.busy);
 	const make = () => adding.paste(title, drafted(pasted, boundary));
+	/** The sheet stays until the answer, as the photo's does, so a refusal is said here (#1000). */
+	const making = $derived(adding.working === 'paste');
 </script>
 
 <SheetFrame
 	labelledby="{uid}-called"
 	tall={85}
 	class="overflow-y-auto bg-ground px-gutter pt-4"
-	onclose={onback}
+	onclose={adding.leaveSheet}
 	onconfirm={() => {
 		if (makeable) make();
 	}}
@@ -82,13 +82,24 @@
 	{/if}
 	<PasteCheck {pasted} bind:boundary />
 	<p class="mt-4 text-read text-ink-2">{m.write_paste_fresh()}</p>
-	<button type="button" class="mt-3 main-button w-full" disabled={!makeable} onclick={make}>
-		{m.plus_paste_make()}
+	<button
+		type="button"
+		class="mt-3 main-button w-full"
+		disabled={!makeable}
+		aria-busy={making ? 'true' : undefined}
+		onclick={make}
+	>
+		{making ? m.write_saving() : m.plus_paste_make()}
 	</button>
 	{#if adding.failed}
 		<p class="mt-2 text-read text-support" role="alert"><Refusal words={adding.failed} /></p>
 	{/if}
-	<button type="button" class="mt-2 second-button w-full" onclick={onback}>
+	<button
+		type="button"
+		class="mt-2 second-button w-full"
+		disabled={making}
+		onclick={adding.leaveSheet}
+	>
 		{m.write_back()}
 	</button>
 </SheetFrame>

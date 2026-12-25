@@ -81,7 +81,7 @@
 	aria-hidden="true"
 	tabindex="-1"
 	bind:this={field}
-	disabled={adding.working !== null}
+	disabled={adding.busy}
 	onchange={(event) => {
 		const files = [...(event.currentTarget.files ?? [])];
 		// Cleared at once, so choosing the same file twice is two choices.

@@ -47,6 +47,7 @@ import type {
 } from '#lib/api/catalogue.js';
 import {
 	holdPaste,
+	readPasted,
 	readPdf,
 	wordsOf,
 	type PageReading,
@@ -57,9 +58,20 @@ import { noteAdded } from './added';
 
 /**
  * `send` is handing a photo, a PDF, pasted text or a video's link to Kamosu's
- * AI agent (#278, #349). `video` is the row that asks for that link.
+ * AI agent (#278, #349), and `read` is Kamosu reading pasted text itself.
+ * `video` is the row that asks for that link.
  */
-export type Act = 'link' | 'file' | 'pdf' | 'picture' | 'video' | 'write' | 'paste' | 'send';
+export type Act =
+	'link' | 'file' | 'pdf' | 'picture' | 'video' | 'write' | 'paste' | 'send' | 'read';
+
+/** A way into *Add a recipe*, each a row of its sheet. */
+export type Way = Exclude<Act, 'send' | 'read'>;
+
+/** What was asked last: the way it came by, and the words that say it did not happen (#1000). */
+export interface Asked {
+	way: Way;
+	undone: string;
+}
 
 /**
  * A photo or a PDF chosen or dropped, shown once before it goes to the agent
@@ -73,6 +85,7 @@ export interface ToSend {
 
 /** What an act is, for the card to say it did not happen (#998). */
 interface ActWords {
+	way: Way;
 	what: (of: { title: string }) => string;
 	/** What it was on, by name, where `what` names one. */
 	title?: string;
@@ -94,6 +107,11 @@ export class Adding {
 	/** Why the last act landed nothing, in the words it failed with. */
 	failed = $state<string | undefined>(undefined);
 	/**
+	 * What `failed` is about. The cook may have gone back, or to another way,
+	 * by the time it is said, and it is then said by name (#1000).
+	 */
+	asked = $state.raw<Asked | undefined>(undefined);
+	/**
 	 * The wait ran out before the Job did (#117). Not a failure: the recipe
 	 * still arrives, and the screen says so rather than what went wrong.
 	 */
@@ -103,6 +121,8 @@ export class Adding {
 	 * the sheet a paste is checked on, and made the same way.
 	 */
 	fromPdf = $state<ReadPastedRecipeOutput | null>(null);
+	/** Pasted text Kamosu read itself, waiting to be checked (#175), or none. */
+	fromText = $state<ReadPastedRecipeOutput | null>(null);
 	/**
 	 * A web page with no recipe data, read from its own text and waiting to
 	 * be checked (#301), or none. Only an instance with no Runner answers
@@ -150,48 +170,62 @@ export class Adding {
 		this.#cook = cook;
 	}
 
-	/** For what is asked beside these acts: a refusal said on the card once the page is gone (#998). */
-	elsewhere = (title = '') => this.#cook.elsewhere({ title });
+	/** A refusal said on the card once the page is gone (#998). */
+	#elsewhere = (title = '') => this.#cook.elsewhere({ title });
+
+	/** An act runs, or one is about to: every button that starts one waits. */
+	get busy(): boolean {
+		return this.working !== null || this.#choosing;
+	}
+
+	/** A sheet of this one's own stands, and says itself what is refused on it. */
+	get onASheet(): boolean {
+		return Boolean(this.toSend ?? this.fromPdf ?? this.fromLink ?? this.fromText);
+	}
 
 	/** Reading a web page is slow, so importing is a Job (ADR 0032). */
 	link = (url: string) =>
-		this.#run('link', { what: m.unsaid_added_page, typed: url.trim() }, async (sayIfGone) => {
-			const asked = await this.#kamosu.importWebLink({ url: url.trim() });
-			const finished = await waitForJob(this.#kamosu, asked.job_id, {
-				unwatched: this.#cook.unwatched,
-			});
-			const result = finished.result as ImportWebLinkOutput;
-			// Nothing landed: the page was read from its own text, and waits
-			// to be checked before anything is made of it (#301).
-			if (result.to_check) {
-				if (sayIfGone(m.unsaid_unchecked())) return undefined;
-				this.fromLink = result.to_check;
-				return undefined;
-			}
-			// A Share Link arrives as the Bundle it serves (#169), so its Report
-			// names the shared recipe as its subject beside the Passengers that
-			// travelled with it. A web page's single row names no subject.
-			const landed =
-				result.arrived?.find((row) => row.subject) ?? result.arrived?.[0] ?? result.offered?.[0];
-			if (landed) {
-				if (!this.#cook.mayMove()) return undefined;
-				// A web page that made a new recipe says so on it, with Undo
-				// (#650). Not one already here, which a second import of the
-				// same address lands on, nor a Share Link's, which brings others
-				// with it: Undo there would delete what the cook already had.
-				const made =
-					result.arrived?.length === 1 &&
-					landed === result.arrived[0] &&
-					!landed.subject &&
-					landed.status === 'created';
-				if (made) noteAdded(landed.branch_id);
-				await goto(`/recipes/${landed.branch_id}`);
-				return undefined;
-			}
-			// The page was reached and held no recipe this instance could read.
-			// Saying so is the whole answer; there is nothing to open.
-			return result.unreadable?.[0]?.reason ?? m.recipes_import_unreadable();
-		});
+		this.#run(
+			'link',
+			{ way: 'link', what: m.unsaid_added_page, typed: url.trim() },
+			async (sayIfGone) => {
+				const asked = await this.#kamosu.importWebLink({ url: url.trim() });
+				const finished = await waitForJob(this.#kamosu, asked.job_id, {
+					unwatched: this.#cook.unwatched,
+				});
+				const result = finished.result as ImportWebLinkOutput;
+				// Nothing landed: the page was read from its own text, and waits
+				// to be checked before anything is made of it (#301).
+				if (result.to_check) {
+					if (sayIfGone(m.unsaid_unchecked())) return undefined;
+					this.fromLink = result.to_check;
+					return undefined;
+				}
+				// A Share Link arrives as the Bundle it serves (#169), so its Report
+				// names the shared recipe as its subject beside the Passengers that
+				// travelled with it. A web page's single row names no subject.
+				const landed =
+					result.arrived?.find((row) => row.subject) ?? result.arrived?.[0] ?? result.offered?.[0];
+				if (landed) {
+					if (!this.#cook.mayMove()) return undefined;
+					// A web page that made a new recipe says so on it, with Undo
+					// (#650). Not one already here, which a second import of the
+					// same address lands on, nor a Share Link's, which brings others
+					// with it: Undo there would delete what the cook already had.
+					const made =
+						result.arrived?.length === 1 &&
+						landed === result.arrived[0] &&
+						!landed.subject &&
+						landed.status === 'created';
+					if (made) noteAdded(landed.branch_id);
+					await goto(`/recipes/${landed.branch_id}`);
+					return undefined;
+				}
+				// The page was reached and held no recipe this instance could read.
+				// Saying so is the whole answer; there is nothing to open.
+				return result.unreadable?.[0]?.reason ?? m.recipes_import_unreadable();
+			},
+		);
 
 	/**
 	 * A Bundle, sent as its own bytes and then named to the Operation.
@@ -202,7 +236,7 @@ export class Adding {
 	 * asked with the id that answers (#93, ADR 0001).
 	 */
 	file = (file: File) =>
-		this.#run('file', { what: m.unsaid_added, title: file.name }, async () =>
+		this.#run('file', { way: 'file', what: m.unsaid_added, title: file.name }, async () =>
 			receiveStaged(this.#kamosu, await this.#upload(file), this.#cook),
 		);
 
@@ -213,12 +247,42 @@ export class Adding {
 	 * that sheet's "Make this recipe".
 	 */
 	pdf = (file: File) =>
-		this.#run('pdf', { what: m.unsaid_added, title: file.name }, async (sayIfGone) => {
+		this.#run('pdf', { way: 'pdf', what: m.unsaid_added, title: file.name }, async (sayIfGone) => {
 			const answer = await readPdf(this.#kamosu, await this.#upload(file));
 			if (typeof answer === 'string') return answer;
 			if (sayIfGone(m.unsaid_unchecked())) return undefined;
 			this.fromPdf = answer;
 			return undefined;
+		});
+
+	/**
+	 * A whole recipe pasted as text: to Kamosu's AI agent where there is one
+	 * (#278), or read here and checked on a sheet of its own (#175). Whether
+	 * there is an agent is read again first, and what is said meanwhile is
+	 * this act's.
+	 */
+	text = (text: string) =>
+		this.#chosen(async () => {
+			this.quiet();
+			const asked: Asked = { way: 'paste', undone: m.unsaid_added_text() };
+			this.asked = asked;
+			const stillTheirs = sameCook();
+			const runner = await this.readRunner();
+			if (!stillTheirs()) return;
+			if (text.trim() === '') {
+				this.refuse(m.write_paste_nothing(), asked);
+			} else if (runner) {
+				await this.send({ text });
+			} else {
+				const said: ActWords = { way: 'paste', what: m.unsaid_added_text, typed: text };
+				await this.#run('read', said, async (sayIfGone) => {
+					const answer = await readPasted(this.#kamosu, text);
+					if (typeof answer === 'string') return answer;
+					if (sayIfGone(m.unsaid_unchecked())) return undefined;
+					this.fromText = answer;
+					return undefined;
+				});
+			}
 		});
 
 	/**
@@ -263,7 +327,7 @@ export class Adding {
 	 */
 	pdfChosen = (file: File) =>
 		this.#chosen(async () => {
-			const sayElsewhere = this.elsewhere(file.name);
+			const sayElsewhere = this.#elsewhere(file.name);
 			if (!(await this.readRunner())) await this.pdf(file);
 			else if (!sayElsewhere(m.unsaid_added, m.unsaid_unsent()))
 				this.offer({ files: [file], kind: 'pdf' });
@@ -278,13 +342,17 @@ export class Adding {
 	pictureChosen = (files: File[]) =>
 		this.#chosen(async () => {
 			if (files.length === 0) return;
-			const sayElsewhere = this.elsewhere(files[0].name);
+			const title = files[0].name;
+			const sayElsewhere = this.#elsewhere(title);
 			if (await this.readRunner()) {
 				if (sayElsewhere(m.unsaid_added, m.unsaid_unsent())) return;
 				this.offer({ files: files.slice(0, MOST_PAGES), kind: 'picture' });
 				if (files.length > MOST_PAGES) this.failed = m.send_too_many({ count: MOST_PAGES });
 			} else if (!sayElsewhere(m.unsaid_added, m.drop_recipes_refused()))
-				this.refuse(m.drop_recipes_refused());
+				this.refuse(m.drop_recipes_refused(), {
+					way: 'picture',
+					undone: m.unsaid_added({ title }),
+				});
 		});
 
 	/**
@@ -305,18 +373,20 @@ export class Adding {
 		const shown = this.toSend;
 		if (this.working || !shown) return;
 		shown.files.splice(index, 1);
-		if (shown.files.length === 0) this.toSend = null;
+		if (shown.files.length > 0) return;
+		this.toSend = null;
+		this.failed = undefined;
 	}
 
-	/** A file chosen while whether there is a Runner is still being read. */
-	#choosing = false;
+	/** A file or a text given while whether there is a Runner is still being read. */
+	#choosing = $state(false);
 
 	/**
-	 * One file at a time: a second chosen or dropped while the first waits
-	 * for the server's answer is let go, as one is while an act runs.
+	 * One at a time: a second chosen or dropped while the first waits for the
+	 * server's answer is let go, as one is while an act runs.
 	 */
 	async #chosen(decide: () => Promise<void>) {
-		if (this.working || this.#choosing) return;
+		if (this.busy) return;
 		this.#choosing = true;
 		try {
 			await decide();
@@ -325,9 +395,24 @@ export class Adding {
 		}
 	}
 
+	/**
+	 * Put away the sheet that stands, making and sending nothing. What it refused
+	 * was said on it, and is not said again where it stood (#1000). While its act
+	 * runs it stays, to say how that ended.
+	 */
+	leaveSheet = () => {
+		if (this.working) return;
+		this.toSend = null;
+		this.fromPdf = null;
+		this.fromLink = null;
+		this.fromText = null;
+		this.quiet();
+	};
+
 	/** Forget what the last act said, as a new choice starts. */
 	quiet() {
 		if (this.working) return;
+		this.asked = undefined;
 		this.failed = undefined;
 		this.refusedInDemo = false;
 		this.waiting = undefined;
@@ -364,7 +449,11 @@ export class Adding {
 		{ again = false }: { again?: boolean } = {},
 	) => {
 		const typed = 'text' in handed ? handed.text : 'link' in handed ? handed.link : undefined;
-		const said = again ? { what: m.unsaid_sent_again } : { what: m.unsaid_to_agent, typed };
+		const way: Way =
+			'text' in handed ? 'paste' : 'link' in handed ? 'video' : (this.toSend?.kind ?? 'picture');
+		const said = again
+			? { way, what: m.unsaid_sent_again }
+			: { way, what: m.unsaid_to_agent, typed };
 		return this.#run('send', said, async () => {
 			// What was handed over, and the words a Demo refuses it in.
 			const [handOver, refused] =
@@ -415,7 +504,7 @@ export class Adding {
 	 * nothing but spaces is not one, and asks nothing.
 	 */
 	write = (title: string) =>
-		this.#run('write', { what: m.unsaid_added, title: title.trim() }, async () => {
+		this.#run('write', { way: 'write', what: m.unsaid_added, title: title.trim() }, async () => {
 			if (title.trim() === '') return undefined;
 			const made = await this.#kamosu.createRecipe({ title: title.trim() });
 			if (this.#cook.mayMove()) await goto(`/recipes/${made.branch_id}`);
@@ -431,7 +520,12 @@ export class Adding {
 	 * is told the recipe holds its title alone, and finds the lines on its page.
 	 */
 	paste = (title: string, draft: PastedDraft) => {
-		const said = { what: m.unsaid_added, title: title.trim(), typed: wordsOf(draft) };
+		const said: ActWords = {
+			way: 'paste',
+			what: m.unsaid_added,
+			title: title.trim(),
+			typed: wordsOf(draft),
+		};
 		return this.#run('paste', said, async () => {
 			if (title.trim() === '') return undefined;
 			const stillTheirs = sameCook();
@@ -444,10 +538,12 @@ export class Adding {
 			};
 			const lines = { ...draft, title: title.trim() };
 			holdPaste(made.branch_id, lines, () => putAway(waiting));
-			this.fromPdf = null;
-			this.fromLink = null;
 			if (this.#cook.mayMove()) await goto(`/recipes/${made.branch_id}`);
 			else sayLater(waiting);
+			// Only now: the sheet stands until the recipe's page does, however slow.
+			this.fromPdf = null;
+			this.fromLink = null;
+			this.fromText = null;
 			return undefined;
 		});
 	};
@@ -457,8 +553,9 @@ export class Adding {
 	 * something was dropped that is no recipe. Never over an act that is
 	 * running, whose own answer is still to come.
 	 */
-	refuse(words: string) {
+	refuse(words: string, asked?: Asked) {
 		if (this.working) return;
+		this.asked = asked;
 		this.stillGoing = false;
 		this.waiting = undefined;
 		this.refusedInDemo = false;
@@ -491,13 +588,14 @@ export class Adding {
 	 */
 	async #run(
 		act: Act,
-		{ what, title = '', typed }: ActWords,
+		{ way, what, title = '', typed }: ActWords,
 		perform: (sayIfGone: (why: string) => boolean) => Promise<string | undefined>,
 	) {
 		if (this.working) return;
-		const sayElsewhere = this.elsewhere(title);
+		const sayElsewhere = this.#elsewhere(title);
 		const sayIfGone = (why: string) => sayElsewhere(what, why, typed);
 		this.working = act;
+		this.asked = { way, undone: what({ title }) };
 		this.failed = undefined;
 		this.refusedInDemo = false;
 		this.waiting = undefined;
@@ -507,14 +605,14 @@ export class Adding {
 			if (nothingLanded !== undefined && !sayIfGone(nothingLanded)) this.failed = nothingLanded;
 		} catch (error) {
 			if (!(error instanceof Error)) throw error;
-			// Writing, pasting and sending are one Operation each and no Job
+			// Writing, pasting, reading a paste and sending are one Operation each and no Job
 			// (an upload first, for a file), so only a
 			// refusal is theirs to say; anything else is a Mistake for the
 			// layers that catch those.
 			// Kept here rather than in `write`, so every act leaves `working`
 			// the same way.
 			if (
-				(act === 'write' || act === 'paste' || act === 'send') &&
+				(act === 'write' || act === 'paste' || act === 'send' || act === 'read') &&
 				!(error instanceof OperationError)
 			)
 				throw error;
