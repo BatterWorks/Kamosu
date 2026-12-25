@@ -38,6 +38,7 @@
 	import { aPlannedDay } from '#lib/dates.js';
 	import { saidOf, type Wanted } from '#lib/how-much.js';
 	import { refusedElsewhere } from '#lib/unsaid.svelte.js';
+	import { stillOnThePage } from '#lib/still-here.js';
 	import { actedOn, mealName, whereStands } from '#lib/plan-where.js';
 	import { today, whereOf } from '#lib/plan-days.js';
 	import { TICK, amountOf, sentOf } from '#lib/plan-sent.js';
@@ -63,15 +64,18 @@
 	let { meal, place, count, opens, landed, onOrder, onMove, onAgain, onClose }: Props = $props();
 
 	const kamosu = useKamosu();
+	/** A sheet opened since the answer was asked for is not this one's to close (#995). */
+	const stillHere = stillOnThePage();
 	const uid = $props.id();
 	let failed = $state(false);
 	/**
-	 * The words as typed in the sheet, saved on Done, seeded ONCE from the
-	 * words it had when the sheet opened: a read again landing mid-word must
-	 * not overwrite them.
+	 * The words as typed in the sheet, saved on Done: a read again landing
+	 * mid-word must not overwrite them. Until something is typed the box shows
+	 * the meal's own. Opened again before its new words were answered, it would
+	 * otherwise send the old ones back on Done (#995).
 	 */
-	// svelte-ignore state_referenced_locally
-	let words = $state(meal.words ?? '');
+	let edited = $state<string | undefined>(undefined);
+	const words = $derived(edited ?? meal.words ?? '');
 
 	const elsewhere = refusedElsewhere(() => ({ ...actedOn(meal), place: meal.planned_meal_id }));
 
@@ -98,7 +102,7 @@
 		try {
 			await kamosu.removePlannedMeal({ planned_meal_id });
 			landed(planned_meal_id, null);
-			onClose();
+			if (stillHere()) onClose();
 		} catch (error: unknown) {
 			if (!(error instanceof OperationError)) throw error;
 			failed = !sayElsewhere(m.unsaid_unplanned, m.plan_write_failed());
@@ -130,7 +134,7 @@
 				return;
 			}
 		}
-		onClose();
+		if (stillHere()) onClose();
 	}
 
 	const amount = $derived(saidOf(meal.planned_yield, meal.written_yield, meal.yield_nouns));
@@ -151,7 +155,7 @@
 			<input
 				id="{uid}-words"
 				class="mt-2 block min-h-12 w-full rounded-sm border border-rule bg-card px-3 text-body text-ink"
-				bind:value={words}
+				bind:value={() => words, (typed) => (edited = typed)}
 				maxlength={longest('set_planned_words', 'words')}
 			/>
 			<p class="mt-2 text-read text-ink-2">{m.plan_words_kept()}</p>

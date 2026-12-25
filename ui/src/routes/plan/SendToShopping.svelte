@@ -26,6 +26,7 @@
 	import { noteSend } from '#lib/listed-amounts.js';
 	import { mintHex } from '#lib/offline/outbox.js';
 	import { refusedElsewhere } from '#lib/unsaid.svelte.js';
+	import { stillOnThePage } from '#lib/still-here.js';
 	import { TICK, amountOf, factorOf, sentOf } from '#lib/plan-sent.js';
 
 	type Meal = GetMealPlanOutput['planned_meals'][number];
@@ -33,7 +34,7 @@
 	const PENCIL = 'M4 20h4L19 9l-4-4L4 16v4ZM13.5 6.5l4 4';
 
 	interface Props {
-		/** Sent: the answer, which the Plan says under the week. */
+		/** Sent: the answer, which the Plan says under the week. The sheet closes itself. */
 		onSent: (answer: SendToShoppingListOutput) => void;
 		onClose: () => void;
 	}
@@ -41,6 +42,7 @@
 	let { onSent, onClose }: Props = $props();
 
 	const kamosu = useKamosu();
+	const stillHere = stillOnThePage();
 	/** Days of the plan and no one recipe: what is said elsewhere names none (#993). */
 	const elsewhere = refusedElsewhere(() => ({ title: '' }));
 	const uid = $props.id();
@@ -153,6 +155,7 @@
 					send_id,
 				),
 			);
+			if (stillHere()) onClose();
 		} catch (error: unknown) {
 			if (!(error instanceof OperationError)) throw error;
 			failed = !sayElsewhere(m.unsaid_sent, m.plan_write_failed());

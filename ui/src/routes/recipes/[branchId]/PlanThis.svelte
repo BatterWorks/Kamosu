@@ -28,7 +28,7 @@
 	import { planItFor } from '#lib/plan-where.js';
 	import type { Wanted, Written, YieldNouns } from '#lib/how-much.js';
 	import type { Where } from '#lib/plan-days.js';
-	import { stillOnThePage } from './still-here';
+	import { stillOnThePage } from '#lib/still-here.js';
 
 	interface Props {
 		branchId: string;

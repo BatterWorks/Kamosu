@@ -35,6 +35,8 @@
 	import { useKamosu } from '#lib/kamosu.js';
 	import { useRoom } from '#lib/room.svelte.js';
 	import { OperationError } from '#lib/api/client.js';
+	import { refusedElsewhere } from '#lib/unsaid.svelte.js';
+	import { stillToMove } from '#lib/still-here.js';
 	import { waitForJob } from '#lib/api/job.js';
 	import type {
 		GetJobOutput,
@@ -72,6 +74,9 @@
 	let { jobId, every = 700, replay = null }: Props = $props();
 
 	const kamosu = useKamosu();
+	/** Many recipes and no one to open: what is said elsewhere names none (#995). */
+	const elsewhere = refusedElsewhere(() => ({ title: '' }));
+	const mayMove = stillToMove();
 	const room = useRoom();
 	const ended = useEnded();
 
@@ -170,6 +175,7 @@
 
 	async function chooseHousehold(household: string) {
 		if (!asking?.upload_id) return;
+		const sayElsewhere = elsewhere();
 		choosing = true;
 		choiceFailed = undefined;
 		try {
@@ -177,10 +183,10 @@
 				upload_id: asking.upload_id,
 				mealie_household: household,
 			});
-			await goto(`/imports/${asked.job_id}`);
+			if (mayMove()) await goto(`/imports/${asked.job_id}`);
 		} catch (error) {
 			if (!(error instanceof OperationError)) throw error;
-			choiceFailed = error.message;
+			if (!sayElsewhere(m.unsaid_import_household, error.message)) choiceFailed = error.message;
 		} finally {
 			choosing = false;
 		}
@@ -397,6 +403,7 @@
 
 	/** Make the links match the ticks: link what was ticked, unlink what no longer is. */
 	async function answer(wanted: string[]) {
+		const sayElsewhere = elsewhere();
 		relating = true;
 		relateError = undefined;
 		try {
@@ -416,7 +423,7 @@
 			remember();
 		} catch (error) {
 			if (!(error instanceof OperationError)) throw error;
-			relateError = error.message;
+			if (!sayElsewhere(m.unsaid_import_related, error.message)) relateError = error.message;
 		} finally {
 			relating = false;
 		}

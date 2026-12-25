@@ -11,7 +11,7 @@
 	import AttemptPhoto from '#lib/offline/AttemptPhoto.svelte';
 	import PhotoToRecipe, { type Offered } from '#lib/PhotoToRecipe.svelte';
 	import type { PromoteAttemptPhotographOutput } from '#lib/api/catalogue.js';
-	import { stillOnThePage } from './still-here';
+	import { stillOnThePage } from '#lib/still-here.js';
 
 	interface Props {
 		branchId: string;

@@ -20,6 +20,8 @@
 	import { goto } from '$app/navigation';
 	import { useKamosu } from '#lib/kamosu.js';
 	import { OperationError } from '#lib/api/client.js';
+	import { refusedElsewhere } from '#lib/unsaid.svelte.js';
+	import { stillToMove } from '#lib/still-here.js';
 	import { aDay } from '#lib/dates.js';
 	import NeedsServer from '#lib/offline/NeedsServer.svelte';
 
@@ -36,6 +38,9 @@
 	let { jobId, kind, endedAt, gone }: Props = $props();
 
 	const kamosu = useKamosu();
+	/** What was sent need not have made a recipe, so what is said elsewhere names none (#995). */
+	const elsewhere = refusedElsewhere(() => ({ title: '' }));
+	const mayMove = stillToMove();
 
 	/** Whether there is a Runner to send it to, read from the server each time. */
 	let runner = $state(false);
@@ -62,15 +67,17 @@
 	let said = $state<string | undefined>(undefined);
 
 	async function send() {
+		const sayElsewhere = elsewhere();
 		sending = true;
 		said = undefined;
 		try {
 			const answer = await kamosu.readJobAgain({ job_id: jobId });
+			if (!mayMove()) return;
 			if (answer.job_id) await goto(`/imports/${answer.job_id}`);
 			else if (answer.branch_id) await goto(`/recipes/${answer.branch_id}`);
 		} catch (error) {
 			if (!(error instanceof OperationError)) throw error;
-			said = error.message;
+			if (!sayElsewhere(m.unsaid_sent_again, error.message)) said = error.message;
 		} finally {
 			sending = false;
 		}

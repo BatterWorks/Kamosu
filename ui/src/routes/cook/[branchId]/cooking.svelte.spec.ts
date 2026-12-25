@@ -20,6 +20,9 @@ import type { Room } from '#lib/room.svelte.js';
 import CookingTestHarness from './CookingTestHarness.svelte';
 import { fresh } from './fresh';
 import { keepingForTests } from '../../../testing/render';
+import { goesOn, saidThere } from '../../../testing/gone-on';
+import { heldBack } from '../../../testing/held-back';
+import { setOff } from '../../../testing/navigating.svelte';
 import { putMistakeAway } from '#lib/mistake.svelte.js';
 
 // A running timer is kept on the device under its cooking's id, and every
@@ -2612,5 +2615,159 @@ describe('a mistake in Kamosu, mid-cook (#119)', () => {
 		await expect(kamosu.client.listJobs()).rejects.toThrow();
 		await Promise.resolve();
 		expect(screen.queryByRole('button', { name: 'Kamosu went wrong' })).toBeNull();
+	});
+});
+
+describe('an act at the stove refused once the cook has left the screen (#995)', () => {
+	const REFUSED = { refuse: 'internal', message: 'The disk is full.' } as const;
+	const press = async (name: string | RegExp) =>
+		fireEvent.click(await screen.findByRole('button', { name }));
+	const write = async (from: string, to: string) =>
+		fireEvent.input(await screen.findByDisplayValue(from), { target: { value: to } });
+
+	const ACTS = {
+		'finishing it': {
+			operation: 'finish_attempt',
+			start: attempt({ current_step_index: 3 }),
+			press: () => press('Finish cooking'),
+			said: 'Your cooking of Chicken Katsu Curry was not marked as finished',
+			here: 'Kamosu could not save that. Try again.',
+		},
+		'throwing it away': {
+			operation: 'delete_attempt',
+			start: attempt({ current_step_index: 2 }),
+			press: async () => {
+				await openMore();
+				await press(/throw this cooking away/i);
+				await press(/throw it away/i);
+			},
+			said: 'Your cooking of Chicken Katsu Curry was not thrown away',
+			here: 'Kamosu could not save that. Try again.',
+		},
+		'its amount': {
+			operation: 'advance_attempt',
+			start: attempt(),
+			press: async () => fireEvent.click(await screen.findByRole('radio', { name: /^Double/ })),
+			said: 'The amount for your cooking of Chicken Katsu Curry was not changed',
+			here: /^Couldn't change how much/,
+		},
+		'a photo': {
+			operation: 'edit_attempt',
+			start: attempt({ current_step_index: 2 }),
+			press: async () =>
+				fireEvent.change(await screen.findByLabelText('Take a photograph of this cooking'), {
+					target: { files: [new File(['x'], 'plate.jpg', { type: 'image/jpeg' })] },
+				}),
+			said: 'The photo was not added to your cooking of Chicken Katsu Curry',
+			here: "That photograph couldn't be kept on this phone.",
+		},
+		'a note': {
+			operation: 'set_as_cooked',
+			start: attempt({ current_step_index: 1 }),
+			press: async () => {
+				await openMore();
+				await press(/note a change/i);
+				await write('1 cup panko', '2 cups panko');
+				await write('Coat the chicken in panko.', 'Coat it twice.');
+				await press(/^done$/i);
+			},
+			said: 'Your cooking of Chicken Katsu Curry was not changed',
+			here: 'Could not save what you did. It is still on screen.',
+		},
+	};
+	const names = Object.keys(ACTS) as (keyof typeof ACTS)[];
+
+	async function pressed(name: keyof typeof ACTS) {
+		const act = ACTS[name];
+		const held = heldBack<never>();
+		const kamosu = standIn(
+			answers({ start_attempt: act.start, [act.operation]: () => held.answer }),
+		);
+		render(CookingTestHarness, {
+			props: { client: kamosu.client, branchId: 'b_1', keeping: keepingForTests() },
+		});
+		if (name === 'a photo') await openMore();
+		await act.press();
+		await vi.waitFor(() =>
+			expect(kamosu.calls.some((call) => call.operation === act.operation)).toBe(true),
+		);
+		return () => held.release(REFUSED as never);
+	}
+	const saysIt = async (name: keyof typeof ACTS) => {
+		const said = await saidThere(ACTS[name].said);
+		expect(screen.getAllByRole('alert')).toHaveLength(1);
+		expect(said).toHaveTextContent('The disk is full.');
+		return within(said);
+	};
+
+	it.each(names)('says %s on the next page', async (name) => {
+		const refuse = await pressed(name);
+		goesOn();
+		refuse();
+		const card = await saysIt(name);
+		// A note is there to copy. Anything else leads to the recipe.
+		expect(
+			card.getByRole('button', {
+				name: name === 'a note' ? 'Copy what I wrote' : 'Open the recipe',
+			}),
+		).toBeInTheDocument();
+	});
+
+	it.each(names)('says %s while the next page is still being fetched', async (name) => {
+		const refuse = await pressed(name);
+		setOff('/cook/b_1', '/recipes');
+		refuse();
+		await screen.findByText(ACTS[name].here);
+		goesOn();
+		await saysIt(name);
+	});
+
+	it.each(names)('says %s on the screen to a cook who stayed, and on no card', async (name) => {
+		const refuse = await pressed(name);
+		refuse();
+		expect(await screen.findByText(ACTS[name].here)).toBeInTheDocument();
+		goesOn();
+		expect(screen.queryByRole('alert')).toBeNull();
+	});
+
+	it('gives the words of a note to copy, and only those Kamosu does not hold', async () => {
+		const refuse = await pressed('a note');
+		goesOn();
+		refuse();
+		const said = await saidThere(ACTS['a note'].said);
+		expect(said.querySelector('.select-text')?.textContent.trim()).toBe(
+			'2 cups panko\nCoat it twice.',
+		);
+	});
+
+	it('says a note once, though the cook moved a step while it was on its way', async () => {
+		const held = heldBack<never>();
+		const kamosu = await cook({ set_as_cooked: () => held.answer });
+		await openMore();
+		await press(/note a change/i);
+		await write('1 cup panko', '2 cups panko');
+		await press(/^done$/i);
+		later();
+		await press('Next step');
+		await vi.waitFor(() =>
+			expect(kamosu.calls.filter((call) => call.operation === 'set_as_cooked')).toHaveLength(2),
+		);
+		goesOn();
+		held.release(REFUSED as never);
+		await saidThere(ACTS['a note'].said);
+		await fireEvent.click(screen.getByRole('button', { name: 'Drop my changes' }));
+		expect(screen.queryByRole('alert')).toBeNull();
+	});
+
+	it('says nothing of an amount a later one has taken the place of', async () => {
+		const first = heldBack<never>();
+		const kamosu = await cook({ advance_attempt: () => first.answer }, { asked: true });
+		await fireEvent.click(await screen.findByRole('radio', { name: /^Double/ }));
+		kamosu.answer('advance_attempt', attempt({ cooking_yield: { amount: '2', noun: 'servings' } }));
+		await fireEvent.click(await screen.findByRole('radio', { name: /^Half/ }));
+		goesOn();
+		first.release(REFUSED as never);
+		await new Promise((wake) => setTimeout(wake, 20));
+		expect(screen.queryByRole('alert')).toBeNull();
 	});
 });

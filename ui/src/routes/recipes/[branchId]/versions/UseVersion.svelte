@@ -34,7 +34,7 @@
 	import { refusedElsewhere } from '#lib/unsaid.svelte.js';
 	import type { ChangedSinceOutput } from '#lib/api/catalogue.js';
 	import { joinedNames } from '#lib/cookbook.js';
-	import { stillOnThePage } from '../still-here';
+	import { stillOnThePage } from '#lib/still-here.js';
 
 	interface Props {
 		act: Act;

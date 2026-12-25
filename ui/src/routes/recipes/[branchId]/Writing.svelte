@@ -143,7 +143,7 @@
 	import PasteCheck from '#lib/PasteCheck.svelte';
 	import { drafted as splitPaste, readPasted } from '#lib/pasted.svelte.js';
 	import { joined, split } from '#lib/duration.js';
-	import { stillOnThePage } from './still-here';
+	import { stillOnThePage } from '#lib/still-here.js';
 	import { saidInPassing, sayLater, saySavedInPart, whileEditing } from '#lib/unsaid.svelte.js';
 
 	type Content = GetRecipeOutput['versions'][number]['content'];

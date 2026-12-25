@@ -9,6 +9,9 @@ import Settings from './+page.svelte';
 import SentPage from './agent/+page.svelte';
 import { renderScreen } from '../../testing/render';
 import { went } from '../../testing/navigation';
+import { goesOn, saidThere } from '../../testing/gone-on';
+import { heldBack } from '../../testing/held-back';
+import { setOff } from '../../testing/navigating.svelte';
 import type { Answers } from '#lib/api/stand-in.js';
 import type { Sent } from '#lib/sent-to-agent.js';
 
@@ -427,5 +430,104 @@ describe('the list of everything sent to the AI agent (#463)', () => {
 		await fireEvent.click(screen.getByRole('button', { name: 'Show 5 older' }));
 		expect(screen.getByText('Recipe 44')).toBeInTheDocument();
 		expect(screen.queryByRole('button', { name: /older$/ })).toBeNull();
+	});
+});
+
+describe('asking again from the list, answered once the cook has gone on (#995)', () => {
+	const NOT_SENT = 'What you sent to the AI agent was not sent again';
+	const ACTS = {
+		'sending a text again': {
+			row: JUMBLE,
+			operation: 'read_job_again',
+			button: 'Send the same text again',
+			said: NOT_SENT,
+			yes: { job_id: 'j_new', source_kind: 'pasted_text' },
+		},
+		'sending a link again': {
+			row: REEL,
+			operation: 'import_by_agent',
+			button: 'Try again',
+			said: NOT_SENT,
+			yes: { job_id: 'j_new', source_kind: 'web' },
+		},
+		'reading a recipe again': {
+			row: BARE,
+			operation: 'read_recipe_again',
+			button: 'Read it again',
+			said: 'Tarte Tatin was not read again',
+			yes: { job_id: 'j_new', branch_id: 'b_tatin' },
+		},
+	};
+	const names = Object.keys(ACTS) as (keyof typeof ACTS)[];
+
+	async function pressed(name: keyof typeof ACTS) {
+		const act = ACTS[name];
+		const held = heldBack<never>();
+		const { kamosu } = sentPage([act.row], { [act.operation]: () => held.answer });
+		await fireEvent.click(await screen.findByRole('button', { name: act.button }));
+		await vi.waitFor(() =>
+			expect(kamosu.calls.some((call) => call.operation === act.operation)).toBe(true),
+		);
+		return {
+			refuse: () => held.release({ refuse: 'internal', message: 'The disk is full.' } as never),
+			accept: async () => {
+				held.release(act.yes as never);
+				await new Promise((wake) => setTimeout(wake, 20));
+			},
+		};
+	}
+	const saysIt = async (name: keyof typeof ACTS) => {
+		const said = await saidThere(ACTS[name].said);
+		expect(said).toHaveTextContent('The disk is full.');
+		expect(screen.getAllByRole('alert')).toHaveLength(1);
+		const recipe = within(said).queryByRole('button', { name: 'Open the recipe' });
+		expect(recipe !== null).toBe(name === 'reading a recipe again');
+	};
+
+	it.each(names)('says %s refused on the next page', async (name) => {
+		const { refuse } = await pressed(name);
+		goesOn();
+		refuse();
+		await saysIt(name);
+	});
+
+	it.each(names)('says %s refused while the next page is still being fetched', async (name) => {
+		const { refuse } = await pressed(name);
+		setOff('/settings/agent', '/recipes');
+		refuse();
+		await screen.findByText('The disk is full.');
+		goesOn();
+		await saysIt(name);
+	});
+
+	it.each(names)(
+		'says %s refused under its row to a cook who stayed, and on no card',
+		async (name) => {
+			const { refuse } = await pressed(name);
+			refuse();
+			expect(await screen.findByText('The disk is full.')).toBeInTheDocument();
+			goesOn();
+			expect(screen.queryByRole('alert')).toBeNull();
+		},
+	);
+
+	it.each(names)('moves nobody who has left, after %s', async (name) => {
+		const { accept } = await pressed(name);
+		goesOn();
+		await accept();
+		expect(went).not.toHaveBeenCalled();
+	});
+
+	it.each(names)('moves nobody on their way to another page, after %s', async (name) => {
+		const { accept } = await pressed(name);
+		setOff('/settings/agent', '/recipes');
+		await accept();
+		expect(went).not.toHaveBeenCalled();
+	});
+
+	it.each(names)('still opens the new Report from the list, after %s', async (name) => {
+		const { accept } = await pressed(name);
+		await accept();
+		expect(went).toHaveBeenCalledWith('/imports/j_new');
 	});
 });

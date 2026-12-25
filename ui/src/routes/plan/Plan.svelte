@@ -94,7 +94,15 @@
 	let moveFailed = $state(false);
 	/** The Planned Meal whose sheet is open, by id, so a read again shows it as it now is. */
 	let changingId = $state<string | null>(null);
-	const changing = $derived(meals?.find((meal) => meal.planned_meal_id === changingId) ?? null);
+	/**
+	 * A meal moved to another week while its own sheet was open again (#995):
+	 * the week on screen no longer holds it, and the sheet stays open on it.
+	 */
+	let movedAway = $state<Meal | null>(null);
+	const changing = $derived(
+		meals?.find((meal) => meal.planned_meal_id === changingId) ??
+			(movedAway?.planned_meal_id === changingId ? movedAway : null),
+	);
 	/** Moving a meal, or planning it again: the sheet with the list of days. */
 	let moving = $state<{ meal: Meal; again: boolean } | null>(null);
 	/** Where words are being written, from a day's +. */
@@ -123,7 +131,6 @@
 	/** A send answered: said under the week, and the week read again for its marks. */
 	function answered(answer: SendToShoppingListOutput) {
 		sent = { answer, back: false };
-		sending = false;
 		notice = null;
 		again += 1;
 	}
@@ -243,6 +250,7 @@
 	 * week again.
 	 */
 	function landed(id: string, now: WriteAnswer | null) {
+		if (now && movedAway?.planned_meal_id === id) movedAway = { ...now, cooked: movedAway.cooked };
 		if (!read) return;
 		read.meals = now
 			? read.meals.map((meal) =>
@@ -257,13 +265,14 @@
 	 * again. A refusal is the caller's to say: the sheet says it in itself, a
 	 * drag under the week.
 	 */
-	async function move(meal: Meal, where: Where, position?: number): Promise<void> {
-		await kamosu.movePlannedMeal({
+	async function move(meal: Meal, where: Where, position?: number): Promise<WriteAnswer | null> {
+		const answer = await kamosu.movePlannedMeal({
 			planned_meal_id: meal.planned_meal_id,
 			...where,
 			...(position === undefined ? {} : { position }),
 		});
 		again += 1;
+		return answer.planned_meal;
 	}
 
 	/** What is said under the week is of the week on screen (#993). */
@@ -284,6 +293,7 @@
 
 	/** Moved, or planned again, from the list of days: said under the week. */
 	async function moved(meal: Meal, where: Where, isAgain: boolean) {
+		const pressedIn = moving;
 		if (isAgain) {
 			await (meal.words !== null
 				? kamosu.planWords({ words: meal.words, ...where })
@@ -293,13 +303,18 @@
 						planned_yield: sendable(meal.planned_yield, meal.written_yield),
 					}));
 			again += 1;
-		} else await move(meal, where);
+		} else {
+			const now = await move(meal, where);
+			movedAway = now && { ...now, cooked: meal.cooked };
+		}
 		const name = mealName(meal);
 		const text = isAgain
 			? m.plan_planned_again({ meal: name, where: whereSaid(where) })
 			: m.plan_moved({ meal: name, where: whereSaid(where) });
 		notice = { text, week: weekOfWhere(where) };
 		moveFailed = false;
+		// Only the sheets it was pressed in: one opened since stays open (#995).
+		if (moving !== pressedIn) return;
 		moving = null;
 		changingId = null;
 	}
@@ -922,7 +937,7 @@
 		{landed}
 		onClose={() => (changingId = null)}
 		opens={opens(changing)}
-		onOrder={(position) => move(changing, whereOf(changing), position)}
+		onOrder={async (position) => void (await move(changing, whereOf(changing), position))}
 		onMove={() => (moving = { meal: changing, again: false })}
 		onAgain={() => (moving = { meal: changing, again: true })}
 	/>
@@ -944,12 +959,5 @@
 {/if}
 
 {#if writing}
-	<WriteSheet
-		where={writing}
-		onWritten={() => {
-			writing = null;
-			again += 1;
-		}}
-		onClose={() => (writing = null)}
-	/>
+	<WriteSheet where={writing} onWritten={() => (again += 1)} onClose={() => (writing = null)} />
 {/if}

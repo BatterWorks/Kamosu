@@ -2,7 +2,8 @@
  * What Kamosu refused once the cook had gone on (#945, option A of its
  * prototype).
  *
- * An act on a recipe, a cooking or the plan says a refusal where it was pressed.
+ * An act on a recipe, a cooking, the plan, a Food, an import or a send to the
+ * AI agent (#995) says a refusal where it was pressed.
  * The answer can come after that place is gone: the page shows another recipe,
  * or none, or the sheet was closed. It is handed here instead, and
  * `Unsaid.svelte` says it at the top of whatever page is open, naming what it
@@ -94,8 +95,8 @@ export type SayElsewhere = (
 	typed?: string,
 ) => boolean;
 
-/** What an act is on: a recipe, or a meal of the plan that is only words (#993). */
-interface ActedOn {
+/** What an act is on: a recipe, or what is none, as a meal of only words (#993) or a Food (#995). */
+export interface ActedOn {
 	/** The recipe, where there is one to open. */
 	branchId?: string;
 	/** Undefined until it is read, where an act can be pressed before. Empty where `what` names nothing. */
@@ -103,7 +104,7 @@ interface ActedOn {
 }
 
 /**
- * For a piece of the page that acts on a recipe or a planned meal. Call it once as the component
+ * For a piece of the page that acts on something of the cook's. Call it once as the component
  * is made, and what it returns as each act is pressed: the recipe is the one it
  * was pressed on. The refusal is then said here (`false`), or on a card where
  * the cook has gone from this piece, or this piece to another recipe (`true`).

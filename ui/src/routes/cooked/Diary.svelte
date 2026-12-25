@@ -139,6 +139,29 @@
 	const changing = ({ recipe }: Entry) =>
 		elsewhere({ branchId: recipe.branch_id ?? undefined, title: recipe.title });
 
+	/**
+	 * Closes the panel this is asked in, as its answer comes, and no other
+	 * (#995): not one opened since, the same cooking's opened again included.
+	 */
+	function closingThis() {
+		const pressedIn = opening;
+		return () => {
+			if (opening === pressedIn) opened = null;
+		};
+	}
+
+	/**
+	 * The same cooking opened again before its save was answered holds the note
+	 * as it was. It takes what was saved, but for what the cook changed since,
+	 * so the panel and the entry under it say the same.
+	 */
+	function freshen(entry: Entry, saved: Pick<Entry, 'note' | 'rating'>) {
+		if (opened !== entry.id) return;
+		if (draftNote === (openedWith.note ?? '')) draftNote = saved.note ?? '';
+		if (draftRating === openedWith.rating) draftRating = saved.rating;
+		openedWith = { note: saved.note, rating: saved.rating };
+	}
+
 	function open(entry: Entry) {
 		if (opened === entry.id) {
 			opened = null;
@@ -176,12 +199,14 @@
 			return;
 		}
 		saving = true;
+		const close = closingThis();
 		const sayElsewhere = changing(entry);
 		writeFailed = undefined;
 		try {
 			const edited = await kamosu.editAttempt({ attempt_id: entry.id, ...changed });
 			layOver(entry.id, { note: edited.note, rating: edited.rating });
-			opened = null;
+			close();
+			freshen(entry, edited);
 		} catch (error) {
 			if (!(error instanceof OperationError)) throw error;
 			if (!sayElsewhere(m.unsaid_cooking, error.message, changed.note ?? undefined))
@@ -267,12 +292,13 @@
 
 	async function remove(entry: Entry) {
 		deleting = true;
+		const close = closingThis();
 		const sayElsewhere = changing(entry);
 		writeFailed = undefined;
 		try {
 			await kamosu.deleteAttempt({ attempt_id: entry.id });
 			entries = (entries ?? []).filter((held) => held.id !== entry.id);
-			opened = null;
+			close();
 		} catch (error) {
 			if (!(error instanceof OperationError)) throw error;
 			if (!sayElsewhere(m.unsaid_cooking_deleted, error.message)) writeFailed = error.message;

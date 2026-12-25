@@ -19,10 +19,12 @@
 	import { OperationError } from '#lib/api/client.js';
 	import type { Where } from '#lib/plan-days.js';
 	import { refusedElsewhere } from '#lib/unsaid.svelte.js';
+	import { stillOnThePage } from '#lib/still-here.js';
 	import { addTo, putItOn } from '#lib/plan-where.js';
 
 	interface Props {
 		where: Where;
+		/** The words are on the plan. The sheet closes itself. */
 		onWritten: () => void;
 		onClose: () => void;
 	}
@@ -30,6 +32,7 @@
 	let { where, onWritten, onClose }: Props = $props();
 
 	const kamosu = useKamosu();
+	const stillHere = stillOnThePage();
 	/** Words and no recipe, so a refusal said elsewhere names them (#993). */
 	const elsewhere = refusedElsewhere(() => ({ title: words.trim() }));
 	const uid = $props.id();
@@ -44,6 +47,7 @@
 		try {
 			await kamosu.planWords({ words, ...where });
 			onWritten();
+			if (stillHere()) onClose();
 		} catch (error: unknown) {
 			if (!(error instanceof OperationError)) throw error;
 			failed = !sayElsewhere(m.unsaid_planned, m.plan_write_failed());
