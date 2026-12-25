@@ -401,6 +401,10 @@ or the first on the path). jsdom lays nothing out, so the screen test that a
 long word breaks inside its box hands the drawn page to it to be measured
 (#385).
 
+**`.claude/cloud-prepare.sh` gives a Claude Code cloud machine what `just check`
+and `just test` need and it lacks**, once, before a session starts there (#966).
+Update it when either needs a new tool, or a new folder gets its own libraries.
+
 `dev-clean` reclaims build cache by deleting cargo's intermediate folders
 (`deps`, `build`, `incremental`, `.fingerprint`, `examples`) in each profile
 folder of the target directory, `CARGO_TARGET_DIR` or `target/`. It keeps the
