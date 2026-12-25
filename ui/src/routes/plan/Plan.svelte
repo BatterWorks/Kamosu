@@ -56,7 +56,8 @@
 		type Day,
 		type Where,
 	} from '#lib/plan-days.js';
-	import { addTo, anyDayName, mealName, weekInline, whereSaid } from '#lib/plan-where.js';
+	import { refusedElsewhere } from '#lib/unsaid.svelte.js';
+	import { actedOn, addTo, anyDayName, mealName, weekInline, whereSaid } from '#lib/plan-where.js';
 	import { TICK, amountOf, countOf, sentOf } from '#lib/plan-sent.js';
 	import { COOKED_BOWL } from '#lib/shell/places.js';
 	import { yieldScale } from '#lib/offline/shopping.js';
@@ -265,15 +266,19 @@
 		again += 1;
 	}
 
+	/** What is said under the week is of the week on screen (#993). */
+	const elsewhere = refusedElsewhere(() => ({ place: monday }));
+
 	/** A move from a drag, whose refusal is said under the week. */
 	async function dragMove(meal: Meal, where: Where, position: number) {
+		const sayElsewhere = elsewhere(actedOn(meal));
 		moveFailed = false;
 		notice = null;
 		try {
 			await move(meal, where, position);
 		} catch (error: unknown) {
 			if (!(error instanceof OperationError)) throw error;
-			moveFailed = true;
+			moveFailed = !sayElsewhere(m.unsaid_moved, m.plan_write_failed());
 		}
 	}
 

@@ -551,9 +551,14 @@
 	 * The recipe an agent's Job is on, by its name. A link brought in again
 	 * names the Job already standing on a recipe it was only offered (#261).
 	 */
-	const titleOf = (branchId: string | null) =>
-		[...arrived, ...(report?.offered ?? [])].find((row) => row.branch_id === branchId)?.title ??
-		m.report_unreadable_unnamed();
+	const nameOf = (branchId: string | null) =>
+		[...arrived, ...(report?.offered ?? [])].find((row) => row.branch_id === branchId)?.title;
+	const titleOf = (branchId: string | null) => nameOf(branchId) ?? m.report_unreadable_unnamed();
+	/** What this Report knows of the recipe a Job is on, for a stop refused after leaving (#993). */
+	const recipeOf = (id: string) => {
+		const branch = agentJobs.find((agent) => agent.job_id === id)?.branch_id ?? null;
+		return { branchId: branch ?? undefined, title: nameOf(branch) };
+	};
 
 	/** What the agent was handed, which names a Report that has one. */
 	const handed = $derived(agentJobs.length ? drawn?.source_kind : undefined);
@@ -738,6 +743,7 @@
 			jobId={id}
 			mine={yours[id] ?? false}
 			saying={replay?.jobId === id ? 'replay' : 'report'}
+			recipe={recipeOf(id)}
 			hasRecipe={hasRecipe(id)}
 			{panel}
 			gutter={false}

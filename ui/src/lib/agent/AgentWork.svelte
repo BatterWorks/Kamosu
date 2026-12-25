@@ -42,8 +42,8 @@
 		 * Replay in a Demo says it is sped up (#406).
 		 */
 		saying?: Saying;
-		/** The recipe it reads, on that recipe's page: a refusal said elsewhere names it (#945). */
-		recipe?: { branchId: string; title: string };
+		/** What is known of the recipe it reads: a refusal said elsewhere names it (#945, #993). */
+		recipe?: { branchId?: string; title?: string };
 		/** Whether a recipe is there to stay as the agent left it, once stopped. */
 		hasRecipe?: boolean;
 		/** The card's ground: a card on the page, or the page's ground inside a card. */
@@ -79,8 +79,9 @@
 
 	const kamosu = useKamosu();
 	const elsewhere = refusedElsewhere(() => ({
-		branchId: recipe?.branchId ?? '',
-		title: recipe?.title,
+		branchId: recipe?.branchId,
+		title: recipe?.title ?? '',
+		place: jobId,
 	}));
 
 	let job = $state<GetJobOutput | undefined>(undefined);
@@ -149,7 +150,8 @@
 
 	async function stop() {
 		stopping = true;
-		const sayElsewhere = recipe && elsewhere();
+		const sayElsewhere = elsewhere();
+		const what = recipe?.title ? m.unsaid_stopped : m.unsaid_stopped_unnamed;
 		said = undefined;
 		try {
 			await kamosu.cancelJob({ job_id: jobId });
@@ -158,7 +160,7 @@
 			ended?.('cancelled', readingAgain, new Date().toISOString(), false);
 		} catch (error) {
 			if (!(error instanceof OperationError)) throw error;
-			if (!sayElsewhere?.(m.unsaid_stopped, error.message)) said = error.message;
+			if (!sayElsewhere(what, error.message)) said = error.message;
 		} finally {
 			stopping = false;
 		}

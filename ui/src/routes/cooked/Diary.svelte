@@ -22,6 +22,7 @@
 	import { OperationError } from '#lib/api/client.js';
 	import { ratingLabel } from '#lib/rating.js';
 	import { longest } from '#lib/longest.js';
+	import { refusedElsewhere } from '#lib/unsaid.svelte.js';
 	import type { ListAttemptsOutput, PromoteAsCookedOutput } from '#lib/api/catalogue.js';
 	import Screen from '#lib/shell/Screen.svelte';
 	import Section from '#lib/shell/Section.svelte';
@@ -129,12 +130,22 @@
 	let confirming = $state(false);
 	let writeFailed = $state<string | undefined>(undefined);
 
+	/** Counts the times one was opened: opened again, it holds the note as it was before. */
+	let opening = $state(0);
+	/** Whether a panel is drawn: a diary read again may have lost the cooking it was of. */
+	const panelOpen = $derived(entries?.some(({ id }) => id === opened) ?? false);
+	const elsewhere = refusedElsewhere(() => ({ place: panelOpen ? `${opening}` : 'none' }));
+	/** For a change to this cooking, whose refusal may come once its panel has gone (#993). */
+	const changing = ({ recipe }: Entry) =>
+		elsewhere({ branchId: recipe.branch_id ?? undefined, title: recipe.title });
+
 	function open(entry: Entry) {
 		if (opened === entry.id) {
 			opened = null;
 			return;
 		}
 		opened = entry.id;
+		opening += 1;
 		draftNote = entry.note ?? '';
 		draftRating = entry.rating;
 		openedWith = { note: entry.note, rating: entry.rating };
@@ -165,6 +176,7 @@
 			return;
 		}
 		saving = true;
+		const sayElsewhere = changing(entry);
 		writeFailed = undefined;
 		try {
 			const edited = await kamosu.editAttempt({ attempt_id: entry.id, ...changed });
@@ -172,7 +184,8 @@
 			opened = null;
 		} catch (error) {
 			if (!(error instanceof OperationError)) throw error;
-			writeFailed = error.message;
+			if (!sayElsewhere(m.unsaid_cooking, error.message, changed.note ?? undefined))
+				writeFailed = error.message;
 		} finally {
 			saving = false;
 		}
@@ -188,6 +201,7 @@
 	async function photograph(entry: Entry, picture: File | undefined) {
 		if (!picture) return;
 		photographing = true;
+		const sayElsewhere = changing(entry);
 		writeFailed = undefined;
 		photoInDemo = undefined;
 		try {
@@ -196,7 +210,7 @@
 			if (taken.inADemo) photoInDemo = entry.id;
 		} catch (error) {
 			if (!(error instanceof OperationError) && !(error instanceof DOMException)) throw error;
-			writeFailed = error.message;
+			if (!sayElsewhere(m.unsaid_cooking_photo, error.message)) writeFailed = error.message;
 		} finally {
 			photographing = false;
 		}
@@ -253,6 +267,7 @@
 
 	async function remove(entry: Entry) {
 		deleting = true;
+		const sayElsewhere = changing(entry);
 		writeFailed = undefined;
 		try {
 			await kamosu.deleteAttempt({ attempt_id: entry.id });
@@ -260,7 +275,7 @@
 			opened = null;
 		} catch (error) {
 			if (!(error instanceof OperationError)) throw error;
-			writeFailed = error.message;
+			if (!sayElsewhere(m.unsaid_cooking_deleted, error.message)) writeFailed = error.message;
 		} finally {
 			deleting = false;
 		}

@@ -61,7 +61,9 @@ Tap **Change** under a meal. Kamosu shows its choices:
 - **Plan again** puts it on a second day as well;
 - **Take it off the plan**.
 
-Each choice is kept as you tap it. **Done** closes the panel.
+Each choice is kept as you tap it. **Done** closes the panel. If Kamosu could
+not keep one after you closed the panel or left the Plan, a card at the top of
+the page you are on says so and names the meal.
 
 **Move** asks **Which day?**, as planning does, with what each day already
 holds under it. Pick the day and tap the button at the foot.

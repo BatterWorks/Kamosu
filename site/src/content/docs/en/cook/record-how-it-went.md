@@ -50,6 +50,11 @@ once, and the diary and the recipe's *Cooked* section show your answer.
 Under **Note**, write what you want to remember, such as *35 minutes in my
 oven*, and tap **Save**.
 
+If Kamosu could not save it once you have left the diary, a card at the top of
+the page you are on says so and shows your note: tap **Copy what I wrote** to
+keep the words. An answer under **Next time**, a photo or a delete that did not
+go through is said on a card too.
+
 ## Add a photo
 
 Tap **Add a photo** to add one from your phone. On the cooking screen,

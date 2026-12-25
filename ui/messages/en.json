@@ -2236,5 +2236,15 @@
   "unsaid_open_changes": "Open my changes",
   "unsaid_see_changed": "See what changed",
   "unsaid_drop_changes": "Drop my changes",
-  "unsaid_open_recipe": "Open the recipe"
+  "unsaid_open_recipe": "Open the recipe",
+  "unsaid_amount": "The amount of {title} on your shopping list was not changed",
+  "unsaid_list_kept_amount": "Your shopping list kept the amount it had.",
+  "unsaid_cooking": "Your cooking of {title} was not changed",
+  "unsaid_cooking_photo": "The photo was not added to your cooking of {title}",
+  "unsaid_cooking_deleted": "Your cooking of {title} was not deleted",
+  "unsaid_moved": "{title} was not moved on your plan",
+  "unsaid_plan_changed": "{title} was not changed on your plan",
+  "unsaid_sent": "Your plan was not sent to your shopping list",
+  "unsaid_stopped_unnamed": "The AI agent was not stopped",
+  "unsaid_copy_words": "Copy what I wrote"
 }

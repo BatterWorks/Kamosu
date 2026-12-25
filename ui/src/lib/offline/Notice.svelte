@@ -43,7 +43,8 @@
 	{@render children()}
 	{#if actions.length > 0}
 		<div class="mt-3 flex gap-2">
-			{#each actions as action (action.label)}
+			<!-- By place, so a button whose words change keeps the focus. -->
+			{#each actions as action, place (place)}
 				<button
 					type="button"
 					onclick={action.act}

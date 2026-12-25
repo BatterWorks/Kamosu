@@ -2236,5 +2236,15 @@
   "unsaid_open_changes": "Ouvrir mes changements",
   "unsaid_see_changed": "Voir ce qui a changé",
   "unsaid_drop_changes": "Abandonner mes changements",
-  "unsaid_open_recipe": "Ouvrir la recette"
+  "unsaid_open_recipe": "Ouvrir la recette",
+  "unsaid_amount": "La quantité de {title} sur votre liste de courses n’a pas été changée",
+  "unsaid_list_kept_amount": "Votre liste de courses a gardé la quantité qu’elle avait.",
+  "unsaid_cooking": "Votre plat {title} n’a pas été changé",
+  "unsaid_cooking_photo": "La photo n’a pas été ajoutée à votre plat {title}",
+  "unsaid_cooking_deleted": "Votre plat {title} n’a pas été supprimé",
+  "unsaid_moved": "{title} n’a pas été déplacée dans votre planning",
+  "unsaid_plan_changed": "{title} n’a pas été changée dans votre planning",
+  "unsaid_sent": "Votre planning n’a pas été envoyé à votre liste de courses",
+  "unsaid_stopped_unnamed": "L’agent IA n’a pas été arrêté",
+  "unsaid_copy_words": "Copier ce que j’ai écrit"
 }

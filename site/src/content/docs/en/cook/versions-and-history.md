@@ -53,7 +53,8 @@ page you are on says so, and names the recipe. **Open my changes** brings back
 the edit screen with what you wrote, and **Drop my changes** throws it away.
 Kamosu keeps your words only while it stays open, so open them before you
 close it. Anything else you do to a recipe, such as deleting it or naming a
-version, is said the same way when Kamosu could not do it after you left.
+version, is said the same way when Kamosu could not do it after you left. So
+is a change to your diary or your Plan.
 
 If you just chose a photo, **Save** reads *Adding the photo…* until it has
 arrived. When a photo could not be kept, Kamosu says so under **Save**: choose

@@ -9,9 +9,10 @@
 import { describe, expect, it, vi } from 'vitest';
 import { fireEvent, screen, within } from '@testing-library/svelte';
 import type { Answered, Answers } from '#lib/api/stand-in.js';
-import type { Operations } from '#lib/api/catalogue.js';
+import type { GetShoppingListOutput, Operations } from '#lib/api/catalogue.js';
 import { noteAdded } from '#lib/adding/added.js';
 import { putMistakeAway, wentWrong } from '#lib/mistake.svelte.js';
+import { noteAmount, noteTakenOff } from '#lib/listed-amounts.js';
 import { m } from '#lib/paraglide/messages.js';
 import { sessionBegan, signedOutHere } from '#lib/offline/library.svelte.js';
 import { arrived, setOff } from '../../../testing/navigating.svelte';
@@ -947,5 +948,181 @@ describe('any other act refused once the cook has gone (#945)', () => {
 		happens();
 		await settle();
 		noCard(NOT_SAVED);
+	});
+});
+
+describe('the shopping list refusing while the cook is still on the recipe (#993)', () => {
+	const NOT_ADDED = 'Miso Soup was not put on your shopping list.';
+
+	it('is said under the acts, and the button can be pressed again', async () => {
+		const page = await onTheFirst({ add_to_shopping_list: REFUSED });
+		await shoppingList();
+		const said = await screen.findByRole('alert');
+		expect(said).toHaveTextContent(`${NOT_ADDED} The disk is full.`);
+		expect(screen.getByRole('button', { name: 'Shopping list' })).toBeEnabled();
+
+		// It goes with the next act.
+		page.kamosu.answer('add_to_shopping_list', { chosen: [], rows: [] });
+		await shoppingList();
+		await screen.findByRole('link', { name: m.recipe_act_on_list() });
+		expect(screen.queryByRole('alert')).toBeNull();
+	});
+
+	it('goes once the recipe is planned instead', async () => {
+		await onTheFirst({
+			add_to_shopping_list: REFUSED,
+			get_meal_plan: { planned_meals: [] },
+			plan_recipe: { planned_meal: null },
+		});
+		await shoppingList();
+		await screen.findByRole('alert');
+		await plan();
+		await settle();
+		expect(screen.queryByRole('alert')).toBeNull();
+	});
+});
+
+/** The first recipe, on the shopping list for 4 servings as it is written. */
+const ON_THE_LIST = {
+	chosen: [
+		{
+			branch_id: FIRST,
+			title: 'Miso Soup',
+			shopping_yield: null,
+			written_yield: { amount: '4', noun: 'servings' },
+			yield_nouns: { one: 'serving', many: 'servings' },
+			gone: false,
+		},
+	],
+	rows: [],
+} as unknown as Answered<'get_shopping_list'>;
+
+describe('an amount the shopping list refuses (#993)', () => {
+	const KEPT = 'Your shopping list kept the amount it had.';
+	const NOT_CHANGED = 'The amount of Miso Soup on your shopping list was not changed';
+
+	/** The recipe on the list, its amount doubled, and the list's answer held back. */
+	async function anAmountChosen(over: Answers = {}) {
+		const set = heldBack<Answered<'set_shopping_yield'>>();
+		const page = await onTheFirst({
+			get_shopping_list: ON_THE_LIST,
+			set_shopping_yield: () => set.answer,
+			...over,
+		});
+		await screen.findByRole('link', { name: m.recipe_act_on_list() });
+		await fireEvent.click(await screen.findByRole('button', { name: m.recipe_how_much_change() }));
+		await choose(/^Double/);
+		await vi.waitFor(() => expect(page.sent().at(-1)?.operation).toBe('set_shopping_yield'));
+		return { page, set };
+	}
+	const choose = async (amount: RegExp) =>
+		fireEvent.click(await screen.findByRole('radio', { name: amount }));
+
+	it('is said beside the amount, until one the list takes', async () => {
+		const { page, set } = await anAmountChosen();
+		set.release(REFUSED);
+		expect(await screen.findByText(KEPT, { exact: false })).toHaveTextContent('The disk is full.');
+
+		page.kamosu.answer('set_shopping_yield', ON_THE_LIST);
+		await choose(/^Triple/);
+		await settle();
+		expect(screen.queryByRole('alert')).toBeNull();
+	});
+
+	it.each([
+		[
+			'on the next recipe',
+			async (page: Awaited<ReturnType<typeof onTheFirst>>) => {
+				await page.walkOn();
+				await page.land();
+			},
+		],
+		[
+			'on a page that is no recipe’s',
+			(page: Awaited<ReturnType<typeof onTheFirst>>) => page.goElsewhere(),
+		],
+	])('is said %s', async (_, go) => {
+		const { page, set } = await anAmountChosen();
+		await go(page);
+		set.release(REFUSED);
+		expect(await card(NOT_CHANGED)).toHaveTextContent('The disk is full.');
+		expect(screen.getAllByRole('alert')).toHaveLength(1);
+	});
+
+	it('is said where the next page was still being fetched', async () => {
+		const { page, set } = await anAmountChosen();
+		setsOffFor('/cooked');
+		set.release(REFUSED);
+		await settle();
+		await page.goElsewhere();
+		await card(NOT_CHANGED);
+	});
+
+	it('says nothing of an amount a later one has taken the place of', async () => {
+		const { page, set } = await anAmountChosen();
+		page.kamosu.answer('set_shopping_yield', ON_THE_LIST);
+		await choose(/^Triple/);
+		await settle();
+		set.release(REFUSED);
+		await settle();
+		await vi.waitFor(() =>
+			expect(
+				page.sent().filter(({ operation }) => operation === 'set_shopping_yield'),
+			).toHaveLength(2),
+		);
+		await settle();
+		expect(screen.queryByRole('alert')).toBeNull();
+	});
+
+	type Later = Promise<GetShoppingListOutput>;
+	it.each([
+		['set', (landed: Later) => noteAmount(FIRST, landed)],
+		['taken off', (landed: Later) => noteTakenOff([FIRST], landed)],
+	])('says nothing of an amount on a recipe %s on the list since', async (_, onTheListItself) => {
+		const { page, set } = await anAmountChosen();
+		await page.goElsewhere();
+		const later = heldBack<Answered<'set_shopping_yield'>>();
+		void onTheListItself(later.answer as Later);
+		// The phone sends its writes in turn, so that one lands after the refusal.
+		set.release(REFUSED);
+		await settle();
+		later.release(ON_THE_LIST);
+		await settle();
+		noCard(NOT_CHANGED);
+	});
+
+	it('is said on the card where the edit screen was opened, and then left', async () => {
+		const { page, set } = await anAmountChosen();
+		await inMore('Edit this recipe');
+		await screen.findByDisplayValue('Miso Soup');
+		set.release(REFUSED);
+		await settle();
+		await page.goElsewhere();
+		await card(NOT_CHANGED);
+	});
+
+	it('is over once the recipe has gone on the list again at the amount on screen', async () => {
+		const page = await onTheFirst({
+			add_to_shopping_list: ON_THE_LIST,
+			remove_from_shopping_list: { chosen: [], rows: [] },
+			set_shopping_yield: REFUSED,
+		});
+		await shoppingList();
+		await fireEvent.click(await screen.findByRole('button', { name: m.recipe_how_much_change() }));
+		await choose(/^Double/);
+		await screen.findByText(KEPT, { exact: false });
+		await fireEvent.click(screen.getByRole('button', { name: 'Undo' }));
+		await vi.waitFor(() => expect(page.sent().at(-1)?.operation).toBe('remove_from_shopping_list'));
+		await shoppingList();
+		await screen.findByRole('link', { name: m.recipe_act_on_list() });
+		await settle();
+		expect(screen.queryByText(KEPT, { exact: false })).toBeNull();
+	});
+
+	it('offers to put it on a list that turns out not to hold it', async () => {
+		const { set } = await anAmountChosen();
+		set.release({ refuse: 'not_found', message: 'this recipe is not on your list' });
+		expect(await screen.findByRole('button', { name: 'Shopping list' })).toBeEnabled();
+		expect(screen.queryByRole('alert')).toBeNull();
 	});
 });

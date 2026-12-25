@@ -22,6 +22,11 @@
 	stood above a smaller name (option A of #717's prototype, 27 November
 	2026).
 -->
+<script module lang="ts">
+	/** Counts the amounts chosen for each meal, in this sheet and the ones closed before it. */
+	const amounts = new Map<string, number>();
+</script>
+
 <script lang="ts">
 	import { m } from '#lib/paraglide/messages.js';
 	import { longest } from '#lib/longest.js';
@@ -32,7 +37,8 @@
 	import type { GetMealPlanOutput } from '#lib/api/catalogue.js';
 	import { aPlannedDay } from '#lib/dates.js';
 	import { saidOf, type Wanted } from '#lib/how-much.js';
-	import { mealName, whereStands } from '#lib/plan-where.js';
+	import { refusedElsewhere } from '#lib/unsaid.svelte.js';
+	import { actedOn, mealName, whereStands } from '#lib/plan-where.js';
 	import { today, whereOf } from '#lib/plan-days.js';
 	import { TICK, amountOf, sentOf } from '#lib/plan-sent.js';
 
@@ -67,53 +73,60 @@
 	// svelte-ignore state_referenced_locally
 	let words = $state(meal.words ?? '');
 
+	const elsewhere = refusedElsewhere(() => ({ ...actedOn(meal), place: meal.planned_meal_id }));
+
 	async function choose(wanted: Wanted) {
+		const { planned_meal_id } = meal;
+		const sayElsewhere = elsewhere();
+		const choice = (amounts.get(planned_meal_id) ?? 0) + 1;
+		amounts.set(planned_meal_id, choice);
 		try {
-			const answer = await kamosu.setPlannedYield({
-				planned_meal_id: meal.planned_meal_id,
-				planned_yield: wanted,
-			});
+			const answer = await kamosu.setPlannedYield({ planned_meal_id, planned_yield: wanted });
 			failed = false;
-			landed(meal.planned_meal_id, answer.planned_meal);
+			landed(planned_meal_id, answer.planned_meal);
 		} catch (error: unknown) {
 			if (!(error instanceof OperationError)) throw error;
-			failed = true;
+			// One refused after a later was chosen is not the one to say.
+			if (choice === amounts.get(planned_meal_id))
+				failed = !sayElsewhere(m.unsaid_plan_changed, m.plan_write_failed());
 		}
 	}
 
 	async function takeOff() {
+		const { planned_meal_id } = meal;
+		const sayElsewhere = elsewhere();
 		try {
-			await kamosu.removePlannedMeal({ planned_meal_id: meal.planned_meal_id });
-			landed(meal.planned_meal_id, null);
+			await kamosu.removePlannedMeal({ planned_meal_id });
+			landed(planned_meal_id, null);
 			onClose();
 		} catch (error: unknown) {
 			if (!(error instanceof OperationError)) throw error;
-			failed = true;
+			failed = !sayElsewhere(m.unsaid_unplanned, m.plan_write_failed());
 		}
 	}
 
 	async function order(position: number) {
+		const sayElsewhere = elsewhere();
 		try {
 			await onOrder(position);
 			failed = false;
 		} catch (error: unknown) {
 			if (!(error instanceof OperationError)) throw error;
-			failed = true;
+			failed = !sayElsewhere(m.unsaid_moved, m.plan_write_failed());
 		}
 	}
 
 	async function done() {
 		const typed = words.trim();
+		const { planned_meal_id } = meal;
 		if (meal.words !== null && typed && typed !== meal.words) {
+			const sayElsewhere = elsewhere();
 			try {
-				const answer = await kamosu.setPlannedWords({
-					planned_meal_id: meal.planned_meal_id,
-					words: typed,
-				});
-				landed(meal.planned_meal_id, answer.planned_meal);
+				const answer = await kamosu.setPlannedWords({ planned_meal_id, words: typed });
+				landed(planned_meal_id, answer.planned_meal);
 			} catch (error: unknown) {
 				if (!(error instanceof OperationError)) throw error;
-				failed = true;
+				failed = !sayElsewhere(m.unsaid_plan_changed, m.plan_write_failed(), typed);
 				return;
 			}
 		}

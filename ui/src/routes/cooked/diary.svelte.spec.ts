@@ -16,13 +16,15 @@
  */
 
 import { describe, expect, it, vi } from 'vitest';
-import { screen, fireEvent, within } from '@testing-library/svelte';
+import { render, screen, fireEvent, within } from '@testing-library/svelte';
+import Unsaid from '#lib/Unsaid.svelte';
 import Cooked from './+page.svelte';
 import { keepingForTests, renderScreen } from '../../testing/render';
 import { MY_KITCHENS, PROMOTED, recipeAnswer } from '../../testing/recipes';
 import type { Answered } from '#lib/api/stand-in.js';
 import { goesOn, saidThere } from '../../testing/gone-on';
 import { heldBack } from '../../testing/held-back';
+import { setOff } from '../../testing/navigating.svelte';
 import { carrying } from '../../testing/drops';
 import { m } from '#lib/paraglide/messages.js';
 import { refreshed } from '#lib/offline/device.svelte.js';
@@ -1032,5 +1034,200 @@ describe('keeping a tweaked cooking as a Version, from the diary (#210)', () => 
 		const said = await screen.findByRole('alert');
 		expect(said).toHaveTextContent(m.demo_refused());
 		expect(within(said).getByRole('link', { name: m.demo_refused_install() })).toBeInTheDocument();
+	});
+});
+
+describe('a change to a cooking refused once the cook has gone on (#993)', () => {
+	const REFUSED = { refuse: 'internal', message: 'The disk is full.' } as const;
+
+	/** Two cookings, the Miso Soup open, and what a write answers held back. */
+	async function openOf(operation: 'edit_attempt' | 'delete_attempt') {
+		const written = heldBack<never>();
+		const { kamosu } = renderScreen(
+			Cooked,
+			{
+				list_attempts: {
+					attempts: [
+						entry(),
+						entry({
+							id: 'at_2',
+							recipe: {
+								branch_id: 'b_2',
+								title: 'Katsu Curry',
+								written_yield: null,
+								yield_nouns: null,
+							},
+						}),
+					],
+				},
+				[operation]: () => written.answer,
+			},
+			keepingForTests(),
+		);
+		await toggle('Miso Soup');
+		return {
+			kamosu,
+			refuse: () => written.release(REFUSED as never),
+			asked: () =>
+				vi.waitFor(() =>
+					expect(kamosu.calls.some((call) => call.operation === operation)).toBe(true),
+				),
+		};
+	}
+	const toggle = async (title: string) =>
+		fireEvent.click((await screen.findByText(title)).closest('button')!);
+	const press = async (name: string) => fireEvent.click(screen.getByRole('button', { name }));
+	const writeANote = async (note: string) => {
+		await fireEvent.input(screen.getByLabelText('Note'), { target: { value: note } });
+		await press(m.cooked_save());
+	};
+	const NOT_CHANGED = 'Your cooking of Miso Soup was not changed';
+
+	it('says a note on the next page, and gives its words to copy', async () => {
+		const copied = vi.fn(async () => {});
+		Object.defineProperty(navigator, 'clipboard', {
+			value: { writeText: copied },
+			configurable: true,
+		});
+		const { refuse, asked } = await openOf('edit_attempt');
+		await writeANote('Less miso.\nMore clams.');
+		await asked();
+		goesOn();
+		refuse();
+
+		const said = await saidThere(NOT_CHANGED);
+		expect(said).toHaveTextContent('The disk is full. What you wrote is still here.');
+		expect(said).toHaveTextContent('Less miso. More clams.');
+		await fireEvent.click(within(said).getByRole('button', { name: 'Copy what I wrote' }));
+		expect(copied).toHaveBeenCalledWith('Less miso.\nMore clams.');
+		expect(await within(said).findByRole('button', { name: 'Copied' })).toBeInTheDocument();
+		await fireEvent.click(within(said).getByRole('button', { name: 'Got it' }));
+		expect(screen.queryByRole('alert')).toBeNull();
+	});
+
+	it('says a rating on the next page, with the way to the recipe', async () => {
+		const { refuse, asked } = await openOf('edit_attempt');
+		await press(m.rating_again());
+		await press(m.cooked_save());
+		await asked();
+		goesOn();
+		refuse();
+		const said = await saidThere(NOT_CHANGED);
+		expect(said).not.toHaveTextContent('What you wrote is still here.');
+		expect(within(said).getByRole('button', { name: 'Open the recipe' })).toBeInTheDocument();
+	});
+
+	it('says a photo on the next page', async () => {
+		const { refuse, asked } = await openOf('edit_attempt');
+		await fireEvent.change(document.querySelector('input[type=file]')!, {
+			target: { files: [new File(['x'], 'soup.jpg', { type: 'image/jpeg' })] },
+		});
+		await asked();
+		goesOn();
+		refuse();
+		expect(
+			await saidThere('The photo was not added to your cooking of Miso Soup'),
+		).toHaveTextContent('The disk is full.');
+	});
+
+	it('says a delete on the next page', async () => {
+		const { refuse, asked } = await openOf('delete_attempt');
+		await press(m.cooked_delete());
+		await press(m.cooked_delete_yes());
+		await asked();
+		goesOn();
+		refuse();
+		expect(await saidThere('Your cooking of Miso Soup was not deleted')).toHaveTextContent(
+			'The disk is full.',
+		);
+	});
+
+	it.each([
+		['a note', 'edit_attempt', () => writeANote('Less miso.'), NOT_CHANGED],
+		[
+			'a delete',
+			'delete_attempt',
+			async () => {
+				await press(m.cooked_delete());
+				await press(m.cooked_delete_yes());
+			},
+			'Your cooking of Miso Soup was not deleted',
+		],
+	] as const)(
+		'says %s while the next page is still being fetched',
+		async (_, operation, act, name) => {
+			const { refuse, asked } = await openOf(operation);
+			await act();
+			await asked();
+			setOff('/cooked', '/recipes');
+			refuse();
+			await screen.findByRole('alert');
+			goesOn();
+			await saidThere(name);
+		},
+	);
+
+	it('says a note on a cooking the diary turns out to have lost', async () => {
+		const { kamosu, refuse, asked } = await openOf('edit_attempt');
+		await writeANote('Less miso.');
+		await asked();
+		render(Unsaid, { props: { pathname: '/cooked' } });
+		// The phone's own copy was on screen, and the server's lacks the cooking.
+		kamosu.answer('list_attempts', { attempts: [] });
+		refreshed.set('list_attempts', (refreshed.get('list_attempts') ?? 0) + 1);
+		await vi.waitFor(() => expect(screen.queryByLabelText('Note')).toBeNull());
+		refuse();
+		expect(await saidThere(NOT_CHANGED)).toHaveTextContent('Less miso.');
+	});
+
+	it('warns that the words go, until they are copied, and keeps the button under the finger', async () => {
+		Object.defineProperty(navigator, 'clipboard', {
+			value: { writeText: async () => {} },
+			configurable: true,
+		});
+		const { refuse, asked } = await openOf('edit_attempt');
+		await writeANote('Less miso.');
+		await asked();
+		goesOn();
+		refuse();
+		const said = within(await saidThere(NOT_CHANGED));
+		expect(said.getByRole('button', { name: 'Drop my changes' })).toHaveClass('loses');
+		const copy = said.getByRole('button', { name: 'Copy what I wrote' });
+		copy.focus();
+		await fireEvent.click(copy);
+		expect(await said.findByRole('button', { name: 'Copied' })).toHaveFocus();
+		expect(said.queryByRole('button', { name: 'Drop my changes' })).toBeNull();
+	});
+
+	it('is not said under another cooking opened since', async () => {
+		const { refuse, asked } = await openOf('edit_attempt');
+		await writeANote('Less miso.');
+		await asked();
+		await toggle('Katsu Curry');
+		render(Unsaid, { props: { pathname: '/cooked' } });
+		refuse();
+		expect(await saidThere(NOT_CHANGED)).toHaveTextContent('Less miso.');
+		expect(screen.queryByText(m.cooked_write_failed(), { exact: false })).toBeNull();
+	});
+
+	it('is said on the card where the same cooking was closed and opened again', async () => {
+		const { refuse, asked } = await openOf('edit_attempt');
+		await writeANote('Less miso.');
+		await asked();
+		await toggle('Miso Soup');
+		await toggle('Miso Soup');
+		render(Unsaid, { props: { pathname: '/cooked' } });
+		refuse();
+		// The box holds the old note again, so the words are on the card.
+		expect(await saidThere(NOT_CHANGED)).toHaveTextContent('Less miso.');
+	});
+
+	it('is said in place to a cook who stayed, and on no card', async () => {
+		const { refuse } = await openOf('edit_attempt');
+		await writeANote('Less miso.');
+		refuse();
+		expect(await screen.findByRole('alert')).toHaveTextContent('The disk is full.');
+		goesOn();
+		expect(screen.queryByRole('alert')).toBeNull();
 	});
 });

@@ -307,6 +307,22 @@ export async function setUnlessNewer(
 	});
 }
 
+/**
+ * Whether an amount refused at `place` no longer matters: another was set or
+ * added since, or the recipe was taken off (#993). The outbox sends one phone's
+ * writes in turn, so what was pressed since is still on its way as this one is
+ * refused, and is waited for.
+ */
+export async function overtakenSince(branchId: string, place: number): Promise<boolean> {
+	let before: Promise<unknown> | undefined;
+	while (writes.get(branchId) !== before) {
+		before = writes.get(branchId);
+		await before;
+	}
+	const history = historyOf(branchId);
+	return history.set > place || history.off > place;
+}
+
 /** What a press of the Shopping list button came to. */
 export type Pressed<T> =
 	| { kind: 'added'; answer: T }

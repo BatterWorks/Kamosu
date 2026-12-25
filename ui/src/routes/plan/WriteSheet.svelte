@@ -18,6 +18,7 @@
 	import { useKamosu } from '#lib/kamosu.js';
 	import { OperationError } from '#lib/api/client.js';
 	import type { Where } from '#lib/plan-days.js';
+	import { refusedElsewhere } from '#lib/unsaid.svelte.js';
 	import { addTo, putItOn } from '#lib/plan-where.js';
 
 	interface Props {
@@ -29,6 +30,8 @@
 	let { where, onWritten, onClose }: Props = $props();
 
 	const kamosu = useKamosu();
+	/** Words and no recipe, so a refusal said elsewhere names them (#993). */
+	const elsewhere = refusedElsewhere(() => ({ title: words.trim() }));
 	const uid = $props.id();
 	let words = $state('');
 	let working = $state(false);
@@ -37,12 +40,13 @@
 	async function put() {
 		if (!words.trim() || working) return;
 		working = true;
+		const sayElsewhere = elsewhere();
 		try {
 			await kamosu.planWords({ words, ...where });
 			onWritten();
 		} catch (error: unknown) {
 			if (!(error instanceof OperationError)) throw error;
-			failed = true;
+			failed = !sayElsewhere(m.unsaid_planned, m.plan_write_failed());
 		} finally {
 			working = false;
 		}

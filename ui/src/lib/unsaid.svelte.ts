@@ -2,11 +2,11 @@
  * What Kamosu refused once the cook had gone on (#945, option A of its
  * prototype).
  *
- * An act on a recipe says a refusal where it was pressed. The answer can come
- * after that place is gone: the page shows another recipe, or none, or the
- * sheet was closed. It is handed here instead, and `Unsaid.svelte` says it at
- * the top of whatever page is open, naming its recipe. One at a time, the
- * oldest first, until each is put away.
+ * An act on a recipe, a cooking or the plan says a refusal where it was pressed.
+ * The answer can come after that place is gone: the page shows another recipe,
+ * or none, or the sheet was closed. It is handed here instead, and
+ * `Unsaid.svelte` says it at the top of whatever page is open, naming what it
+ * was about. One at a time, the oldest first, until each is put away.
  *
  * Held for this visit and nowhere else, the words of a refused save included.
  */
@@ -17,13 +17,16 @@ import { m } from '#lib/paraglide/messages.js';
 import type { HeldDraft } from '../routes/recipes/[branchId]/held-draft.js';
 
 export interface Refused {
-	branchId: string;
+	/** The recipe it is about, where there is one to open (#993). */
+	branchId?: string;
 	/** What did not happen, naming the recipe: "Miso Soup was not deleted". */
 	title: string;
 	/** Why, in the words the page would have said. */
 	why: string;
 	/** What was written, where a save was refused. */
 	draft?: HeldDraft;
+	/** What was typed, where no screen can take it back: shown, to be copied (#993). */
+	typed?: string;
 }
 
 let waiting = $state.raw<readonly Refused[]>([]);
@@ -83,28 +86,45 @@ export function sayLater(refused: Refused): void {
 
 /**
  * Says a refusal later where the place it was pressed is gone, and answers
- * whether it did. `what` words what did not happen, by the recipe's title.
+ * whether it did. `what` words what did not happen, by the title of what it was on.
  */
-export type SayElsewhere = (what: (of: { title: string }) => string, why: string) => boolean;
+export type SayElsewhere = (
+	what: (of: { title: string }) => string,
+	why: string,
+	typed?: string,
+) => boolean;
+
+/** What an act is on: a recipe, or a meal of the plan that is only words (#993). */
+interface ActedOn {
+	/** The recipe, where there is one to open. */
+	branchId?: string;
+	/** Undefined until it is read, where an act can be pressed before. Empty where `what` names nothing. */
+	title?: string;
+}
 
 /**
- * For a piece of the page that acts on a recipe. Call it once as the component
+ * For a piece of the page that acts on a recipe or a planned meal. Call it once as the component
  * is made, and what it returns as each act is pressed: the recipe is the one it
  * was pressed on. The refusal is then said here (`false`), or on a card where
  * the cook has gone from this piece, or this piece to another recipe (`true`).
+ *
+ * A piece holding several recipes says which as the act is pressed.
  */
 export function refusedElsewhere(
-	recipe: () => {
-		branchId: string;
-		/** Undefined until it is read, where an act can be pressed before. */
-		title: string | undefined;
+	about: () => ActedOn & {
+		/** What this piece has to be on still for the refusal to be said here, where not the recipe. */
+		place?: string;
 		/** The place it would be said is going, or gone, though this piece is not. */
 		leaving?: boolean;
 	},
-): () => SayElsewhere {
+): (on?: ActedOn) => SayElsewhere {
 	const passing = saidInPassing();
 	let here = true;
-	/** The recipe a refusal was last said on here. */
+	const placeNow = () => {
+		const { place, branchId } = about();
+		return place ?? branchId;
+	};
+	/** The place a refusal was last said at here. */
 	let saidOn: string | undefined;
 	onDestroy(() => {
 		here = false;
@@ -112,20 +132,22 @@ export function refusedElsewhere(
 	});
 	// This piece can stay while the recipe under it goes.
 	$effect(() => {
-		const { branchId, leaving } = recipe();
-		if (leaving || (saidOn !== undefined && saidOn !== branchId)) untrack(passing.gone);
+		const { leaving } = about();
+		if (leaving || (saidOn !== undefined && saidOn !== placeNow())) untrack(passing.gone);
 	});
-	return () => {
+	return (on = about()) => {
 		passing.forget();
-		const { branchId, title } = recipe();
-		return (what, why) => {
+		const { branchId, title } = on;
+		const place = placeNow();
+		return (what, why, typed) => {
 			const refused = {
 				branchId,
-				title: title ? what({ title }) : m.unsaid_recipe_left(),
+				title: title === undefined ? m.unsaid_recipe_left() : what({ title }),
 				why,
+				typed,
 			};
-			if (here && !recipe().leaving && recipe().branchId === branchId) {
-				saidOn = branchId;
+			if (here && !about().leaving && placeNow() === place) {
+				saidOn = place;
 				passing.said(() => sayLater(refused));
 				return false;
 			}
