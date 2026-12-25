@@ -10,6 +10,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createClient, httpTransport } from '#lib/api/client.js';
 import { Library } from './library.svelte';
+import { Outbox, type Kept } from './outbox';
 import { createWorker, emptyKeptReads } from './worker';
 import { fakeCaches } from '../../testing/fake-caches';
 import { heldBack } from '../../testing/held-back';
@@ -393,6 +394,215 @@ describe('whether the server was reached', () => {
 	it('takes nothing from a cancelled request or an answer the phone kept', () => {
 		expect(serverAnswered(new DOMException('gone', 'AbortError'))).toBeUndefined();
 		expect(serverAnswered(new Response('{}', { headers: { [KEPT_HEADER]: '1' } }))).toBeUndefined();
+	});
+});
+
+describe('a change to the Shopping List (#987)', () => {
+	/** A Kamosu holding one list, whose reads wait for `letGo` while `slow`. */
+	function shopping() {
+		const state = { amount: 4, online: true, slow: false };
+		const waiting: (() => void)[] = [];
+		const w = world((path) => {
+			if (!state.online) return 'unreachable';
+			if (path.endsWith('set_shopping_yield')) return ok({ amount: ++state.amount });
+			if (path.endsWith('send_to_shopping_list')) {
+				state.amount += 10;
+				return ok({ outcome: 'sent', shopping_list: { amount: state.amount } });
+			}
+			const answer = ok({ amount: state.amount });
+			return state.slow ? new Promise((resolve) => waiting.push(() => resolve(answer))) : answer;
+		});
+		return { ...w, state, letGo: () => waiting.shift()!(), waiting };
+	}
+
+	it('is in the list the phone shows with no network', async () => {
+		const { call, state } = shopping();
+		await call('get_shopping_list');
+		await call('set_shopping_yield', { branch_id: 'b_1' });
+		state.online = false;
+		expect((await call('get_shopping_list')).result).toEqual({ amount: 5 });
+	});
+
+	it('is there too where it was days of the Meal Plan sent to it', async () => {
+		const { call, state } = shopping();
+		await call('get_shopping_list');
+		await call('send_to_shopping_list', { days: [] });
+		state.online = false;
+		expect((await call('get_shopping_list')).result).toEqual({ amount: 14 });
+	});
+
+	it('is not undone by a read asked for before it and answered after', async () => {
+		const { call, state, letGo, waiting } = shopping();
+		state.slow = true;
+		const read = call('get_shopping_list');
+		await vi.waitFor(() => expect(waiting).toHaveLength(1));
+		await call('set_shopping_yield', { branch_id: 'b_1' });
+		letGo();
+		await read;
+		state.online = false;
+		expect((await call('get_shopping_list')).result).toEqual({ amount: 5 });
+	});
+
+	it('is not undone where the copy it replaces was just being looked up', async () => {
+		const { call, state, letGo, waiting, caches } = shopping();
+		const looking = heldBack<void>();
+		let hold = false;
+		let looked = false;
+		const open = caches.open;
+		vi.spyOn(caches, 'open').mockImplementation(async (name) => {
+			const store = await open(name);
+			const match = store.match;
+			store.match = async (request) => {
+				const found = await match(request);
+				if (hold) {
+					looked = true;
+					await looking.answer;
+				}
+				return found;
+			};
+			return store;
+		});
+		state.slow = true;
+		const read = call('get_shopping_list');
+		await vi.waitFor(() => expect(waiting).toHaveLength(1));
+		// The late read looks at the copy standing, and the change is answered
+		// before it acts on what it saw: its list waits its turn, and is kept last.
+		hold = true;
+		letGo();
+		await vi.waitFor(() => expect(looked).toBe(true));
+		const change = call('set_shopping_yield', { branch_id: 'b_1' });
+		await new Promise((resolve) => setTimeout(resolve, 20));
+		hold = false;
+		looking.release();
+		await Promise.all([read, change]);
+		state.online = false;
+		expect((await call('get_shopping_list')).result).toEqual({ amount: 5 });
+	});
+
+	it('is not answered by an older list the phone could not replace (#986)', async () => {
+		const { call, state, letGo, waiting, phone } = shopping();
+		await call('get_shopping_list');
+		state.slow = true;
+		const read = call('get_shopping_list');
+		await vi.waitFor(() => expect(waiting).toHaveLength(1));
+		phone.refuses = () => true;
+		await call('set_shopping_yield', { branch_id: 'b_1' });
+		phone.refuses = () => false;
+		// Asked before the change, and landing with storage to spare again.
+		letGo();
+		await read;
+		state.online = false;
+		await expect(call('get_shopping_list')).rejects.toThrow();
+	});
+
+	it('answers a read asked before it whose connection went', async () => {
+		let fail: () => void = () => {};
+		let slow = false;
+		const w = world((path) => {
+			if (path.endsWith('set_shopping_yield')) return ok({ amount: 5 });
+			if (!slow) return ok({ amount: 4 });
+			return new Promise<Answer>((resolve) => (fail = () => resolve('unreachable')));
+		});
+		await w.call('get_shopping_list');
+		slow = true;
+		const read = w.call('get_shopping_list');
+		await vi.waitFor(() => expect(w.server.asked).toHaveLength(2));
+		await w.call('set_shopping_yield', { branch_id: 'b_1' });
+		fail();
+		expect((await read).result).toEqual({ amount: 5 });
+	});
+
+	it('reaches Kamosu though the browser refuses the storage it would be kept in', async () => {
+		const w = world(() => ok({ amount: 5 }));
+		const open = w.caches.open;
+		vi.spyOn(w.caches, 'open').mockImplementation(async (name) => {
+			if (name === READS_CACHE) throw new DOMException('no', 'UnknownError');
+			return open(name);
+		});
+		expect((await w.call('set_shopping_yield', { branch_id: 'b_1' })).result).toEqual({
+			amount: 5,
+		});
+	});
+
+	it('is still there once another is made with no network', async () => {
+		const entry = (branch_id: string, amount: string) => ({
+			branch_id,
+			title: branch_id,
+			gone: false,
+			shopping_yield: { amount, noun: 'servings' },
+			written_yield: { amount: '4', noun: 'servings' },
+			yield_nouns: null,
+		});
+		let online = true;
+		const chosen = [entry('b_1', '4'), entry('b_2', '4')];
+		const w = world((path, input) => {
+			if (!online) return 'unreachable';
+			if (path.endsWith('set_shopping_yield')) {
+				const { branch_id, shopping_yield } = input as { branch_id: string; shopping_yield: never };
+				chosen.find((each) => each.branch_id === branch_id)!.shopping_yield = shopping_yield;
+			}
+			return ok({ chosen, rows: [] });
+		});
+		let kept: Kept | undefined;
+		const outbox = new Outbox({
+			inner: httpTransport({
+				fetch: (path, init) =>
+					w.worker.handle(new Request(new URL(String(path), ORIGIN), init), () => {})!,
+			}),
+			storage: { load: () => kept, save: (value) => (kept = structuredClone(value)) },
+			pictures: { keep: async () => {}, read: async () => undefined, forget: async () => {} },
+			upload: async () => '',
+			now: () => new Date(),
+			mint: () => 'f'.repeat(16),
+		});
+		const kamosu = createClient(outbox.transport);
+		await kamosu.getShoppingList({});
+		const amount = (servings: string) => ({ amount: servings, noun: 'servings' });
+		await kamosu.setShoppingYield({ branch_id: 'b_1', shopping_yield: amount('8') });
+		online = false;
+		const list = await kamosu.setShoppingYield({ branch_id: 'b_2', shopping_yield: amount('6') });
+		expect(list.chosen.map((each) => each.shopping_yield?.amount)).toEqual(['8', '6']);
+	});
+
+	it('is still told to the pages open by the next read', async () => {
+		const { call, announced } = shopping();
+		await call('get_shopping_list');
+		await call('set_shopping_yield', { branch_id: 'b_1' });
+		await call('get_shopping_list');
+		expect(announced).toEqual(['get_shopping_list']);
+		await call('get_shopping_list');
+		expect(announced).toEqual(['get_shopping_list']);
+	});
+
+	it('refused, leaves the list the phone kept as it was', async () => {
+		let online = true;
+		const w = world((path) =>
+			!online
+				? 'unreachable'
+				: path.endsWith('set_shopping_yield')
+					? { status: 400, body: { ok: false, error: { kind: 'bad_request' } } }
+					: ok({ amount: 4 }),
+		);
+		await w.call('get_shopping_list');
+		await w.call('set_shopping_yield', { branch_id: 'b_1' });
+		online = false;
+		expect((await w.call('get_shopping_list')).result).toEqual({ amount: 4 });
+	});
+
+	it('answered once the Session has ended keeps nothing for the next one', async () => {
+		let answer: (value: Answer) => void = () => {};
+		const w = world((path) =>
+			path.endsWith('set_shopping_yield')
+				? new Promise<Answer>((resolve) => (answer = resolve))
+				: ok({ current: true }),
+		);
+		await w.call('get_shopping_list');
+		const change = w.call('set_shopping_yield', { branch_id: 'b_1' });
+		await vi.waitFor(() => expect(w.server.asked).toHaveLength(2));
+		await w.call('revoke_session', { session_id: 's_1' });
+		answer(ok({ amount: 5 }));
+		await change;
+		expect(w.stores.get(READS_CACHE)?.size ?? 0).toBe(0);
 	});
 });
 

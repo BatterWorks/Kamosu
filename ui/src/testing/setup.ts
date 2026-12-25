@@ -159,6 +159,9 @@ afterEach(async () => {
 	// with too many still leaves the next test a clean document.
 	const tooMany = tooManyMainButtons();
 	cleanup();
+	// A change to the Shopping List a test never answered would otherwise be
+	// shown to the next one (#987).
+	forgetPresses();
 	went.mockClear();
 	await letThePendingSettle();
 	blame('during this test');
