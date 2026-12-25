@@ -80,6 +80,12 @@ interface Kept {
 	 * was before any upgrade left a note.
 	 */
 	emptiedSeen?: number;
+	/**
+	 * Which of `held` were on the phone whole when the library last finished
+	 * arriving (#986): one saved since may never have come, and one the phone let
+	 * go of has. Absent where a device kept its library before it saved this.
+	 */
+	brought?: string[];
 }
 
 const KEY = 'kamosu.library';
@@ -173,6 +179,8 @@ export class Library {
 	#refill = false;
 	/** See `Kept.emptiedSeen`. */
 	#emptiedSeen: number | undefined;
+	/** See `Kept.brought`. */
+	#brought: string[] | undefined;
 	/**
 	 * Whether the last look at the library, or fill of it, stopped because the
 	 * phone had no storage left (#986).
@@ -241,6 +249,7 @@ export class Library {
 		this.filledAt = kept?.filledAt ? new Date(kept.filledAt) : undefined;
 		this.#refill = kept?.refill ?? false;
 		this.#emptiedSeen = kept?.emptiedSeen;
+		this.#brought = kept?.brought;
 		this.known = kept !== undefined;
 		// A device that kept its library before it saved the count says how
 		// many versions it holds until it next reaches the server.
@@ -256,6 +265,7 @@ export class Library {
 			recipes: this.count,
 			...(this.#refill ? { refill: true } : {}),
 			...(this.#emptiedSeen !== undefined ? { emptiedSeen: this.#emptiedSeen } : {}),
+			...(this.#brought ? { brought: this.#brought } : {}),
 		});
 		this.known = true;
 	}
@@ -275,19 +285,21 @@ export class Library {
 	}
 
 	/**
-	 * With Kamosu not there to ask, whether every recipe of the library is still
-	 * on the phone. One let go of for want of storage while no page was open, or
-	 * by an upgrade that had none to note it, was never heard of here (#986).
+	 * Where Kamosu did not say what the library is, whether all that arrived of it
+	 * is still on the phone. A copy let go of for want of storage while no page was
+	 * open, or by an upgrade that had none to note it, was never heard of here
+	 * (#986). What is missing is owed back.
 	 */
 	async #forgetIfGone(): Promise<void> {
-		const kept = this.filledAt && (await keptKeys());
+		const kept = this.filledAt && this.#brought && (await keptKeys());
 		if (!kept) return;
-		const here = (id: string) =>
-			kept.has(readKey(location.origin, 'get_recipe', { branch_id: id }));
-		if ([...this.held].every(here)) return;
+		const stillHeld = this.#brought!.filter((id) => this.held.has(id));
+		const shelf = kept.has(readKey(location.origin, 'search_recipes', shelfAsk()));
+		if (shelf && stillHeld.every((id) => wholeAmong(kept, id))) return;
 		this.filledAt = undefined;
 		this.#refill = true;
 		this.#remember();
+		if (this.phase === 'kept') this.phase = 'absent';
 	}
 
 	/**
@@ -333,7 +345,7 @@ export class Library {
 		// note an upgrade wrote meanwhile (#838).
 		await this.#forgetIfEmptied();
 		if (surveyed !== 'done') {
-			if (surveyed !== 'full') await this.#forgetIfGone();
+			await this.#forgetIfGone();
 			// Signed out, or no server: nothing to fill, and nothing to offer. With
 			// no storage left, that is what there is to say (#986).
 			this.phase = this.filledAt ? 'kept' : surveyed === 'full' ? 'absent' : 'unavailable';
@@ -344,8 +356,9 @@ export class Library {
 			this.phase = 'kept';
 			if (byItself) await this.fill({ owed: true });
 		} else if ((wifi === true || this.#refill) && byItself) {
-			// An upgrade emptied it (#838): back at once, as it was.
-			await this.fill();
+			// An upgrade emptied it (#838), or some of it went (#986): what is
+			// missing comes back at once.
+			await this.fill({ owed: this.#refill });
 		} else {
 			this.phase = 'absent';
 		}
@@ -372,17 +385,22 @@ export class Library {
 			this.#entries = found.recipes;
 		} catch (error) {
 			if (!(error instanceof OperationError)) throw error;
+			this.full = false;
 			return error.sessionEnded ? 'signed-out' : 'unreached';
 		}
 		// Answered from the kept shelf after all: Kamosu was not reached.
 		if (await stillBehind('search_recipes', asked)) {
-			if (await markReadBehind('search_recipes', asked, { on: false })) return 'unreached';
+			if (await markReadBehind('search_recipes', asked, { on: false })) {
+				this.full = false;
+				return 'unreached';
+			}
 			// Or it was, and the phone had no storage left for the same answer
 			// again, as it has none to take the mark off (#986).
 			this.full = true;
 			return 'full';
 		}
 		this.#surveyed = true;
+		this.full = false;
 		this.count = this.#entries.length;
 		const photographs = new Set(this.#entries.flatMap((e) => (e.main_photo ? [e.main_photo] : [])));
 		this.bytes = photographs.size * BYTES_PER_PHOTOGRAPH + this.count * BYTES_PER_RECIPE;
@@ -408,7 +426,9 @@ export class Library {
 		// started, so this one starts after it, from what it is now.
 		await this.#running;
 		const surveyed = await this.#survey();
-		return surveyed === 'done' ? this.fill() : surveyed;
+		if (surveyed === 'done') return this.fill();
+		await this.#forgetIfGone();
+		return surveyed;
 	}
 
 	/**
@@ -425,7 +445,8 @@ export class Library {
 	/** `again`: this is the one fill again after an upgrade emptied the last (#838). */
 	async #fill(owed: boolean, again = false): Promise<Checked> {
 		const was = this.phase;
-		if (!owed) this.phase = 'filling';
+		// Topping up what is here is not worth saying.
+		if (!owed || !this.filledAt) this.phase = 'filling';
 		if (!this.#surveyed) {
 			// Never filled from a list that is not the library's (#986): with none,
 			// it would end at once and call the library kept.
@@ -445,6 +466,15 @@ export class Library {
 		this.done = 0;
 		void persist();
 		const emptiedBefore = await readsEmptiedAt();
+		/**
+		 * Whether an upgrade has emptied the reads since. Only a note this fill did
+		 * not begin with says so, whatever the clock says (#984): a sign-out takes
+		 * the note away.
+		 */
+		const upgradedSince = async () => {
+			const emptied = await readsEmptiedAt();
+			return emptied !== undefined && emptied !== emptiedBefore;
+		};
 
 		/**
 		 * Read something and see that the phone kept it. Not there, it is read once
@@ -454,7 +484,7 @@ export class Library {
 		 */
 		const kept: Keeps = async (read, isKept) => {
 			const answer = await read();
-			const lost = async () => !(await isKept()) && (await readsEmptiedAt()) === emptiedBefore;
+			const lost = async () => !(await isKept()) && !(await upgradedSince());
 			if (await lost()) {
 				await read();
 				if (await lost()) throw new NoStorage();
@@ -570,10 +600,8 @@ export class Library {
 		};
 		await Promise.all(Array.from({ length: AT_ONCE }, reader));
 
-		if (stopped === 'full') {
-			this.full = true;
-			if (cutShort || (await this.#anyMissing())) this.#notAllHere();
-		}
+		if (stopped === 'full') this.full = true;
+		if (cutShort || (stopped === 'full' && (await this.#anyMissing()))) this.#notAllHere();
 		if (stopped) {
 			// Kept only where it still is: an upgrade's refill stopped part
 			// way leaves nothing to call kept, and offers it again (#838).
@@ -583,15 +611,13 @@ export class Library {
 		// An upgrade emptied the reads while this ran (#838): what it read
 		// before that went with them, so it is not all here. Read it again.
 		// Whether or not a start has seen the note since: a start meanwhile
-		// is handed this fill, not a new one. Only a note this fill did not
-		// begin with, whatever the clock says (#984), and once only.
-		const emptied = await readsEmptiedAt();
-		if (!again && emptied !== undefined && emptied !== emptiedBefore) {
-			return this.#fill(false, true);
-		}
+		// is handed this fill, not a new one. Once only.
+		if (!again && (await upgradedSince())) return this.#fill(false, true);
 		this.#refill = false;
 		this.#emptiedSeen = emptiedBefore ?? 0;
 		this.filledAt = new Date();
+		const keys = await keptKeys();
+		this.#brought = keys && [...this.held].filter((id) => wholeAmong(keys, id));
 		this.#remember();
 		this.phase = 'kept';
 		return 'done';
@@ -798,6 +824,10 @@ async function isPictureKept(path: string): Promise<boolean> {
 		return false;
 	}
 }
+
+/** The same as `keptWhole`, of many recipes at once: among the keys of all the phone keeps. */
+const wholeAmong = (keys: Set<string>, branchId: string): boolean =>
+	MARKED.every((each) => keys.has(readKey(location.origin, each, { branch_id: branchId })));
 
 /** Whether every answer the library counts on for this recipe is on the phone. */
 async function keptWhole(branchId: string): Promise<boolean> {

@@ -1438,6 +1438,49 @@ describe('a phone with no storage left (#986)', () => {
 			expect(library.filledAt).toBeUndefined();
 		});
 
+		it('is not all here either where the network went before storage was found short', async () => {
+			const shared = { ...fakeCaches(location.origin), clock: { at: 1000 } };
+			const recipes = ['b_1', 'b_2'].map((branch_id) => ({
+				branch_id,
+				main_photo: null,
+				read_mark: 'm_1',
+				branches: [],
+			}));
+			const answers = { recipes, versions: [], branches: [], read_mark: 'm_1' };
+			const thread = heldBack<Answer>();
+			let failing = false;
+			const w = world(
+				async (path, input) => {
+					if (failing && path.endsWith('get_thread')) {
+						return (input as { branch_id: string }).branch_id === 'b_1'
+							? 'unreachable'
+							: thread.answer;
+					}
+					return ok(answers);
+				},
+				shared,
+				{},
+				location.origin,
+			);
+			vi.stubGlobal('caches', w.caches);
+			const library = new Library(clientThrough(w.worker));
+			expect(await library.bringUpToDate()).toBe('done');
+
+			failing = true;
+			for (const key of [...w.stores.get(READS_CACHE)!.keys()]) {
+				if (key.includes('get_thread')) w.stores.get(READS_CACHE)!.delete(key);
+			}
+			w.phone.refuses = (_, url) => url.includes('get_thread');
+			const ended = library.bringUpToDate();
+			await vi.waitFor(() =>
+				expect(w.server.asked.slice(-2).every((path) => path.endsWith('get_thread'))).toBe(true),
+			);
+			await new Promise((resolve) => setTimeout(resolve, 20));
+			thread.release(ok(answers));
+			expect(await ended).toBe('unreached');
+			expect(library.filledAt).toBeUndefined();
+		});
+
 		it('says the Session ended, not that storage did, when somebody signs out meanwhile', async () => {
 			const shared = { ...fakeCaches(location.origin), clock: { at: 1000 } };
 			let signedIn = true;
@@ -1458,6 +1501,8 @@ describe('a phone with no storage left (#986)', () => {
 				location.origin,
 			);
 			vi.stubGlobal('caches', w.caches);
+			// An earlier upgrade left its note, which a sign-out takes with it.
+			await emptyKeptReads(w.caches, 500);
 			const filling = new Library(clientThrough(w.worker)).bringUpToDate();
 			await vi.waitFor(() => expect(w.server.asked.at(-1)).toMatch(/get_thread$/));
 			await w.call('revoke_session', { session_id: 's_1' });
