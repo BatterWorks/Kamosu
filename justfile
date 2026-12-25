@@ -190,7 +190,7 @@ dev-status:
             echo "${what}: not running"
         fi
     done
-    size="$(du -sb "{{target_dir}}" 2>/dev/null | cut -f1 || echo 0)"
+    size="$(just _cache-size)"
     human="$(numfmt --to=iec --suffix=B "${size}" 2>/dev/null || echo "${size} bytes")"
     echo "cargo target directory: {{target_dir}} (${human})"
     just _warn-cache-size
@@ -236,11 +236,21 @@ dev-clean:
     echo "kept the finished programs and everything outside the profile folders."
     echo "The next build of every project sharing ${dir} starts from scratch."
 
+# Internal: the cache's size in bytes, 0 where there is no folder. A `du` that
+# loses a file to a build while it counts prints the size and then fails, so
+# what it printed is what counts, never how it ended (#953).
+_cache-size:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    counted="$(du -sb "{{target_dir}}" 2>/dev/null || true)"
+    size="${counted%%$'\t'*}"
+    echo "${size:-0}"
+
 # Internal: warn when the cache crosses the threshold set at the top.
 _warn-cache-size:
     #!/usr/bin/env bash
     set -euo pipefail
-    size="$(du -sb "{{target_dir}}" 2>/dev/null | cut -f1 || echo 0)"
+    size="$(just _cache-size)"
     if (( size >= {{build_cache_limit_bytes}} )); then
         human="$(numfmt --to=iec --suffix=B "${size}" 2>/dev/null || echo "${size} bytes")"
         limit_human="$(numfmt --to=iec --suffix=B {{build_cache_limit_bytes}} 2>/dev/null || echo '{{build_cache_limit_bytes}} bytes')"
@@ -446,9 +456,9 @@ ui-test:
     # The release commands' tests (#234). They drive the two scripts against
     # throwaway git repositories and stand-ins for `gh`, `just` and the release
     # hook, so they run under Node's own test runner, outside jsdom. The Docker
-    # Hub page's limits (#235), `just audit`'s npm judgement (#374) and the
-    # gate that picks `just check` and `just test`'s mode (#616) run beside
-    # them.
+    # Hub page's limits (#235), `just audit`'s npm judgement (#374), the
+    # gate that picks `just check` and `just test`'s mode (#616) and the build
+    # cache's size (#953) run beside them.
     node --test tools/*.test.mjs
 
 # Decides as `just test` does (#616). Docs-only mode runs nothing, since no
