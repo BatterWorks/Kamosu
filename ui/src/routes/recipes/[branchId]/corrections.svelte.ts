@@ -10,7 +10,7 @@
  * **What was corrected here is laid over every answer asked for before it was
  * saved, and over none asked for after** (#962). The page asks for the recipe
  * more than once, and the answers land in any order, so a correction is never
- * dropped because one landed: `Page.askedAt` says when what is on screen was
+ * dropped because one landed: `Page.asked` says how what is on screen was
  * asked for, and that alone decides.
  *
  * **Everything here belongs to a line, never to a place in the list** (#960).
@@ -23,6 +23,7 @@ import type { GetRecipeOutput } from '#lib/api/catalogue.js';
 import type { NamedRecipe } from './ComponentPicker.svelte';
 import { reading } from './divergence';
 import { lineAt, placeOf, type KnownLine as Known } from './known-line';
+import { askedSince, LONG_AGO, thisMoment, type Asked, type Moment } from './moments';
 
 type Version = GetRecipeOutput['versions'][number];
 /** One slot of `readings`: what Kamosu understood of a line, or nothing. */
@@ -31,15 +32,6 @@ export type Slot = Version['readings'][number];
 type Lines = Version['content']['ingredients'];
 
 type KnownLine = Known<Lines[number]>;
-
-let lastMoment = 0;
-/**
- * Now, in milliseconds, and later than every moment given before. So of a read
- * asked for and a correction saved in one millisecond, the page still knows
- * which came first, and either compares with when the phone asked for a copy
- * it kept.
- */
-export const thisMoment = (): number => (lastMoment = Math.max(lastMoment + 1, Date.now()));
 
 /**
  * A line corrected here: the Reading as it now stands, and the one
@@ -56,7 +48,7 @@ type Fixed = {
 	/** The Recipe the line names, where it names one. */
 	title: string | null;
 	/** When the page heard it was saved: an answer asked for since holds it. */
-	savedAt: number;
+	savedAt: Moment;
 };
 
 /**
@@ -90,7 +82,7 @@ export class OpenCorrector {
 	picking = $state(false);
 	saving = $state(false);
 	/** When what is typed was last sent to Kamosu. */
-	sentAt = 0;
+	sentAt = LONG_AGO;
 	/** What a failed correction said, a Demo's refusal or the screen's own words. */
 	failed = $state<string | undefined>(undefined);
 
@@ -126,8 +118,8 @@ export class OpenCorrector {
 export interface Page {
 	/** The recipe on screen. */
 	branchId(): string;
-	/** When the lines on screen were asked of Kamosu, by `thisMoment`. */
-	askedAt(): number;
+	/** How the lines on screen were asked of Kamosu. */
+	asked(): Asked;
 	/** Whether they are at the amount a cooking is at, or as written with none: `set_reading`'s. */
 	atCookingAmount(): boolean;
 	/** The Version whose lines are on screen, which is not always the newest read. */
@@ -160,8 +152,8 @@ export interface Corrections {
 	close(): void;
 	/** Whether what stands on this line is a correction made here, not what was read. */
 	laidOn(index: number): boolean;
-	/** Whether anything was corrected on this recipe since this moment, so is not in an answer asked for then. */
-	correctedSince(moment: number): boolean;
+	/** Whether an answer asked for this way may lack something corrected on this recipe. */
+	lacksCorrection(asked: Asked): boolean;
 	/** The Reading on one line, with anything corrected here laid over it. */
 	readingAt(index: number): Slot;
 	/** The one line beneath an Ingredient Line, or '' where there is none. */
@@ -183,12 +175,12 @@ export function corrections(page: Page): Corrections {
 	let fixed = $state.raw<Fixed[]>([]);
 
 	const place = $derived(opened ? placeOf(opened.line, page.lines()) : null);
-	const fixesSince = (moment: number) =>
-		fixed.filter((each) => each.branchId === page.branchId() && each.savedAt > moment);
+	const fixesMissingFrom = (asked: Asked) =>
+		fixed.filter((each) => each.branchId === page.branchId() && !askedSince(asked, each.savedAt));
 	/** Each correction what is on screen lacks, by where its line is now. The newest stands. */
 	const laid = $derived(
 		new Map(
-			fixesSince(page.askedAt()).flatMap((each) => {
+			fixesMissingFrom(page.asked()).flatMap((each) => {
 				const at = placeOf(each.line, page.lines());
 				return at === null ? [] : [[at, each] as const];
 			}),
@@ -250,7 +242,7 @@ export function corrections(page: Page): Corrections {
 		},
 		close,
 		laidOn: (index) => laid.has(index),
-		correctedSince: (moment) => fixesSince(moment).length > 0,
+		lacksCorrection: (asked) => fixesMissingFrom(asked).length > 0,
 		readingAt,
 		/**
 		 * **The one line beneath an Ingredient Line**, and the whole of the
