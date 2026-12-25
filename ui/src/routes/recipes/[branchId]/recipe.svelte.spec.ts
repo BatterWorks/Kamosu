@@ -2529,7 +2529,11 @@ describe('the recipe screen', () => {
 		await fireEvent.click(screen.getByRole('button', { name: 'Shopping list' }));
 		await vi.waitFor(() =>
 			expect(kamosu.calls.find((call) => call.operation === 'add_to_shopping_list')?.input).toEqual(
-				{ branch_id: 'mine', shopping_yield: { amount: '8', noun: 'servings' } },
+				{
+					branch_id: 'mine',
+					shopping_yield: { amount: '8', noun: 'servings' },
+					listed_before: false,
+				},
 			),
 		);
 	});
@@ -3239,6 +3243,29 @@ describe('the recipe screen', () => {
 			await readTheList();
 			expect(holds()).toBe(4);
 		});
+
+		it.each([
+			['an amount', 8, 'get_recipe', 'set_shopping_yield'],
+			['an add', undefined, 'get_shopping_list', 'add_to_shopping_list'],
+		] as const)(
+			'names to Kamosu the send the phone holds, writing %s late (#975)',
+			async (_, start, read, write) => {
+				const { kamosu, holdNext, sendThePlan, connectionGone } = slowly(start);
+				await screen.findByText(`Amounts for ${start ?? 4} servings`);
+				await settled();
+				const theReadAnswers = holdNext(read);
+				await (start ? choose('Triple 12 servings') : add());
+				connectionGone();
+				await sendThePlan();
+				await theReadAnswers();
+				const told = (operation: string) =>
+					kamosu.calls.findLast((call) => call.operation === operation)?.input;
+				const send_id = expect.stringMatching(/^ss_[0-9a-f]{16}$/);
+				const send = told('send_to_shopping_list') as { send_id: string };
+				expect(send).toMatchObject({ send_id });
+				expect(told(write)).toMatchObject({ before_sends: [send.send_id] });
+			},
+		);
 
 		it('leaves an amount set on the Shopping List since a late add', async () => {
 			const { holdNext, holds, sendThePlan, openTheList } = slowly(undefined);
@@ -5637,6 +5664,7 @@ describe("the recipe's acts (#649)", () => {
 		expect(kamosu.calls.find((call) => call.operation === 'add_to_shopping_list')?.input).toEqual({
 			branch_id: 'mine',
 			shopping_yield: { amount: '2', noun: '' },
+			listed_before: false,
 		});
 	});
 
@@ -5647,6 +5675,7 @@ describe("the recipe's acts (#649)", () => {
 		const went = await screen.findByText('3 ingredients added to the shopping list.');
 		expect(kamosu.calls.find((call) => call.operation === 'add_to_shopping_list')?.input).toEqual({
 			branch_id: 'mine',
+			listed_before: false,
 		});
 		// The same card as after planning: a way to see it, and Undo (#654).
 		expect(

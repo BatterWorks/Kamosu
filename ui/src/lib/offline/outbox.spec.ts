@@ -955,7 +955,8 @@ describe('the Meal Plan with no network (#486)', () => {
 		await at.call('get_shopping_list');
 		at.offline();
 
-		const held = await at.call('send_to_shopping_list', { weeks: ['2026-11-02'] });
+		const send_id = 'ss_00000000000000aa';
+		const held = await at.call('send_to_shopping_list', { weeks: ['2026-11-02'], send_id });
 		expect(held).toMatchObject({ outcome: 'waiting', sent: [], planned_meals: [] });
 		expect(at.landed).not.toHaveBeenCalled();
 
@@ -963,9 +964,9 @@ describe('the Meal Plan with no network (#486)', () => {
 		await at.outbox.flush();
 		expect(at.sent.at(-1)).toMatchObject({
 			operation: 'send_to_shopping_list',
-			input: { weeks: ['2026-11-02'], written_at: expect.any(String) },
+			input: { weeks: ['2026-11-02'], send_id, written_at: expect.any(String) },
 		});
-		expect(at.landed).toHaveBeenCalledWith(sentAnswer);
+		expect(at.landed).toHaveBeenCalledWith(sentAnswer, send_id);
 		expect(at.told).toHaveBeenCalledWith(
 			expect.arrayContaining(['get_meal_plan', 'get_shopping_list']),
 		);

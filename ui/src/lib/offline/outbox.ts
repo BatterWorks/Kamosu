@@ -50,6 +50,7 @@ import { getContext, setContext } from 'svelte';
 import { OperationError, httpTransport, type Transport } from '#lib/api/client.js';
 import { realPhotographUpload } from '#lib/api/upload.js';
 import { landedSend, noteReach, refreshed } from './device.svelte';
+import { forgetPresses, noteHeldSends, noteLandedSend } from '#lib/listed-amounts.js';
 import { asText, rows, yieldScale, type List, type Row } from './shopping';
 import { mondayOf, type Day } from '#lib/plan-days.js';
 import { cookedVersion } from '#lib/cooked-version.js';
@@ -286,8 +287,12 @@ export interface World {
 	lock?: (work: () => Promise<void>) => Promise<void>;
 	/** Tell the screens that these reads may now say something different. */
 	told?: (operations: OperationName[]) => void;
-	/** A send to the Shopping List held with no network has landed, and this is what Kamosu answered (#488). */
-	landed?: (answer: SendToShoppingListOutput) => void;
+	/**
+	 * A send to the Shopping List held with no network has landed, and this is
+	 * what Kamosu answered (#488), with the `send_id` it was made with (#975).
+	 * Refused, it has no answer.
+	 */
+	landed?: (answer: SendToShoppingListOutput | undefined, sendId: string) => void;
 }
 
 /** What a screen may ask of it: about photographs, and what is still waiting. */
@@ -352,6 +357,13 @@ export class Outbox implements Keeping {
 
 	constructor(world: World) {
 		this.#world = world;
+	}
+
+	/** The sends of the Meal Plan still waiting, by the `send_id` each was made with (#975). */
+	heldSends(): string[] {
+		return this.#read().queue.flatMap(({ operation, input }) =>
+			operation === SEND && typeof input.send_id === 'string' ? [input.send_id] : [],
+		);
 	}
 
 	/** Read afresh every time: another tab, or a new Session, may have changed it. */
@@ -468,7 +480,8 @@ export class Outbox implements Keeping {
 	async #writeOne(operation: OperationName, given: Input): Promise<unknown> {
 		const input = { ...given };
 		// Named here, always, so that the write means the same thing whether it
-		// is sent now or in an hour, and sending it twice is sending it once.
+		// is sent now or in an hour, and sending it twice is sending it once. A
+		// send of the plan comes named already, by the screen that notes it (#975).
 		if (operation === 'start_attempt' && input.attempt_id === undefined) {
 			input.attempt_id = `at_${this.#world.mint()}`;
 		}
@@ -768,7 +781,8 @@ export class Outbox implements Keeping {
 			case 'add_to_shopping_list': {
 				const chosen = state.chosen.find((entry) => entry.branch_id === branchId);
 				if (chosen) {
-					chosen.shopping_yield = wanted;
+					// Only Kamosu knows whether this was off before a send (#975).
+					if (input.listed_before !== false) chosen.shopping_yield = wanted;
 					break;
 				}
 				const basis = await this.#basis(branchId!);
@@ -1583,7 +1597,11 @@ export class Outbox implements Keeping {
 
 	/** Note that a waiting write has gone, and what the server named in answer. */
 	#sent(next: Pending, answer: unknown, refused?: unknown): void {
-		if (next.operation === SEND && answer) this.#world.landed?.(answer as SendToShoppingListOutput);
+		if (next.operation === SEND)
+			this.#world.landed?.(
+				answer as SendToShoppingListOutput | undefined,
+				String(next.input.send_id ?? ''),
+			);
 		const after = this.#read();
 		if (next.operation === 'start_attempt' && answer) {
 			const given = next.input.attempt_id as string;
@@ -1769,6 +1787,7 @@ export function browserPictures(): Pictures {
 
 /** Forget everything held, for a new Session: none of it is theirs. */
 export async function forgetEverythingHeld(): Promise<void> {
+	forgetPresses();
 	try {
 		localStorage.removeItem(KEY);
 		// And a cooking's own words, kept while it waited (`as-cooked.svelte.ts`).
@@ -1795,7 +1814,7 @@ export function browserLock(work: () => Promise<void>): Promise<void> {
 
 /** The one outbox the app runs on, made once by the root layout. */
 export function realOutbox(): Outbox {
-	return new Outbox({
+	const outbox = new Outbox({
 		inner: httpTransport({ observe: noteReach }),
 		storage: browserStorage,
 		pictures: browserPictures(),
@@ -1808,10 +1827,13 @@ export function realOutbox(): Outbox {
 			for (const operation of operations)
 				refreshed.set(operation, (refreshed.get(operation) ?? 0) + 1);
 		},
-		landed: (answer) => {
-			landedSend.answer = answer;
+		landed: (answer, sendId) => {
+			if (answer) landedSend.answer = answer;
+			noteLandedSend(sendId, answer);
 		},
 	});
+	noteHeldSends(outbox.heldSends());
+	return outbox;
 }
 
 const KEEPING = Symbol('keeping');

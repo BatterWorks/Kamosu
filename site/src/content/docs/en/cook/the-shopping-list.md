@@ -18,6 +18,8 @@ putting a recipe on the list to taking the list to the shop.
 Open the recipe and tap **Shopping list**, under **Start cooking**. It turns
 into **On the list**, and Kamosu says how many ingredients it added, a little
 further down. **See the list** opens it, and **Undo** takes them off again.
+While a plan you sent is still waiting for the connection, it says only
+**On the list**, since the recipe may be on it already.
 
 ![A recipe on a phone with 11 ingredients added to the shopping list, Undo and See the list](../pictures/the-shopping-list/added.png)
 

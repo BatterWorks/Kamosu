@@ -1012,6 +1012,7 @@ fn every_text_taken_has_a_most_length_or_a_reason() {
             "an id or a Secret, matched and never kept as sent",
             &[
                 "add_photographs",
+                "before_sends",
                 "ceremony_id",
                 "credential",
                 "id",

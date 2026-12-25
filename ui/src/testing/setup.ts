@@ -13,6 +13,7 @@ import { cleanup } from '@testing-library/svelte';
 import { kept, went } from './navigation';
 import { forgetArrival } from '#lib/arrival.svelte.js';
 import { mistake } from '#lib/mistake.svelte.js';
+import { forgetPresses } from '#lib/listed-amounts.js';
 import { reach, recipeGone, refreshed } from '#lib/offline/device.svelte.js';
 import { sessions } from '#lib/offline/library.svelte.js';
 import { standing } from '#lib/offline/standing.svelte.js';
@@ -72,6 +73,7 @@ function startAsIsolationWould(): void {
 	forgetDragHere();
 	forgetPaste();
 	forgetMoments();
+	forgetPresses();
 	// Cleared after every test below as well. This one catches a `goto` made in
 	// the last file's `afterAll`, which no `afterEach` follows.
 	went.mockClear();

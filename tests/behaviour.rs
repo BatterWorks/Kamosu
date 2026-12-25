@@ -33156,6 +33156,143 @@ async fn sending_a_week_adds_its_recipes_to_what_the_shopping_list_holds() {
     }
 }
 
+/// **A send made twice under one name is sent once** (#975): a phone that lost
+/// the answer is told what the first one added, not that its meals had gone.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_send_made_again_answers_what_the_first_one_added() {
+    let app = support::spawn_app();
+    let (_, key) = someone(&app, "Stéphane");
+    let (_, other) = someone(&app, "Hélène");
+    let soupe = yielding(&app, &key, "Soupe", "4", "bowls");
+    let monday = json!({ "branch_id": soupe, "day": "2026-11-02" });
+    let meal = plan(&app, &key, monday.clone());
+    let send = json!({ "days": ["2026-11-02"], "send_id": "ss_00000000000000aa" });
+
+    let first = send_plan(&app, &key, send.clone());
+    let again = send_plan(&app, &key, send.clone());
+    assert_eq!(first["sent"][0]["planned_meals"], json!([meal]));
+    assert_eq!(again["sent"], first["sent"]);
+    assert_eq!(again["already_sent"], json!([]));
+    assert_eq!(again["shopping_list"], first["shopping_list"]);
+
+    // Another send sends what is new, and a name is its own Person's.
+    let more = plan(&app, &key, monday);
+    let second = send_plan(
+        &app,
+        &key,
+        json!({ "days": ["2026-11-02"], "send_id": "ss_00000000000000bb" }),
+    );
+    assert_eq!(second["sent"][0]["planned_meals"], json!([more]));
+    assert_eq!(send_plan(&app, &other, send)["sent"], json!([]));
+
+    let (status, refused) = plan_op(
+        &app,
+        &key,
+        "send_to_shopping_list",
+        json!({ "days": ["2026-11-02"], "send_id": "mine" }),
+    );
+    assert_eq!(status, 400, "{refused}");
+}
+
+/// **A late amount or add that names a send has what it added on top** (#975),
+/// and is made only where the list held the recipe before that send, or did
+/// not, when the phone asks for that.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_late_amount_counts_the_sends_it_was_chosen_before() {
+    let app = support::spawn_app();
+    let (_, key) = someone(&app, "Stéphane");
+    let bowls = |amount: &str| json!({ "amount": amount, "noun": "bowls" });
+    let late = |name: &str, branch: &str, amount: &str, beside: Value| {
+        let mut input = json!({ "branch_id": branch, "shopping_yield": bowls(amount) });
+        for (field, value) in beside.as_object().unwrap() {
+            input[field] = value.clone();
+        }
+        let (status, list) = app.post_op(name, Some(&key), &input.to_string());
+        assert_eq!(status, 200, "{list}");
+        on_list(&list["result"], branch)["shopping_yield"].clone()
+    };
+    let set = |branch: &str, amount: &str, beside: Value| {
+        late("set_shopping_yield", branch, amount, beside)
+    };
+    let add = |branch: &str, amount: &str, beside: Value| {
+        late("add_to_shopping_list", branch, amount, beside)
+    };
+    let send = |branch: &str, day: &str, id: &str| {
+        plan(&app, &key, json!({ "branch_id": branch, "day": day }));
+        send_plan(&app, &key, json!({ "days": [day], "send_id": id }));
+    };
+
+    // On the list at 8, then two sends of 4: the 12 chosen before both.
+    let soupe = yielding(&app, &key, "Soupe", "4", "bowls");
+    add(&soupe, "8", json!({}));
+    let (one, two) = ("ss_0000000000000001", "ss_0000000000000002");
+    send(&soupe, "2026-11-02", one);
+    send(&soupe, "2026-11-03", two);
+    let unknown = "ss_00000000000000ff";
+    for _ in 0..2 {
+        assert_eq!(
+            set(
+                &soupe,
+                "12",
+                json!({ "before_sends": [one, two, one, unknown], "listed_before": true })
+            ),
+            bowls("20"),
+            "made twice is made once"
+        );
+    }
+    // Chosen between the two, it counts the second alone.
+    let second = json!({ "before_sends": [two] });
+    assert_eq!(set(&soupe, "12", second.clone()), bowls("16"));
+    // A button that adds only what is off the list, and this was on it.
+    let if_off = |sends: Value| json!({ "before_sends": sends, "listed_before": false });
+    assert_eq!(add(&soupe, "4", if_off(json!([one, two]))), bowls("16"));
+
+    // Off the list until a send put it on: an amount for a recipe on the list
+    // is not for it, and an add pressed first counts beside it.
+    let chili = yielding(&app, &key, "Chili", "4", "bowls");
+    let three = "ss_0000000000000003";
+    send(&chili, "2026-11-04", three);
+    let if_on = json!({ "before_sends": [three], "listed_before": true });
+    assert_eq!(set(&chili, "12", if_on), Value::Null);
+    for _ in 0..2 {
+        assert_eq!(add(&chili, "8", if_off(json!([three]))), bowls("12"));
+    }
+    assert_eq!(
+        set(&chili, "12", json!({ "before_sends": [three] })),
+        bowls("16")
+    );
+    // Put on by a send from before the press, it was not off: left alone.
+    assert_eq!(add(&chili, "8", if_off(json!([]))), bowls("16"));
+
+    // Four bowls sent stay four once the recipe is written for eight, and
+    // four people once it says people.
+    for (written, chosen, holds) in [
+        (bowls("8"), bowls("12"), bowls("16")),
+        (
+            json!({ "amount": "8", "noun": "people" }),
+            json!({ "amount": "12", "noun": "people" }),
+            json!({ "amount": "16", "noun": "people" }),
+        ),
+    ] {
+        let (status, saved) = app.post_op(
+            "edit_recipe",
+            Some(&key),
+            &json!({ "branch_id": soupe, "yield": written }).to_string(),
+        );
+        assert_eq!(status, 200, "{saved}");
+        let mut beside = second.clone();
+        beside["shopping_yield"] = chosen;
+        assert_eq!(set(&soupe, "", beside), holds);
+    }
+
+    let (status, refused) = app.post_op(
+        "set_shopping_yield",
+        Some(&key),
+        &json!({ "branch_id": soupe, "before_sends": ["mine"] }).to_string(),
+    );
+    assert_eq!(status, 400, "{refused}");
+}
+
 /// **Pressing again sends only what has not gone** (#488): a second send adds
 /// nothing, a Yield raised since sends its difference, one lowered takes
 /// nothing off, and emptying the list after the shop leaves every mark.

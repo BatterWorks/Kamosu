@@ -15,11 +15,17 @@ impl Core {
     /// written. Choosing one already on the list moves nothing and is not an
     /// error — a list is a set, and asking twice for the ratatouille is not two
     /// ratatouilles.
+    ///
+    /// **One pressed before a send of the plan and landing after it** (#975)
+    /// names that send in `beside`, and what the send added is added to it. The
+    /// recipe page's button adds only a recipe that is off the list, so where
+    /// the phone cannot tell, it says so there too.
     pub fn add_to_shopping_list(
         &self,
         person_id: &str,
         branch_id: &str,
         shopping_yield: Option<&Value>,
+        beside: &BesideSends<'_>,
         written_at: Option<&str>,
     ) -> Result<Value, OpError> {
         self.db().with_conn(|conn| {
@@ -30,6 +36,11 @@ impl Core {
             let Some(moment) = shopping_moment(conn, person_id, written_at)? else {
                 return shopping_list(conn, person_id);
             };
+            let since =
+                AddedBySends::read(conn, person_id, branch_id, &written, &beside.before_sends)?;
+            if !since.allows(beside.listed_before) {
+                return shopping_list(conn, person_id);
+            }
             conn.execute(
                 // Choosing one already on the list makes no second entry — and
                 // it does not quietly ignore what was asked for either. The
@@ -49,7 +60,7 @@ impl Core {
                 params![
                     person_id,
                     branch_id,
-                    stored_yield(shopping_yield)?,
+                    since.added_to(shopping_yield, &written)?,
                     title.as_str(),
                     moment,
                     stored_against(&written)
@@ -180,17 +191,27 @@ impl Core {
 
     /// Say how much of a chosen recipe is being shopped for. `None` is the
     /// recipe as written.
+    ///
+    /// **One chosen before a send of the plan and landing after it** (#975)
+    /// names that send in `beside`, and what the send added is added to it.
     pub fn set_shopping_yield(
         &self,
         person_id: &str,
         branch_id: &str,
         shopping_yield: Option<&Value>,
+        beside: &BesideSends<'_>,
         written_at: Option<&str>,
     ) -> Result<Value, OpError> {
         self.db().with_conn(|conn| {
             let head = branch_head(conn, branch_id)?;
             ensure_sees_or_absent(conn, &head.cookbook_id, person_id, no_such_branch)?;
             if shopping_moment(conn, person_id, written_at)?.is_none() {
+                return shopping_list(conn, person_id);
+            }
+            let written = version_content(conn, &head.head_version_id)?["yield"].clone();
+            let since =
+                AddedBySends::read(conn, person_id, branch_id, &written, &beside.before_sends)?;
+            if !since.allows(beside.listed_before) {
                 return shopping_list(conn, person_id);
             }
             let changed = conn
@@ -201,9 +222,9 @@ impl Core {
                     params![
                         person_id,
                         branch_id,
-                        stored_yield(shopping_yield)?,
+                        since.added_to(shopping_yield, &written)?,
                         branch_title(conn, &head.head_version_id)?,
-                        stored_against(&version_content(conn, &head.head_version_id)?["yield"])
+                        stored_against(&written)
                     ],
                 )
                 .map_err(|e| OpError::internal(format!("cannot set the Yield: {e}")))?;
@@ -445,6 +466,162 @@ pub(super) fn add_to_choosing(
     })
 }
 
+/// Whether a Person's list holds a Branch.
+fn list_holds(conn: &Connection, person_id: &str, branch_id: &str) -> Result<bool, OpError> {
+    conn.query_row(
+        "SELECT EXISTS (SELECT 1 FROM shopping_choices WHERE person_id = ?1 AND branch_id = ?2)",
+        params![person_id, branch_id],
+        |row| row.get(0),
+    )
+    .map_err(|e| OpError::internal(format!("cannot read the Shopping List: {e}")))
+}
+
+/// What a send of the plan did, where Kamosu keeps it under this id (#975):
+/// its `sent`, `already_sent` and `skipped`.
+pub(super) fn answer_of_send(
+    conn: &Connection,
+    person_id: &str,
+    send_id: &str,
+) -> Result<Option<Value>, OpError> {
+    let kept: Option<String> = conn
+        .query_row(
+            "SELECT answer FROM shopping_sends WHERE person_id = ?1 AND send_id = ?2",
+            params![person_id, send_id],
+            |row| row.get(0),
+        )
+        .optional()
+        .map_err(|e| OpError::internal(format!("cannot read a send: {e}")))?;
+    kept.map(|kept| {
+        serde_json::from_str(&kept)
+            .map_err(|e| OpError::internal(format!("cannot read a send: {e}")))
+    })
+    .transpose()
+}
+
+/// What one send added of one recipe, for [`keep_send`].
+pub(super) struct SentOfOne {
+    pub(super) branch_id: String,
+    /// How much of the recipe as written.
+    pub(super) factor: f64,
+    pub(super) written_yield: Value,
+    /// Whether the list did not hold it before.
+    pub(super) put_it_on: bool,
+}
+
+/// Keep what a send did, and drop those kept over 90 days: long enough for a
+/// phone to have come back for the answer it lost.
+pub(super) fn keep_send(
+    conn: &Connection,
+    person_id: &str,
+    send_id: &str,
+    answer: &Value,
+    sent: &[SentOfOne],
+) -> Result<(), OpError> {
+    let cannot = |e: rusqlite::Error| OpError::internal(format!("cannot keep a send: {e}"));
+    conn.execute(
+        "DELETE FROM shopping_sends WHERE kept_at < strftime('%Y-%m-%dT%H:%M:%fZ','now','-90 days')",
+        [],
+    )
+    .map_err(cannot)?;
+    conn.execute(
+        "INSERT INTO shopping_sends (person_id, send_id, answer, kept_at) \
+         VALUES (?1, ?2, ?3, strftime('%Y-%m-%dT%H:%M:%fZ','now'))",
+        params![person_id, send_id, answer.to_string()],
+    )
+    .map_err(cannot)?;
+    for each in sent {
+        conn.execute(
+            "INSERT INTO shopping_sent \
+                 (person_id, send_id, branch_id, added_yield, yield_against, put_it_on) \
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            params![
+                person_id,
+                send_id,
+                each.branch_id,
+                amount_of(each.factor, &each.written_yield).to_string(),
+                stored_against(&each.written_yield),
+                each.put_it_on
+            ],
+        )
+        .map_err(cannot)?;
+    }
+    Ok(())
+}
+
+/// **The sends a late write was pressed before** (#975), as the phone says it.
+pub struct BesideSends<'a> {
+    /// Those whose answers the phone does not have: what they added is added.
+    pub before_sends: Vec<&'a str>,
+    /// Write only where the list held the recipe before them, or only where it
+    /// did not. None writes either way.
+    pub listed_before: Option<bool>,
+}
+
+/// What the sends a late write names added of one recipe.
+struct AddedBySends {
+    /// How much of the recipe as written now, all of them together.
+    factor: f64,
+    /// Whether the list held the recipe before them.
+    listed_before: bool,
+}
+
+impl AddedBySends {
+    fn read(
+        conn: &Connection,
+        person_id: &str,
+        branch_id: &str,
+        written_yield: &Value,
+        before_sends: &[&str],
+    ) -> Result<Self, OpError> {
+        let mut added = Self {
+            factor: 0.0,
+            listed_before: list_holds(conn, person_id, branch_id)?,
+        };
+        let mut ids = before_sends.to_vec();
+        ids.sort_unstable();
+        ids.dedup();
+        for id in ids {
+            // One Kamosu does not hold added nothing: it was refused, or had
+            // nothing to send.
+            let sent: Option<(Option<String>, Option<String>, bool)> = conn
+                .query_row(
+                    "SELECT added_yield, yield_against, put_it_on FROM shopping_sent \
+                      WHERE person_id = ?1 AND send_id = ?2 AND branch_id = ?3",
+                    params![person_id, id, branch_id],
+                    |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+                )
+                .optional()
+                .map_err(|e| OpError::internal(format!("cannot read a send: {e}")))?;
+            let Some((gave, against, put_it_on)) = sent else {
+                continue;
+            };
+            let now = yield_now(&read_stored(&gave), &read_stored(&against), written_yield);
+            added.factor += yield_scale(&now, written_yield);
+            added.listed_before &= !put_it_on;
+        }
+        Ok(added)
+    }
+
+    /// Whether a write that asks for `listed_before` is to be made.
+    fn allows(&self, listed_before: Option<bool>) -> bool {
+        listed_before.is_none_or(|wanted| wanted == self.listed_before)
+    }
+
+    /// `shopping_yield` with what the sends added, as the list stores it.
+    fn added_to(
+        &self,
+        shopping_yield: Option<&Value>,
+        written_yield: &Value,
+    ) -> Result<Option<String>, OpError> {
+        let chosen = stored_yield(shopping_yield)?;
+        if self.factor == 0.0 {
+            return Ok(chosen);
+        }
+        let total = yield_scale(&read_stored(&chosen), written_yield) + self.factor;
+        stored_yield(Some(&yield_of(total, written_yield)))
+    }
+}
+
 /// `total` times the recipe as written, as the list holds it. The phone works
 /// the same out in `addedTo`, in `ui/src/lib/offline/shopping.ts` (#964), and
 /// `shopping_parity` holds the two to the same cases.
@@ -452,6 +629,12 @@ pub(crate) fn yield_of(total: f64, written_yield: &Value) -> Value {
     if (total - 1.0).abs() < 1e-9 {
         return Value::Null;
     }
+    amount_of(total, written_yield)
+}
+
+/// `total` times the recipe as written, always as an amount: the recipe once
+/// over is `4 servings` here, where [`yield_of`] says it as nothing at all.
+fn amount_of(total: f64, written_yield: &Value) -> Value {
     let counted = written_yield["amount"]
         .as_str()
         .and_then(units::parse_amount)
@@ -510,7 +693,7 @@ pub(super) fn yield_now(chosen: &Value, against: &Value, written: &Value) -> Val
 
 /// **Carry every Yield chosen of a Branch into its new written Yield** (#843),
 /// once its head has moved to `version_id`: the Shopping List's choices, each
-/// Planned Meal's, and what each sent, by [`yield_now`], each then held
+/// Planned Meal's, what each sent and what each send added (#975), by [`yield_now`], each then held
 /// against the Yield written now. Done at each move, so a choice is never
 /// read against a written Yield two edits old: the amount edited and then
 /// its noun keeps eight servings of a recipe for eight as eight people, not
@@ -551,6 +734,23 @@ pub(super) fn follow_written_yield(
                 carried(&chosen, &held_against),
                 against
             ],
+        )
+        .map_err(fail)?;
+    }
+    let sent: Vec<(i64, Option<String>, Option<String>)> = conn
+        .prepare("SELECT rowid, added_yield, yield_against FROM shopping_sent WHERE branch_id = ?1")
+        .and_then(|mut statement| {
+            statement
+                .query_map(params![branch_id], |row| {
+                    Ok((row.get(0)?, row.get(1)?, row.get(2)?))
+                })?
+                .collect()
+        })
+        .map_err(fail)?;
+    for (row, added, held_against) in sent {
+        conn.execute(
+            "UPDATE shopping_sent SET added_yield = ?2, yield_against = ?3 WHERE rowid = ?1",
+            params![row, carried(&added, &held_against), against],
         )
         .map_err(fail)?;
     }
