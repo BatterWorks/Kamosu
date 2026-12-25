@@ -601,3 +601,72 @@ describe('a change to a Food refused once the cook has gone on (#995)', () => {
 		expect(screen.queryByRole('alert')).toBeNull();
 	});
 });
+
+describe('a Food’s two forms, each saved on its own (#997)', () => {
+	const weight = () => screen.getByLabelText('What a cup of it weighs');
+	const saveWeight = () =>
+		fireEvent.click(screen.getByRole('button', { name: m.food_cup_weight_save() }));
+	const openEnglish = async () =>
+		fireEvent.click(await screen.findByRole('button', { name: 'Change the names in English' }));
+	const another = () => screen.getByPlaceholderText('Another name in English');
+	const type = (box: HTMLElement, value: string) => fireEvent.input(box, { target: { value } });
+	const CASTER_200 = food({ cup_weight_grams: 200 });
+	const NAMED = food({
+		names: [
+			{ language: 'en', name: 'caster sugar' },
+			{ language: 'en', name: 'caster' },
+		],
+	});
+
+	it('leaves the names open with what was typed when a Cup Weight is saved', async () => {
+		draw({ get_food: CASTER, set_food_cup_weight: CASTER_200 });
+		await openEnglish();
+		await type(screen.getByLabelText('English name 1'), 'superfine sugar');
+		await type(another(), 'caster');
+		await type(weight(), '200,0');
+		await saveWeight();
+
+		// What was saved, as Kamosu holds it.
+		await waitFor(() => expect(weight()).toHaveValue('200'));
+		expect(screen.getByLabelText('English name 1')).toHaveValue('superfine sugar');
+		expect(another()).toHaveValue('caster');
+	});
+
+	it('leaves the Cup Weight being typed when names are saved, and closes the names', async () => {
+		draw({ get_food: CASTER, set_food_names: NAMED });
+		await openEnglish();
+		await type(another(), 'caster');
+		await type(weight(), '180');
+		await fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+
+		expect(await screen.findByText('caster sugar · caster')).toBeInTheDocument();
+		expect(screen.queryByLabelText('English name 1')).toBeNull();
+		expect(weight()).toHaveValue('180');
+	});
+
+	it('leaves what was typed in a form while its own save was on its way', async () => {
+		const held = heldBack<never>();
+		const kamosu = draw({
+			get_food: CASTER,
+			set_food_cup_weight: () => held.answer,
+		});
+		await openEnglish();
+		await type(weight(), '200');
+		await saveWeight();
+		await type(weight(), '210');
+		held.release(CASTER_200 as never);
+		await waitFor(() =>
+			expect(screen.getByRole('button', { name: m.food_cup_weight_save() })).toBeEnabled(),
+		);
+		expect(weight()).toHaveValue('210');
+
+		const names = heldBack<never>();
+		kamosu.answer('set_food_names', () => names.answer);
+		await type(another(), 'caster');
+		await fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+		await type(another(), 'caster sugar, fine');
+		names.release(NAMED as never);
+		await waitFor(() => expect(screen.getByRole('button', { name: 'Save' })).toBeEnabled());
+		expect(another()).toHaveValue('caster sugar, fine');
+	});
+});

@@ -19,6 +19,7 @@
 	import { copyText } from '#lib/clipboard.js';
 	import { mistake } from '#lib/mistake.svelte.js';
 	import Refusal from '#lib/Refusal.svelte';
+	import WordsToCopy from '#lib/WordsToCopy.svelte';
 	import { putAway, theUnsaid, wantBack, type Refused } from '#lib/unsaid.svelte.js';
 
 	interface Props {
@@ -90,13 +91,7 @@
 			{#if refused.draft || refused.typed !== undefined}{m.unsaid_words_kept()}{/if}
 		</p>
 		{#if refused.typed !== undefined}
-			<!-- svelte-ignore a11y_no_noninteractive_tabindex -->
-			<p
-				class="mt-2 max-h-12 overflow-y-auto border-l-3 border-rule pl-3 break-words whitespace-pre-wrap select-text"
-				tabindex="0"
-			>
-				{refused.typed}
-			</p>
+			<WordsToCopy typed={refused.typed} />
 		{/if}
 	</Notice>
 {/if}

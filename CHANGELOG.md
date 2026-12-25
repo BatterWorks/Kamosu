@@ -113,6 +113,10 @@
 - On a slow connection, a cooking saved or deleted in the diary, or a change to your plan, closes only the panel you made it in. Before, the late answer closed whatever you had opened since, and a note you were typing there was lost. [#995]
 - Adding a recipe, by any way in *Add a recipe* or from a Share Link, no longer takes you off the page you went to meanwhile, and neither do *Send again*, *Try again*, *Read it again*, *Paste the text instead* and choosing another photo or PDF, among what you sent to the AI agent and on the Import Report. A recipe that was made is in your library, and where only its title is there yet, a card leads to it. Before, the late answer opened the recipe or the new report over the page you were on. [#995] [#998]
 - The Import Report remembers each pair of recipes as it relates them. Before, when one of several pairs was refused, opening the report again offered them all as if none were related, and unticking one that was did not undo it. [#998]
+- When you finish cooking and Kamosu could not save what you noted, the screen says so and gives you your words to copy. Before, it said *Cooked* and nothing else, and the words were gone. [#997]
+- What you type in a note at the stove while an earlier save of it is still on its way is saved too. Before, on a slow connection, it was never sent. [#997]
+- When Kamosu refuses an amount, a note, a step, a photo or *Throw this cooking away* on the cooking screen, it says so wherever you are on that screen: on a step or at *How much are you making?*, and an amount, a note or a photo once you have finished. The amount and the step then shown are the ones it kept. Before, moving between them hid it, and so could another tap made meanwhile. [#997]
+- On a Food's page, saving what a cup weighs leaves the names you are changing as you typed them, and saving names leaves the weight you are typing. Before, each undid the other. [#997]
 - When your Shopping List refuses a recipe, or another amount of one it holds, the recipe's page says so. Before, the button went back to how it was, or the page showed one amount while the list kept another, with nothing said. [#993]
 - An amount you choose on a recipe that is on your Shopping List stays on the page, however slow the connection. Before, an amount chosen as soon as the recipe opened could give way to the list's old one, while the list took the new one and nothing said so. [#950]
 - On a slow connection, an amount you set on the Shopping List, or on the recipe opened again, stays when one you chose on the recipe before it reaches the list late. Before, the older amount took its place and nothing said so. [#951]
@@ -199,6 +203,7 @@
 [#987]: https://github.com/BatterWorks/Kamosu/issues/987
 [#993]: https://github.com/BatterWorks/Kamosu/issues/993
 [#995]: https://github.com/BatterWorks/Kamosu/issues/995
+[#997]: https://github.com/BatterWorks/Kamosu/issues/997
 [#998]: https://github.com/BatterWorks/Kamosu/issues/998
 
 ## v0.7.0 - 2026-12-04
