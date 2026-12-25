@@ -112,7 +112,8 @@ card at the top of the page you went to says so.
 ## When you are done
 
 Tap **Finish cooking**. Kamosu says **Cooked** and keeps this cooking in the
-diary, under **Cooked** at the foot of the screen.
+diary, under **Cooked** at the foot of the screen. If it could not save a
+change you noted, the same screen says so, and **Copy what I wrote** keeps your words.
 
 ![Cooked. Rate it or add a note in the diary any time, with Open the diary and Back to the recipe](../pictures/cook-a-recipe/cooked.png)
 

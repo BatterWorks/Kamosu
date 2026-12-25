@@ -2740,13 +2740,16 @@ describe('an act at the stove refused once the cook has left the screen (#995)',
 		);
 	});
 
-	it('says a note once, though the cook moved a step while it was on its way', async () => {
+	it('says a note once, though the cook wrote more and moved a step while it was on its way', async () => {
 		const held = heldBack<never>();
 		const kamosu = await cook({ set_as_cooked: () => held.answer });
 		await openMore();
 		await press(/note a change/i);
 		await write('1 cup panko', '2 cups panko');
 		await press(/^done$/i);
+		await openMore();
+		await press(/note a change/i);
+		await write('2 cups panko', '3 cups panko');
 		later();
 		await press('Next step');
 		await vi.waitFor(() =>
@@ -2769,5 +2772,358 @@ describe('an act at the stove refused once the cook has left the screen (#995)',
 		first.release(REFUSED as never);
 		await new Promise((wake) => setTimeout(wake, 20));
 		expect(screen.queryByRole('alert')).toBeNull();
+	});
+});
+
+describe('what a save on its way leaves behind at the stove (#997)', () => {
+	const REFUSED = { refuse: 'internal', message: 'The disk is full.' } as const;
+	const NOTE = 'Could not save what you did. It is still on screen.';
+	const AMOUNT = "Couldn't change how much. The amounts are as they were.";
+	const MOVE = 'Kamosu could not save that. Try again.';
+	const press = async (name: string | RegExp) =>
+		fireEvent.click(await screen.findByRole('button', { name }));
+	const write = async (from: string, to: string) =>
+		fireEvent.input(await screen.findByDisplayValue(from), { target: { value: to } });
+	const note = async (from: string, to: string) => {
+		await openMore();
+		await press(/note a change/i);
+		await write(from, to);
+	};
+	const double = async () => fireEvent.click(await screen.findByRole('radio', { name: /^Double/ }));
+	const sent = (kamosu: Awaited<ReturnType<typeof cook>>, operation: string) =>
+		kamosu.calls.filter((call) => call.operation === operation);
+	const asked = (kamosu: Awaited<ReturnType<typeof cook>>, operation: string, times = 1) =>
+		vi.waitFor(() => expect(sent(kamosu, operation)).toHaveLength(times));
+	const settle = () => new Promise((wake) => setTimeout(wake, 20));
+	const stepsSent = (call: { input: unknown }) =>
+		(call.input as { as_cooked: { steps: { text: string }[] } }).as_cooked.steps.map(
+			(step) => step.text,
+		);
+
+	const onLast = { start_attempt: attempt({ current_step_index: 3 }) };
+	const onFirst = { start_attempt: attempt({ current_step_index: 1, ticked_ingredients: [1] }) };
+	const LAST = 'Season with salt and leave it alone.';
+	const FIRST = 'Coat the chicken in panko.';
+
+	describe('a note, while finishing', () => {
+		async function finishing(answer: unknown) {
+			const held = heldBack<never>();
+			const kamosu = await cook({ ...onLast, set_as_cooked: () => held.answer });
+			await note(LAST, 'Season it twice.');
+			await press(/^done$/i);
+			await press('Finish cooking');
+			held.release(answer as never);
+			await screen.findByText(/^Cooked\./);
+			return kamosu;
+		}
+
+		it('says one that was refused, with its words to copy', async () => {
+			const copied = vi.fn(async () => {});
+			vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText: copied } });
+			await finishing(REFUSED);
+			const said = await screen.findByRole('alert', {
+				name: 'Your cooking of Chicken Katsu Curry was not changed',
+			});
+			expect(said).toHaveTextContent('The disk is full.');
+			expect(within(said).getByText('Season it twice.')).toBeInTheDocument();
+			await fireEvent.click(within(said).getByRole('button', { name: 'Copy what I wrote' }));
+			expect(copied).toHaveBeenCalledWith('Season it twice.');
+			expect(await within(said).findByRole('button', { name: 'Copied' })).toBeInTheDocument();
+			vi.unstubAllGlobals();
+		});
+
+		it('says nothing new of one that was kept', async () => {
+			await finishing(attempt({ current_step_index: 3 }));
+			expect(screen.queryByRole('button', { name: 'Copy what I wrote' })).toBeNull();
+			expect(screen.queryByText(/was not changed/)).toBeNull();
+		});
+
+		it('sends what was typed after one was refused, before the cooking has ended', async () => {
+			const ends = heldBack<never>();
+			const kamosu = await cook({
+				...onLast,
+				set_as_cooked: REFUSED,
+				finish_attempt: () => ends.answer,
+			});
+			await note(LAST, 'First words');
+			await press('Finish cooking');
+			await asked(kamosu, 'finish_attempt');
+			await note('First words', 'Second words');
+			ends.release(attempt({ finished_at: '2026-08-30T11:00:00Z', resumable: false }) as never);
+			expect(await screen.findByText('Second words')).toBeInTheDocument();
+			expect(sent(kamosu, 'set_as_cooked')).toHaveLength(2);
+		});
+
+		it('finishes once, however often it is pressed meanwhile', async () => {
+			const held = heldBack<never>();
+			const kamosu = await cook({ ...onLast, finish_attempt: () => held.answer });
+			await press('Finish cooking');
+			await asked(kamosu, 'finish_attempt');
+			await press('Saving…');
+			await settle();
+			expect(sent(kamosu, 'finish_attempt')).toHaveLength(1);
+		});
+	});
+
+	describe('words typed while an earlier save is on its way', () => {
+		async function typedSince(over: Answers = onLast) {
+			const held = heldBack<never>();
+			const kamosu = await cook({ ...over, set_as_cooked: () => held.answer });
+			const first = over === onLast ? LAST : FIRST;
+			await note(first, 'First words');
+			await press(/^done$/i);
+			await asked(kamosu, 'set_as_cooked');
+			await note('First words', 'Second words');
+			kamosu.answer('set_as_cooked', attempt());
+			return { kamosu, land: () => held.release(attempt() as never) };
+		}
+
+		it.each([
+			['Done', onLast, /^done$/i],
+			['another step', onFirst, 'Next step'],
+			['Finish cooking', onLast, 'Finish cooking'],
+		] as const)('are sent by %s', async (_, over, button) => {
+			const { kamosu, land } = await typedSince(over);
+			land();
+			await settle();
+			later();
+			await press(button);
+			await asked(kamosu, 'set_as_cooked', 2);
+			expect(stepsSent(sent(kamosu, 'set_as_cooked')[1])).toContain('Second words');
+		});
+
+		it('are sent before a cooking ends, though Finish was pressed first', async () => {
+			const held = heldBack<never>();
+			const kamosu = await cook({ ...onLast, set_as_cooked: () => held.answer });
+			await note(LAST, 'First words');
+			await press('Finish cooking');
+			await note('First words', 'Second words');
+			kamosu.answer('set_as_cooked', attempt());
+			held.release(attempt() as never);
+			await screen.findByText(/^Cooked\./);
+			expect(stepsSent(sent(kamosu, 'set_as_cooked')[1])).toContain('Second words');
+		});
+
+		it('are not called lost by an earlier save refused after they were kept', async () => {
+			const held = heldBack<never>();
+			const kamosu = await cook({ ...onLast, set_as_cooked: () => held.answer });
+			await note(LAST, 'First words');
+			await press(/^done$/i);
+			await asked(kamosu, 'set_as_cooked');
+			await note('First words', 'Second words');
+			kamosu.answer('set_as_cooked', attempt());
+			await press(/^done$/i);
+			await asked(kamosu, 'set_as_cooked', 2);
+			held.release(REFUSED as never);
+			await settle();
+			expect(screen.queryByText(NOTE)).toBeNull();
+		});
+
+		it('leave nothing more to send where there are none', async () => {
+			const held = heldBack<never>();
+			const kamosu = await cook({ ...onFirst, set_as_cooked: () => held.answer });
+			await note(FIRST, 'First words');
+			await press(/^done$/i);
+			later();
+			await press('Next step');
+			held.release(attempt() as never);
+			await settle();
+			later();
+			await press('Back');
+			await settle();
+			expect(sent(kamosu, 'set_as_cooked')).toHaveLength(1);
+		});
+	});
+
+	describe('a refusal, on the half of the screen the cook is looking at', () => {
+		it('says an amount refused once a Step is on screen, until the cook moves on', async () => {
+			const held = heldBack<never>();
+			const kamosu = await cook({ advance_attempt: () => held.answer }, { asked: true });
+			await double();
+			await press('Start cooking');
+			held.release(REFUSED as never);
+			expect(await screen.findByText(AMOUNT)).toHaveAttribute('role', 'alert');
+			kamosu.answer('advance_attempt', attempt({ current_step_index: 2 }));
+			later();
+			await press('Next step');
+			expect(screen.queryByText(AMOUNT)).toBeNull();
+		});
+
+		it('says an amount once, where it was refused', async () => {
+			await cook({ advance_attempt: REFUSED }, { asked: true });
+			await double();
+			expect(await screen.findByText(AMOUNT)).toBeInTheDocument();
+			await press('Start cooking');
+			expect(screen.queryByText(AMOUNT)).toBeNull();
+		});
+
+		it('says a note refused while the amount is being asked', async () => {
+			const held = heldBack<never>();
+			await cook({ ...onFirst, set_as_cooked: () => held.answer });
+			await note(FIRST, 'Coat it twice.');
+			await press('Back');
+			held.release(REFUSED as never);
+			expect(
+				await screen.findByText('Could not save what you did. It is still on the step.'),
+			).toHaveAttribute('role', 'alert');
+			goesOn();
+			expect(screen.queryByRole('alert')).toBeNull();
+		});
+
+		it('says a cooking not thrown away while the amount is being asked', async () => {
+			await cook({ delete_attempt: REFUSED }, { asked: true });
+			await openMore();
+			await press(/throw this cooking away/i);
+			await press(/throw it away/i);
+			expect(await screen.findByText(MOVE)).toHaveAttribute('role', 'alert');
+		});
+
+		it('says a tick refused while the amount is being asked', async () => {
+			const held = heldBack<never>();
+			await cook({ ...onFirst, advance_attempt: () => held.answer });
+			await press(/1 cup panko/);
+			await press('Back');
+			held.release(REFUSED as never);
+			expect(await screen.findByText(MOVE)).toBeInTheDocument();
+		});
+
+		const photograph = async () => {
+			await openMore();
+			await fireEvent.change(await screen.findByLabelText('Take a photograph of this cooking'), {
+				target: { files: [new File(['x'], 'plate.jpg', { type: 'image/jpeg' })] },
+			});
+		};
+		const withPhotos = async (over: Answers) => {
+			const kamosu = standIn(answers(over));
+			render(CookingTestHarness, {
+				props: { client: kamosu.client, branchId: 'b_1', keeping: keepingForTests() },
+			});
+			return kamosu;
+		};
+		const PHOTO = "That photograph couldn't be kept on this phone.";
+
+		it('says a photo refused while the amount is being asked', async () => {
+			await withPhotos({ edit_attempt: REFUSED });
+			await photograph();
+			expect(await screen.findByText(PHOTO)).toHaveAttribute('role', 'alert');
+		});
+
+		it('says a photo refused once the cooking is finished', async () => {
+			const held = heldBack<never>();
+			const kamosu = await withPhotos({ ...onLast, edit_attempt: () => held.answer });
+			await photograph();
+			await asked(kamosu, 'edit_attempt');
+			await press('Finish cooking');
+			await screen.findByText(/^Cooked\./);
+			held.release(REFUSED as never);
+			expect(await screen.findByText(PHOTO)).toHaveAttribute('role', 'alert');
+		});
+
+		it('says a photo refused, though one taken after it was kept', async () => {
+			const held = heldBack<never>();
+			const kamosu = await withPhotos({ ...onLast, edit_attempt: () => held.answer });
+			await photograph();
+			await asked(kamosu, 'edit_attempt');
+			kamosu.answer('edit_attempt', attempt({ photographs: ['ph_2'] }));
+			await photograph();
+			await asked(kamosu, 'edit_attempt', 2);
+			held.release(REFUSED as never);
+			await settle();
+			expect(screen.getByText(PHOTO)).toBeInTheDocument();
+		});
+
+		it('says nothing again once the cooking is finished of what was read before', async () => {
+			await withPhotos({ ...onLast, edit_attempt: REFUSED });
+			await photograph();
+			await screen.findByText(PHOTO);
+			await press('Finish cooking');
+			await screen.findByText(/^Cooked\./);
+			expect(screen.queryByText(PHOTO)).toBeNull();
+		});
+
+		it('says an amount refused once the cooking is finished', async () => {
+			const held = heldBack<never>();
+			await cook({ ...onLast, advance_attempt: () => held.answer });
+			await openMore();
+			await press('Change how much');
+			await double();
+			await press(/^Back to step/);
+			later();
+			await press('Finish cooking');
+			await screen.findByText(/^Cooked\./);
+			held.release(REFUSED as never);
+			expect(await screen.findByText(AMOUNT)).toHaveAttribute('role', 'alert');
+		});
+	});
+
+	describe('two taps on their way at once', () => {
+		it('says a step refused, though a tick after it was kept', async () => {
+			const held = heldBack<never>();
+			const kamosu = await cook({ ...onFirst, advance_attempt: () => held.answer });
+			await press('Next step');
+			await asked(kamosu, 'advance_attempt');
+			const second = heldBack<never>();
+			kamosu.answer('advance_attempt', () => second.answer);
+			await press(/800 ml water/);
+			held.release(REFUSED as never);
+			await settle();
+			second.release(attempt({ current_step_index: 1, ticked_ingredients: [1, 3] }) as never);
+			await settle();
+			expect(await exactly(FIRST)).toBeInTheDocument();
+			expect(screen.getByText(MOVE)).toBeInTheDocument();
+		});
+
+		it('goes back to the amount Kamosu holds where both are refused', async () => {
+			const first = heldBack<never>();
+			const kamosu = await cook({ advance_attempt: () => first.answer }, { asked: true });
+			await double();
+			await asked(kamosu, 'advance_attempt');
+			const second = heldBack<never>();
+			kamosu.answer('advance_attempt', () => second.answer);
+			await fireEvent.click(await screen.findByRole('radio', { name: /^Half/ }));
+			first.release(REFUSED as never);
+			await settle();
+			// The later choice stands until it is answered.
+			expect(screen.getByRole('radio', { name: /^Half/ })).toBeChecked();
+			expect(screen.queryByText(AMOUNT)).toBeNull();
+			second.release(REFUSED as never);
+			expect(await screen.findByText(AMOUNT)).toBeInTheDocument();
+			expect(screen.getByRole('radio', { name: /^Double/ })).not.toBeChecked();
+			expect(screen.getByRole('radio', { name: /^Half/ })).not.toBeChecked();
+		});
+
+		it('goes back to the ticks Kamosu holds where both are refused', async () => {
+			const first = heldBack<never>();
+			const kamosu = await cook({ ...onFirst, advance_attempt: () => first.answer });
+			await press(/1 cup panko/);
+			await asked(kamosu, 'advance_attempt');
+			const second = heldBack<never>();
+			kamosu.answer('advance_attempt', () => second.answer);
+			await press(/2 chicken breasts/);
+			first.release(REFUSED as never);
+			await settle();
+			second.release(REFUSED as never);
+			await settle();
+			expect(screen.getByText(MOVE)).toBeInTheDocument();
+			const pressed = (name: RegExp) =>
+				screen.getByRole('button', { name }).getAttribute('aria-pressed');
+			expect([pressed(/1 cup panko/), pressed(/2 chicken breasts/)]).toEqual(['false', 'true']);
+		});
+
+		it('keeps a later tick on screen when an earlier one is answered', async () => {
+			const first = heldBack<never>();
+			const kamosu = await cook({ ...onFirst, advance_attempt: () => first.answer });
+			await press(/1 cup panko/);
+			await asked(kamosu, 'advance_attempt');
+			const second = heldBack<never>();
+			kamosu.answer('advance_attempt', () => second.answer);
+			await press(/2 chicken breasts/);
+			first.release(attempt({ current_step_index: 1, ticked_ingredients: [1, 2] }) as never);
+			await settle();
+			expect(screen.getByRole('button', { name: /2 chicken breasts/ })).toHaveAttribute(
+				'aria-pressed',
+				'false',
+			);
+		});
 	});
 });

@@ -112,6 +112,10 @@
 - When Kamosu refuses something you did to a recipe, a cooking, a meal on your plan, a Food, an import or something you sent to the AI agent after you have gone to another page, a card at the top says what did not happen, and names the recipe, meal or Food it was about. For an edit that could not be saved, or that found the recipe changed meanwhile, *Open my changes* or *See what changed* brings back what you wrote. A delete, a name, a language, a photo, a kept cooking, a reading again, a tag, a plan, a link, stopping the AI agent, *Undo*, finishing a cooking or throwing it away, its amount, a Food's names and Cup Weight, an import's related recipes and household, and *Send again* are said the same way, and what you noted on a cooking or a planned meal's words are on the card to copy. Before, nothing was said, and what you wrote was lost. [#945] [#993] [#995]
 - On a slow connection, a cooking saved or deleted in the diary, or a change to your plan, closes only the panel you made it in. Before, the late answer closed whatever you had opened since, and a note you were typing there was lost. [#995]
 - *Send again*, *Try again* and *Read it again*, among what you sent to the AI agent and on the Import Report, no longer takes you off the page you went to meanwhile. Before, the late answer opened the new report over it. [#995]
+- When you finish cooking and Kamosu could not save what you noted, the screen says so and gives you your words to copy. Before, it said *Cooked* and nothing else, and the words were gone. [#997]
+- What you type in a note at the stove while an earlier save of it is still on its way is saved too. Before, on a slow connection, it was never sent. [#997]
+- When Kamosu refuses an amount, a note, a step, a photo or *Throw this cooking away* on the cooking screen, it says so wherever you are on that screen: on a step or at *How much are you making?*, and an amount, a note or a photo once you have finished. The amount and the step then shown are the ones it kept. Before, moving between them hid it, and so could another tap made meanwhile. [#997]
+- On a Food's page, saving what a cup weighs leaves the names you are changing as you typed them, and saving names leaves the weight you are typing. Before, each undid the other. [#997]
 - When your Shopping List refuses a recipe, or another amount of one it holds, the recipe's page says so. Before, the button went back to how it was, or the page showed one amount while the list kept another, with nothing said. [#993]
 - An amount you choose on a recipe that is on your Shopping List stays on the page, however slow the connection. Before, an amount chosen as soon as the recipe opened could give way to the list's old one, while the list took the new one and nothing said so. [#950]
 - On a slow connection, an amount you set on the Shopping List, or on the recipe opened again, stays when one you chose on the recipe before it reaches the list late. Before, the older amount took its place and nothing said so. [#951]
@@ -198,6 +202,7 @@
 [#987]: https://github.com/BatterWorks/Kamosu/issues/987
 [#993]: https://github.com/BatterWorks/Kamosu/issues/993
 [#995]: https://github.com/BatterWorks/Kamosu/issues/995
+[#997]: https://github.com/BatterWorks/Kamosu/issues/997
 
 ## v0.7.0 - 2026-12-04
 

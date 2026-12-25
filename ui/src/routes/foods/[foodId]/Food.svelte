@@ -154,8 +154,14 @@
 	/**
 	 * Every act on this page answers with the whole Food, so what is drawn after
 	 * one is the Core's own answer rather than anything patched together here.
+	 * `settle` is the form it was saved from, and no other: what is typed in the
+	 * other form is not saved, nor is what was typed since in this one (#997).
 	 */
-	async function act(run: () => Promise<Food>, what: (of: { title: string }) => string) {
+	async function act(
+		run: () => Promise<Food>,
+		what: (of: { title: string }) => string,
+		settle: (answered: Food) => void,
+	) {
 		const acted = foodId;
 		// Another Food may be opened in place of this one before the answer
 		// arrives (#199). The answer is still told to the list, whose row it is,
@@ -170,8 +176,7 @@
 			if (corrected) corrected.latest = answered;
 			if (!still()) return;
 			food = answered;
-			grams = cupWeightBox(answered.cup_weight_grams);
-			editing = null;
+			settle(answered);
 		} catch (error) {
 			if (!(error instanceof OperationError)) throw error;
 			if (!sayElsewhere(what, error.message)) said = error.message;
@@ -188,11 +193,16 @@
 	/** Whether some other Language still names the Food while this one is open. */
 	const namedElsewhere = $derived(food?.names.some((named) => named.language !== editing) ?? false);
 
-	const saveNames = (language: NameLanguage) =>
-		act(
-			() => kamosu.setFoodNames({ food_id: foodId, language, names: wanted }),
+	function saveNames(language: NameLanguage) {
+		const names = wanted;
+		return act(
+			() => kamosu.setFoodNames({ food_id: foodId, language, names }),
 			m.unsaid_food_names,
+			() => {
+				if (names.join('\n') === wanted.join('\n')) editing = null;
+			},
 		);
+	}
 
 	/**
 	 * An empty box clears the Cup Weight back to "offers millilitres instead of
@@ -201,12 +211,15 @@
 	 */
 	function saveCupWeight() {
 		const typed = grams.trim();
-		if (typed === '') {
-			return act(
-				() => kamosu.setFoodCupWeight({ food_id: foodId, cup_weight_grams: null }),
+		const save = (cup_weight_grams: number | null) =>
+			act(
+				() => kamosu.setFoodCupWeight({ food_id: foodId, cup_weight_grams }),
 				m.unsaid_food_cup_weight,
+				(answered) => {
+					if (grams.trim() === typed) grams = cupWeightBox(answered.cup_weight_grams);
+				},
 			);
-		}
+		if (typed === '') return save(null);
 		// Comma or point: a French keyboard writes 125,5 and means what an
 		// English one writes as 125.5.
 		const value = Number(typed.replace(',', '.'));
@@ -214,10 +227,7 @@
 			said = m.food_cup_weight_must_be_a_number();
 			return Promise.resolve();
 		}
-		return act(
-			() => kamosu.setFoodCupWeight({ food_id: foodId, cup_weight_grams: value }),
-			m.unsaid_food_cup_weight,
-		);
+		return save(value);
 	}
 
 	const nameCount = $derived(food?.names.length ?? 0);
