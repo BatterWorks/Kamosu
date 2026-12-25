@@ -30,7 +30,8 @@
 	import Notice from './Notice.svelte';
 	import InstallSteps from './InstallSteps.svelte';
 	import { Online, install, onNetworkChange, thisDevice, type Device } from './device.svelte';
-	import { readableSize, sessions, useLibrary, whenAnUpgradeTakesThePage } from './library.svelte';
+	import LibraryOffer from './LibraryOffer.svelte';
+	import { sessions, useLibrary, whenAnUpgradeTakesThePage } from './library.svelte';
 	import { standing } from './standing.svelte';
 	import { justChangedWords, putAway, wasPutAway } from './put-away';
 
@@ -149,12 +150,14 @@
 		tone="pause"
 		actions={[
 			{ label: m.offline_library_fetch(), act: () => void library.fill(), primary: true },
-			{ label: m.offline_library_later(), act: () => (libraryLater = true) },
+			{
+				// Wifi is no help to a phone with no storage left.
+				label: library.full ? m.offline_not_now() : m.offline_library_later(),
+				act: () => (libraryLater = true),
+			},
 		]}
 	>
-		<p>
-			{m.offline_library_body({ count: library.count, size: readableSize(library.bytes) })}
-		</p>
+		<LibraryOffer />
 	</Notice>
 {:else if card === 'filling'}
 	<Notice

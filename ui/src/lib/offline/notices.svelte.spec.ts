@@ -12,7 +12,7 @@ import { heardWhetherSignedIn } from '#lib/shell/signing-in.svelte.js';
 import { aDate } from '#lib/dates.js';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/svelte';
 import { standIn, type Answers } from '#lib/api/stand-in.js';
-import type { GetRecipeOutput } from '#lib/api/catalogue.js';
+import { METHOD_NAMES, type GetRecipeOutput } from '#lib/api/catalogue.js';
 import {
 	cookbookLabel,
 	kitchenAnswer,
@@ -23,13 +23,14 @@ import {
 } from '../../testing/recipes';
 import NoticesTestHarness from './NoticesTestHarness.svelte';
 import ThisDevice from '../../routes/settings/device/+page.svelte';
-import { OperationError } from '#lib/api/client.js';
+import { createClient, OperationError } from '#lib/api/client.js';
 import type { Device } from './device.svelte';
 import { sessionBegan } from './library.svelte';
-import { holdTheInstallOffer, reached } from './device.svelte';
+import { holdTheInstallOffer, reached, recipeUnkept } from './device.svelte';
 import { standing } from './standing.svelte';
 import { demo } from '#lib/demo.svelte.js';
 import { setLocale } from '#lib/paraglide/runtime.js';
+import { fakeCaches } from '../../testing/fake-caches';
 import { anInstallOffer, offerToInstall } from '../../testing/install';
 import { shelfAsk } from '#lib/search.svelte.js';
 import {
@@ -171,6 +172,10 @@ const device = (over: Partial<Device> = {}): Device => ({
 
 const fetched: string[] = [];
 
+/** Set by `aPhoneKeeping`: what the phone does with each answer to a read. */
+let keepsWhatIsAnswered:
+	((operation: string, input: unknown, result: unknown) => Promise<void>) | undefined;
+
 function setOnline(value: boolean) {
 	Object.defineProperty(navigator, 'onLine', { value, configurable: true });
 	dispatchEvent(new Event(value ? 'online' : 'offline'));
@@ -181,6 +186,7 @@ beforeEach(() => {
 	heardWhetherSignedIn(true);
 	localStorage.clear();
 	fetched.length = 0;
+	keepsWhatIsAnswered = undefined;
 	standing.branchId = undefined;
 	standing.keptAt = undefined;
 	// A page a service worker controls: reading is keeping.
@@ -210,12 +216,20 @@ function show(
 	below?: typeof ThisDevice,
 ) {
 	const kamosu = standIn(answers);
-	render(NoticesTestHarness, { props: { client: kamosu.client, device: on, room, below } });
+	const client = keepsWhatIsAnswered
+		? createClient(async (operation, input) => {
+				const ask = kamosu.client[METHOD_NAMES[operation]] as (input: unknown) => Promise<unknown>;
+				const answer = await ask(input);
+				await keepsWhatIsAnswered?.(operation, input, answer);
+				return answer;
+			})
+		: kamosu.client;
+	render(NoticesTestHarness, { props: { client, device: on, room, below } });
 	return kamosu;
 }
 
-const filled = (held: string[]) =>
-	localStorage.setItem('kamosu.library', JSON.stringify({ filledAt: Date.now(), held }));
+const filled = (held: string[], more: { brought?: string[] } = {}) =>
+	localStorage.setItem('kamosu.library', JSON.stringify({ filledAt: Date.now(), held, ...more }));
 
 describe('the first fill', () => {
 	it('waits to be asked, saying what it costs', async () => {
@@ -517,13 +531,16 @@ describe('counting the library (#809)', () => {
 	});
 
 	it('says to sign in again when the Session has ended', async () => {
-		filled(['b_1', 'b_2']);
+		const phone = aPhoneKeeping();
+		filled(['b_1', 'b_2'], { brought: ['b_1', 'b_2'] });
 		const kamosu = show(library(), device(), 'phone', ThisDevice);
 		const bring = await screen.findByRole('button', { name: 'Bring it up to date' });
 		kamosu.answer('search_recipes', {
 			refuse: 'unauthorized',
 			reason: 'credential_names_nobody',
 		});
+		// The worker empties the reads with the Session.
+		phone.forget('search_recipes', shelfAsk());
 		await fireEvent.click(bring);
 		expect(
 			await screen.findByText(
@@ -538,28 +555,9 @@ describe('counting the library (#809)', () => {
  * pictures, and the worker's notes, standing in for the browser's caches.
  */
 function aPhoneKeeping() {
-	const stores = new Map<string, Map<string, Response>>();
-	const keyOf = (request: RequestInfo | URL) =>
-		new URL(String(request instanceof Request ? request.url : request), location.origin).href;
-	const open = async (name: string) => {
-		if (!stores.has(name)) stores.set(name, new Map());
-		const store = stores.get(name)!;
-		return {
-			match: async (request: RequestInfo | URL) => store.get(keyOf(request))?.clone(),
-			put: async (request: RequestInfo | URL, response: Response) => {
-				store.set(keyOf(request), response.clone());
-			},
-			keys: async () => [...store.keys()].map((url) => new Request(url)),
-		} as unknown as Cache;
-	};
-	vi.stubGlobal('caches', {
-		open,
-		match: async (request: RequestInfo | URL, options?: { cacheName?: string }) =>
-			stores
-				.get(options?.cacheName ?? '')
-				?.get(keyOf(request))
-				?.clone(),
-	});
+	const { stores, caches: ofThePhone, phone } = fakeCaches();
+	vi.stubGlobal('caches', ofThePhone);
+	const { open } = ofThePhone;
 	const keep = (operation: string, input: unknown, result: unknown) =>
 		open(READS_CACHE).then((store) =>
 			store.put(
@@ -569,7 +567,29 @@ function aPhoneKeeping() {
 				}),
 			),
 		);
+	/**
+	 * What the worker does with an answer: keeps it. A copy a test put there
+	 * itself is left, for the test to say what becomes of it.
+	 */
+	const kept = new Set<string>();
+	keepsWhatIsAnswered = async (operation, input, result) => {
+		const key = readKey(location.origin, operation, input);
+		// A phone with no storage left still hands the answer over.
+		if (stores.get(READS_CACHE)?.has(key) && !kept.has(key)) return;
+		await keep(operation, input, result).then(
+			() => kept.add(key),
+			() => {},
+		);
+	};
+	const ask = globalThis.fetch;
+	vi.stubGlobal('fetch', async (path: string) => {
+		const picture = await ask(path);
+		const store = await open(PHOTOGRAPHS_CACHE);
+		await store.put(path, picture.clone()).catch(() => {});
+		return picture;
+	});
 	return {
+		phone,
 		/** A recipe kept whole at this read mark, as a fill leaves it (#869). */
 		recipe(branchId: string, read_mark = 'm_1') {
 			return Promise.all([
@@ -584,6 +604,9 @@ function aPhoneKeeping() {
 		/** One answer about a recipe kept again on its own, as opening its page does. */
 		again: (operation: string, branch_id: string, read_mark: string) =>
 			keep(operation, { branch_id }, { read_mark }),
+		/** One answer let go of. */
+		forget: (operation: string, input: unknown) =>
+			stores.get(READS_CACHE)?.delete(readKey(location.origin, operation, input)),
 		/** The Recipes shelf as the phone kept it, which the survey asks again. */
 		shelf: () => keep('search_recipes', shelfAsk(), { query: null, closest: false, recipes: [] }),
 		/** The worker's note that an upgrade emptied the reads at `at`. */
@@ -747,6 +770,8 @@ describe('keeping the library level with Kamosu (#838)', () => {
 	it('says nothing is updated when the shelf the phone kept answered instead', async () => {
 		const phone = aPhoneKeeping();
 		await phone.shelf();
+		await phone.recipe('b_1');
+		await phone.recipe('b_2');
 		filled(['b_1', 'b_2']);
 		const was = JSON.parse(localStorage.getItem('kamosu.library')!).filledAt;
 		const kamosu = show(library(), device(), 'phone', ThisDevice);
@@ -981,6 +1006,243 @@ describe('keeping the library level with Kamosu (#838)', () => {
 			});
 			await waitFor(() => expect(recipesRead(kamosu).sort()).toEqual(['b_1', 'b_2', 'b_friend']));
 		});
+	});
+});
+
+describe('with no storage left (#986)', () => {
+	const NO_ROOM =
+		'This phone has no storage left for your library. Free some up, then fetch it again.';
+	const twoRecipes = (first = {}): Answers => ({
+		...library(),
+		search_recipes: {
+			query: null,
+			closest: false,
+			recipes: [{ ...entry('b_1', 'p_b_1'), ...first }, entry('b_2', 'p_b_2')],
+		},
+		get_recipe: (input: unknown) => recipe((input as { branch_id: string }).branch_id),
+	});
+	const filledAt = () => JSON.parse(localStorage.getItem('kamosu.library') ?? '{}').filledAt;
+
+	it.each([
+		['anything', () => true],
+		['the pictures', (cache: string) => cache === PHOTOGRAPHS_CACHE],
+		['a Thread', (_: string, url: string) => url.includes('get_thread')],
+	])('a fill that cannot keep %s does not end as kept, and says why', async (_, refuses) => {
+		aPhoneKeeping().phone.refuses = refuses;
+		show(twoRecipes(), device(), 'phone', ThisDevice);
+		const [fetch] = await screen.findAllByRole('button', { name: 'Fetch it now' });
+		await fireEvent.click(fetch);
+		// On the card and in Settings alike.
+		expect(await screen.findAllByText(NO_ROOM)).toHaveLength(2);
+		expect(screen.queryByText(/on this phone, updated/)).not.toBeInTheDocument();
+		// It is no wifi the phone is short of.
+		expect(screen.getByRole('button', { name: 'Not now' })).toBeInTheDocument();
+		expect(filledAt()).toBeUndefined();
+		setOnline(false);
+		expect(await screen.findByText(/only what you've opened/)).toBeInTheDocument();
+	});
+
+	it('fetches it once there is storage again', async () => {
+		const { phone } = aPhoneKeeping();
+		phone.refuses = () => true;
+		show(twoRecipes(), device(), 'phone', ThisDevice);
+		const [fetch] = await screen.findAllByRole('button', { name: 'Fetch it now' });
+		await fireEvent.click(fetch);
+		await screen.findAllByText(NO_ROOM);
+		phone.refuses = () => false;
+		await fireEvent.click(screen.getAllByRole('button', { name: 'Fetch it now' })[0]);
+		expect(await screen.findByText(/^2 recipes on this phone, updated/)).toBeInTheDocument();
+		expect(screen.queryByText(NO_ROOM)).not.toBeInTheDocument();
+	});
+
+	it('goes on saying the library is here, as old as it is, while every copy still stands', async () => {
+		const phone = aPhoneKeeping();
+		await phone.recipe('b_1', 'm_old');
+		await phone.recipe('b_2');
+		filled(['b_1', 'b_2']);
+		const was = filledAt();
+		phone.phone.refuses = (_, url) => !url.includes('search_recipes');
+		const kamosu = show(twoRecipes({ read_mark: 'm_new' }), device(), 'phone', ThisDevice);
+		await fireEvent.click(await screen.findByRole('button', { name: 'Bring it up to date' }));
+		expect(await screen.findByText(NO_ROOM)).toHaveAttribute('role', 'status');
+		expect(screen.getByText(/^2 recipes on this phone, updated/)).toBeInTheDocument();
+		expect(filledAt()).toBe(was);
+		// The old copy, taking no mark, would have answered: b_1 is not read.
+		expect(recipesRead(kamosu)).not.toContain('b_1');
+	});
+
+	it('says so where the shelf it kept takes no mark, never that it is up to date', async () => {
+		const phone = aPhoneKeeping();
+		await phone.shelf();
+		await phone.recipe('b_1');
+		await phone.recipe('b_2');
+		filled(['b_1', 'b_2']);
+		phone.phone.refuses = () => true;
+		show(twoRecipes(), device(), 'phone', ThisDevice);
+		await fireEvent.click(await screen.findByRole('button', { name: 'Bring it up to date' }));
+		expect(await screen.findByText(NO_ROOM)).toBeInTheDocument();
+	});
+
+	it('is not filled from a shelf it never read', async () => {
+		const phone = aPhoneKeeping();
+		await phone.shelf();
+		phone.phone.refuses = () => true;
+		show(twoRecipes(), device(), 'phone', ThisDevice);
+		expect(await screen.findAllByText(NO_ROOM)).toHaveLength(2);
+		await fireEvent.click(screen.getAllByRole('button', { name: 'Fetch it now' })[0]);
+		await new Promise((resolve) => setTimeout(resolve, 50));
+		expect(screen.getAllByText(NO_ROOM)).toHaveLength(2);
+		expect(filledAt()).toBeUndefined();
+	});
+
+	it('is not filled from an empty list where Kamosu was not reached to say what it is', async () => {
+		const phone = aPhoneKeeping();
+		await phone.shelf();
+		phone.phone.refuses = () => true;
+		const kamosu = show(twoRecipes(), device(), 'phone', ThisDevice);
+		await screen.findAllByText(NO_ROOM);
+		phone.phone.refuses = () => false;
+		phone.forget('search_recipes', shelfAsk());
+		kamosu.answer('search_recipes', () => {
+			throw new OperationError('search_recipes', 'internal', 'gone', { reached: false });
+		});
+		const fetchIt = () => screen.findAllByRole('button', { name: 'Fetch it now' });
+		await fireEvent.click((await fetchIt())[0]);
+		await fireEvent.click((await fetchIt())[0]);
+		await fetchIt();
+		expect(filledAt()).toBeUndefined();
+
+		kamosu.answer('search_recipes', twoRecipes().search_recipes!);
+		await fireEvent.click((await fetchIt())[0]);
+		expect(await screen.findByText(/^2 recipes on this phone, updated/)).toBeInTheDocument();
+		expect(recipesRead(kamosu).sort()).toEqual(['b_1', 'b_2']);
+	});
+
+	it('does not say the library is here without the shelf that lists it', async () => {
+		const phone = aPhoneKeeping();
+		await phone.recipe('b_1');
+		await phone.recipe('b_2');
+		filled(['b_1', 'b_2']);
+		phone.phone.refuses = (_, url) => url.includes('search_recipes');
+		show(twoRecipes(), device(), 'phone', ThisDevice);
+		expect(await screen.findAllByText(NO_ROOM)).toHaveLength(2);
+		expect(filledAt()).toBeUndefined();
+	});
+
+	describe('with no network', () => {
+		const unreached = {
+			...library(),
+			search_recipes: () => {
+				throw new OperationError('search_recipes', 'internal', 'gone', { reached: false });
+			},
+		};
+		/** A library of two recipes that arrived whole, as the last page left it. */
+		async function arrived() {
+			const phone = aPhoneKeeping();
+			await Promise.all([phone.shelf(), phone.recipe('b_1'), phone.recipe('b_2')]);
+			filled(['b_1', 'b_2'], { brought: ['b_1', 'b_2'] });
+			setOnline(false);
+			return phone;
+		}
+		const OPENED = /only what you've opened/;
+		const EVERY = /Every recipe in your Kitchen is on this phone/;
+
+		it.each([
+			['a recipe', 'get_recipe', { branch_id: 'b_2' }],
+			['a Thread', 'get_thread', { branch_id: 'b_2' }],
+			['the shelf', 'search_recipes', shelfAsk()],
+		])('looks whether %s went while no page was open', async (_, operation, input) => {
+			const phone = await arrived();
+			phone.forget(operation, input);
+			show(unreached);
+			expect(await screen.findByText(OPENED)).toBeInTheDocument();
+		});
+
+		it('says the library is here where all that arrived still is', async () => {
+			await arrived();
+			show(unreached);
+			expect(await screen.findByText(EVERY)).toBeInTheDocument();
+		});
+
+		it('does not disown it for a recipe added since, which never arrived', async () => {
+			await arrived();
+			filled(['b_1', 'b_2', 'b_3'], { brought: ['b_1', 'b_2'] });
+			show(unreached);
+			await screen.findByText("You're offline");
+			await new Promise((resolve) => setTimeout(resolve, 50));
+			expect(screen.getByText(EVERY)).toBeInTheDocument();
+		});
+	});
+
+	it('looks at what is here where the shelf takes no mark, and brings back what is missing', async () => {
+		const phone = aPhoneKeeping();
+		await Promise.all([phone.shelf(), phone.recipe('b_1')]);
+		filled(['b_1', 'b_2'], { brought: ['b_1', 'b_2'] });
+		phone.phone.refuses = () => true;
+		show(twoRecipes(), device(), 'phone', ThisDevice);
+		expect(await screen.findAllByText(NO_ROOM)).toHaveLength(2);
+		expect(filledAt()).toBeUndefined();
+
+		cleanup();
+		phone.phone.refuses = () => false;
+		phone.forget('search_recipes', shelfAsk());
+		const kamosu = show(twoRecipes(), device(), 'phone', ThisDevice);
+		expect(await screen.findByText(/^2 recipes on this phone, updated/)).toBeInTheDocument();
+		expect(recipesRead(kamosu).sort()).toEqual(['b_1', 'b_2']);
+	});
+
+	it('blames storage no more once Kamosu has answered with some to spare', async () => {
+		const phone = aPhoneKeeping();
+		await phone.shelf();
+		phone.phone.refuses = () => true;
+		show(twoRecipes(), device(), 'phone', ThisDevice);
+		await screen.findAllByText(NO_ROOM);
+		phone.phone.refuses = () => false;
+		phone.forget('search_recipes', shelfAsk());
+		sessionBegan('p_2');
+		expect(await screen.findAllByText(/^2 recipes and their pictures/)).toHaveLength(2);
+		expect(screen.queryByText(NO_ROOM)).not.toBeInTheDocument();
+	});
+
+	it('stops saying the library is here once the worker had to let the shelf go', async () => {
+		const phone = aPhoneKeeping();
+		await Promise.all([phone.recipe('b_1'), phone.recipe('b_2')]);
+		filled(['b_1', 'b_2']);
+		show(twoRecipes(), device(), 'phone', ThisDevice);
+		await screen.findByText(/on this phone, updated/);
+		for (const told of recipeUnkept) told();
+		await new Promise((resolve) => setTimeout(resolve, 20));
+		expect(screen.getByText(/on this phone, updated/)).toBeInTheDocument();
+		phone.forget('search_recipes', shelfAsk());
+		for (const told of recipeUnkept) told();
+		expect(await screen.findAllByText(NO_ROOM)).toHaveLength(2);
+	});
+
+	it('stops saying every recipe is here once the worker had to let one go', async () => {
+		const phone = aPhoneKeeping();
+		await phone.recipe('b_1');
+		await phone.recipe('b_2');
+		filled(['b_1', 'b_2']);
+		show(
+			{
+				...library(),
+				search_recipes: () => {
+					throw new OperationError('search_recipes', 'internal', 'gone', { reached: false });
+				},
+			},
+			device(),
+			'phone',
+			ThisDevice,
+		);
+		await screen.findByText(/on this phone, updated/);
+		// Kept again since, so still here.
+		for (const told of recipeUnkept) told('b_1');
+		await new Promise((resolve) => setTimeout(resolve, 20));
+		expect(screen.getByText(/on this phone, updated/)).toBeInTheDocument();
+		phone.forget('get_thread', { branch_id: 'b_2' });
+		for (const told of recipeUnkept) told('b_2');
+		expect(await screen.findAllByText(NO_ROOM)).toHaveLength(2);
+		expect(filledAt()).toBeUndefined();
 	});
 });
 

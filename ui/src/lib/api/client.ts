@@ -64,6 +64,7 @@ export function httpTransport(options: TransportOptions = {}): Transport {
 		const headers: Record<string, string> = { 'content-type': 'application/json' };
 		const secret = options.secret?.();
 		if (secret) headers.authorization = `Bearer ${secret}`;
+		if (highestPlace > 0) headers[ASKED_HEADER] = String(highestPlace);
 
 		let response: Response;
 		try {
@@ -92,6 +93,12 @@ const keptAnswers = new WeakSet<object>();
 /** Where in the phone's count each answer that came through it was asked, and saved, for as long. */
 const askedAt = new WeakMap<object, number>();
 const savedAt = new WeakMap<object, number>();
+/**
+ * The highest of those places, said with each thing this page asks. The service
+ * worker goes on above it, also where the phone had no storage left to note how
+ * far its count had got (#986).
+ */
+let highestPlace = 0;
 
 /**
  * Whether an answer is a copy the phone kept, given in place of the server's:
@@ -144,6 +151,7 @@ export async function readEnvelope(operation: string, response: Response): Promi
 		if (kept || headers.has(ASKED_HEADER))
 			askedAt.set(result, Number(headers.get(ASKED_HEADER) ?? 0));
 		if (headers.has(SAVED_HEADER)) savedAt.set(result, Number(headers.get(SAVED_HEADER)));
+		highestPlace = Math.max(highestPlace, askedAt.get(result) ?? 0, savedAt.get(result) ?? 0);
 	}
 	return result;
 }

@@ -629,6 +629,8 @@
   "offline_library_body": [{"declarations": ["input count", "input size", "local countPlural = count: plural"], "selectors": ["countPlural"], "match": {"countPlural=one": "{count} recipe and its pictures, about {size}. Best on wifi.", "countPlural=other": "{count} recipes and their pictures, about {size}. Best on wifi."}}],
   "offline_library_fetch": "Fetch it now",
   "offline_library_filling": "Fetching your library · {done} of {total}",
+  "offline_library_full": "This phone has no storage left for your library. Free some up, then fetch it again.",
+  "offline_library_full_device": "This device has no storage left for your library. Free some up, then fetch it again.",
   "offline_library_later": "When I'm on wifi",
   "offline_library_title": "Your library isn't on this phone yet",
   "offline_library_title_device": "Your library isn't on this device yet",
