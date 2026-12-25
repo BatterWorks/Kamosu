@@ -60,7 +60,8 @@ a computer.
 
 **You should see** *Sending…* with its size, *Looking inside the file…*, and
 then a report: how many recipes arrived, and what each app's export held that
-Kamosu left out, such as ratings or extra photos.
+Kamosu left out, such as ratings, extra photos or a tag longer than 200
+characters.
 
 **If you see something else:**
 

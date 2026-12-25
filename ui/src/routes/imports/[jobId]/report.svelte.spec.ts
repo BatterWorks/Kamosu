@@ -450,6 +450,28 @@ describe('the Import Report', () => {
 		expect(screen.queryByText(/Stayed in/)).not.toBeInTheDocument();
 	});
 
+	it("says which recipes a tag too long to keep did not come with, a friend's file included", async () => {
+		const of = (id: string, title: string) => ({ foreign_id: id, branch_id: `b_${id}`, title });
+		open({
+			get_job: job({
+				operation: 'import_bundle',
+				result: report({
+					source_kind: 'bundle',
+					left_out: [
+						{ ...of('ribs', 'Beef Short Ribs'), what: 'long_tags', count: 1 },
+						{ ...of('dan', 'Dan Dan Noodles'), what: 'long_tags', count: 2 },
+					],
+				}),
+			}),
+		});
+		expect(
+			await screen.findByText(
+				"3 tags over 200 characters didn't come with Beef Short Ribs, Dan Dan Noodles.",
+			),
+		).toBeInTheDocument();
+		expect(screen.queryByText(/Stayed in/)).not.toBeInTheDocument();
+	});
+
 	it('names every kind an app can leave behind, in the chosen order, the whole file apart', async () => {
 		const ribs = { foreign_id: 'p-ribs', branch_id: 'b_ribs', title: 'Beef Short Ribs' };
 		const dan = { foreign_id: 'p-dan', branch_id: 'b_dan', title: 'Dan Dan Noodles' };

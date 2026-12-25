@@ -45,6 +45,7 @@
 	import WhichHousehold from '#lib/WhichHousehold.svelte';
 	import { goto } from '$app/navigation';
 	import { appNamed } from '#lib/other-apps.js';
+	import { longest } from '#lib/longest.js';
 	import Screen from '#lib/shell/Screen.svelte';
 	import Section from '#lib/shell/Section.svelte';
 	import { useEnded } from '../ended.svelte';
@@ -231,6 +232,12 @@
 	const unknownUnits = $derived(
 		(report?.left_out ?? []).filter((row) => row.what === 'unknown_units'),
 	);
+
+	// Tags with a name too long to keep (#956). Said under Arrived for an app's
+	// file too, since another Kamosu's file has no app for one to have stayed
+	// in. It says they did not come, never that the recipe lacks them: one
+	// imported before there was a limit keeps its long tag.
+	const longTags = $derived((report?.left_out ?? []).filter((row) => row.what === 'long_tags'));
 
 	// --- What stayed in the app (#412), option 2 of 23 October 2026 ----------
 	//
@@ -1015,6 +1022,15 @@
 					{m.report_unknown_units({
 						count: unknownUnits.reduce((sum, row) => sum + row.count, 0),
 						titles: unknownUnits.map((row) => row.title).join(', '),
+					})}
+				</p>
+			{/if}
+			{#if longTags.length}
+				<p class="mt-2 text-read">
+					{m.report_long_tags({
+						count: longTags.reduce((sum, row) => sum + row.count, 0),
+						most: longest('create_tag', 'name') ?? '',
+						titles: longTags.map((row) => row.title).join(', '),
 					})}
 				</p>
 			{/if}

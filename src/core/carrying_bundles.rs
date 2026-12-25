@@ -2,6 +2,7 @@
 
 use super::shopping_list::follow_written_yield;
 use super::*;
+use crate::other_apps::LeftOut;
 
 impl Core {
     // ── Bundles (#66, ADR 0020) ──────────────────────────────────────────────
@@ -215,7 +216,8 @@ impl Core {
         })?;
         let mut arrived: Vec<Value> = Vec::new();
         let mut unreadable: Vec<Value> = Vec::new();
-        let report = |arrived: Vec<Value>, unreadable: Vec<Value>| {
+        let mut left_out: Vec<Value> = Vec::new();
+        let report = |arrived: Vec<Value>, unreadable: Vec<Value>, left_out: Vec<Value>| {
             json!({
                 "import_id": import_id,
                 "cookbook_id": cookbook_id,
@@ -223,7 +225,7 @@ impl Core {
                 "arrived": arrived,
                 "offered": [],
                 "unreadable": unreadable,
-                "left_out": [],
+                "left_out": left_out,
                 "related_candidates": [],
             })
         };
@@ -232,7 +234,7 @@ impl Core {
             Ok(opened) => opened,
             Err(unopened) if unopened.notes.is_empty() => {
                 unreadable.push(json!({ "foreign_id": Value::Null, "reason": unopened.reason }));
-                return Ok(report(arrived, unreadable));
+                return Ok(report(arrived, unreadable, left_out));
             }
             Err(unopened) => {
                 for (note, content) in &unopened.notes {
@@ -257,7 +259,7 @@ impl Core {
                     })?;
                     unreadable.push(fate.row(&json!(note), false));
                 }
-                return Ok(report(arrived, unreadable));
+                return Ok(report(arrived, unreadable, left_out));
             }
         };
 
@@ -267,7 +269,7 @@ impl Core {
             Ok(carried) => carried,
             Err(reason) => {
                 unreadable.push(json!({ "foreign_id": Value::Null, "reason": reason }));
-                return Ok(report(arrived, unreadable));
+                return Ok(report(arrived, unreadable, left_out));
             }
         };
 
@@ -451,6 +453,16 @@ impl Core {
             {
                 placed_at.insert(travelling_id.to_string(), branch_id.clone());
             }
+            if let Fate::Placed {
+                branch_id,
+                title,
+                long_tags: long_tags @ 1..,
+                ..
+            } = &fate
+            {
+                let travelling_id = foreign_id.as_str().unwrap_or_default();
+                left_out.push(LeftOut::LongTags(*long_tags).row(travelling_id, branch_id, title));
+            }
             match fate {
                 Fate::Placed { .. } => arrived.push(fate.row(&foreign_id, subject)),
                 _ => unreadable.push(fate.row(&foreign_id, subject)),
@@ -460,7 +472,7 @@ impl Core {
         if let Some(progress) = progress {
             progress.report(total, Some(total), "finished".to_string());
         }
-        Ok(report(arrived, unreadable))
+        Ok(report(arrived, unreadable, left_out))
     }
 
     /// **What importing a shared recipe would do**, said before anything is
@@ -1288,6 +1300,8 @@ enum Fate {
         /// Import Report names the recipe by, and what opens it here.
         branch_id: String,
         title: String,
+        /// How many Tags it carried under a name too long to keep (#956).
+        long_tags: usize,
     },
     /// Its history refused and its words kept as a new recipe of the
     /// caller's own (ADR 0020), with the sentence that says so.
@@ -1312,6 +1326,7 @@ impl Fate {
                 lineage_id,
                 branch_id,
                 title,
+                ..
             } => json!({
                 "foreign_id": foreign_id,
                 "status": status,
@@ -1390,11 +1405,12 @@ fn place_carried_branch(
         .filter(|language| supported_branch_language(language).is_ok())
         .unwrap_or(crate::language::UNKNOWN);
     let origin_address = record["origin_address"].as_str().filter(|a| !a.is_empty());
-    let placed = |status, branch_id: &str| Fate::Placed {
+    let placed = |status, branch_id: &str, long_tags| Fate::Placed {
         status,
         lineage_id: lineage_id.to_string(),
         branch_id: branch_id.to_string(),
         title: title.to_string(),
+        long_tags,
     };
 
     let missing_source = match versions
@@ -1475,14 +1491,14 @@ fn place_carried_branch(
                 held_before,
                 food_matches,
             )?;
-            file_carried_tags(conn, cookbook_id, &branch_id, record)?;
+            let long_tags = file_carried_tags(conn, cookbook_id, &branch_id, record)?;
             remember_arrived_hands(conn, record)?;
-            return Ok(placed("created", &branch_id));
+            return Ok(placed("created", &branch_id, long_tags));
         }
     };
     let held = match verdict {
         Verdict::Refused(why) => return Ok(Fate::Refused(why)),
-        Verdict::Unchanged => return Ok(placed("unchanged", &branch_id)),
+        Verdict::Unchanged => return Ok(placed("unchanged", &branch_id, 0)),
         Verdict::Extends { held } => held,
     };
 
@@ -1514,7 +1530,7 @@ fn place_carried_branch(
     super::cooking::cookings_follow_branch_language(conn, &branch_id)?;
     follow_written_yield(conn, &branch_id, head_version_id)?;
     remember_arrived_hands(conn, record)?;
-    Ok(placed("extended", &branch_id))
+    Ok(placed("extended", &branch_id, 0))
 }
 
 /// Whether this instance has a Version's words, on whatever Branch or none.
@@ -1814,15 +1830,17 @@ fn remember_arrived_hands(conn: &Connection, record: &Value) -> Result<(), OpErr
 }
 
 /// File a newly arrived Branch under the Tags it carried, in the receiving
-/// Cookbook's own list ([`arriving_tag`]).
+/// Cookbook's own list ([`arriving_tag`]). A name too long to keep is left out
+/// ([`tag_name_fits`]), and the answer is how many Tags had no other.
 fn file_carried_tags(
     conn: &Connection,
     cookbook_id: &str,
     branch_id: &str,
     record: &Value,
-) -> Result<(), OpError> {
+) -> Result<usize, OpError> {
+    let mut long_tags = 0;
     for tag in record["tags"].as_array().into_iter().flatten() {
-        let names: Vec<(&str, &str)> = tag["names"]
+        let (names, long): (Vec<(&str, &str)>, Vec<_>) = tag["names"]
             .as_object()
             .into_iter()
             .flatten()
@@ -1831,12 +1849,15 @@ fn file_carried_tags(
                 (supported_language(language).is_ok() && !name.is_empty())
                     .then_some((language.as_str(), name))
             })
-            .collect();
+            .partition(|(_, name)| tag_name_fits(name));
+        if names.is_empty() && !long.is_empty() {
+            long_tags += 1;
+        }
         if let Some(tag_id) = arriving_tag(conn, cookbook_id, &names)? {
             file_branch_under(conn, branch_id, &tag_id)?;
         }
     }
-    Ok(())
+    Ok(long_tags)
 }
 
 /// **A damaged Bundle keeps the dinner and loses where it came from** (ADR

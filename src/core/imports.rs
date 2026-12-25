@@ -219,6 +219,13 @@ impl Core {
                 None => left_out.push(LeftOut::UnreadablePhotos(unreadable)),
             }
         }
+        let (tags, long): (Vec<String>, Vec<String>) = recipe
+            .tags
+            .into_iter()
+            .partition(|name| tag_name_fits(name));
+        if !long.is_empty() {
+            left_out.push(LeftOut::LongTags(long.len()));
+        }
         candidate["foreign_id"] = json!(recipe.foreign_id);
         candidate["main_photo"] = json!(main_photo);
         Arriving {
@@ -226,7 +233,7 @@ impl Core {
             incoming: Incoming {
                 candidate: Ok(candidate),
                 left_out,
-                tags: recipe.tags,
+                tags,
                 component_lines: recipe.components.iter().map(|c| c.line).collect(),
             },
             components: recipe.components,
@@ -1473,7 +1480,7 @@ pub struct Incoming {
 
 impl LeftOut {
     /// The Report's row for it, naming the recipe it was left out of.
-    fn row(&self, foreign_id: &str, branch_id: &str, title: &str) -> Value {
+    pub(super) fn row(&self, foreign_id: &str, branch_id: &str, title: &str) -> Value {
         let (what, count) = match self {
             LeftOut::SiteIcon(_) => ("site_icon", 1),
             LeftOut::ExtraPhotos(count) => ("extra_photos", *count),
@@ -1486,6 +1493,7 @@ impl LeftOut {
             LeftOut::Nutrition => ("nutrition", 1),
             LeftOut::UnknownUnits(count) => ("unknown_units", *count),
             LeftOut::MealPlanTimeline(count) => ("meal_plan_timeline", *count),
+            LeftOut::LongTags(count) => ("long_tags", *count),
         };
         let mut row = json!({
             "foreign_id": foreign_id, "branch_id": branch_id, "title": title,

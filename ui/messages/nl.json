@@ -986,6 +986,7 @@
   "report_unreadable_pasted_text": "Je tekst",
   "report_unreadable_pdf": "Je PDF",
   "report_unknown_units": [{"declarations": ["input count", "input titles", "local countPlural = count: plural"], "selectors": ["countPlural"], "match": {"countPlural=one": "{count} ingrediëntregel gebruikt een eenheid die Kamosu niet kent en houdt het woord van de oude app: {titles}.", "countPlural=other": "{count} ingrediëntregels gebruiken een eenheid die Kamosu niet kent en houden het woord van de oude app: {titles}."}}],
+  "report_long_tags": [{"declarations": ["input count", "input most", "input titles", "local countPlural = count: plural"], "selectors": ["countPlural"], "match": {"countPlural=one": "{count} label van meer dan {most} tekens kwam niet mee met {titles}.", "countPlural=other": "{count} labels van meer dan {most} tekens kwamen niet mee met {titles}."}}],
   "report_unreadable_photos": "{title} kwam binnen zonder foto, want die kon niet worden gelezen.",
   "report_unreadable_picture": "Je afbeelding",
   "report_unreadable_unnamed": "Een recept",

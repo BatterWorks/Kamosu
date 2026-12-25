@@ -609,6 +609,8 @@ pub enum LeftOut {
     /// Entries the app wrote on the recipe's timeline from its meal plan,
     /// which say it was planned, not that anyone cooked it (#418).
     MealPlanTimeline(usize),
+    /// Tags whose name is longer than Kamosu keeps (#956).
+    LongTags(usize),
 }
 
 /// Something the whole file held that belongs to no recipe, named in the

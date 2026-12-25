@@ -30,6 +30,7 @@
 	import { m } from '#lib/paraglide/messages.js';
 	import SheetFrame from '#lib/SheetFrame.svelte';
 	import { useKamosu } from '#lib/kamosu.js';
+	import { longest } from '#lib/longest.js';
 	import { OperationError } from '#lib/api/client.js';
 	import { byWord, tagWord, type ReadingLanguage, type Tag } from '#lib/tags.js';
 
@@ -194,6 +195,7 @@
 			<input
 				type="search"
 				bind:value={typed}
+				maxlength={longest('create_tag', 'name')}
 				placeholder={m.tags_search()}
 				data-sheet-focus
 				class="min-h-12 w-full rounded-sm border border-rule bg-card px-3 text-body"
