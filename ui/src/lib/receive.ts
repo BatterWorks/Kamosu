@@ -18,19 +18,32 @@ import type { ImportBundleOutput, KamosuClient } from '#lib/api/catalogue.js';
 /** What the arrival line should know besides what the Report says. */
 export type Told = Pick<Arrival, 'from' | 'writer' | 'added'>;
 
+/** Where the cook is as the answer comes (#998). */
+export interface Asker {
+	/** The page that asked may still take them to another. */
+	mayMove: () => boolean;
+	/** Nobody is looking at where the asking is said, or they are on their way out. */
+	unwatched: () => boolean;
+}
+
 /**
  * Import the staged file and go to what it brought. Answers the sentence to
  * say where the file was chosen when nothing landed, and nothing once it has
  * gone to the recipe or the Report. A Job that fails, or outlasts the wait
- * (`StillRunning`), is thrown for the screen to say.
+ * (`StillRunning`), is thrown for the screen to say. A cook who has gone on is
+ * taken nowhere, and finds the recipe in the library.
  */
 export async function receiveStaged(
 	kamosu: KamosuClient,
 	uploadId: string,
+	{ mayMove, unwatched }: Asker,
 	told: Told = {},
 ): Promise<string | undefined> {
 	const asked = await kamosu.importBundle({ upload_id: uploadId });
-	const finished = await waitForJob(kamosu, asked.job_id, { giveUpAfter: 10 * 60 * 1000 });
+	const finished = await waitForJob(kamosu, asked.job_id, {
+		giveUpAfter: 10 * 60 * 1000,
+		unwatched,
+	});
 	const outcome = outcomeOf(finished.result as ImportBundleOutput);
 	if (outcome.show === 'reason') {
 		// Not a recipe file, or one nothing could be read from. It is a
@@ -38,6 +51,7 @@ export async function receiveStaged(
 		// the answer.
 		return outcome.reason === '' ? m.bring_in_unreadable() : outcome.reason;
 	}
+	if (!mayMove()) return undefined;
 	if (outcome.show === 'report') {
 		// More happened than a line can name, so the ledger is the honest
 		// answer rather than one of several recipes picked arbitrarily.

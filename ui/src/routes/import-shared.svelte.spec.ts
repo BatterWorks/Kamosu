@@ -20,6 +20,9 @@ import { forgetArrival, noteArrival, theArrival } from '#lib/arrival.svelte.js';
 import { signingIn } from '#lib/shell/signing-in.svelte.js';
 import { outlivingTheWait, withTheClockFaked } from '../testing/jobs';
 import { went } from '../testing/navigation';
+import { goesOn, saidThere } from '../testing/gone-on';
+import { heldBack } from '../testing/held-back';
+import { setOff } from '../testing/navigating.svelte';
 import ImportSharedTestHarness from './import/ImportSharedTestHarness.svelte';
 
 afterEach(() => {
@@ -551,5 +554,54 @@ describe('the line above a recipe imported from a Share Link', () => {
 		expect(said).toHaveTextContent(
 			'Yogurt Flatbread is yours now, with its whole History and where it came from.',
 		);
+	});
+});
+
+describe('importing a shared recipe, answered once the cook has gone on (#998)', () => {
+	async function pressed() {
+		const held = heldBack<never>();
+		const { kamosu } = open({ answers: { import_bundle: () => held.answer } });
+		await fireEvent.click(await screen.findByRole('button', { name: 'Import it' }));
+		await waitFor(() => expect(operations(kamosu)).toContain('import_bundle'));
+		return {
+			refuse: () => held.release({ refuse: 'internal', message: 'The disk is full.' } as never),
+			accept: async () => {
+				held.release({ job_id: 'j_import' } as never);
+				await new Promise((wake) => setTimeout(wake, 30));
+			},
+		};
+	}
+
+	it('says it refused once on the next page, by name', async () => {
+		const { refuse } = await pressed();
+		goesOn();
+		refuse();
+		expect(await saidThere('Yogurt Flatbread was not added')).toHaveTextContent(
+			'The disk is full.',
+		);
+		expect(screen.getAllByRole('alert')).toHaveLength(1);
+	});
+
+	it('says it refused in place to a cook who stayed, and on no card', async () => {
+		const { refuse } = await pressed();
+		refuse();
+		expect(await screen.findByText('The disk is full.')).toBeInTheDocument();
+		goesOn();
+		expect(screen.queryByRole('alert')).toBeNull();
+	});
+
+	it('moves nobody who has left', async () => {
+		const { accept } = await pressed();
+		goesOn();
+		await accept();
+		expect(went).not.toHaveBeenCalled();
+		expect(theArrival()).toBeUndefined();
+	});
+
+	it('moves nobody on their way to another page', async () => {
+		const { accept } = await pressed();
+		setOff('/import', '/recipes');
+		await accept();
+		expect(went).not.toHaveBeenCalled();
 	});
 });

@@ -377,20 +377,22 @@
 		try {
 			const kept = JSON.parse(localStorage.getItem(memory) ?? 'null') as {
 				related: string[];
+				/** False where a pair was refused: the rest are still to answer (#998). */
+				settled?: boolean;
 			} | null;
 			if (kept) {
 				linked = kept.related;
 				ticked = kept.related;
-				settled = true;
+				settled = kept.settled ?? true;
 			}
 		} catch {
 			// A private window or blocked storage: the pairs are simply offered again.
 		}
 	});
 
-	function remember() {
+	function remember(memoryKey: string, done: boolean) {
 		try {
-			localStorage.setItem(memory, JSON.stringify({ related: linked }));
+			localStorage.setItem(memoryKey, JSON.stringify({ related: linked, settled: done }));
 		} catch {
 			// As above: forgetting that the card was answered costs a second look.
 		}
@@ -404,6 +406,8 @@
 	/** Make the links match the ticks: link what was ticked, unlink what no longer is. */
 	async function answer(wanted: string[]) {
 		const sayElsewhere = elsewhere();
+		// This import's, though the cook may be on another's Report by then.
+		const memoryKey = memory;
 		relating = true;
 		relateError = undefined;
 		try {
@@ -417,10 +421,12 @@
 					related: want,
 				});
 				linked = want ? [...linked, key] : linked.filter((k) => k !== key);
+				// Each as it is done: the next may be refused (#998).
+				remember(memoryKey, false);
 			}
 			ticked = wanted;
 			settled = true;
-			remember();
+			remember(memoryKey, true);
 		} catch (error) {
 			if (!(error instanceof OperationError)) throw error;
 			if (!sayElsewhere(m.unsaid_import_related, error.message)) relateError = error.message;

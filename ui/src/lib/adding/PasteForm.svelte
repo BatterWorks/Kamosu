@@ -22,6 +22,7 @@
 	import type { ReadPastedRecipeOutput } from '#lib/api/catalogue.js';
 	import { readPasted } from '#lib/pasted.svelte.js';
 	import type { Adding } from './adding.svelte';
+	import { refusedElsewhere } from '#lib/unsaid.svelte.js';
 	import PasteSheet from './PasteSheet.svelte';
 
 	interface Props {
@@ -39,6 +40,8 @@
 	let { adding, text = $bindable(''), onread }: Props = $props();
 
 	const kamosu = useKamosu();
+	/** A refusal is said in this box, which can be closed with its page still open (#998). */
+	const elsewhere = refusedElsewhere(() => ({ title: '' }));
 
 	let reading = $state(false);
 	let failed = $state<string | undefined>(undefined);
@@ -46,19 +49,26 @@
 	let pasted = $state<ReadPastedRecipeOutput | null>(null);
 
 	async function read() {
+		// As it was sent: the box, and what is typed in it, may go before the answer.
+		const sent = text;
+		const sayRefused = elsewhere();
+		// What was read is checked on a sheet of the page's own, or on this box's.
+		const sayUnchecked = onread ? adding.elsewhere() : elsewhere();
 		reading = true;
 		failed = undefined;
 		// A new try: what the last one said, a Demo's refusal included, goes.
 		adding.quiet();
 		try {
 			if (await adding.readRunner()) {
-				if (text.trim() === '') failed = m.write_paste_nothing();
-				else await adding.send({ text });
+				if (sent.trim() === '') failed = m.write_paste_nothing();
+				else await adding.send({ text: sent });
 				return;
 			}
-			const answer = await readPasted(kamosu, text);
+			const answer = await readPasted(kamosu, sent);
 			if (typeof answer === 'string') {
-				failed = answer;
+				if (!sayRefused(m.unsaid_added_text, answer, sent)) failed = answer;
+			} else if (sayUnchecked(m.unsaid_added_text, m.unsaid_unchecked(), sent)) {
+				return;
 			} else if (onread) {
 				onread(answer);
 			} else {

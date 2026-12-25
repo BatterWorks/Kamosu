@@ -2256,5 +2256,14 @@
   "unsaid_import_related": "Les recettes liées de votre import n’ont pas toutes été changées",
   "unsaid_import_household": "Les recettes du foyer choisi n’ont pas été importées",
   "unsaid_sent_again": "Ce que vous avez envoyé à l’agent IA n’a pas été renvoyé",
+  "unsaid_added": "Kamosu n’a pas ajouté {title}",
+  "unsaid_added_page": "La page web n’a pas été ajoutée",
+  "unsaid_added_text": "La recette que vous avez collée n’a pas été ajoutée",
+  "unsaid_to_agent": "Votre recette n’a pas été envoyée à l’agent IA",
+  "unsaid_import_app": "Les recettes de {title} n’ont pas été importées",
+  "unsaid_unchecked": "Kamosu a lu la recette, mais vous avez quitté la page avant de vérifier ce qu’il en a fait. Ajoutez-la de nouveau pour la vérifier.",
+  "unsaid_unsent": "Vous avez quitté la page avant l’envoi à l’agent IA. Choisissez le fichier de nouveau pour l’envoyer.",
+  "unsaid_lines_wait": "Kamosu a ajouté {title} avec son titre seul",
+  "unsaid_lines_wait_why": "Vous avez quitté la page avant d’enregistrer le reste. Il attend pour l’instant sur la page de la recette : ouvrez la recette et enregistrez-la.",
   "unsaid_copy_words": "Copier ce que j’ai écrit"
 }

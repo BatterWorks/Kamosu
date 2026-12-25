@@ -2256,5 +2256,14 @@
   "unsaid_import_related": "No se han cambiado todas las recetas relacionadas de tu importación",
   "unsaid_import_household": "Las recetas del hogar que elegiste no se han traído",
   "unsaid_sent_again": "Lo que enviaste al agente de IA no se ha enviado de nuevo",
+  "unsaid_added": "{title} no se ha añadido",
+  "unsaid_added_page": "La página web no se ha añadido",
+  "unsaid_added_text": "La receta que pegaste no se ha añadido",
+  "unsaid_to_agent": "Tu receta no se ha enviado al agente de IA",
+  "unsaid_import_app": "Las recetas de {title} no se han traído",
+  "unsaid_unchecked": "Kamosu ha leído la receta, pero saliste antes de revisar el resultado. Añádela de nuevo para revisarla.",
+  "unsaid_unsent": "Saliste antes de enviarlo al agente de IA. Elígelo de nuevo para enviarlo.",
+  "unsaid_lines_wait": "{title} se ha añadido solo con su título",
+  "unsaid_lines_wait_why": "Saliste antes de guardar el resto. De momento espera en la página de la receta: abre la receta y guárdala.",
   "unsaid_copy_words": "Copiar lo que he escrito"
 }

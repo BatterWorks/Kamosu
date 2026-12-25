@@ -7,6 +7,8 @@ describes:
   - src/web_import.rs
   - ui/src/routes/import/
   - ui/src/routes/imports/
+  - ui/src/lib/adding/
+  - ui/src/routes/settings/SentToAgent.svelte
 sidebar:
   order: 2
 ---
@@ -26,6 +28,14 @@ The ways at the top are quick: Kamosu does them itself, in a second. The ways
 under *Kamosu's AI reads it for you · a few minutes* go to Kamosu's AI agent,
 which reads what you give it and writes the recipe. That takes a few minutes,
 and you can leave meanwhile.
+
+If you go to another page before Kamosu has answered, you stay there, and the
+recipe is on **Recipes** once it is made. If it could not be added, a card at
+the top of the page you are on says so. For text or an address you gave,
+**Copy what I wrote** on the card gives it back.
+
+A PDF, text or web page Kamosu read for you to check is not added until you
+have checked it. Leave before that, and the card asks you to add it again.
 
 > [!NOTE]
 > The AI agent is something the person who runs your Kamosu sets up. Without
@@ -92,9 +102,9 @@ read.
 
 Everything you sent to the AI agent is listed in **Settings**, under
 **Sent to the AI agent**: each one, newest first, and how it ended. Tap the
-recipe's name under one that worked to open it. If you send one again and
-leave the page, and Kamosu could not do it, a card at the top of the page you
-are on says so.
+recipe's name under one that worked to open it. If you send one again, or
+paste the text instead, and leave the page, and Kamosu could not do it, a card
+at the top of the page you are on says so.
 
 ![Sent to the AI agent on a phone: All, Didn't work and Still working, then each thing sent, such as a web link, with Made and the recipe's name](../pictures/add-a-recipe/sent.png)
 

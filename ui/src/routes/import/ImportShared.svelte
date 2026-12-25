@@ -31,6 +31,8 @@
 	import { OperationError } from '#lib/api/client.js';
 	import { StillRunning, waitForJob } from '#lib/api/job.js';
 	import { receiveStaged } from '#lib/receive.js';
+	import { refusedElsewhere } from '#lib/unsaid.svelte.js';
+	import { stillOnThePage, stillToMove } from '#lib/still-here.js';
 	import Screen from '#lib/shell/Screen.svelte';
 	import Section from '#lib/shell/Section.svelte';
 	import { heardWhetherSignedIn } from '#lib/shell/signing-in.svelte.js';
@@ -52,6 +54,10 @@
 	let { link, origin, leave }: Props = $props();
 
 	const kamosu = useKamosu();
+	/** An import answered once the cook has gone, or opened another link here (#998). */
+	const saidElsewhere = refusedElsewhere(() => ({ title: '', place: link ?? '' }));
+	const pageHere = stillOnThePage();
+	const pageMayMove = stillToMove();
 
 	/**
 	 * The Share Link as a whole address, and where its recipe file is. `null`
@@ -138,22 +144,32 @@
 	}
 
 	async function importIt(preview: PreviewSharedRecipeOutput) {
+		const asked = link;
+		const stillHere = () => pageHere() && link === asked;
+		const sayElsewhere = saidElsewhere({ title: preview.title });
+		const fail = (reason: string) => {
+			if (!sayElsewhere(m.unsaid_added, reason)) step = { is: 'failed', reason };
+		};
+		const mayMove = () => stillHere() && pageMayMove();
 		step = { is: 'importing', preview };
 		try {
-			const reason = await receiveStaged(kamosu, preview.upload_id, {
-				from: 'link',
-				writer: preview.written_by ?? undefined,
-				added: preview.held?.newer || undefined,
-			});
-			if (reason !== undefined) step = { is: 'failed', reason };
+			const reason = await receiveStaged(
+				kamosu,
+				preview.upload_id,
+				{ mayMove, unwatched: () => !mayMove() },
+				{
+					from: 'link',
+					writer: preview.written_by ?? undefined,
+					added: preview.held?.newer || undefined,
+				},
+			);
+			if (reason !== undefined) fail(reason);
 		} catch (error) {
 			if (!(error instanceof Error)) throw error;
 			// An import that outlasts the wait is still going, and lands by
 			// itself: asking again would only offer a second one (#117).
-			step =
-				error instanceof StillRunning
-					? { is: 'still-importing' }
-					: { is: 'failed', reason: error.message };
+			if (!(error instanceof StillRunning)) fail(error.message);
+			else if (stillHere()) step = { is: 'still-importing' };
 		}
 	}
 

@@ -17,6 +17,9 @@ import { OperationError } from '#lib/api/client.js';
 import type { GetJobOutput, ImportFromAnotherAppOutput } from '#lib/api/catalogue.js';
 import { went } from '../../testing/navigation';
 import { carrying } from '../../testing/drops';
+import { goesOn, saidThere } from '../../testing/gone-on';
+import { heldBack } from '../../testing/held-back';
+import { setOff } from '../../testing/navigating.svelte';
 
 const zip = () => new File(['PK'], 'Recipes 2026-10-20.zip', { type: 'application/zip' });
 
@@ -348,5 +351,98 @@ describe('dropping an export on the place', () => {
 			await vi.waitFor(() => expect(went).toHaveBeenCalledWith('/imports/j_7'));
 			expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
 		});
+	});
+});
+
+describe('an import answered once the cook has left Settings (#998)', () => {
+	const ASKS = job({
+		status: 'completed',
+		result: {
+			which_household: {
+				households: [{ name: 'Family', recipes: 3, cooks: ['Sam Cook'] }],
+				sentence: 'which one',
+				upload_id: 'u_staged',
+			},
+		},
+	});
+	const ACTS = {
+		'a file': {
+			said: 'The recipes in Recipes 2026-10-20.zip were not brought in',
+			asks: 1,
+			press: choose,
+		},
+		'a household': {
+			said: 'The recipes of the household you chose were not brought in',
+			asks: 2,
+			press: async () => {
+				await choose();
+				await fireEvent.click(
+					await screen.findByRole('button', { name: 'Bring in its 3 recipes' }),
+				);
+			},
+		},
+	};
+	const names = Object.keys(ACTS) as (keyof typeof ACTS)[];
+
+	async function pressed(name: keyof typeof ACTS) {
+		const { asks, press } = ACTS[name];
+		const held = heldBack<never>();
+		let asked = 0;
+		drawn({
+			import_from_another_app: () => (++asked === asks ? held.answer : { job_id: 'j_7' }),
+			get_job: () =>
+				asked < 2 && asks === 2 ? ASKS : job({ progress: { done: 0, total: 3, message: '' } }),
+		});
+		await press();
+		await vi.waitFor(() => expect(asked).toBe(asks));
+		return {
+			refuse: () => held.release({ refuse: 'internal', message: 'The disk is full.' } as never),
+			accept: async () => {
+				held.release({ job_id: 'j_7' } as never);
+				await new Promise((wake) => setTimeout(wake, 20));
+			},
+		};
+	}
+
+	it.each(names)('says %s refused once on the card', async (name) => {
+		const { refuse } = await pressed(name);
+		goesOn();
+		refuse();
+		const said = await saidThere(ACTS[name].said);
+		expect(said).toHaveTextContent('The disk is full.');
+		expect(screen.getAllByRole('alert')).toHaveLength(1);
+		await fireEvent.click(screen.getByRole('button', { name: 'Got it' }));
+		expect(screen.queryByRole('alert')).toBeNull();
+	});
+
+	it.each(names)(
+		'says %s refused on the page to a cook who stayed, and on no card',
+		async (name) => {
+			const { refuse } = await pressed(name);
+			refuse();
+			expect(await screen.findByText('The disk is full.')).toBeInTheDocument();
+			goesOn();
+			expect(screen.queryByRole('alert')).toBeNull();
+		},
+	);
+
+	it.each(names)('moves nobody on their way to another page, after %s', async (name) => {
+		const { accept } = await pressed(name);
+		setOff('/settings/import', '/recipes');
+		await accept();
+		expect(went).not.toHaveBeenCalled();
+	});
+
+	it('says nothing of an import that started, where only the reading of it failed', async () => {
+		const read = heldBack<never>();
+		const { kamosu } = drawn({ get_job: () => read.answer });
+		await choose();
+		await vi.waitFor(() =>
+			expect(kamosu.calls.some((call) => call.operation === 'get_job')).toBe(true),
+		);
+		goesOn();
+		read.release({ refuse: 'internal', message: 'Kamosu could not be reached.' } as never);
+		await new Promise((wake) => setTimeout(wake, 20));
+		expect(screen.queryByRole('alert')).toBeNull();
 	});
 });

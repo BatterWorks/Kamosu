@@ -29,6 +29,9 @@ import {
 	writtenByMe,
 } from '../../testing/recipes';
 import { went } from '../../testing/navigation';
+import { heldBack } from '../../testing/held-back';
+import { saidThere } from '../../testing/gone-on';
+import Unsaid from '#lib/Unsaid.svelte';
 import { noteTakenOut, takeAdded } from '#lib/adding/added.js';
 import { carrying } from '../../testing/drops';
 import { takePaste } from '#lib/pasted.svelte.js';
@@ -1169,6 +1172,37 @@ describe('adding a recipe (#174, #650)', () => {
 		cooked: { count: 0, last_cooked_at: null, ratings: [] },
 		foods_created: [],
 	};
+
+	describe('an offer of a search that found nothing, answered once another search is typed (#998)', () => {
+		async function pressed() {
+			const held = heldBack<never>();
+			const { kamosu } = renderScreen(Recipes, {
+				...fullShelf,
+				create_recipe: () => held.answer,
+				search_recipes: ({ query }) =>
+					query === 'osso buco' ? { query, closest: false, recipes: [] } : fullShelf.search_recipes,
+			});
+			const box = await screen.findByRole('searchbox');
+			await fireEvent.input(box, { target: { value: 'osso buco' } });
+			await fireEvent.click(await screen.findByRole('button', { name: /called .osso buco./ }));
+			await fireEvent.input(box, { target: { value: '' } });
+			await vi.waitFor(() => expect(screen.queryByText(/Nothing called/)).toBeNull());
+			expect(kamosu.calls.some((call) => call.operation === 'create_recipe')).toBe(true);
+			return held.release;
+		}
+
+		it('still opens the recipe, since the cook never left the page', async () => {
+			(await pressed())(made as never);
+			await vi.waitFor(() => expect(went).toHaveBeenCalledWith('/recipes/b_new'));
+		});
+
+		it('says a refusal on the card, since the offer that would have said it is gone', async () => {
+			const release = await pressed();
+			render(Unsaid, { props: { pathname: '/recipes' } });
+			release({ refuse: 'internal', message: 'The disk is full.' } as never);
+			expect(await saidThere('osso buco was not added')).toHaveTextContent('The disk is full.');
+		});
+	});
 
 	/** *Add a recipe* beside the title, and the sheet it opens (#650). */
 	async function openTheSheet() {

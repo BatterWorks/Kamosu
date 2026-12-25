@@ -4,7 +4,7 @@
  */
 
 import { describe, expect, it, vi } from 'vitest';
-import { fireEvent, screen, within } from '@testing-library/svelte';
+import { cleanup, fireEvent, screen, within } from '@testing-library/svelte';
 import Settings from './+page.svelte';
 import SentPage from './agent/+page.svelte';
 import { renderScreen } from '../../testing/render';
@@ -528,6 +528,87 @@ describe('asking again from the list, answered once the cook has gone on (#995)'
 	it.each(names)('still opens the new Report from the list, after %s', async (name) => {
 		const { accept } = await pressed(name);
 		await accept();
+		expect(went).toHaveBeenCalledWith('/imports/j_new');
+	});
+});
+
+describe('pasting the text instead, answered once the cook has gone on (#998)', () => {
+	const TEXT = 'Korean fried chicken\n1 kg wings';
+	const NOT_SENT = 'Your recipe was not sent to the AI agent';
+
+	async function pasted() {
+		const held = heldBack<never>();
+		const { kamosu } = sentPage([REEL], { import_by_agent: () => held.answer });
+		await fireEvent.click(await screen.findByRole('button', { name: 'Paste the text instead' }));
+		await screen.findByRole('button', { name: 'Send' });
+		await fireEvent.input(screen.getByRole('textbox'), { target: { value: TEXT } });
+		await fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+		await vi.waitFor(() =>
+			expect(kamosu.calls.some((call) => call.operation === 'import_by_agent')).toBe(true),
+		);
+		return {
+			refuse: () => held.release({ refuse: 'internal', message: 'The disk is full.' } as never),
+			accept: async () => {
+				held.release({ job_id: 'j_new', source_kind: 'pasted_text' } as never);
+				await new Promise((wake) => setTimeout(wake, 20));
+			},
+		};
+	}
+
+	it('says it refused on the next page, with the text to copy', async () => {
+		const { refuse } = await pasted();
+		goesOn();
+		refuse();
+		const said = await saidThere(NOT_SENT);
+		expect(said).toHaveTextContent('The disk is full.');
+		expect(said.textContent).toContain(TEXT);
+		expect(within(said).getByRole('button', { name: 'Copy what I wrote' })).toBeInTheDocument();
+		expect(screen.getAllByRole('alert')).toHaveLength(1);
+	});
+
+	it('says it refused in its box to a cook who stayed, and on no card', async () => {
+		const { refuse } = await pasted();
+		refuse();
+		expect(await screen.findByText('The disk is full.')).toBeInTheDocument();
+		goesOn();
+		expect(screen.queryByRole('alert')).toBeNull();
+	});
+
+	it('says a text Kamosu read itself was not added, where its box was closed meanwhile', async () => {
+		const held = heldBack<never>();
+		const { kamosu } = sentPage([REEL], {
+			runner_status: { has_runner: false, last_asked_at: null },
+			read_pasted_recipe: () => held.answer,
+		});
+		const box = await screen.findByRole('button', { name: 'Paste the text instead' });
+		await fireEvent.click(box);
+		await fireEvent.input(await screen.findByRole('textbox'), { target: { value: TEXT } });
+		await fireEvent.submit(screen.getByRole('textbox').closest('form')!);
+		await vi.waitFor(() =>
+			expect(kamosu.calls.some((call) => call.operation === 'read_pasted_recipe')).toBe(true),
+		);
+		await fireEvent.click(box);
+		held.release({
+			title: null,
+			lines: [{ kind: 'line', text: '1 kg wings' }],
+			boundary: 1,
+			note: null,
+		} as never);
+		goesOn();
+		const said = await saidThere('The recipe you pasted was not added');
+		expect(said).toHaveTextContent('you left before checking what it made of it');
+		expect(said.textContent).toContain(TEXT);
+	});
+
+	it('moves nobody who has left, and opens the new Report from the list', async () => {
+		const gone = await pasted();
+		goesOn();
+		await gone.accept();
+		expect(went).not.toHaveBeenCalled();
+		cleanup();
+
+		const stayed = await pasted();
+		await stayed.accept();
 		expect(went).toHaveBeenCalledWith('/imports/j_new');
 	});
 });

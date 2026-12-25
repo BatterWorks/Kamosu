@@ -72,6 +72,7 @@ source, that is too long to keep is in the note too.
 | --- | --- | --- |
 | Kamosu does not know the file | It is not one of the exports above, or not in a shape Kamosu reads | Check it is the export file itself, not a folder or a backup of the whole app. **Ask for it on GitHub** opens a request for that app |
 | A Mealie backup asks which household | The backup holds several households' recipes | Choose one. The upload is kept a day for that |
+| A card at the top of another page says the recipes in your file were not brought in | You left the page and Kamosu then refused the file. The card says why | Open **Settings › Import from another app** and bring the file again |
 | The upload stops with an error from your proxy | The proxy refuses a file that big | Raise its limit, as above |
 
 **Settings › Import history** keeps each import's report.
