@@ -182,7 +182,7 @@
 	import { goto } from '$app/navigation';
 	import { m } from '#lib/paraglide/messages.js';
 	import { useKamosu } from '#lib/kamosu.js';
-	import { OperationError } from '#lib/api/client.js';
+	import { answeredByThePhone, askedByThePhone, OperationError } from '#lib/api/client.js';
 	import type {
 		ChangedSinceOutput,
 		DivergenceOutput,
@@ -244,7 +244,7 @@
 	import { sheet } from './sheet.svelte';
 	import { onThePhone } from './on-the-phone.svelte';
 	import { unfolding } from './unfolding.svelte';
-	import { corrections, type OpenCorrector, type Slot } from './corrections.svelte';
+	import { corrections, thisMoment, type OpenCorrector, type Slot } from './corrections.svelte';
 	import { marking } from './marking.svelte';
 	import { myPictures } from './my-pictures.svelte';
 	import { languageFamily } from './language-family';
@@ -285,11 +285,26 @@
 	 * it was pressed on.
 	 */
 	let readFor = $state<string | undefined>(undefined);
+	/**
+	 * How `recipe` was read: when it was asked of Kamosu, which decides what
+	 * corrected here it lacks (#962), and the amount it was asked at, undefined
+	 * where none was named.
+	 */
+	let readAs = $state.raw<{ askedAt: number; at: Wanted | undefined }>({
+		askedAt: 0,
+		at: undefined,
+	});
+	/** When an answer was asked of Kamosu: as the page asked, or before, for a copy the phone kept. */
+	const whenAsked = (answer: object, moment: number) => askedByThePhone(answer) ?? moment;
 	/** Whether what is on screen is the recipe `branchId` names, not the last one. */
 	const readHere = $derived(recipe !== undefined && readFor === branchId);
 	/** The recipe whose words are on screen, which is the last one's until the next answers. */
 	const shownId = $derived(recipe?.branch_id ?? branchId);
 	let divergence = $state<DivergenceOutput | undefined>(undefined);
+	/** When `divergence` was asked of Kamosu, as `readAs` says it of the recipe. */
+	let comparedAt = $state.raw(0);
+	/** When the comparison a save reads just before it was asked for. */
+	let comparingAt = 0;
 	/**
 	 * The Thread of the recipe on screen, or undefined while it has not been
 	 * read: the recipe is shown without it (#936). Any Branch of a Lineage
@@ -332,12 +347,14 @@
 	const divergent = marking({
 		kamosu,
 		divergence: () => divergence,
-		read: (on) => compareWithYours(on.mine.branch_id, on.theirs.branch_id),
+		read: (on) => {
+			comparingAt = thisMoment();
+			return compareWithYours(on.mine.branch_id, on.theirs.branch_id);
+		},
 		lay: (newer) => {
+			// An open corrector goes with its line (#960).
 			divergence = newer;
-			// It carries every correction made here since. An open corrector
-			// goes with its line (#960).
-			fixes.dropOverlay();
+			comparedAt = whenAsked(newer, comparingAt);
 			unfold.closeAll();
 			// The rest of the page still holds the Version before.
 			reread += 1;
@@ -349,9 +366,8 @@
 		// again only where it is yours, or is compared with yours (#930).
 		onSaved: (onto, stillHere) => {
 			if (onto !== branchId && onto !== yoursId) return;
-			// What was corrected here is in the Version read next. Another
-			// version's own corrections are not in yours.
-			if (stillHere || onto === branchId) fixes.forget();
+			// The corrector closes: its line may not be in the Version read next.
+			if (stillHere || onto === branchId) fixes.close();
 			reread += 1;
 		},
 	});
@@ -649,9 +665,9 @@
 			else void goOrReadAgain(landed.branch_id, stillHere);
 			return;
 		}
-		// What was corrected here is in the Version read next. A corrector
-		// opened since the save closes too (#946).
-		fixes.forget();
+		// A corrector opened since the save closes too (#946). What was corrected
+		// here stands until the Version read next, which holds it (#962).
+		fixes.close();
 		if (copiedAwayFrom === branchId) copiedAwayFrom = undefined;
 		// A save on a recipe the cook cannot change that answers the Version
 		// the page already held made nothing: the Core starts no Copy for
@@ -706,15 +722,17 @@
 		const askedOn = visit;
 		const listedThen = onTheList;
 		const choice = nextInOrder();
+		const moment = thisMoment();
 		try {
 			const read = await kamosu.getRecipe({ branch_id: asked, wanted_yield: wanted });
 			// A later choice for this recipe answered first, and stands.
 			if ((newestAnswered.get(asked) ?? 0) > choice) return;
 			newestAnswered.set(asked, choice);
 			if (askedOn === visit) {
-				putAt(read, wanted);
+				putAt(read, wanted, moment);
 				choicesShown += 1;
 				howMuchFailed = undefined;
+				workOutCorrected(read);
 			}
 		} catch (error) {
 			if (!(error instanceof OperationError)) throw error;
@@ -740,7 +758,6 @@
 				if (askedOn !== visit && asked === branchId && openAt === undefined) {
 					named = wanted;
 					choicesShown += 1;
-					fixes.dropOverlay();
 					reread += 1;
 				}
 				return kamosu.setShoppingYield({ branch_id: asked, shopping_yield: wanted });
@@ -760,24 +777,35 @@
 		const askedOn = visit;
 		const shownThen = choicesShown;
 		const overtaken = () => askedOn !== visit || choicesShown !== shownThen;
+		const moment = thisMoment();
 		try {
 			const read = await kamosu.getRecipe({ branch_id: branchId, wanted_yield: wanted });
 			if (overtaken()) return;
-			putAt(read, wanted);
+			putAt(read, wanted, moment);
 			if (howMuchFailed === 'read') howMuchFailed = undefined;
+			workOutCorrected(read);
 		} catch (error) {
 			if (!(error instanceof OperationError)) throw error;
 			if (!overtaken()) howMuchFailed ??= 'read';
 		}
 	}
 
-	/** Show the recipe as it was read at an amount. */
-	function putAt(read: GetRecipeOutput, wanted: Wanted) {
+	/** Show the recipe as it was read at an amount, asked for at this moment. */
+	function putAt(read: GetRecipeOutput, wanted: Wanted, moment: number) {
 		recipe = read;
+		readAs = { askedAt: whenAsked(read, moment), at: wanted };
 		named = wanted;
-		// The read carries every correction made here since the last one,
-		// scaled. The overlay's lines were worked out at the old amount.
-		fixes.dropOverlay();
+	}
+
+	/**
+	 * Where a line was corrected after the recipe on screen was asked for, its
+	 * amount for the servings named is worked out only by another read (#962).
+	 * The correction stands meanwhile, and where that read fails. Not over a
+	 * copy the phone kept: Kamosu was not reached, and it would be the same one.
+	 */
+	function workOutCorrected(read: GetRecipeOutput) {
+		if (named === undefined || answeredByThePhone(read)) return;
+		if (fixes.correctedSince(readAs.askedAt)) void readAt(named);
 	}
 
 	/** Counts the chosen amounts the page was put at, so its own reads step back. */
@@ -822,10 +850,8 @@
 				// browser's Back button lands here too, and a writing screen
 				// left open would save A's words as a Version of B.
 				closeWriting();
-				// A correction is laid over a line by its words, and this recipe
-				// may hold the same ones. A corrector left open holds the last
-				// recipe's Reading, and would send it to this one (#559).
-				fixes.forget();
+				// A corrector left open holds the last recipe's Reading (#559).
+				fixes.close();
 				// The comparison was the last version's. Walking along the strip
 				// to your own must not carry its marks, or anything taken from
 				// it, onto a page that has nothing to compare (#131).
@@ -865,6 +891,7 @@
 				const at = namedThen ?? untrack(() => openAt);
 				/** Read as written in place of `at`, with no network. */
 				let fellBack = false;
+				const moment = thisMoment();
 				const read = await kamosu
 					.getRecipe(
 						at === undefined ? { branch_id: branchId } : { branch_id: branchId, wanted_yield: at },
@@ -889,6 +916,7 @@
 					return;
 				}
 				recipe = read;
+				readAs = { askedAt: whenAsked(read, moment), at: fellBack ? undefined : at };
 				readFor = asked;
 				failedFor = undefined;
 				if (thread?.lineage_id !== read.lineage_id) thread = undefined;
@@ -900,6 +928,7 @@
 				if (at !== undefined && at !== null) howMuchFailed = fellBack ? 'read' : undefined;
 				if (at !== undefined && (!fellBack || at === null) && untrack(() => named) === undefined)
 					named = at;
+				workOutCorrected(read);
 
 				// Home's *recently opened* shelf, and the whole of what feeds it
 				// (#64, ADR 0027). It is a separate Operation rather than
@@ -964,13 +993,17 @@
 
 				// Read on its own too. Whatever the Core declines to pair, the cook
 				// is still holding a recipe they can read and cook from.
+				const momentCompared = thisMoment();
 				const compared = await compareWithYours(yoursId, branchId).catch(undefinedWhereRefused);
 				// The page draws the comparison's words in place of the recipe's
 				// own, so one that answers after the page moved on would lay the
 				// last recipe over this one, edit screen included (#926).
 				if (!current) return;
 				divergence = compared;
-				if (compared) divergent.side = 'theirs';
+				if (compared) {
+					comparedAt = whenAsked(compared, momentCompared);
+					divergent.side = 'theirs';
+				}
 			} catch (error) {
 				if (!(error instanceof OperationError)) throw error;
 				if (!current) return;
@@ -1093,11 +1126,18 @@
 	 */
 	const pageScaledTo = $derived(divergence ? null : (recipe?.versions.at(-1)?.scaled_to ?? null));
 
-	const unfold = unfolding(() => components);
+	// A line corrected since the Core unfolded it is worked out afresh by the read
+	// that follows. Until then what it unfolds into is for the old amount, or is
+	// another recipe, so the line stands alone (#962).
+	const unfold = unfolding(() => components.filter(({ path }) => !fixes.laidOn(path[0]!)));
 
 	// ---- correcting a Reading --------------------------------------------
 
 	const fixes = corrections({
+		branchId: () => shownId,
+		askedAt: () => (here ? comparedAt : readAs.askedAt),
+		// A comparison takes no named amount: both sides follow a cooking.
+		atCookingAmount: () => here !== undefined || readAs.at === undefined,
 		// The comparison is read after the recipe, and its lines are the ones on
 		// screen, so it is their Version and not the newest read (#960).
 		versionId: () => here?.head_version_id ?? recipe?.head_version_id,
@@ -1124,15 +1164,14 @@
 	const correctable = $derived(readHere);
 
 	function corrected(box: OpenCorrector, reading: Slot, measuredLine: string | null) {
-		if (!pageHere()) return;
-		// On a page read at a named amount the answer's line was worded at the
-		// cooking's amount instead, so none is laid over until the page is read
-		// again at its own — rather than a figure for the wrong amount (#109).
-		//
-		// Cancelling closes the corrector, but a request already in flight still
-		// lands, and then nothing is laid: somebody had backed out of it.
-		const index = fixes.lay(box, reading, named === undefined ? measuredLine : null);
-		if (index === null) return;
+		// The page that saved it is gone, and one opened since may have been read
+		// before it was saved.
+		if (!pageHere()) {
+			answeredLate += 1;
+			return;
+		}
+		const index = fixes.lay(box, reading, measuredLine);
+		if (box.openedOn.branchId !== branchId) return;
 
 		// **A correction on a line that is, or was, a Component re-reads the
 		// recipe** (#87). Everything else a correction changes is laid over the
@@ -1144,14 +1183,16 @@
 		//
 		// So the pointer is not the only thing worth refetching for. Correcting
 		// `500 g` to `250 g` on a dough leaves the pointer alone and halves the
-		// share, and without this the row would read 250 g above an unfolding
-		// still scaled at 500 — the line contradicting its own panel.
+		// share, and the row does not unfold until it is read (#962).
 		//
 		// An ordinary line's correction still refetches nothing: there is
-		// nothing on screen for it that the overlay does not already hold.
-		const wasComponent = unfold.at([], index) !== undefined;
+		// nothing on screen for it that the overlay does not already hold. Only
+		// what was read while it was on its way may hold a newer one, made
+		// elsewhere, and nothing here can tell: that is asked again (#962).
+		const wasComponent = components.some(({ path }) => path.length === 1 && path[0] === index);
 		const isNowComponent = (reading?.lineage_id ?? null) !== null;
-		if (wasComponent || isNowComponent) {
+		const readSinceSent = (here ? comparedAt : readAs.askedAt) > box.sentAt;
+		if (wasComponent || isNowComponent || (named === undefined && readSinceSent)) {
 			reread += 1;
 		} else if (named !== undefined) {
 			// `set_reading` words the corrected line at the amount a cooking is
@@ -1546,18 +1587,25 @@
 						{/if}
 						{#if readable && box}
 							<Correcting
-								{branchId}
 								{box}
 								reading={fixes.readingAt(at)}
 								onDone={corrected}
 								onCancel={fixes.close}
 							/>
 						{/if}
+						{@render refused(fixes.refusedOn(at))}
 						{#if component && unfold.isOpen(component.path)}
 							<Unfolded {component} at={unfold.at} />
 						{/if}
 					</div>
 				</li>
+			{/snippet}
+
+			<!-- What a refused save said, where no open box says it (#962). -->
+			{#snippet refused(words: string | undefined)}
+				{#if words}
+					<p class="mt-2 text-read text-support" role="alert"><Refusal {words} /></p>
+				{/if}
 			{/snippet}
 
 			<!--
@@ -1572,16 +1620,18 @@
 		-->
 			{#snippet written(text: string, at: number, isComponent: boolean)}
 				<span class="block text-line">{text}</span>
-				{#if !isComponent && pageScaledTo && at >= 0 && !measured.ingredients[at] && (fixes.readingAt(at)?.amount || measured.not_scaled?.[at])}
+				{@const beneath = isComponent ? '' : fixes.beneathLine(at)}
+				{#if !isComponent && pageScaledTo && at >= 0 && !measured.ingredients[at] && !(fixes.laidOn(at) && beneath) && (fixes.readingAt(at)?.amount || measured.not_scaled?.[at])}
 					<!--
 						Asked for another amount, and this line has one Kamosu could not
 						scale (#109), read or not: a number it could not read says so
 						too (#839). A line with no number has nothing to scale, so it
-						says nothing (#680).
+						says nothing (#680). A correction this read lacks was never tried
+						at this amount, and stands as it was typed (#962).
 					-->
 					<span class="block text-read text-ink-2">{m.how_much_not_scaled()}</span>
-				{:else if !isComponent && fixes.beneathLine(at)}
-					<span class="block text-read text-ink-2">{fixes.beneathLine(at)}</span>
+				{:else if beneath}
+					<span class="block text-read text-ink-2">{beneath}</span>
 				{/if}
 			{/snippet}
 
@@ -1726,12 +1776,15 @@
 											{#if correctable && own && box}
 												<li class="border-b border-rule pb-3 pl-3">
 													<Correcting
-														{branchId}
 														{box}
 														reading={fixes.readingAt(own.index)}
 														onDone={corrected}
 														onCancel={fixes.close}
 													/>
+												</li>
+											{:else if own && fixes.refusedOn(own.index)}
+												<li class="border-b border-rule pb-3 pl-3">
+													{@render refused(fixes.refusedOn(own.index))}
 												</li>
 											{/if}
 										{/if}
@@ -1760,11 +1813,7 @@
 							{/if}
 							<!-- Its line changed while the save was on its way, and took the
 						     box with it (#960). -->
-							{#if fixes.refusedUnseen}
-								<p class="mt-2 text-read text-support" role="alert">
-									<Refusal words={fixes.refusedUnseen} />
-								</p>
-							{/if}
+							{@render refused(fixes.refusedUnseen)}
 
 							<!--
 			THE NUTRITION FIGURE CLOSES THE LIST (#84). This was chosen on
@@ -1954,7 +2003,7 @@
 						{keptOnCopy}
 						promoted={(landed) => {
 							// The kept words may have moved the lines, as a save's may.
-							if (landed.branch_id === branchId) fixes.forget();
+							if (landed.branch_id === branchId) fixes.close();
 							return followCopy(landed.branch_id, nothingOpen());
 						}}
 					/>

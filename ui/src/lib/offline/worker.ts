@@ -14,6 +14,8 @@
  *   never merges.
  * - **After this phone writes, the next read of anything asks the server
  *   first**, so a change you just made is never shown undone by an older copy.
+ *   An answer asked for before the write is such a copy too, though it was kept
+ *   after it (#962).
  *   A write that changes no recipe, such as opening one, is not counted.
  * - **When the server does not answer, the kept copy does**, whether the
  *   network failed, something in front of Kamosu answered for it, or Kamosu
@@ -31,6 +33,7 @@
 
 import { SHARED_PATH, receiveShare } from './shared';
 import {
+	ASKED_HEADER,
 	ASSETS_CACHE,
 	BEHIND_HEADER,
 	EMPTIED_NOTE,
@@ -185,8 +188,13 @@ export function createWorker(world: WorkerWorld) {
 	async function lastWritten(): Promise<number> {
 		if (lastWrite === undefined) {
 			const noted = await (await world.caches.open(NOTES_CACHE)).match(LAST_WRITE);
-			lastWrite = Number((await noted?.text()) ?? 0) || 0;
+			const before = Number((await noted?.text()) ?? 0) || 0;
+			// A write may have landed while the note was read, and is the later.
+			lastWrite ??= before;
 		}
+		// Noted before the clock was put back: held ahead of it, a write would
+		// overtake every answer until the clock came round again.
+		lastWrite = Math.min(lastWrite, world.now());
 		return lastWrite;
 	}
 
@@ -196,12 +204,20 @@ export function createWorker(world: WorkerWorld) {
 	}
 
 	/**
+	 * When a write last aged each read. One asked for before then and still on
+	 * its way owes a refresh too, once it is kept (#962). An answer awaited
+	 * keeps the worker running, so this needs no note.
+	 */
+	const agedAt = new Map<string, number>();
+
+	/**
 	 * Mark what was kept for these reads as owing a refresh, so the next ask is
 	 * still answered from the phone and refreshed behind it, however recently
 	 * it was kept. Never removed: offline, the old copy is the only one. The
 	 * refresh keeps a new copy, which carries no mark.
 	 */
 	async function aged(operations: readonly string[]): Promise<void> {
+		for (const operation of operations) agedAt.set(operation, world.now());
 		const store = await world.caches.open(READS_CACHE);
 		const paths = new Set(operations.map((operation) => `/__kamosu/read/${operation}`));
 		await markKept(store, (keyUrl) => paths.has(new URL(keyUrl).pathname), OWED_HEADER);
@@ -295,6 +311,7 @@ export function createWorker(world: WorkerWorld) {
 		 * a recipe not found or a Session ended, is its answer, and is not.
 		 */
 		const refresh = async () => {
+			const asked = world.now();
 			const response = await toServer(request);
 			if (serverAnswered(response) === false || response.status >= 500) {
 				if (kept) throw new Error(`not Kamosu's answer: ${response.status}`);
@@ -309,15 +326,25 @@ export function createWorker(world: WorkerWorld) {
 			const body = await response.clone().text();
 			const envelope = parse(body);
 			if (envelope?.ok) {
-				await store.put(
-					key,
-					new Response(body, {
-						headers: {
-							'content-type': 'application/json',
-							[KEPT_HEADER]: String(world.now()),
-						},
-					}),
-				);
+				const now = world.now();
+				// Since this was asked, and by this clock: one put back leaves moments
+				// ahead of now, which say nothing.
+				const since = (moment = 0) => moment > asked && moment <= now;
+				const standing = Number((await store.match(key))?.headers.get(ASKED_HEADER) ?? 0);
+				// Two asks may land out of order, and the later one's answer stays.
+				if (!since(standing)) {
+					await store.put(
+						key,
+						new Response(body, {
+							headers: {
+								'content-type': 'application/json',
+								[KEPT_HEADER]: String(now),
+								[ASKED_HEADER]: String(asked),
+								...(since(agedAt.get(operation)) ? { [OWED_HEADER]: '1' } : {}),
+							},
+						}),
+					);
+				}
 				if (before !== undefined && before !== body) announce(operation);
 			} else if (namesNobody(envelope)) {
 				await refused();
@@ -356,9 +383,11 @@ export function createWorker(world: WorkerWorld) {
 
 		const keptAt = Number(kept?.headers.get(KEPT_HEADER) ?? 0);
 		// A copy the library marked behind is the server's to answer first
-		// (#838), as one kept before this phone's last write is.
+		// (#838), as one asked for before this phone's last write landed is, or in
+		// the same millisecond, where nobody can tell which came first (#962).
+		const askedAt = Number(kept?.headers.get(ASKED_HEADER) ?? 0);
 		const current =
-			kept !== undefined && !kept.headers.has(BEHIND_HEADER) && keptAt >= (await lastWritten());
+			kept !== undefined && !kept.headers.has(BEHIND_HEADER) && askedAt > (await lastWritten());
 		if (policy === 'phone-first' && current) {
 			if (world.now() - keptAt >= JUST_KEPT_MS || kept.headers.has(OWED_HEADER)) {
 				waitUntil(refresh().catch(() => undefined));

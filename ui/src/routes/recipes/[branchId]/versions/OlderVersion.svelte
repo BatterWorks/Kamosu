@@ -216,7 +216,11 @@
 	const beneath = corrections({
 		readings: () => then?.readings ?? [],
 		measured: () => measured,
+		branchId: () => branchId,
 		versionId: () => then?.head_version_id,
+		// Nothing is corrected here, so nothing is ever laid over it.
+		askedAt: () => 0,
+		atCookingAmount: () => true,
 		lines: () => content?.ingredients ?? [],
 	});
 

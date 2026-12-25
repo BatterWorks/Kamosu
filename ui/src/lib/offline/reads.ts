@@ -26,6 +26,12 @@ export const NOTES_CACHE = 'kamosu-notes';
 /** The header a kept answer carries: when it was kept, in milliseconds. */
 export const KEPT_HEADER = 'x-kamosu-kept';
 /**
+ * The header beside it: when the answer was asked of Kamosu, in milliseconds. A
+ * write that landed between the two may not be in it, however lately it was
+ * kept (#962). Never moved onto `KEPT_HEADER`, which says how young a copy is.
+ */
+export const ASKED_HEADER = 'x-kamosu-asked';
+/**
  * The header on a kept answer the library knows is behind the server, its
  * recipe saved or corrected since (#838, #869). The worker asks the server first for it, and
  * answers with it only when there is no network.

@@ -109,6 +109,7 @@
 - On a slow connection, an amount you set on the Shopping List, or on the recipe opened again, stays when one you chose on the recipe before it reaches the list late. Before, the older amount took its place and nothing said so. [#951]
 - While a recipe's save is on its way, nothing more can be typed on the edit screen until Kamosu has answered. Go back to the text meanwhile and it is faded, and *Cancel* still leaves it at once. If the save is refused, you go on where you were. Before, on a slow connection, you could go back to the text after pressing **Save** and go on typing, and those words were lost when the save landed, under a page saying *Saved.* [#959]
 - A line you are correcting stays that line when the recipe changes meanwhile, on another device or by a Co-author. The box moves with its line and keeps what you typed, and it goes from the page where the line was changed or taken out. A correction already saved stays under its own line too. Before, the box stayed at the same place in the list, and *Save the Reading* wrote your correction onto whichever ingredient had taken that place. [#960]
+- An ingredient you correct stays corrected on the page while the recipe is still being read, such as at another amount on a slow connection. That holds too when you close its box before it is saved, and a correction Kamosu could not save says so under its line. Before, the old amount could come back though Kamosu had yours, and a newer correction made on another device could stay hidden behind it. [#962]
 - A tag's name is at most 200 characters. In an import or a recipe file, a tag with only a longer name is left out, its recipe still arrives, and the Import Report says so. A longer tag you already have can still be renamed, merged and deleted. Before, one very long name could hold up everyone's requests, and came back with every list of tags. [#956]
 
 [#830]: https://github.com/BatterWorks/Kamosu/issues/830
@@ -170,6 +171,7 @@
 [#956]: https://github.com/BatterWorks/Kamosu/issues/956
 [#959]: https://github.com/BatterWorks/Kamosu/issues/959
 [#960]: https://github.com/BatterWorks/Kamosu/issues/960
+[#962]: https://github.com/BatterWorks/Kamosu/issues/962
 
 ## v0.7.0 - 2026-12-04
 

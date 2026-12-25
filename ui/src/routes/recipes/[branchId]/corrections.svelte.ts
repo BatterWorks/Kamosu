@@ -4,10 +4,14 @@
  *
  * `set_reading` makes no Version, so there is nothing to refetch and nothing
  * that would show up in the Thread — the line simply reads differently from
- * now on. What was corrected here is laid over what was fetched until the
- * page is read again. `Correcting.svelte` owns why that makes no Version; this
- * owns which line has the corrector open, what is typed in it, and what each
- * line now says.
+ * now on. `Correcting.svelte` owns why that makes no Version; this owns which
+ * line has the corrector open, what is typed in it, and what each line now says.
+ *
+ * **What was corrected here is laid over every answer asked for before it was
+ * saved, and over none asked for after** (#962). The page asks for the recipe
+ * more than once, and the answers land in any order, so a correction is never
+ * dropped because one landed: `Page.askedAt` says when what is on screen was
+ * asked for, and that alone decides.
  *
  * **Everything here belongs to a line, never to a place in the list** (#960).
  * The page may read the recipe again at any moment, changed on another device
@@ -33,6 +37,15 @@ type Lines = Version['content']['ingredients'];
  */
 type KnownLine = Lines[number] & { nth: number };
 
+let lastMoment = 0;
+/**
+ * Now, in milliseconds, and later than every moment given before. So of a read
+ * asked for and a correction saved in one millisecond, the page still knows
+ * which came first, and either compares with when the phone asked for a copy
+ * it kept.
+ */
+export const thisMoment = (): number => (lastMoment = Math.max(lastMoment + 1, Date.now()));
+
 function lineAt(lines: Lines, index: number): KnownLine | undefined {
 	const line = lines[index];
 	return line && { ...line, nth: lines.slice(0, index).filter((each) => alike(each, line)).length };
@@ -50,7 +63,17 @@ function placeOf(line: KnownLine, lines: Lines): number | null {
  * `set_reading` answers with both — the conversion is the Core's, and this
  * screen only ever displays it.
  */
-type Fixed = { line: KnownLine; reading: Slot; measured: string | null };
+type Fixed = {
+	branchId: string;
+	line: KnownLine;
+	reading: Slot;
+	/** Worded at the amount a cooking is at, whatever the page is read at. */
+	measured: string | null;
+	/** The Recipe the line names, where it names one. */
+	title: string | null;
+	/** When the page heard it was saved: an answer asked for since holds it. */
+	savedAt: number;
+};
 
 /**
  * The corrector open on one line, and what is typed in it. It is held here
@@ -64,11 +87,11 @@ type Fixed = { line: KnownLine; reading: Slot; measured: string | null };
 export class OpenCorrector {
 	readonly line: KnownLine;
 	/**
-	 * The Version the line was read in and its place there, which a save is
-	 * sent with whatever the page has read since: the Core moves the
+	 * The recipe, the Version the line was read in and its place there, which a
+	 * save is sent with whatever the page has read since: the Core moves the
 	 * correction with its line, or refuses it where the line changed (#849).
 	 */
-	readonly openedOn: { versionId: string | undefined; index: number };
+	readonly openedOn: { branchId: string; versionId: string | undefined; index: number };
 	amount = $state('');
 	unit = $state('');
 	target = $state('');
@@ -82,6 +105,8 @@ export class OpenCorrector {
 	/** The picker is open over the page. */
 	picking = $state(false);
 	saving = $state(false);
+	/** When what is typed was last sent to Kamosu. */
+	sentAt = 0;
 	/** What a failed correction said, a Demo's refusal or the screen's own words. */
 	failed = $state<string | undefined>(undefined);
 
@@ -99,6 +124,13 @@ export class OpenCorrector {
 		if (read?.lineage_id) this.namedRecipe = { lineageId: read.lineage_id, title: componentTitle };
 	}
 
+	/** What is typed is on its way to Kamosu. */
+	send() {
+		this.saving = true;
+		this.failed = undefined;
+		this.sentAt = thisMoment();
+	}
+
 	/** What the picker chose. */
 	name(recipe: NamedRecipe) {
 		this.namedRecipe = recipe;
@@ -108,6 +140,12 @@ export class OpenCorrector {
 
 /** What the page is showing, read afresh each time it is asked. */
 export interface Page {
+	/** The recipe on screen. */
+	branchId(): string;
+	/** When the lines on screen were asked of Kamosu, by `thisMoment`. */
+	askedAt(): number;
+	/** Whether they are at the amount a cooking is at, or as written with none: `set_reading`'s. */
+	atCookingAmount(): boolean;
 	/** The Version whose lines are on screen, which is not always the newest read. */
 	versionId(): string | undefined;
 	/** The written lines on screen. */
@@ -122,55 +160,70 @@ export interface Corrections {
 	readonly open: OpenCorrector | undefined;
 	/** Which Ingredient Line it is open on, by index into the list on screen. */
 	readonly correcting: number | null;
-	/** What a refused save said, where the box that would say it is out of sight. */
+	/** What a refused save said, where the line it was for is out of sight. */
 	readonly refusedUnseen: string | undefined;
+	/** What a refused save of this line said, where its box was closed before it answered. */
+	refusedOn(index: number): string | undefined;
 	/** The corrector open on this line, if it is this one. */
 	openOn(index: number): OpenCorrector | undefined;
-	/** Open the corrector on this line, or close it. The title is its Component's, where it is one. */
+	/**
+	 * Open the corrector on this line, or close it. The title is its Component's,
+	 * where it is one. A line whose save is on its way, or was refused, opens on
+	 * the box it was typed in.
+	 */
 	toggle(index: number, componentTitle?: string | null): void;
-	/** Close the corrector, keeping what was corrected. */
+	/** Close the corrector, keeping what was corrected. A save on its way still lands. */
 	close(): void;
+	/** Whether what stands on this line is a correction made here, not what was read. */
+	laidOn(index: number): boolean;
+	/** Whether anything was corrected on this recipe since this moment, so is not in an answer asked for then. */
+	correctedSince(moment: number): boolean;
 	/** The Reading on one line, with anything corrected here laid over it. */
 	readingAt(index: number): Slot;
 	/** The one line beneath an Ingredient Line, or '' where there is none. */
 	beneathLine(index: number): string;
 	/**
-	 * Lay a correction over the line this corrector is open on, close it, and
-	 * say where that is: null where it was closed since, or its line is not on
-	 * screen, and nothing is laid. `measured` is null where the answer's line
-	 * cannot be shown (see `corrected` on the recipe screen).
+	 * Kamosu saved what was typed in this box: lay it over the box's line and
+	 * close the box, if it is open still. Kamosu holds it whether or not it is.
+	 * Says where that line is now, or null where it, or its recipe, is not on
+	 * screen.
 	 */
 	lay(box: OpenCorrector, reading: Slot, measured: string | null): number | null;
-	/** The page was read again, and carries every correction made here since. */
-	dropOverlay(): void;
-	/** Close the corrector and drop every correction laid over the page. */
-	forget(): void;
 }
 
 export function corrections(page: Page): Corrections {
 	let opened = $state.raw<OpenCorrector | undefined>(undefined);
+	/** Boxes closed with their save on its way, which may yet be refused. */
+	let left = $state.raw<OpenCorrector[]>([]);
+	/** Every correction saved here, oldest first. */
 	let fixed = $state.raw<Fixed[]>([]);
 
 	const place = $derived(opened ? placeOf(opened.line, page.lines()) : null);
-	/** Each correction by where its line is now. */
+	const fixesSince = (moment: number) =>
+		fixed.filter((each) => each.branchId === page.branchId() && each.savedAt > moment);
+	/** Each correction what is on screen lacks, by where its line is now. The newest stands. */
 	const laid = $derived(
 		new Map(
-			fixed.flatMap((each) => {
+			fixesSince(page.askedAt()).flatMap((each) => {
 				const at = placeOf(each.line, page.lines());
 				return at === null ? [] : [[at, each] as const];
 			}),
 		),
 	);
 
-	// An effect, since what a list held is forgotten once the next one is drawn.
-	// A correction whose line has gone is dropped for good: a line that comes
-	// back was read afresh. The box only waits out of sight, with what was typed
+	// The box whose line has gone only waits out of sight, with what was typed
 	// in it, since the page may show an older copy the phone kept for a moment.
 	// The picker would come back over the page by itself, so that one closes.
 	$effect.pre(() => {
-		if (laid.size < fixed.length) fixed = [...laid.values()];
 		if (opened && place === null) opened.picking = false;
 	});
+
+	const placeOfBox = (box: OpenCorrector) =>
+		box.openedOn.branchId === page.branchId() ? placeOf(box.line, page.lines()) : null;
+	const close = () => {
+		if (opened?.saving) left = [...left, opened];
+		opened = undefined;
+	};
 
 	const readingAt = (index: number): Slot => {
 		const correction = laid.get(index);
@@ -185,26 +238,35 @@ export function corrections(page: Page): Corrections {
 			return place;
 		},
 		get refusedUnseen() {
-			return place === null ? opened?.failed : undefined;
+			if (place === null && opened?.failed) return opened.failed;
+			return left.find(
+				(box) =>
+					box.failed && box.openedOn.branchId === page.branchId() && placeOfBox(box) === null,
+			)?.failed;
 		},
+		refusedOn: (index) => left.find((box) => box.failed && placeOfBox(box) === index)?.failed,
 		openOn(index) {
 			return place === index ? opened : undefined;
 		},
 		toggle(index, componentTitle = null) {
 			const line = lineAt(page.lines(), index);
+			const another = line && place !== index;
+			close();
+			const sent = another ? left.find((box) => placeOfBox(box) === index) : undefined;
+			left = left.filter((box) => box.saving && box !== sent);
+			if (!another) return;
 			opened =
-				line && place !== index
-					? new OpenCorrector(
-							line,
-							{ versionId: page.versionId(), index },
-							readingAt(index),
-							componentTitle,
-						)
-					: undefined;
+				sent ??
+				new OpenCorrector(
+					line,
+					{ branchId: page.branchId(), versionId: page.versionId(), index },
+					readingAt(index),
+					laid.get(index)?.title ?? componentTitle,
+				);
 		},
-		close() {
-			opened = undefined;
-		},
+		close,
+		laidOn: (index) => laid.has(index),
+		correctedSince: (moment) => fixesSince(moment).length > 0,
 		readingAt,
 		/**
 		 * **The one line beneath an Ingredient Line**, and the whole of the
@@ -225,28 +287,32 @@ export function corrections(page: Page): Corrections {
 		beneathLine(index) {
 			if (index < 0) return '';
 			const correction = laid.get(index);
+			// The line `set_reading` answered with is worded at a cooking's amount,
+			// so on a page read at another it is no figure to show (#109).
 			const converted = correction
-				? correction.measured
+				? page.atCookingAmount()
+					? correction.measured
+					: null
 				: (page.measured().ingredients[index] ?? null);
 			if (converted) return converted;
 			const echo = reading(readingAt(index));
 			return echo && saysMoreThan(echo, page.lines()[index]?.text ?? '') ? echo : '';
 		},
 		lay(box, reading, measured) {
-			if (opened !== box) return null;
-			const at = place;
-			opened = undefined;
-			if (at === null) return null;
-			const others = [...laid].filter(([index]) => index !== at).map(([, each]) => each);
-			fixed = [...others, { line: box.line, reading, measured }];
-			return at;
-		},
-		dropOverlay() {
-			fixed = [];
-		},
-		forget() {
-			opened = undefined;
-			fixed = [];
+			if (opened === box) opened = undefined;
+			left = left.filter((each) => each !== box);
+			fixed = [
+				...fixed,
+				{
+					branchId: box.openedOn.branchId,
+					line: box.line,
+					reading,
+					measured,
+					title: box.namedRecipe?.title ?? null,
+					savedAt: thisMoment(),
+				},
+			];
+			return placeOfBox(box);
 		},
 	};
 }

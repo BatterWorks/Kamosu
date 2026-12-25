@@ -7,10 +7,15 @@
  * older copy; and what one Session filled is never shown to the next.
  */
 
-import { describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { createClient, httpTransport } from '#lib/api/client.js';
+import { Library } from './library.svelte';
 import { createWorker, emptyKeptReads } from './worker';
+import { heldBack } from '../../testing/held-back';
 import {
+	ASKED_HEADER,
 	KEPT_HEADER,
+	NOTES_CACHE,
 	markBehind,
 	readsEmptiedAt,
 	PHOTOGRAPHS_CACHE,
@@ -25,12 +30,12 @@ const ORIGIN = 'https://kamosu.test';
 const SHELL = 'kamosu-shell-test';
 
 /** A CacheStorage holding what it was given, keyed by URL as a browser's is. */
-function fakeCaches() {
+function fakeCaches(origin = ORIGIN) {
 	const stores = new Map<string, Map<string, Response>>();
 	const keyOf = (request: RequestInfo | URL) =>
 		new URL(
 			typeof request === 'string' ? request : request instanceof URL ? request.href : request.url,
-			ORIGIN,
+			origin,
 		).href;
 	const open = async (name: string) => {
 		if (!stores.has(name)) stores.set(name, new Map());
@@ -60,14 +65,14 @@ function fakeCaches() {
 type Answer = { status?: number; body: unknown } | { status: number; page: string } | 'unreachable';
 
 /** A server answering from a script, and remembering what it was asked. */
-function fakeServer(script: (path: string, input: unknown) => Answer) {
+function fakeServer(script: (path: string, input: unknown) => Answer | Promise<Answer>) {
 	const asked: string[] = [];
 	const fetch = async (input: RequestInfo | URL): Promise<Response> => {
 		const request = input as Request;
 		const path = new URL(request.url).pathname;
 		const body = request.method === 'POST' ? await request.clone().json() : undefined;
 		asked.push(path);
-		const answer = script(path, body);
+		const answer = await script(path, body);
 		if (answer === 'unreachable') throw new TypeError('Failed to fetch');
 		if ('page' in answer) {
 			return new Response(answer.page, {
@@ -87,9 +92,10 @@ function fakeServer(script: (path: string, input: unknown) => Answer) {
 type BuildLists = { built?: readonly string[]; precached?: readonly string[] };
 
 function world(
-	script: (path: string, input: unknown) => Answer,
+	script: (path: string, input: unknown) => Answer | Promise<Answer>,
 	shared = { ...fakeCaches(), clock: { at: 1000 } },
 	lists: BuildLists = {},
+	origin = ORIGIN,
 ) {
 	const { stores, caches, clock } = shared;
 	const server = fakeServer(script);
@@ -101,7 +107,7 @@ function world(
 		caches,
 		fetch: server.fetch,
 		now: () => clock.at++,
-		origin: ORIGIN,
+		origin,
 		shell: SHELL,
 		built: lists.built ?? [],
 		precached: lists.precached ?? [],
@@ -113,7 +119,7 @@ function world(
 					: gone.push(message.branch_id),
 	});
 	const call = async (operation: string, input: unknown = {}) => {
-		const request = new Request(`${ORIGIN}/api/op/${operation}`, {
+		const request = new Request(`${origin}/api/op/${operation}`, {
 			method: 'POST',
 			body: JSON.stringify(input),
 		});
@@ -121,7 +127,7 @@ function world(
 		return (await response!.json()) as { ok: boolean; result?: unknown };
 	};
 	/** A browser that stopped this worker and started a fresh one over the same caches. */
-	const restarted = () => world(script, shared, lists);
+	const restarted = () => world(script, shared, lists, origin);
 	const settle = async () => {
 		await Promise.all(background.splice(0));
 	};
@@ -496,6 +502,242 @@ describe('a write', () => {
 		await w.call('get_shopping_list');
 		expect(w.server.asked.length).toBe(before + 1); // the refresh behind, not a wait
 		await w.settle();
+	});
+});
+
+describe('an answer a write overtook (#962)', () => {
+	/**
+	 * A Kamosu holding one amount, whose reads each answer what it held when
+	 * asked, and land when told once `hold` is called.
+	 */
+	function overtaken(origin = ORIGIN) {
+		let amount = '200 g';
+		let holding = false;
+		const waiting: (() => void)[] = [];
+		const clock = { at: Date.UTC(2026, 11, 25) };
+		const w = world(
+			(path) => {
+				if (path.endsWith('set_reading')) {
+					amount = '250 g';
+					return ok({});
+				}
+				const answer = ok({ amount, recipes: [] });
+				if (!holding) return answer;
+				return new Promise<Answer>((resolve) => waiting.push(() => resolve(answer)));
+			},
+			{ ...fakeCaches(origin), clock },
+			{},
+			origin,
+		);
+		return {
+			...w,
+			clock,
+			hold: () => (holding = true),
+			/** Every read held back lands, and none is held from here on. */
+			land: () => {
+				holding = false;
+				for (const go of waiting.splice(0)) go();
+			},
+			asks: () => w.server.asked.filter((path) => !path.endsWith('set_reading')).length,
+		};
+	}
+
+	it('is kept, and the next ask goes to the server', async () => {
+		const w = overtaken();
+		w.hold();
+		const read = w.call('get_recipe', { branch_id: 'b_1' });
+		await vi.waitFor(() => expect(w.asks()).toBe(1));
+		await w.call('set_reading', { branch_id: 'b_1' });
+		w.land();
+		expect((await read).result).toMatchObject({ amount: '200 g' });
+
+		expect((await w.call('get_recipe', { branch_id: 'b_1' })).result).toMatchObject({
+			amount: '250 g',
+		});
+		// Level now, so the phone answers.
+		await w.call('get_recipe', { branch_id: 'b_1' });
+		expect(w.asks()).toBe(2);
+	});
+
+	it('is not taken for current when it was being refreshed behind', async () => {
+		const w = overtaken();
+		await w.call('get_recipe', { branch_id: 'b_1' });
+		w.later();
+		w.hold();
+		await w.call('get_recipe', { branch_id: 'b_1' });
+		await vi.waitFor(() => expect(w.asks()).toBe(2));
+		await w.call('set_reading', { branch_id: 'b_1' });
+		w.land();
+		await w.settle();
+		expect((await w.call('get_recipe', { branch_id: 'b_1' })).result).toMatchObject({
+			amount: '250 g',
+		});
+	});
+
+	it('never replaces a later answer, which is what no network leaves', async () => {
+		let amount = '200 g';
+		let reachable = true;
+		const waiting: (() => void)[] = [];
+		const w = world((path) => {
+			if (!reachable) return 'unreachable';
+			if (path.endsWith('set_reading')) {
+				amount = '250 g';
+				return ok({});
+			}
+			const answer = ok({ amount });
+			return new Promise<Answer>((resolve) => waiting.push(() => resolve(answer)));
+		});
+		const first = w.call('get_recipe', { branch_id: 'b_1' });
+		await vi.waitFor(() => expect(waiting).toHaveLength(1));
+		await w.call('set_reading', { branch_id: 'b_1' });
+		const second = w.call('get_recipe', { branch_id: 'b_1' });
+		await vi.waitFor(() => expect(waiting).toHaveLength(2));
+		waiting[1]!();
+		await second;
+		waiting[0]!();
+		await first;
+		reachable = false;
+		expect((await w.call('get_recipe', { branch_id: 'b_1' })).result).toMatchObject({
+			amount: '250 g',
+		});
+	});
+
+	it('is refreshed behind at once where the write only ages it, as opening a recipe does', async () => {
+		const shelves = heldBack<Answer>();
+		let asks = 0;
+		const w = world((path) => {
+			if (path.endsWith('note_recipe_opened')) return ok({});
+			asks += 1;
+			return asks === 1 ? shelves.answer : ok({ opened: ['b_1'] });
+		});
+		const read = w.call('home_shelves');
+		await vi.waitFor(() => expect(asks).toBe(1));
+		await w.call('note_recipe_opened', { branch_id: 'b_1' });
+		shelves.release(ok({ opened: [] }));
+		await read;
+		await w.call('home_shelves');
+		await w.settle();
+		expect((await w.call('home_shelves')).result).toEqual({ opened: ['b_1'] });
+		await w.settle();
+		expect(asks).toBe(2);
+	});
+
+	it('is not taken for current by a worker just started, still reading when the last write was', async () => {
+		const shared = { ...fakeCaches(), clock: { at: 1000 } };
+		const { open } = shared.caches;
+		const note = heldBack<void>();
+		const beingRead = heldBack<void>();
+		let slow = false;
+		shared.caches.open = async (name) => {
+			const store = await open(name);
+			if (name !== NOTES_CACHE) return store;
+			const { match } = store;
+			store.match = async (request) => {
+				const noted = await match(request);
+				if (slow) {
+					beingRead.release();
+					await note.answer;
+				}
+				return noted;
+			};
+			return store;
+		};
+		let amount = '200 g';
+		const w = world((path) => {
+			if (!path.endsWith('set_reading')) return ok({ amount });
+			amount = '250 g';
+			return ok({});
+		}, shared);
+		await w.call('get_recipe', { branch_id: 'b_1' });
+
+		const started = w.restarted();
+		slow = true;
+		const read = started.call('get_recipe', { branch_id: 'b_1' });
+		await beingRead.answer;
+		await started.call('set_reading', { branch_id: 'b_1' });
+		note.release();
+		expect((await read).result).toEqual({ amount: '250 g' });
+	});
+
+	it('does not have every answer asked again for a clock put back', async () => {
+		const w = overtaken();
+		await w.call('set_reading', { branch_id: 'b_1' });
+		await w.call('note_recipe_opened', { branch_id: 'b_1' });
+		w.clock.at -= 3_600_000;
+		const before = w.asks();
+		await w.call('home_shelves');
+		await w.settle();
+		w.clock.at += 5;
+		await w.call('home_shelves');
+		await w.settle();
+		w.clock.at += 5;
+		await w.call('home_shelves');
+		await w.settle();
+		expect(w.asks() - before).toBeLessThanOrEqual(2);
+	});
+
+	it('still answers with no network, saying when it was asked', async () => {
+		let reachable = true;
+		const w = world(() => (reachable ? ok({ v: 1 }) : 'unreachable'));
+		await w.call('get_recipe', { branch_id: 'b_1' });
+		await w.call('set_reading', { branch_id: 'b_1' });
+		reachable = false;
+		const response = await w.worker.handle(
+			new Request(`${ORIGIN}/api/op/get_recipe`, {
+				method: 'POST',
+				body: JSON.stringify({ branch_id: 'b_1' }),
+			}),
+			() => undefined,
+		);
+		const [asked, kept] = [ASKED_HEADER, KEPT_HEADER].map((h) => Number(response!.headers.get(h)));
+		expect(asked).toBeGreaterThan(0);
+		expect(asked).toBeLessThan(kept!);
+	});
+
+	it('that took longer than ten seconds is young all the same, so it is not chased', async () => {
+		let asks = 0;
+		const shared = { ...fakeCaches(), clock: { at: Date.UTC(2026, 11, 25) } };
+		const w = world(() => {
+			// A different answer each time, as Home's shuffled shelf gives.
+			shared.clock.at += 15_000;
+			return ok({ shuffled: (asks += 1) });
+		}, shared);
+		await w.call('home_shelves');
+		await w.call('home_shelves');
+		await w.settle();
+		expect(asks).toBe(1);
+		expect(w.announced).toEqual([]);
+	});
+
+	describe('while the library looks for new recipes', () => {
+		beforeEach(() => {
+			localStorage.clear();
+			localStorage.setItem('kamosu.signed-in-as', 'p_1');
+		});
+		afterEach(() => vi.unstubAllGlobals());
+
+		it('does not make it say Kamosu is unreachable', async () => {
+			const w = overtaken(location.origin);
+			vi.stubGlobal('caches', w.caches);
+			const client = createClient(
+				httpTransport({
+					fetch: async (path, init) => {
+						const request = new Request(new URL(String(path), location.origin), init);
+						return (await w.worker.handle(request, () => undefined))!;
+					},
+				}),
+			);
+			const library = new Library(client);
+			// The shelf is on the phone already, so the library marks it behind.
+			await library.bringUpToDate();
+			const before = w.asks();
+			w.hold();
+			const checked = library.bringUpToDate();
+			await vi.waitFor(() => expect(w.asks()).toBe(before + 1));
+			await w.call('set_reading', { branch_id: 'b_1' });
+			w.land();
+			expect(await checked).toBe('done');
+		});
 	});
 });
 

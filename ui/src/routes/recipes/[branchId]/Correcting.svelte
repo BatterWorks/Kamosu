@@ -59,7 +59,6 @@
 	import type { OpenCorrector, Slot } from './corrections.svelte';
 
 	interface Props {
-		branchId: string;
 		/** The line it is open on, and what is typed in it (`corrections.svelte.ts`). */
 		box: OpenCorrector;
 		/** The Reading as it stands, or null where Kamosu recorded none. */
@@ -74,7 +73,7 @@
 		onCancel: () => void;
 	}
 
-	let { branchId, box, reading, onDone, onCancel }: Props = $props();
+	let { box, reading, onDone, onCancel }: Props = $props();
 
 	const kamosu = useKamosu();
 
@@ -103,9 +102,8 @@
 	}) {
 		// The box on the page may be another by the time this answers.
 		const sent = box;
-		const { versionId, index } = sent.openedOn;
-		sent.saving = true;
-		sent.failed = undefined;
+		const { branchId, versionId, index } = sent.openedOn;
+		sent.send();
 		try {
 			const answered = await kamosu.setReading({
 				branch_id: branchId,
@@ -148,6 +146,7 @@
 				<span class="block text-label text-ink-2 uppercase">{m.reading_amount()}</span>
 				<input
 					bind:value={box.amount}
+					readonly={box.saving}
 					inputmode="decimal"
 					class="mt-1 w-full rounded-sm border border-rule bg-ground p-2 text-body"
 				/>
@@ -156,6 +155,7 @@
 				<span class="block text-label text-ink-2 uppercase">{m.reading_unit()}</span>
 				<input
 					bind:value={box.unit}
+					readonly={box.saving}
 					class="mt-1 w-full rounded-sm border border-rule bg-ground p-2 text-body"
 				/>
 			</label>
@@ -196,6 +196,7 @@
 					<span class="block text-label text-ink-2 uppercase">{m.reading_target()}</span>
 					<input
 						bind:value={box.target}
+						readonly={box.saving}
 						class="mt-1 w-full rounded-sm border border-rule bg-ground p-2 text-body"
 					/>
 				</label>

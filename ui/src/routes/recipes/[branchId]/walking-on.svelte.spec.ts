@@ -1411,6 +1411,8 @@ describe('the edit screen while its own save is on its way (#959)', () => {
 });
 
 describe('a line being corrected when the recipe is read again (#960)', () => {
+	type Slot = GetRecipeOutput['versions'][number]['readings'][number];
+
 	/** The first recipe as it reads at a Version, each line with what Kamosu read of it. */
 	const at = (
 		version_id: string,
@@ -1456,6 +1458,9 @@ describe('a line being corrected when the recipe is read again (#960)', () => {
 			},
 			/** The recipe is saved elsewhere, and nothing says so yet. */
 			savedElsewhere: (version_id: string, changed: string[]) => (now = at(version_id, changed)),
+			/** Kamosu has the correction, so what it is asked for next holds it. */
+			holds: (version_id: string, lines: string[], readings: Slot[]) =>
+				(now = at(version_id, lines, readings)),
 		};
 	}
 
@@ -1620,6 +1625,7 @@ describe('a line being corrected when the recipe is read again (#960)', () => {
 		// Still on its way, so not to be sent again.
 		expect(await press(m.reading_save())).toBe(false);
 
+		page.holds('v_2', ['1 l dashi', '200 g miso'], [null, answered(1).reading]);
 		saved.release(answered(1));
 		await vi.waitFor(() => expect(amountBox()).toBeNull());
 		expect(rows()[0]).not.toHaveTextContent('250 g miso');
@@ -1638,20 +1644,40 @@ describe('a line being corrected when the recipe is read again (#960)', () => {
 		expect(amountBox()).toHaveValue('250');
 	});
 
-	it('moves a correction already saved with its line, and drops it where that changed', async () => {
-		const page = await reading(['200 g miso', '1 leek'], { set_reading: answered(0) });
+	it('moves a correction with its line where the read was asked for before it was saved', async () => {
+		const read = heldBack<void>();
+		let changed = false;
+		const page = await onTheFirst({
+			get_recipe: async () => {
+				if (!changed) return at('v_1', ['200 g miso', '1 leek']);
+				await read.answer;
+				return at('v_2', ['1 l dashi', '200 g miso', '1 leek']);
+			},
+			set_reading: answered(0),
+		});
+		changed = true;
+		const before = readsOf(page);
+		refreshed.set('get_recipe', (refreshed.get('get_recipe') ?? 0) + 1);
+		await vi.waitFor(() => expect(readsOf(page)).toBeGreaterThan(before));
 		await correct(0);
 		await press(m.reading_save());
 		await vi.waitFor(() => expect(rows()[0]).toHaveTextContent('250 g miso'));
 
-		await page.becomes('v_2', ['1 l dashi', '200 g miso', '1 leek']);
+		read.release();
+		await screen.findByRole('button', { name: '1 l dashi' });
 		expect(rows()[0]).not.toHaveTextContent('250 g miso');
 		expect(rows()[1]).toHaveTextContent('250 g miso');
 		expect(rows()[2]).not.toHaveTextContent('250 g miso');
+	});
 
+	it('drops a correction where its line changed, though that reads as before once more', async () => {
+		const page = await reading(['200 g miso', '1 leek'], { set_reading: answered(0) });
+		await correct(0);
+		await press(m.reading_save());
+		await vi.waitFor(() => expect(rows()[0]).toHaveTextContent('250 g miso'));
 		await page.becomes('v_3', ['1 l dashi', '300 g miso', '1 leek']);
 		for (const row of rows()) expect(row).not.toHaveTextContent('250 g miso');
-		// Not even once the line reads as it did: what Kamosu now holds is what was read.
+		// What Kamosu now holds is what was read.
 		await page.becomes('v_2', ['1 l dashi', '200 g miso', '1 leek']);
 		for (const row of rows()) expect(row).not.toHaveTextContent('250 g miso');
 	});
