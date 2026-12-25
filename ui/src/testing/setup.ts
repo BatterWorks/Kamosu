@@ -23,7 +23,7 @@ import { signingIn } from '#lib/shell/signing-in.svelte.js';
 import { forgetSlash } from '#lib/shell/slash.js';
 import { forgetDragHere } from '#lib/drop.svelte.js';
 import { forgetPaste } from '#lib/pasted.svelte.js';
-import { forgetMoments } from '../routes/recipes/[branchId]/corrections.svelte';
+import { forgetMoments } from '../routes/recipes/[branchId]/moments';
 import { tooManyMainButtons } from './main-buttons';
 
 /**

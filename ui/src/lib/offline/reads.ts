@@ -29,6 +29,7 @@ export const KEPT_HEADER = 'x-kamosu-kept';
  * The header beside it: when the answer was asked of Kamosu, in milliseconds. A
  * write that landed between the two may not be in it, however lately it was
  * kept (#962). Never moved onto `KEPT_HEADER`, which says how young a copy is.
+ * Kamosu's own answer carries it alone, on its way through the worker (#981).
  */
 export const ASKED_HEADER = 'x-kamosu-asked';
 /**

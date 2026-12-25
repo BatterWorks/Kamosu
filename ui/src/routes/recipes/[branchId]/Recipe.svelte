@@ -248,7 +248,16 @@
 	import { unfolding } from './unfolding.svelte';
 	import { openLines } from './open-lines.svelte';
 	import { keysOf } from './known-line';
-	import { corrections, thisMoment, type OpenCorrector, type Slot } from './corrections.svelte';
+	import { corrections, type OpenCorrector, type Slot } from './corrections.svelte';
+	import {
+		askedSince,
+		handedByKamosu,
+		handedByThePhone,
+		LONG_AGO,
+		thisMoment,
+		type Asked,
+		type Moment,
+	} from './moments';
 	import { marking } from './marking.svelte';
 	import { myPictures } from './my-pictures.svelte';
 	import { languageFamily } from './language-family';
@@ -290,25 +299,30 @@
 	 */
 	let readFor = $state<string | undefined>(undefined);
 	/**
-	 * How `recipe` was read: when it was asked of Kamosu, which decides what
+	 * How `recipe` was read: how it was asked of Kamosu, which decides what
 	 * corrected here it lacks (#962), and the amount it was asked at, undefined
 	 * where none was named.
 	 */
-	let readAs = $state.raw<{ askedAt: number; at: Wanted | undefined }>({
-		askedAt: 0,
+	let readAs = $state.raw<{ asked: Asked; at: Wanted | undefined }>({
+		asked: { askedAt: LONG_AGO },
 		at: undefined,
 	});
-	/** When an answer was asked of Kamosu: as the page asked, or before, for a copy the phone kept. */
-	const whenAsked = (answer: object, moment: number) => askedByThePhone(answer) ?? moment;
+	/** How an answer that just landed was asked of Kamosu: by the page then, or by the phone before. */
+	const howAsked = (answer: object, moment: Moment): Asked => {
+		const byItsClock = askedByThePhone(answer);
+		return answeredByThePhone(answer)
+			? handedByThePhone(byItsClock ?? 0)
+			: handedByKamosu(moment, byItsClock);
+	};
 	/** Whether what is on screen is the recipe `branchId` names, not the last one. */
 	const readHere = $derived(recipe !== undefined && readFor === branchId);
 	/** The recipe whose words are on screen, which is the last one's until the next answers. */
 	const shownId = $derived(recipe?.branch_id ?? branchId);
 	let divergence = $state<DivergenceOutput | undefined>(undefined);
-	/** When `divergence` was asked of Kamosu, as `readAs` says it of the recipe. */
-	let comparedAt = $state.raw(0);
+	/** How `divergence` was asked of Kamosu, as `readAs` says it of the recipe. */
+	let comparedAs = $state.raw<Asked>({ askedAt: LONG_AGO });
 	/** When the comparison a save reads just before it was asked for. */
-	let comparingAt = 0;
+	let comparingAt = LONG_AGO;
 	/**
 	 * The Thread of the recipe on screen, or undefined while it has not been
 	 * read: the recipe is shown without it (#936). Any Branch of a Lineage
@@ -358,7 +372,7 @@
 		lay: (newer) => {
 			// What is open goes with its line (#960, #972).
 			divergence = newer;
-			comparedAt = whenAsked(newer, comparingAt);
+			comparedAs = howAsked(newer, comparingAt);
 			// The rest of the page still holds the Version before.
 			reread += 1;
 		},
@@ -799,9 +813,9 @@
 	}
 
 	/** Show the recipe as it was read at an amount, asked for at this moment. */
-	function putAt(read: GetRecipeOutput, wanted: Wanted, moment: number) {
+	function putAt(read: GetRecipeOutput, wanted: Wanted, moment: Moment) {
 		recipe = read;
-		readAs = { askedAt: whenAsked(read, moment), at: wanted };
+		readAs = { asked: howAsked(read, moment), at: wanted };
 		named = wanted;
 	}
 
@@ -813,7 +827,7 @@
 	 */
 	function workOutCorrected(read: GetRecipeOutput) {
 		if (named === undefined || answeredByThePhone(read)) return;
-		if (fixes.correctedSince(readAs.askedAt)) void readAt(named);
+		if (fixes.lacksCorrection(readAs.asked)) void readAt(named);
 	}
 
 	/** Counts the chosen amounts the page was put at, so its own reads step back. */
@@ -902,7 +916,7 @@
 				const at = namedThen ?? untrack(() => openAt);
 				/** Read as written in place of `at`, with no network. */
 				let fellBack = false;
-				const moment = thisMoment();
+				let moment = thisMoment();
 				const read = await kamosu
 					.getRecipe(
 						at === undefined ? { branch_id: branchId } : { branch_id: branchId, wanted_yield: at },
@@ -915,6 +929,7 @@
 						// as it does when the Shopping List's amount cannot be read.
 						if (at !== undefined && error instanceof OperationError && !error.reached) {
 							fellBack = true;
+							moment = thisMoment();
 							return kamosu.getRecipe({ branch_id: branchId });
 						}
 						throw error;
@@ -927,7 +942,7 @@
 					return;
 				}
 				recipe = read;
-				readAs = { askedAt: whenAsked(read, moment), at: fellBack ? undefined : at };
+				readAs = { asked: howAsked(read, moment), at: fellBack ? undefined : at };
 				readFor = asked;
 				failedFor = undefined;
 				if (thread?.lineage_id !== read.lineage_id) thread = undefined;
@@ -1008,7 +1023,7 @@
 				if (!current) return;
 				divergence = compared;
 				if (compared) {
-					comparedAt = whenAsked(compared, momentCompared);
+					comparedAs = howAsked(compared, momentCompared);
 					divergent.side = 'theirs';
 				}
 			} catch (error) {
@@ -1162,9 +1177,11 @@
 
 	// ---- correcting a Reading --------------------------------------------
 
+	/** How the lines on screen were asked of Kamosu: the comparison's, or the recipe's. */
+	const shownAsked = $derived(here ? comparedAs : readAs.asked);
 	const fixes = corrections({
 		branchId: () => shownId,
-		askedAt: () => (here ? comparedAt : readAs.askedAt),
+		asked: () => shownAsked,
 		// A comparison takes no named amount: both sides follow a cooking.
 		atCookingAmount: () => here !== undefined || readAs.at === undefined,
 		// The comparison is read after the recipe, and its lines are the ones on
@@ -1220,7 +1237,7 @@
 		// elsewhere, and nothing here can tell: that is asked again (#962).
 		const wasComponent = components.some(({ path }) => path.length === 1 && path[0] === index);
 		const isNowComponent = (reading?.lineage_id ?? null) !== null;
-		const readSinceSent = (here ? comparedAt : readAs.askedAt) > box.sentAt;
+		const readSinceSent = askedSince(shownAsked, box.sentAt);
 		if (wasComponent || isNowComponent || (named === undefined && readSinceSent)) {
 			reread += 1;
 		} else if (named !== undefined) {

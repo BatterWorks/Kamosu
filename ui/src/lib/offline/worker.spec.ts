@@ -694,6 +694,27 @@ describe('an answer a write overtook (#962)', () => {
 		expect(asked).toBeLessThan(kept!);
 	});
 
+	it('says of Kamosu’s own answer when it was asked, as of the copy kept from it (#981)', async () => {
+		let reachable = true;
+		const w = world(() => (reachable ? ok({ v: 1 }) : 'unreachable'));
+		const ask = async () =>
+			(await w.worker.handle(
+				new Request(`${ORIGIN}/api/op/get_recipe`, {
+					method: 'POST',
+					body: JSON.stringify({ branch_id: 'b_1' }),
+				}),
+				() => undefined,
+			))!;
+		const own = await ask();
+		reachable = false;
+		const copy = await ask();
+		expect(own.headers.has(KEPT_HEADER)).toBe(false);
+		expect(copy.headers.has(KEPT_HEADER)).toBe(true);
+		expect(own.headers.get(ASKED_HEADER)).toMatch(/^[1-9]\d+$/);
+		expect(copy.headers.get(ASKED_HEADER)).toBe(own.headers.get(ASKED_HEADER));
+		expect(await own.json()).toEqual({ ok: true, result: { v: 1 } });
+	});
+
 	it('that took longer than ten seconds is young all the same, so it is not chased', async () => {
 		let asks = 0;
 		const shared = { ...fakeCaches(), clock: { at: Date.UTC(2026, 11, 25) } };
