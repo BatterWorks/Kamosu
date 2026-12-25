@@ -198,7 +198,7 @@
 	import ComponentPicker from './ComponentPicker.svelte';
 	import Writing from './Writing.svelte';
 	import { aSheetIsOpen } from '#lib/SheetFrame.svelte';
-	import { stillOnThePage } from './still-here';
+	import { stillOnThePage } from '#lib/still-here.js';
 	import type { HeldDraft, OpenedOn } from './held-draft';
 	import {
 		refusedElsewhere,

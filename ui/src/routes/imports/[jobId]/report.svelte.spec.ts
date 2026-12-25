@@ -1523,3 +1523,139 @@ describe('a Replay of an example', () => {
 		expect(screen.queryByText('The card gives no yield.')).toBeNull();
 	});
 });
+
+describe('an act on the Import Report answered once the cook has gone on (#995)', () => {
+	const REFUSED = { refuse: 'internal', message: 'The disk is full.' } as const;
+	const reason = 'The scan holds a wine label.';
+
+	const ACTS = {
+		'relating pairs': {
+			operation: 'set_related_recipe',
+			answers: { get_job: job() } satisfies Answers,
+			press: async () => {
+				await fireEvent.click((await screen.findAllByRole('checkbox'))[0]!);
+				await fireEvent.click(screen.getByRole('button', { name: 'Relate 1 pair' }));
+			},
+			said: 'The related recipes in your import were not all changed',
+			yes: { related_recipes: [] },
+			opens: undefined,
+		},
+		'choosing a household': {
+			operation: 'import_from_another_app',
+			answers: {
+				get_job: job({
+					operation: 'import_from_another_app',
+					progress: { done: 0, total: null, message: null },
+					result: {
+						which_household: {
+							households: [{ name: 'Family', recipes: 3, cooks: ['Sam Cook'] }],
+							sentence: 'which one',
+							upload_id: 'u_kept',
+						},
+					},
+				}),
+			} satisfies Answers,
+			press: async () =>
+				fireEvent.click(await screen.findByRole('button', { name: 'Bring in its 3 recipes' })),
+			said: 'The recipes of the household you chose were not brought in',
+			yes: { job_id: 'j_2' },
+			opens: '/imports/j_2',
+		},
+		'sending again': {
+			operation: 'read_job_again',
+			answers: {
+				get_job: job({
+					operation: 'read_by_agent',
+					status: 'failed',
+					error: reason,
+					errorCode: -32602,
+					result: report({
+						source_kind: 'pdf',
+						arrived: [],
+						left_out: [],
+						related_candidates: [],
+						unreadable: [{ foreign_id: null, reason }],
+						agent_jobs: [
+							{ job_id: 'j_1', branch_id: null, status: 'failed', could_not_be_read: true },
+						],
+					}),
+				}),
+				runner_status: { has_runner: true, last_asked_at: '2026-10-15T10:00:00.000Z' },
+			} satisfies Answers,
+			press: async () =>
+				fireEvent.click(await screen.findByRole('button', { name: m.report_again_pdf() })),
+			said: 'What you sent to the AI agent was not sent again',
+			yes: { job_id: 'j_2', source_kind: 'pdf' },
+			opens: '/imports/j_2',
+		},
+	};
+	const names = Object.keys(ACTS) as (keyof typeof ACTS)[];
+	const moving = names.filter((name) => ACTS[name].opens);
+
+	async function pressed(name: keyof typeof ACTS) {
+		const act = ACTS[name];
+		const held = heldBack<never>();
+		const kamosu = open({ ...act.answers, [act.operation]: () => held.answer });
+		await act.press();
+		await vi.waitFor(() =>
+			expect(kamosu.calls.some((call) => call.operation === act.operation)).toBe(true),
+		);
+		return {
+			refuse: () => held.release(REFUSED as never),
+			accept: async () => {
+				held.release(act.yes as never);
+				await new Promise((wake) => setTimeout(wake, 20));
+			},
+		};
+	}
+	const saysIt = async (name: keyof typeof ACTS) => {
+		const said = await saidThere(ACTS[name].said);
+		expect(said).toHaveTextContent('The disk is full.');
+		expect(screen.getAllByRole('alert')).toHaveLength(1);
+		expect(within(said).queryByRole('button', { name: 'Open the recipe' })).toBeNull();
+	};
+
+	it.each(names)('says %s refused on the next page', async (name) => {
+		const { refuse } = await pressed(name);
+		goesOn();
+		refuse();
+		await saysIt(name);
+	});
+
+	it.each(names)('says %s refused while the next page is still being fetched', async (name) => {
+		const { refuse } = await pressed(name);
+		setOff('/imports/j_1', '/recipes');
+		refuse();
+		await vi.waitFor(() => expect(screen.getByText(/The disk is full/)).toBeInTheDocument());
+		goesOn();
+		await saysIt(name);
+	});
+
+	it.each(names)('says %s refused in place to a cook who stayed, and on no card', async (name) => {
+		const { refuse } = await pressed(name);
+		refuse();
+		expect(await screen.findByText(/The disk is full/)).toBeInTheDocument();
+		goesOn();
+		expect(screen.queryByRole('alert')).toBeNull();
+	});
+
+	it.each(moving)('moves nobody who has left once %s is done', async (name) => {
+		const { accept } = await pressed(name);
+		goesOn();
+		await accept();
+		expect(went).not.toHaveBeenCalled();
+	});
+
+	it.each(moving)('moves nobody on their way to another page once %s is done', async (name) => {
+		const { accept } = await pressed(name);
+		setOff('/imports/j_1', '/recipes');
+		await accept();
+		expect(went).not.toHaveBeenCalled();
+	});
+
+	it.each(moving)('still opens the new Report on the page once %s is done', async (name) => {
+		const { accept } = await pressed(name);
+		await accept();
+		expect(went).toHaveBeenCalledWith(ACTS[name].opens);
+	});
+});

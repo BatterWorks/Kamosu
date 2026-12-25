@@ -66,6 +66,7 @@
 	import { useRoom } from '#lib/room.svelte.js';
 	import { useCorrected } from '../corrected.svelte';
 	import { OperationError } from '#lib/api/client.js';
+	import { refusedElsewhere } from '#lib/unsaid.svelte.js';
 	import Screen from '#lib/shell/Screen.svelte';
 	import Section from '#lib/shell/Section.svelte';
 	import { languageName } from '#lib/language.js';
@@ -115,6 +116,12 @@
 	let drafts = $state<string[]>([]);
 	let another = $state('');
 
+	/** What is refused once the cook is on another page, or another Food's, is said there (#995). */
+	const elsewhere = refusedElsewhere(() => ({
+		title: food?.name ?? m.food_unnamed(),
+		place: foodId,
+	}));
+
 	/** The Cup Weight box. Seeded from the Food each time one is loaded. */
 	let grams = $state('');
 
@@ -148,13 +155,14 @@
 	 * Every act on this page answers with the whole Food, so what is drawn after
 	 * one is the Core's own answer rather than anything patched together here.
 	 */
-	async function act(run: () => Promise<Food>) {
+	async function act(run: () => Promise<Food>, what: (of: { title: string }) => string) {
 		const acted = foodId;
 		// Another Food may be opened in place of this one before the answer
 		// arrives (#199). The answer is still told to the list, whose row it is,
 		// and no longer drawn here, where it would be the last Food under this
 		// one's address.
 		const still = () => foodId === acted;
+		const sayElsewhere = elsewhere();
 		working = true;
 		said = undefined;
 		try {
@@ -166,7 +174,7 @@
 			editing = null;
 		} catch (error) {
 			if (!(error instanceof OperationError)) throw error;
-			if (still()) said = error.message;
+			if (!sayElsewhere(what, error.message)) said = error.message;
 		} finally {
 			working = false;
 		}
@@ -181,7 +189,10 @@
 	const namedElsewhere = $derived(food?.names.some((named) => named.language !== editing) ?? false);
 
 	const saveNames = (language: NameLanguage) =>
-		act(() => kamosu.setFoodNames({ food_id: foodId, language, names: wanted }));
+		act(
+			() => kamosu.setFoodNames({ food_id: foodId, language, names: wanted }),
+			m.unsaid_food_names,
+		);
 
 	/**
 	 * An empty box clears the Cup Weight back to "offers millilitres instead of
@@ -191,7 +202,10 @@
 	function saveCupWeight() {
 		const typed = grams.trim();
 		if (typed === '') {
-			return act(() => kamosu.setFoodCupWeight({ food_id: foodId, cup_weight_grams: null }));
+			return act(
+				() => kamosu.setFoodCupWeight({ food_id: foodId, cup_weight_grams: null }),
+				m.unsaid_food_cup_weight,
+			);
 		}
 		// Comma or point: a French keyboard writes 125,5 and means what an
 		// English one writes as 125.5.
@@ -200,7 +214,10 @@
 			said = m.food_cup_weight_must_be_a_number();
 			return Promise.resolve();
 		}
-		return act(() => kamosu.setFoodCupWeight({ food_id: foodId, cup_weight_grams: value }));
+		return act(
+			() => kamosu.setFoodCupWeight({ food_id: foodId, cup_weight_grams: value }),
+			m.unsaid_food_cup_weight,
+		);
 	}
 
 	const nameCount = $derived(food?.names.length ?? 0);

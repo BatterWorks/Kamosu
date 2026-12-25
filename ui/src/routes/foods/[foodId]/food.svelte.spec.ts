@@ -13,11 +13,15 @@
  */
 
 import { describe, expect, it } from 'vitest';
-import { render, screen, fireEvent, waitFor } from '@testing-library/svelte';
+import { render, screen, fireEvent, waitFor, within } from '@testing-library/svelte';
 import userEvent from '@testing-library/user-event';
 import { standIn, type Answers } from '#lib/api/stand-in.js';
 import type { GetFoodOutput } from '#lib/api/catalogue.js';
 import { m } from '#lib/paraglide/messages.js';
+import Unsaid from '#lib/Unsaid.svelte';
+import { goesOn, saidThere } from '../../../testing/gone-on';
+import { heldBack } from '../../../testing/held-back';
+import { setOff } from '../../../testing/navigating.svelte';
 import FoodTestHarness from './FoodTestHarness.svelte';
 
 type Name = GetFoodOutput['names'][number];
@@ -508,5 +512,92 @@ describe('when another Food is opened in place of this one', () => {
 		await waitFor(() =>
 			expect(screen.getByRole('button', { name: m.food_cup_weight_save() })).toBeEnabled(),
 		);
+	});
+});
+
+describe('a change to a Food refused once the cook has gone on (#995)', () => {
+	const ACTS = {
+		'a name': {
+			operation: 'set_food_names',
+			press: async () => {
+				await fireEvent.click(await screen.findByRole('button', { name: 'Add a name in French' }));
+				await fireEvent.input(screen.getByPlaceholderText('Another name in French'), {
+					target: { value: 'sucre en poudre' },
+				});
+				await fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+			},
+			said: 'The names of caster sugar were not changed',
+		},
+		'a Cup Weight': {
+			operation: 'set_food_cup_weight',
+			press: async () => {
+				await fireEvent.input(await screen.findByLabelText('What a cup of it weighs'), {
+					target: { value: '200' },
+				});
+				await fireEvent.click(screen.getByRole('button', { name: m.food_cup_weight_save() }));
+			},
+			said: 'What a cup of caster sugar weighs was not changed',
+		},
+	} as const;
+	const names = Object.keys(ACTS) as (keyof typeof ACTS)[];
+
+	/** An act pressed on the caster sugar, and its refusal held back. */
+	async function pressed(name: keyof typeof ACTS) {
+		const act = ACTS[name];
+		const answer = heldBack<never>();
+		const kamosu = standIn({ get_food: CASTER, [act.operation]: () => answer.answer });
+		const drawn = render(FoodTestHarness, {
+			props: { client: kamosu.client, foodId: 'f_caster' },
+		});
+		await act.press();
+		await waitFor(() =>
+			expect(kamosu.calls.some((call) => call.operation === act.operation)).toBe(true),
+		);
+		return {
+			kamosu,
+			drawn,
+			refuse: () => answer.release({ refuse: 'internal', message: 'The disk is full.' } as never),
+		};
+	}
+	const saysIt = async (name: keyof typeof ACTS) => {
+		const said = await saidThere(ACTS[name].said);
+		expect(said).toHaveTextContent('The disk is full.');
+		expect(screen.getAllByRole('alert')).toHaveLength(1);
+		// A Food is no recipe.
+		expect(within(said).queryByRole('button', { name: 'Open the recipe' })).toBeNull();
+	};
+
+	it.each(names)('says %s on the next page', async (name) => {
+		const { refuse } = await pressed(name);
+		goesOn();
+		refuse();
+		await saysIt(name);
+	});
+
+	it.each(names)('says %s while the next page is still being fetched', async (name) => {
+		const { refuse } = await pressed(name);
+		setOff('/foods/f_caster', '/recipes');
+		refuse();
+		await screen.findByRole('alert');
+		goesOn();
+		await saysIt(name);
+	});
+
+	it.each(names)('says %s on the card once another Food is open', async (name) => {
+		const { kamosu, drawn, refuse } = await pressed(name);
+		kamosu.answer('get_food', EGGS);
+		await drawn.rerender({ foodId: 'f_eggs' });
+		await screen.findByRole('heading', { name: 'eggs' });
+		render(Unsaid, { props: { pathname: '/foods/f_eggs' } });
+		refuse();
+		await saysIt(name);
+	});
+
+	it.each(names)('says %s in place to a cook who stayed, and on no card', async (name) => {
+		const { refuse } = await pressed(name);
+		refuse();
+		expect(await screen.findByRole('alert')).toHaveTextContent('The disk is full.');
+		goesOn();
+		expect(screen.queryByRole('alert')).toBeNull();
 	});
 });

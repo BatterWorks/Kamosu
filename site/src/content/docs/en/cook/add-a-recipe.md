@@ -92,7 +92,9 @@ read.
 
 Everything you sent to the AI agent is listed in **Settings**, under
 **Sent to the AI agent**: each one, newest first, and how it ended. Tap the
-recipe's name under one that worked to open it.
+recipe's name under one that worked to open it. If you send one again and
+leave the page, and Kamosu could not do it, a card at the top of the page you
+are on says so.
 
 ![Sent to the AI agent on a phone: All, Didn't work and Still working, then each thing sent, such as a web link, with Made and the recipe's name](../pictures/add-a-recipe/sent.png)
 

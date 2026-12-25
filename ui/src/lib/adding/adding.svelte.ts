@@ -306,8 +306,14 @@ export class Adding {
 	 * A Demo refuses it, whatever it is, and says so in words that point at
 	 * the examples it replays instead (#406). A file is refused at its
 	 * upload, which a Demo refuses as it refuses the Operation.
+	 *
+	 * `mayMove` is asked as the answer comes: where the cook has gone on, it
+	 * takes them nowhere (#995).
 	 */
-	send = (handed: { text: string } | { link: string } | { files: File[] }) =>
+	send = (
+		handed: { text: string } | { link: string } | { files: File[] },
+		mayMove: () => boolean = () => true,
+	) =>
 		this.#run('send', async () => {
 			// What was handed over, and the words a Demo refuses it in.
 			const [handOver, refused] =
@@ -335,6 +341,7 @@ export class Adding {
 				return refused();
 			}
 			this.toSend = null;
+			if (!mayMove()) return undefined;
 			if (answer.job_id) {
 				await goto(`/imports/${answer.job_id}`);
 				return undefined;

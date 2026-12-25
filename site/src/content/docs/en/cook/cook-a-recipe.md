@@ -105,7 +105,9 @@ again.
 **Finish cooking** in place of **Next step**.
 
 To leave in the middle, tap the arrow beside the recipe's name at the top.
-Kamosu keeps your place, and **Start cooking** takes you back to it.
+Kamosu keeps your place, and **Start cooking** takes you back to it. If Kamosu
+could not keep something you did there, such as a note or **Finish cooking**, a
+card at the top of the page you went to says so.
 
 ## When you are done
 

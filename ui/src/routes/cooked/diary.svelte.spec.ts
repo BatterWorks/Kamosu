@@ -1231,3 +1231,83 @@ describe('a change to a cooking refused once the cook has gone on (#993)', () =>
 		expect(screen.queryByRole('alert')).toBeNull();
 	});
 });
+
+describe('a change to a cooking answered once another panel is open (#995)', () => {
+	const SECOND = entry({
+		id: 'at_2',
+		recipe: { branch_id: 'b_2', title: 'Katsu Curry', written_yield: null, yield_nouns: null },
+	});
+	const toggle = async (title: string) =>
+		fireEvent.click((await screen.findByText(title)).closest('button')!);
+	const press = async (name: string) => fireEvent.click(screen.getByRole('button', { name }));
+	const note = () => screen.getByLabelText<HTMLTextAreaElement>('Note');
+	const type = (value: string) => fireEvent.input(note(), { target: { value } });
+	const throwAway = async () => {
+		await press(m.cooked_delete());
+		await press(m.cooked_delete_yes());
+	};
+	const settled = () => new Promise((wake) => setTimeout(wake, 20));
+
+	/** The Miso Soup open, its note changed or itself deleted, and the answer held back. */
+	async function pressed(what: 'a save' | 'a delete') {
+		const edited = heldBack<never>();
+		const deleted = heldBack<never>();
+		renderScreen(Cooked, {
+			list_attempts: { attempts: [entry({ note: 'Too salty.' }), SECOND] },
+			edit_attempt: () => edited.answer,
+			delete_attempt: () => deleted.answer,
+		});
+		await toggle('Miso Soup');
+		if (what === 'a save') {
+			await type('Less miso.');
+			await press(m.cooked_save());
+		} else await throwAway();
+		return async () => {
+			edited.release({ ...attempt(), note: 'Less miso.', rating: 'again' } as never);
+			deleted.release({ deleted: true } as never);
+			await settled();
+		};
+	}
+
+	it.each(['a save', 'a delete'] as const)(
+		'leaves the other cooking open with its note, after %s',
+		async (what) => {
+			const answer = await pressed(what);
+			await toggle('Katsu Curry');
+			await type('More curry.');
+			await answer();
+			expect(note()).toHaveValue('More curry.');
+			// What was asked was done all the same.
+			if (what === 'a save') expect(screen.getByText('Less miso.')).toBeInTheDocument();
+			else expect(screen.queryByText('Miso Soup')).toBeNull();
+		},
+	);
+
+	it.each(['a save', 'a delete'] as const)('closes its own panel, after %s', async (what) => {
+		const answer = await pressed(what);
+		await answer();
+		expect(screen.queryByLabelText('Note')).toBeNull();
+	});
+
+	it('leaves the same cooking open where it was opened again, with what was typed since', async () => {
+		const answer = await pressed('a save');
+		await toggle('Miso Soup');
+		await toggle('Miso Soup');
+		await type('Too salty. More clams.');
+		await answer();
+		expect(note()).toHaveValue('Too salty. More clams.');
+	});
+
+	it('shows what was saved in the same cooking opened again, where nothing was typed since', async () => {
+		const answer = await pressed('a save');
+		await toggle('Miso Soup');
+		await toggle('Miso Soup');
+		expect(note()).toHaveValue('Too salty.');
+		await answer();
+		expect(note()).toHaveValue('Less miso.');
+		expect(screen.getByRole('button', { name: m.rating_again() })).toHaveAttribute(
+			'aria-pressed',
+			'true',
+		);
+	});
+});

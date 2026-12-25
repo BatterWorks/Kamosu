@@ -2246,5 +2246,13 @@
   "unsaid_plan_changed": "{title} n’a pas été changée dans votre planning",
   "unsaid_sent": "Votre planning n’a pas été envoyé à votre liste de courses",
   "unsaid_stopped_unnamed": "L’agent IA n’a pas été arrêté",
+  "unsaid_cooking_finished": "Votre plat {title} n’a pas été marqué comme terminé",
+  "unsaid_cooking_thrown_away": "Votre cuisson de {title} n’a pas été jetée",
+  "unsaid_cooking_amount": "La quantité de votre plat {title} n’a pas été changée",
+  "unsaid_food_names": "Les noms de {title} n’ont pas été changés",
+  "unsaid_food_cup_weight": "Le poids d’une tasse de {title} n’a pas été changé",
+  "unsaid_import_related": "Les recettes liées de votre import n’ont pas toutes été changées",
+  "unsaid_import_household": "Les recettes du foyer choisi n’ont pas été importées",
+  "unsaid_sent_again": "Ce que vous avez envoyé à l’agent IA n’a pas été renvoyé",
   "unsaid_copy_words": "Copier ce que j’ai écrit"
 }

@@ -1438,3 +1438,188 @@ describe('a change to the plan refused once the cook has gone on (#993)', () => 
 		await saysIt(MOVED);
 	});
 });
+
+describe('a change to the plan answered once another sheet is open (#995)', () => {
+	const OTHER = meal({
+		planned_meal_id: 'pm_0000000000000002',
+		position: 1,
+		branch_id: null,
+		words: 'Leftovers',
+		title: null,
+		written_yield: null,
+		planned_yield: null,
+		yield_nouns: null,
+	});
+	const FIRST = { ...OTHER, planned_meal_id: 'pm_0000000000000001', position: 0, words: 'Soup' };
+	const press = async (name: string | RegExp) =>
+		fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name }));
+	const close = async () => fireEvent.keyDown(await screen.findByRole('dialog'), { key: 'Escape' });
+	const change = async (index: number) =>
+		fireEvent.click((await screen.findAllByRole('button', { name: 'Change' }))[index]!);
+	const box = () => within(screen.getByRole('dialog')).getByRole('textbox');
+	const toNextWeek = async (act: string, does: RegExp) => {
+		await change(0);
+		await press(act);
+		await fireEvent.click(await screen.findByRole('radio', { name: /^Any day next week/ }));
+		await press(does);
+	};
+	const send = async () => {
+		await fireEvent.click(await screen.findByRole('button', { name: m.plan_send() }));
+		await fireEvent.click(await screen.findByRole('button', { name: /^This week/ }));
+		await press(/^Send/);
+	};
+	const answer = { planned_meal: asWritten(FIRST) };
+
+	const ACTS: Record<string, { operation: string; press: () => Promise<unknown>; yes: unknown }> = {
+		'a move': {
+			operation: 'move_planned_meal',
+			press: () => toNextWeek('Move', /^Move it to/),
+			yes: answer,
+		},
+		'planning it again': {
+			operation: 'plan_words',
+			press: () => toNextWeek('Plan again', /^Plan it again/),
+			yes: answer,
+		},
+		'taking it off': {
+			operation: 'remove_planned_meal',
+			press: async () => {
+				await change(0);
+				await press(m.plan_take_off());
+			},
+			yes: { planned_meal: null },
+		},
+		'other words': {
+			operation: 'set_planned_words',
+			press: async () => {
+				await change(0);
+				await fireEvent.input(box(), { target: { value: 'Broth' } });
+				await press(m.plan_done());
+			},
+			yes: { planned_meal: asWritten({ ...FIRST, words: 'Broth' }) },
+		},
+		'words on a day': {
+			operation: 'plan_words',
+			press: async () => {
+				await fireEvent.click(
+					await screen.findByRole('button', { name: 'Add to any day this week' }),
+				);
+				await fireEvent.input(box(), { target: { value: 'Eating out' } });
+				await press(/^Put it on/);
+			},
+			yes: answer,
+		},
+		'a send': {
+			operation: 'send_to_shopping_list',
+			press: send,
+			yes: {
+				outcome: 'sent',
+				sent: [],
+				already_sent: [],
+				skipped: [],
+				planned_meals: [],
+				shopping_list: { chosen: [], rows: [] },
+			},
+		},
+	};
+
+	/** An act pressed, and its yes held back. */
+	async function pressed(name: string) {
+		const act = ACTS[name]!;
+		const held = heldBack<never>();
+		const { kamosu } = renderScreen(Page, {
+			get_meal_plan: weekOf([FIRST, OTHER]),
+			[act.operation]: () => held.answer,
+		});
+		await act.press();
+		await waitFor(() =>
+			expect(kamosu.calls.some((call) => call.operation === act.operation)).toBe(true),
+		);
+		return async () => {
+			held.release(act.yes as never);
+			await new Promise((wake) => setTimeout(wake, 20));
+		};
+	}
+
+	it.each(Object.keys(ACTS))('leaves the sheet opened since open, after %s', async (name) => {
+		const yes = await pressed(name);
+		await close();
+		// Move and Plan again rise in the place of the meal's own sheet, which comes back.
+		if (screen.queryByRole('dialog')) await close();
+		await change(1);
+		await fireEvent.input(box(), { target: { value: 'Leftovers, twice' } });
+		await yes();
+		expect(box()).toHaveValue('Leftovers, twice');
+	});
+
+	it.each(Object.keys(ACTS))('closes its own sheet, after %s', async (name) => {
+		const yes = await pressed(name);
+		await yes();
+		expect(screen.queryByRole('dialog')).toBeNull();
+	});
+
+	it.each(['a move', 'planning it again'])(
+		'leaves the meal’s own sheet open where it was gone back to, after %s',
+		async (name) => {
+			const yes = await pressed(name);
+			await close();
+			await fireEvent.input(box(), { target: { value: 'Soup, twice' } });
+			await yes();
+			expect(box()).toHaveValue('Soup, twice');
+		},
+	);
+
+	it('keeps that sheet on a meal gone to next week, and opens none there by itself', async () => {
+		const held = heldBack<never>();
+		const gone = { ...FIRST, week: addDays(monday, 7), day: null };
+		let landed = false;
+		const { kamosu } = renderScreen(Page, {
+			get_meal_plan: ({ from }: GetMealPlanInput) => ({
+				planned_meals: from === monday ? (landed ? [OTHER] : [FIRST, OTHER]) : landed ? [gone] : [],
+			}),
+			move_planned_meal: () => held.answer,
+			set_planned_words: { planned_meal: asWritten({ ...gone, words: 'Soup, twice' }) },
+		});
+		await toNextWeek('Move', /^Move it to/);
+		await close();
+		await fireEvent.input(box(), { target: { value: 'Soup, twice' } });
+		landed = true;
+		held.release({ planned_meal: asWritten(gone) } as never);
+		await waitFor(() =>
+			expect(screen.getAllByRole('button', { name: 'Change', hidden: true })).toHaveLength(1),
+		);
+		expect(box()).toHaveValue('Soup, twice');
+		await press(m.plan_done());
+		await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+		expect(kamosu.calls.filter((call) => call.operation === 'set_planned_words')).toHaveLength(1);
+		await fireEvent.click(screen.getByRole('button', { name: 'The week after' }));
+		await screen.findByText('Soup');
+		expect(screen.queryByRole('dialog')).toBeNull();
+	});
+
+	it('leaves other words being written open', async () => {
+		const yes = await pressed('words on a day');
+		await close();
+		await fireEvent.click(screen.getByRole('button', { name: 'Add to any day this week' }));
+		await fireEvent.input(box(), { target: { value: 'Pancakes' } });
+		await yes();
+		expect(box()).toHaveValue('Pancakes');
+	});
+
+	it('leaves another send being chosen open', async () => {
+		const yes = await pressed('a send');
+		await close();
+		await fireEvent.click(screen.getByRole('button', { name: m.plan_send() }));
+		await yes();
+		expect(screen.getByRole('dialog')).toBeInTheDocument();
+	});
+
+	it('shows the words saved in the same sheet opened again, and does not send the old ones back', async () => {
+		const yes = await pressed('other words');
+		await close();
+		await change(0);
+		expect(box()).toHaveValue('Soup');
+		await yes();
+		expect(box()).toHaveValue('Broth');
+	});
+});

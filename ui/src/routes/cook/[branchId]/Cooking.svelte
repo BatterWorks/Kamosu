@@ -71,6 +71,7 @@
 	import { useRoom } from '#lib/room.svelte.js';
 	import { useKamosu } from '#lib/kamosu.js';
 	import { OperationError } from '#lib/api/client.js';
+	import { refusedElsewhere } from '#lib/unsaid.svelte.js';
 	import type { GetRecipeOutput, StartAttemptOutput } from '#lib/api/catalogue.js';
 	import { timer, clock, keepTimer, keptTimer } from './timer.svelte';
 	import { chime } from './chime';
@@ -1188,6 +1189,31 @@
 		stepFieldEl?.focus();
 	}
 
+	/** What is refused once the cook has left this screen is said on the next (#995). */
+	const elsewhere = refusedElsewhere(() => ({ branchId, title: content?.title }));
+	/** How many saves and amounts were asked for: one a later has replaced is not said. */
+	let saves = 0;
+	let amountsChosen = 0;
+
+	/** The lines a cook wrote that are neither in the recipe nor kept with the cooking. */
+	function unheldWords(
+		sent: ReturnType<typeof serialise> | null,
+		recipe: NonNullable<typeof content>,
+		cooking: typeof attempt,
+	): string | undefined {
+		if (!sent) return undefined;
+		const kept = cooking?.as_cooked?.content;
+		const known = new Set(
+			[recipe, kept].flatMap((held) =>
+				held ? [...held.ingredients, ...held.steps].map((line) => line.text.trim()) : [],
+			),
+		);
+		const theirs = [...sent.ingredients, ...sent.steps]
+			.map((line) => line.text.trim())
+			.filter((text) => !known.has(text));
+		return theirs.length > 0 ? theirs.join('\n') : undefined;
+	}
+
 	/**
 	 * Send the whole recipe as this cooking has it — or nothing at all, where
 	 * the cook has ended up back where they started. The Core decides for real
@@ -1196,6 +1222,9 @@
 	async function save() {
 		if (!attempt || !asCooked || !content || !unsaved) return;
 		const as_cooked = differs(content, asCooked) ? serialise(content, asCooked) : null;
+		const sayElsewhere = elsewhere();
+		const nth = (saves += 1);
+		const written = content;
 		try {
 			const answer = await kamosu.setAsCooked({ attempt_id: attempt.id, as_cooked });
 			// ONLY the As Cooked is taken from the answer. It carries a whole
@@ -1213,6 +1242,10 @@
 			// What they wrote stays on screen. Losing a cook's own words because
 			// a network blinked is the one failure this screen must not have.
 			writeFailed = true;
+			// Gone with the screen, they are on the card to copy (#995). Each save
+			// sends the whole recipe, so only the last holds what is still unsaved.
+			if (nth === saves)
+				sayElsewhere(m.unsaid_cooking, error.message, unheldWords(as_cooked, written, attempt));
 		}
 	}
 
@@ -1272,6 +1305,7 @@
 		// second press must not ask for an Attempt that is already going.
 		if (!attempt || throwingAway) return;
 		throwingAway = true;
+		const sayElsewhere = elsewhere();
 		try {
 			await kamosu.deleteAttempt({ attempt_id: attempt.id });
 			forgetDraft(attempt.id);
@@ -1289,7 +1323,7 @@
 			// and says the throwing away did not happen. It said "Could not start
 			// cooking" over everything (round 2 of #681's climb).
 			discarding = false;
-			moveFailed = true;
+			moveFailed = !sayElsewhere(m.unsaid_cooking_thrown_away, error.message);
 		} finally {
 			throwingAway = false;
 		}
@@ -1307,10 +1341,13 @@
 	let photoKept = $state(false);
 	let keptFor: ReturnType<typeof setTimeout> | undefined;
 
+	const photoFailedWords = () => (room.wide ? m.cook_photo_failed_device() : m.cook_photo_failed());
+
 	async function takePhoto(event: Event) {
 		const picture = pickedFile(event);
 		if (!attempt || !picture) return;
 		const id = attempt.id;
+		const sayElsewhere = elsewhere();
 		try {
 			const taken = await photographCooking(kamosu, keeping, id, picture);
 			if (attempt?.id === id) attempt = { ...attempt, photographs: taken.photographs };
@@ -1326,13 +1363,15 @@
 			}
 		} catch (error) {
 			if (!(error instanceof OperationError) && !(error instanceof DOMException)) throw error;
-			photoFailed = true;
+			const why = error instanceof OperationError ? error.message : photoFailedWords();
+			photoFailed = !sayElsewhere(m.unsaid_cooking_photo, why);
 		}
 	}
 
 	async function finish() {
 		if (!attempt) return;
 		writing = false;
+		const sayElsewhere = elsewhere();
 		await save();
 		try {
 			await kamosu.finishAttempt({ attempt_id: attempt.id });
@@ -1342,7 +1381,7 @@
 			finished = true;
 		} catch (error) {
 			if (!(error instanceof OperationError)) throw error;
-			moveFailed = true;
+			moveFailed = !sayElsewhere(m.unsaid_cooking_finished, error.message);
 		}
 	}
 
@@ -1404,6 +1443,8 @@
 	async function choose(chosen: Wanted) {
 		if (!attempt) return;
 		const before = attempt;
+		const sayElsewhere = elsewhere();
+		const nth = (amountsChosen += 1);
 		attempt = { ...attempt, cooking_yield: chosen };
 		try {
 			const answer = await kamosu.advanceAttempt({ attempt_id: before.id, cooking_yield: chosen });
@@ -1422,6 +1463,8 @@
 			if (!(error instanceof OperationError)) throw error;
 			if (attempt) attempt = { ...attempt, cooking_yield: before.cooking_yield };
 			howMuchFailed = true;
+			if (nth === amountsChosen)
+				howMuchFailed = !sayElsewhere(m.unsaid_cooking_amount, error.message);
 			return;
 		}
 		await readRecipe().catch(dropRefused);
@@ -2053,7 +2096,7 @@
 							{/if}
 							{#if photoFailed}
 								<p class="pb-2 text-step-reading text-cook-soft" role="alert">
-									{room.wide ? m.cook_photo_failed_device() : m.cook_photo_failed()}
+									{photoFailedWords()}
 								</p>
 							{:else if photoInDemo}
 								<p class="pb-2 text-step-reading text-cook-soft" role="status">

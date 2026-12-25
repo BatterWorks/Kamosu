@@ -2246,5 +2246,13 @@
   "unsaid_plan_changed": "{title} was not changed on your plan",
   "unsaid_sent": "Your plan was not sent to your shopping list",
   "unsaid_stopped_unnamed": "The AI agent was not stopped",
+  "unsaid_cooking_finished": "Your cooking of {title} was not marked as finished",
+  "unsaid_cooking_thrown_away": "Your cooking of {title} was not thrown away",
+  "unsaid_cooking_amount": "The amount for your cooking of {title} was not changed",
+  "unsaid_food_names": "The names of {title} were not changed",
+  "unsaid_food_cup_weight": "What a cup of {title} weighs was not changed",
+  "unsaid_import_related": "The related recipes in your import were not all changed",
+  "unsaid_import_household": "The recipes of the household you chose were not brought in",
+  "unsaid_sent_again": "What you sent to the AI agent was not sent again",
   "unsaid_copy_words": "Copy what I wrote"
 }

@@ -40,7 +40,7 @@
 	import { useKamosu } from '#lib/kamosu.js';
 	import { OperationError } from '#lib/api/client.js';
 	import { refusedElsewhere } from '#lib/unsaid.svelte.js';
-	import { stillOnThePage } from './still-here';
+	import { stillOnThePage } from '#lib/still-here.js';
 	import {
 		BRANCH_LANGUAGES,
 		WRITTEN_LANGUAGES,

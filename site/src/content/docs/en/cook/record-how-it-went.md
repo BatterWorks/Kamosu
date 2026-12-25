@@ -26,7 +26,9 @@ can change:
 
 Tap **Done**. The step shows your line beside the recipe's, so you can see
 the change took. It is kept with this cooking only: the recipe stays as it
-was until you choose to keep the change, below.
+was until you choose to keep the change, below. If you have left the
+cooking screen and Kamosu could not save the change, a card at the top of the
+page you are on says so: tap **Copy what I wrote** to keep the words.
 
 ## Open the diary
 

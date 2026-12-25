@@ -29,6 +29,8 @@
 	import { aClock } from '#lib/dates.js';
 	import { useKamosu } from '#lib/kamosu.js';
 	import { OperationError } from '#lib/api/client.js';
+	import { refusedElsewhere, type ActedOn } from '#lib/unsaid.svelte.js';
+	import { stillToMove } from '#lib/still-here.js';
 	import Refusal from '#lib/Refusal.svelte';
 	import AgentTag from '#lib/agent/AgentTag.svelte';
 	import { EVERY_MS } from '#lib/agent/agent.js';
@@ -113,39 +115,58 @@
 	/** The row whose recipe is being pasted instead, under it. */
 	let pasting = $state<string | undefined>(undefined);
 
-	async function act(row: Sent, ask: () => Promise<string | undefined>) {
+	/** What was sent need not have made a recipe, so what is said elsewhere may name none (#995). */
+	const elsewhere = refusedElsewhere(() => ({ title: '' }));
+	const mayMove = stillToMove();
+
+	/** `ask` answers where to go, or a refusal it was told rather than thrown. */
+	async function act(
+		row: Sent,
+		what: (of: { title: string }) => string,
+		ask: () => Promise<{ at?: string; refused?: string }>,
+		on?: ActedOn,
+	) {
+		const sayElsewhere = elsewhere(on);
+		const refuse = (words: string) => {
+			if (!sayElsewhere(what, words)) said = { jobId: row.job_id, words };
+		};
 		acting = row.job_id;
 		said = undefined;
 		try {
-			const at = await ask();
-			if (at) await goto(at);
+			const { at, refused } = await ask();
+			if (refused) refuse(refused);
+			else if (at && mayMove()) await goto(at);
 		} catch (error) {
 			if (!(error instanceof OperationError)) throw error;
-			said = { jobId: row.job_id, words: error.message };
+			refuse(error.message);
 		} finally {
 			acting = undefined;
 		}
 	}
 
 	const readRecipeAgain = (row: Sent) =>
-		act(row, async () => {
-			const asked = await kamosu.readRecipeAgain({ branch_id: row.recipe?.branch_id ?? '' });
-			return `/imports/${asked.job_id}`;
-		});
+		act(
+			row,
+			m.unsaid_read_again,
+			async () => {
+				const asked = await kamosu.readRecipeAgain({ branch_id: row.recipe?.branch_id ?? '' });
+				return { at: `/imports/${asked.job_id}` };
+			},
+			{ branchId: row.recipe?.branch_id, title: row.recipe?.title },
+		);
 
 	const sendAgain = (row: Sent) =>
-		act(row, async () => {
+		act(row, m.unsaid_sent_again, async () => {
 			const asked = await kamosu.readJobAgain({ job_id: row.job_id });
-			if (asked.job_id) return `/imports/${asked.job_id}`;
-			return asked.branch_id ? `/recipes/${asked.branch_id}` : undefined;
+			if (asked.job_id) return { at: `/imports/${asked.job_id}` };
+			return asked.branch_id ? { at: `/recipes/${asked.branch_id}` } : {};
 		});
 
 	/** A link sent again goes as the add sheet sends one, and lands where it does. */
 	const sendLinkAgain = (row: Sent) =>
-		act(row, async () => {
-			await adding.send({ link: row.link ?? '' });
-			if (adding.failed) said = { jobId: row.job_id, words: adding.failed };
-			return undefined;
+		act(row, m.unsaid_sent_again, async () => {
+			await adding.send({ link: row.link ?? '' }, mayMove);
+			return { refused: adding.failed };
 		});
 
 	/** The pickers another photo or PDF is chosen with, as the add sheet chooses one. */

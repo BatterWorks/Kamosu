@@ -2246,5 +2246,13 @@
   "unsaid_plan_changed": "{title} is niet gewijzigd op de planning",
   "unsaid_sent": "Je planning is niet naar je boodschappenlijst gestuurd",
   "unsaid_stopped_unnamed": "De AI-agent is niet gestopt",
+  "unsaid_cooking_finished": "Je kookbeurt van {title} is niet als klaar gemarkeerd",
+  "unsaid_cooking_thrown_away": "Je kookbeurt van {title} is niet weggegooid",
+  "unsaid_cooking_amount": "De hoeveelheid voor je kookbeurt van {title} is niet gewijzigd",
+  "unsaid_food_names": "De namen van {title} zijn niet gewijzigd",
+  "unsaid_food_cup_weight": "Wat een kopje {title} weegt, is niet gewijzigd",
+  "unsaid_import_related": "De verwante recepten in je import zijn niet allemaal gewijzigd",
+  "unsaid_import_household": "De recepten van het huishouden dat je koos, zijn niet binnengehaald",
+  "unsaid_sent_again": "Wat je naar de AI-agent stuurde, is niet opnieuw gestuurd",
   "unsaid_copy_words": "Kopieer wat ik heb getypt"
 }
