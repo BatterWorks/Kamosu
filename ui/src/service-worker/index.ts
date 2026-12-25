@@ -18,7 +18,7 @@ import { version } from '$app/env';
 import { assets, immutable } from '$app/manifest';
 import { createWorker, emptyKeptReads } from '#lib/offline/worker.js';
 import { ASSETS_CACHE } from '#lib/offline/reads.js';
-import { keepCopy } from '#lib/offline/storage.js';
+import { emptyCache, keepCopy } from '#lib/offline/storage.js';
 
 /** This build's own files. Named by version, so an upgrade replaces them whole. */
 const SHELL = `kamosu-shell-${version}`;
@@ -82,7 +82,8 @@ self.addEventListener('activate', (event) => {
 			let upgraded = false;
 			for (const key of await caches.keys()) {
 				if (key.startsWith('kamosu-shell-') && key !== SHELL) {
-					await caches.delete(key);
+					// One the browser will not let go of only takes up room.
+					await emptyCache(caches, key).catch(() => undefined);
 					upgraded = true;
 				}
 			}

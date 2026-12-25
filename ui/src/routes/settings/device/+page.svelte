@@ -13,9 +13,10 @@
 	import { useRoom } from '#lib/room.svelte.js';
 	import Screen from '#lib/shell/Screen.svelte';
 	import Section from '#lib/shell/Section.svelte';
+	import LibraryOffer from '#lib/offline/LibraryOffer.svelte';
 	import InstallSteps from '#lib/offline/InstallSteps.svelte';
 	import { thisDevice } from '#lib/offline/device.svelte.js';
-	import { readableSize, useLibrary, type Checked } from '#lib/offline/library.svelte.js';
+	import { useLibrary, type Checked } from '#lib/offline/library.svelte.js';
 
 	const room = useRoom();
 	const device = thisDevice();
@@ -36,7 +37,7 @@
 		done: m.offline_phone_checked,
 		unreached: m.instance_unreachable,
 		'signed-out': m.offline_phone_signed_out,
-		full: m.offline_library_full,
+		full: () => (room.wide ? m.offline_library_full_device() : m.offline_library_full()),
 	};
 
 	/** Whether there is anything to say about the copy yet: none while it is unknown. */
@@ -65,14 +66,7 @@
 						<p role="status" class="text-support">{checkSaid[lastCheck]()}</p>
 					{/if}
 				{:else if library.phase === 'absent'}
-					<p>
-						{library.full
-							? m.offline_library_full()
-							: m.offline_library_body({
-									count: library.count,
-									size: readableSize(library.bytes),
-								})}
-					</p>
+					<LibraryOffer />
 					<button type="button" onclick={() => void library.fill()} class="main-button">
 						{m.offline_library_fetch()}
 					</button>

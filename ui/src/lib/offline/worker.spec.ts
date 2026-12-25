@@ -65,7 +65,7 @@ function fakeServer(script: (path: string, input: unknown) => Answer | Promise<A
 }
 
 /** Kamosu as a page asks it, through this worker. */
-const asked = (worker: ReturnType<typeof createWorker>) =>
+const clientThrough = (worker: ReturnType<typeof createWorker>) =>
 	createClient(
 		httpTransport({
 			fetch: async (path, init) => {
@@ -807,7 +807,7 @@ describe('an answer a write overtook (#962)', () => {
 		it('does not make it say Kamosu is unreachable', async () => {
 			const w = overtaken(location.origin);
 			vi.stubGlobal('caches', w.caches);
-			const client = asked(w.worker);
+			const client = clientThrough(w.worker);
 			const library = new Library(client);
 			// The shelf is on the phone already, so the library marks it behind.
 			await library.bringUpToDate();
@@ -1331,6 +1331,17 @@ describe('a phone with no storage left (#986)', () => {
 		expect(w.unkept).toEqual(['b_1']);
 	});
 
+	it('gives each of several things asked at once a place of its own', async () => {
+		const w = world(() => ok({}));
+		const places = await Promise.all(
+			['set_as_cooked', 'set_as_cooked', 'set_as_cooked'].map(async (write) => {
+				const request = new Request(`${ORIGIN}/api/op/${write}`, { method: 'POST', body: '{}' });
+				return (await w.worker.handle(request, () => undefined))!.headers.get(ASKED_HEADER);
+			}),
+		);
+		expect(new Set(places).size).toBe(3);
+	});
+
 	it('leaves no old asset beside the new app when its replacement is refused', async () => {
 		let sheet = 'old';
 		let reachable = true;
@@ -1359,6 +1370,20 @@ describe('a phone with no storage left (#986)', () => {
 		expect(w.stores.has(READS_CACHE)).toBe(false);
 	});
 
+	it('leaves nothing of one person for the next where the disk itself is full', async () => {
+		const w = kitchen((path) => (path.startsWith('/auth/') ? ok({}) : undefined));
+		await w.call('get_recipe', recipe);
+		await get(w, '/api/photographs/p_1/card');
+		w.phone.diskFull = true;
+		const signedIn = await w.worker.handle(
+			new Request(`${ORIGIN}/auth/login`, { method: 'POST', body: '{}' }),
+			() => undefined,
+		);
+		expect(signedIn!.status).toBe(200);
+		expect(w.stores.get(READS_CACHE)?.size ?? 0).toBe(0);
+		expect(w.stores.get(PHOTOGRAPHS_CACHE)?.size ?? 0).toBe(0);
+	});
+
 	describe('filling the library', () => {
 		beforeEach(() => {
 			localStorage.clear();
@@ -1381,10 +1406,64 @@ describe('a phone with no storage left (#986)', () => {
 			const answers = { recipes, versions: [], branches: [], read_mark: 'm_1' };
 			const w = world(() => ok(answers), shared, {}, location.origin);
 			vi.stubGlobal('caches', w.caches);
-			const library = new Library(asked(w.worker));
+			const library = new Library(clientThrough(w.worker));
 			expect(await library.bringUpToDate()).toBe(ended);
 			expect(library.full).toBe(ended === 'full');
 			expect(library.filledAt !== undefined).toBe(ended === 'done');
+		});
+
+		it('is not all here without a comparison the phone had no storage left for', async () => {
+			const shared = { ...fakeCaches(location.origin), clock: { at: 1000 } };
+			const recipes = [{ branch_id: 'b_1', main_photo: null, read_mark: 'm_1', branches: [] }];
+			const versions = ['b_1', 'b_2'].map((branch_id) => ({
+				branch_id,
+				version_id: 'v_1',
+				content: {},
+			}));
+			const branches = [
+				{ branch_id: 'b_1', mine: true, arrived: false, name: null },
+				{ branch_id: 'b_2', mine: false, arrived: false, name: null },
+			];
+			const answers = { recipes, versions, branches, read_mark: 'm_1' };
+			const w = world(() => ok(answers), shared, {}, location.origin);
+			vi.stubGlobal('caches', w.caches);
+			const library = new Library(clientThrough(w.worker));
+			expect(await library.bringUpToDate()).toBe('done');
+
+			for (const [key] of [...w.stores.get(READS_CACHE)!]) {
+				if (key.includes('divergence')) w.stores.get(READS_CACHE)!.delete(key);
+			}
+			w.phone.refuses = (_, url) => url.includes('divergence');
+			expect(await library.bringUpToDate()).toBe('full');
+			expect(library.filledAt).toBeUndefined();
+		});
+
+		it('says the Session ended, not that storage did, when somebody signs out meanwhile', async () => {
+			const shared = { ...fakeCaches(location.origin), clock: { at: 1000 } };
+			let signedIn = true;
+			const thread = heldBack<Answer>();
+			const recipes = [{ branch_id: 'b_1', main_photo: null, read_mark: 'm_1', branches: [] }];
+			const answers = ok({ recipes, versions: [], branches: [], read_mark: 'm_1' });
+			const w = world(
+				(path) => {
+					if (path.endsWith('revoke_session')) {
+						signedIn = false;
+						return ok({ current: true });
+					}
+					if (!signedIn) return sessionEnded;
+					return path.endsWith('get_thread') ? thread.answer : answers;
+				},
+				shared,
+				{},
+				location.origin,
+			);
+			vi.stubGlobal('caches', w.caches);
+			const filling = new Library(clientThrough(w.worker)).bringUpToDate();
+			await vi.waitFor(() => expect(w.server.asked.at(-1)).toMatch(/get_thread$/));
+			await w.call('revoke_session', { session_id: 's_1' });
+			// Read for a Session that has ended, into a cache already emptied.
+			thread.release(answers);
+			expect(await filling).toBe('signed-out');
 		});
 	});
 });

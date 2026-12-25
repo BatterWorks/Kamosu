@@ -264,6 +264,17 @@ export async function keptAt(operation: OperationName, input: unknown): Promise<
 	}
 }
 
+/** The key of every read the phone keeps, or `undefined` where it cannot look. */
+export async function keptKeys(storage = pageCaches()): Promise<Set<string> | undefined> {
+	if (!storage) return undefined;
+	try {
+		const requests = await (await storage.open(READS_CACHE)).keys();
+		return new Set(requests.map((request) => request.url));
+	} catch {
+		return undefined;
+	}
+}
+
 /** Whether the kept read under this key was asked about this recipe. */
 export function namesBranch(keyUrl: string, branchId: string): boolean {
 	try {

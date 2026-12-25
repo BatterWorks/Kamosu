@@ -8,7 +8,10 @@
  */
 export function fakeCaches(origin = location.origin) {
 	const stores = new Map<string, Map<string, Response>>();
-	const phone: { refuses: (cache: string, url: string) => boolean } = { refuses: () => false };
+	const phone: { refuses: (cache: string, url: string) => boolean; diskFull: boolean } = {
+		refuses: () => false,
+		diskFull: false,
+	};
 	const keyOf = (request: RequestInfo | URL) =>
 		new URL(
 			typeof request === 'string' ? request : request instanceof URL ? request.href : request.url,
@@ -40,7 +43,10 @@ export function fakeCaches(origin = location.origin) {
 					.get(options?.cacheName ?? '')
 					?.get(keyOf(request))
 					?.clone(),
-			delete: async (name: string) => stores.delete(name),
+			has: async (name: string) => stores.has(name),
+			// With the disk itself full, a cache holding anything is left as it is.
+			delete: async (name: string) =>
+				!(phone.diskFull && stores.get(name)?.size) && stores.delete(name),
 		} as unknown as CacheStorage,
 	};
 }

@@ -38,7 +38,7 @@
  */
 
 import { SHARED_PATH, heldAnswer, receiveShare } from './shared';
-import { found, keepCopy, opened } from './storage';
+import { emptyCache, found, keepCopy, opened } from './storage';
 import {
 	ASKED_HEADER,
 	ASSETS_CACHE,
@@ -182,7 +182,7 @@ export async function emptyKeptReads(storage: CacheStorage, now: number): Promis
 	const note = async () =>
 		keepCopy(await opened(storage, NOTES_CACHE), EMPTIED_NOTE, new Response(String(now)));
 	const noted = await note();
-	await storage.delete(READS_CACHE);
+	await emptyCache(storage, READS_CACHE);
 	if (!noted) await note();
 }
 
@@ -253,9 +253,7 @@ export function createWorker(world: WorkerWorld) {
 		let highest = (await notedWrite()) ?? 0;
 		try {
 			const kept = await (await opened(world.caches, READS_CACHE))?.matchAll();
-			for (const { headers } of kept ?? []) {
-				highest = Math.max(highest, Number(headers.get(ASKED_HEADER)) || 0);
-			}
+			for (const copy of kept ?? []) highest = Math.max(highest, placeOf(copy));
 		} catch {
 			// Not to be read, so nothing in it can be compared with either.
 		}
@@ -276,7 +274,9 @@ export function createWorker(world: WorkerWorld) {
 	 * thing it asks, and the count goes on above that too (#986).
 	 */
 	async function nextPlace(): Promise<number> {
-		last = Math.max(last, await firstPlace()) + 1;
+		// Awaited first: others asking meanwhile take their places too.
+		const first = await firstPlace();
+		last = Math.max(last, first) + 1;
 		return last;
 	}
 
@@ -341,27 +341,28 @@ export function createWorker(world: WorkerWorld) {
 		for (const operation of operations) agedAt.set(operation, saved);
 		const store = await opened(world.caches, READS_CACHE);
 		const paths = new Set(operations.map((operation) => `/__kamosu/read/${operation}`));
-		if (store) await markKept(store, (key) => paths.has(new URL(key).pathname), OWED_HEADER);
+		if (!store) return;
+		await markKept(store, (key) => paths.has(new URL(key).pathname), OWED_HEADER).catch(() => {});
 	}
 
 	/**
 	 * Everything this Session's reads put on the phone, its pictures included. The
-	 * one thing here that storage may still fail: a phone that cannot let go of one
-	 * person's recipes must not go on to the next's. A full Chrome still deletes.
+	 * answer fails with it where the browser will not: a phone that cannot let go of
+	 * one person's recipes must not go on to the next's.
 	 */
 	async function forget(): Promise<void> {
 		lastWrite = undefined;
 		await Promise.all([
-			world.caches.delete(READS_CACHE),
-			world.caches.delete(PHOTOGRAPHS_CACHE),
-			world.caches.delete(NOTES_CACHE),
+			emptyCache(world.caches, READS_CACHE),
+			emptyCache(world.caches, PHOTOGRAPHS_CACHE),
+			emptyCache(world.caches, NOTES_CACHE),
 		]);
 	}
 
 	/**
 	 * Every kept read about one recipe, and each picture they named that no
-	 * read still kept names, and every page told so the library stops counting
-	 * it (#537). A picture another recipe or the diary shows stays.
+	 * read still kept names (#537). A picture another recipe or the diary shows
+	 * stays.
 	 */
 	async function forgetRecipe(branchId: string): Promise<void> {
 		const reads = await opened(world.caches, READS_CACHE);
@@ -384,7 +385,6 @@ export function createWorker(world: WorkerWorld) {
 				await pictures?.delete(request);
 			}
 		}
-		world.tell({ type: 'kamosu:gone', branch_id: branchId });
 	}
 
 	/** A write, or anything else not kept: straight to the server. */
@@ -463,7 +463,7 @@ export function createWorker(world: WorkerWorld) {
 			const body = await response.clone().text();
 			const envelope = parse(body);
 			if (envelope?.ok) {
-				await inTurn(key, () => keepAnswer(body, asked));
+				await inTurn(key, () => keepUnlessLater(body, asked));
 				if (before !== undefined && before !== body) announce(operation);
 			} else if (namesNobody(envelope)) {
 				await refused();
@@ -472,7 +472,7 @@ export function createWorker(world: WorkerWorld) {
 		};
 
 		/** Keep what the server answered, asked for at this place, unless a later answer stands. */
-		async function keepAnswer(body: string, asked: number): Promise<void> {
+		async function keepUnlessLater(body: string, asked: number): Promise<void> {
 			const standing = await found(store, key);
 			// Two asks may land out of order, and the later one's answer stays.
 			if (placeOf(standing) > asked) return;
@@ -504,11 +504,13 @@ export function createWorker(world: WorkerWorld) {
 		async function gone() {
 			const branchId = (input as { branch_id?: unknown } | null)?.branch_id;
 			// The recipe's own answer goes with the rest of its reads, and is
-			// read first for the pictures it named.
+			// read first for the pictures it named. Every page is told, so the
+			// library stops counting it.
 			if (operation === 'get_recipe' && typeof branchId === 'string') {
-				await forgetRecipe(branchId);
+				await forgetRecipe(branchId).catch(() => {});
+				world.tell({ type: 'kamosu:gone', branch_id: branchId });
 			} else if (kept) {
-				await store?.delete(key);
+				await store?.delete(key).catch(() => false);
 			}
 			if (kept) announce(operation);
 		}

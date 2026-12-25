@@ -44,8 +44,8 @@ people's copies.
 Kamosu keeps the copy up to date by itself whenever you open it with a
 connection, fetching each recipe added or changed since. **Bring it up to
 date** does it now, such as just before you go somewhere with no signal. It
-then says *Checked just now: your library is up to date*, or that Kamosu
-could not be reached.
+then says *Checked just now: your library is up to date*, that Kamosu could
+not be reached, or that the phone has no storage left.
 
 When Kamosu itself is updated, the phone lets go of its copy of the recipes
 and fetches it again at once, wifi or not. The pictures stay, so it is
@@ -56,10 +56,12 @@ you've opened*.
 ## When the phone is full
 
 With no storage left, Kamosu cannot keep the whole copy. It says *This
-device has no storage left for your library. Free some up, then fetch it
+phone has no storage left for your library. Free some up, then fetch it
 again*. Delete something you no longer need on the phone, then tap
 **Fetch it now**, or **Bring it up to date** in **Settings**. Until then
 Kamosu works as usual with a connection, and what you save is saved.
+Offline, a recipe may be missing: when one has changed and the phone cannot
+keep the new one, it lets go of the old one.
 
 ## Cook with no connection
 
