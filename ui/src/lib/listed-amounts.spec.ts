@@ -33,6 +33,7 @@ function phone(on: number | undefined) {
 	const branch_id = `b_${(recipes += 1)}`;
 	let connected = true;
 	let loseNext: OperationName | undefined;
+	let refuseSend = false;
 	let kept: Kept | undefined;
 	let minted = 0;
 	let clock = Date.parse('2026-12-25T12:00:00.000Z');
@@ -135,6 +136,10 @@ function phone(on: number | undefined) {
 					if (reads.has(key)) return structuredClone(reads.get(key));
 					throw lost(operation);
 				}
+				if (refuseSend && operation === 'send_to_shopping_list') {
+					refuseSend = false;
+					throw new OperationError(operation, 'bad_request', 'No.', { status: 400 });
+				}
 				const answer = structuredClone(
 					kamosuDoes(operation, (input ?? {}) as Record<string, unknown>),
 				);
@@ -170,6 +175,8 @@ function phone(on: number | undefined) {
 			await outbox.transport('shopping_basis', { branch_id });
 			return kamosu.getShoppingList({});
 		},
+		/** Kamosu answers the next send with a refusal. */
+		refuseTheNextSend: () => (refuseSend = true),
 		goOffline: () => (connected = false),
 		/** The next of these reaches Kamosu, and the connection goes before its answer. */
 		loseTheAnswerTo: (operation: OperationName) => (loseNext = operation),
@@ -418,6 +425,45 @@ describe('presses beside more than one send (#975)', () => {
 		await at.pressTheButton(8)(false);
 		await at.reconnect();
 		expect(at.holds()).toBe(4);
+	});
+
+	it('leaves an earlier add and the meal sent since, the list not read again', async () => {
+		const at = phone(undefined);
+		await at.read();
+		await at.pressTheButton(8)(false);
+		await at.sendThePlan();
+		at.goOffline();
+		expect((await at.pressTheButton(4)(false)).kind).toBe('already on it');
+		await at.reconnect();
+		expect(at.holds()).toBe(12);
+	});
+
+	it('says a recipe was added once a held send was refused', async () => {
+		const at = phone(undefined);
+		await at.read();
+		at.goOffline();
+		await at.sendThePlan();
+		at.refuseTheNextSend();
+		await at.reconnect();
+		expect(at.queue()).toEqual([]);
+		expect((await at.pressTheButton(8)(false)).kind).toBe('added');
+		expect(at.holds()).toBe(8);
+	});
+
+	it('knows of a send the phone holds as Kamosu opens', async () => {
+		const send_id = 'ss_00000000000000aa';
+		const waiting = { id: 'one', operation: 'send_to_shopping_list', input: { send_id } };
+		localStorage.setItem('kamosu.outbox', JSON.stringify({ queue: [waiting] }));
+		const { realOutbox } = await import('./offline/outbox');
+		realOutbox();
+		localStorage.removeItem('kamosu.outbox');
+		const write = vi.fn(async () => ({}));
+		const pressed = await amounts.putOnTheList('b_mine', servings(8), {
+			openedAt: amounts.nextInOrder(),
+			onIt: async () => false,
+			write,
+		});
+		expect(pressed.kind).toBe('already on it');
 	});
 
 	it('says a recipe off the list was added', async () => {

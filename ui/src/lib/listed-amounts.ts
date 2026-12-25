@@ -157,12 +157,12 @@ export function noteHeldSends(sendIds: string[]): void {
 	for (const id of sendIds) unanswered.set(id, nextInOrder());
 }
 
-/** Note what a send came to, once Kamosu has answered it. */
-export function noteLandedSend(sendId: string, { sent }: SendToShoppingListOutput): void {
+/** Note what a send came to, once Kamosu has answered it. Refused, it has no answer. */
+export function noteLandedSend(sendId: string, answer?: SendToShoppingListOutput): void {
 	const place = unanswered.get(sendId);
 	if (place === undefined) return;
 	unanswered.delete(sendId);
-	for (const each of sent) added(each, place);
+	for (const each of answer?.sent ?? []) added(each, place);
 }
 
 function added(each: SendToShoppingListOutput['sent'][number], place: number): void {
@@ -314,9 +314,9 @@ export function putOnTheList<T>(
 				overtaken: (history) => onItBefore(history) || Math.max(history.set, history.off) > place,
 				// The button adds a recipe that is off the list. What was read may
 				// be from before a send, or show what one since put on, so Kamosu
-				// is asked to look, unless the phone knows of an amount from here.
+				// is asked to look, unless an amount from here reached it since.
 				listedBefore: (history) => {
-					if (putOnSince(history, place) || history.amountAt > 0) return undefined;
+					if (putOnSince(history, place) || history.amountAt > place) return undefined;
 					mayBeLeft = found || sentBefore(history);
 					return false;
 				},

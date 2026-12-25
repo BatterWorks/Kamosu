@@ -285,8 +285,9 @@ export interface World {
 	/**
 	 * A send to the Shopping List held with no network has landed, and this is
 	 * what Kamosu answered (#488), with the `send_id` it was made with (#975).
+	 * Refused, it has no answer.
 	 */
-	landed?: (answer: SendToShoppingListOutput, sendId: string) => void;
+	landed?: (answer: SendToShoppingListOutput | undefined, sendId: string) => void;
 }
 
 /** What a screen may ask of it: about photographs, and what is still waiting. */
@@ -1586,8 +1587,11 @@ export class Outbox implements Keeping {
 
 	/** Note that a waiting write has gone, and what the server named in answer. */
 	#sent(next: Pending, answer: unknown, refused?: unknown): void {
-		if (next.operation === SEND && answer)
-			this.#world.landed?.(answer as SendToShoppingListOutput, String(next.input.send_id ?? ''));
+		if (next.operation === SEND)
+			this.#world.landed?.(
+				answer as SendToShoppingListOutput | undefined,
+				String(next.input.send_id ?? ''),
+			);
 		const after = this.#read();
 		if (next.operation === 'start_attempt' && answer) {
 			const given = next.input.attempt_id as string;
@@ -1813,7 +1817,7 @@ export function realOutbox(): Outbox {
 				refreshed.set(operation, (refreshed.get(operation) ?? 0) + 1);
 		},
 		landed: (answer, sendId) => {
-			landedSend.answer = answer;
+			if (answer) landedSend.answer = answer;
 			noteLandedSend(sendId, answer);
 		},
 	});
