@@ -6,7 +6,8 @@
  * the recipe it was pressed on. Nor may anything done on the first, or its
  * name, be left on the second, one that cannot be read included (#937). And an
  * answer that comes once what asked for it is gone closes nothing opened since
- * and takes the cook nowhere, on the same recipe too (#946).
+ * and takes the cook nowhere, on the same recipe too (#946). Nor can a word be
+ * written on the edit screen that its own save, on its way, would lose (#959).
  */
 
 import { describe, expect, it, vi } from 'vitest';
@@ -21,6 +22,7 @@ import { m } from '#lib/paraglide/messages.js';
 import { noteAdded, takeTakenOut } from '#lib/adding/added.js';
 import RecipeTestHarness from './RecipeTestHarness.svelte';
 import { heldBack } from '../../../testing/held-back';
+import { isInert } from '../../../testing/inert';
 import { went } from '../../../testing/navigation';
 import { changedSince } from '../../../testing/changed-since';
 import {
@@ -1290,6 +1292,120 @@ describe('an answer that comes once what asked for it is gone (#946)', () => {
 			await press('Cancel');
 			expect(await screen.findByText(m.recipe_failed())).toBeInTheDocument();
 		});
+	});
+});
+
+/**
+ * Write in a field as a cook would, and say whether it could be written in.
+ * jsdom lets a test write in a field a browser would not.
+ */
+async function write(field: HTMLElement, value: string): Promise<boolean> {
+	const box = field as HTMLInputElement | HTMLTextAreaElement;
+	if (isInert(box) || box.matches(':disabled') || box.readOnly) return false;
+	await fireEvent.input(box, { target: { value } });
+	return true;
+}
+
+describe('the edit screen while its own save is on its way (#959)', () => {
+	/** The first recipe with a line and a Step in it. */
+	const [head] = FIRST_RECIPE.versions;
+	const WRITTEN: GetRecipeOutput = {
+		...FIRST_RECIPE,
+		versions: [
+			{
+				...head!,
+				content: {
+					...head!.content,
+					ingredients: [{ kind: 'ingredient', text: '200 g miso' }],
+					steps: [{ kind: 'step', text: 'Stir in the miso.', photo: null }],
+				},
+				readings: [null],
+			},
+		],
+	};
+	const LANDED = { ...PROMOTED, foods_created: [] };
+
+	type Saves = 'save_recipe_version' | 'start_translation';
+	const FRENCH = { ...FIRST_RECIPE, branch_id: 'b_fr', language: 'fr', foods_created: [] };
+	const landings: [string, Saves, Answered<Saves>][] = [
+		['a save', 'save_recipe_version', LANDED],
+		['a save that makes a Copy', 'save_recipe_version', COPY],
+		['a translation', 'start_translation', FRENCH],
+	];
+	it.each(landings)(
+		'takes no word %s would lose, and closes when it lands',
+		async (_, by, landed) => {
+			const saved = heldBack<Answered<Saves>>();
+			const page = await onTheFirst({ [by]: () => saved.answer }, undefined, WRITTEN);
+			if (by === 'start_translation') {
+				await inMore('Translate this recipe');
+				const sheet = within(await screen.findByRole('dialog'));
+				await fireEvent.click(await sheet.findByRole('button', { name: 'Into French' }));
+				await saveTheEdit(m.write_translation_save());
+			} else {
+				await inMore('Edit this recipe');
+				await saveTheEdit();
+			}
+			await vi.waitFor(() => expect(page.sent()).toHaveLength(1));
+			await press(m.write_back());
+			expect(screen.queryByRole('dialog')).toBeNull();
+
+			for (const held of ['Miso Soup', '200 g miso', 'Stir in the miso.']) {
+				const box = screen.getByDisplayValue(held);
+				expect(await write(box, 'Typed since')).toBe(false);
+			}
+			// Nor is a row added, moved or taken out, or the whole pasted over.
+			const reachable = screen
+				.getAllByRole<HTMLButtonElement>('button')
+				.filter((button) => !button.disabled && !isInert(button));
+			expect(reachable.map((button) => button.textContent?.trim())).toEqual(['Cancel']);
+
+			saved.release(landed);
+			await vi.waitFor(() => expect(screen.queryByRole('button', { name: 'Cancel' })).toBeNull());
+			expect(page.sent()).toHaveLength(1);
+		},
+	);
+
+	it('holds the save sheet’s own fields still too', async () => {
+		const saved = heldBack<Answered<'save_recipe_version'>>();
+		const page = await onTheFirst({ save_recipe_version: () => saved.answer });
+		await inMore('Edit this recipe');
+		await saveTheEdit();
+		await vi.waitFor(() => expect(page.sent()).toHaveLength(1));
+
+		const sheet = within(screen.getByRole('dialog'));
+		for (const box of sheet.getAllByRole('textbox')) expect(await write(box, 'Late')).toBe(false);
+		for (const choice of sheet.getAllByRole('radio')) expect(choice).toBeDisabled();
+	});
+
+	it('holds the name of a variation still too', async () => {
+		const started = heldBack<Answered<'start_variation'>>();
+		const page = await onTheFirst({ start_variation: () => started.answer });
+		await inMore('Edit this recipe');
+		await fireEvent.click(
+			(await screen.findAllByRole('button', { name: /Save onto mine/ })).at(-1)!,
+		);
+		await fireEvent.click(screen.getAllByRole('radio').at(-1)!);
+		const name = screen.getByLabelText(m.write_variation_name());
+		expect(await write(name, 'With clams')).toBe(true);
+		await fireEvent.click(screen.getAllByRole('button', { name: m.write_variation_do() }).at(-1)!);
+		await vi.waitFor(() => expect(page.sent()).toHaveLength(1));
+		expect(await write(name, 'With mussels')).toBe(false);
+	});
+
+	it('gives the fields back, as they were, when the save is refused', async () => {
+		const saved = heldBack<Answered<'save_recipe_version'>>();
+		await onTheFirst({ save_recipe_version: () => saved.answer }, undefined, WRITTEN);
+		await inMore('Edit this recipe');
+		const title = await retitle('Miso Soup with clams');
+		await saveTheEdit();
+		await press(m.write_back());
+		expect(await write(title, 'Typed since')).toBe(false);
+
+		saved.release({ refuse: 'internal' });
+		expect(await screen.findByRole('alert')).toBeInTheDocument();
+		expect(title).toHaveValue('Miso Soup with clams');
+		expect(await write(title, 'Miso Soup with mussels')).toBe(true);
 	});
 });
 

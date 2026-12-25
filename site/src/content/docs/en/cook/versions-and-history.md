@@ -42,6 +42,10 @@ The recipe now reads as you saved it, for you and everyone who cooks it. The
 version before is in its History. If you save again within the hour, Kamosu
 counts the two saves as one version.
 
+On a slow connection, **Save** reads *Saving…* until Kamosu has answered, and
+nothing more can be typed until then. **Cancel** leaves the page at once, but
+the save still goes through.
+
 If you just chose a photo, **Save** reads *Adding the photo…* until it has
 arrived. When a photo could not be kept, Kamosu says so under **Save**: choose
 it again, or save without it.

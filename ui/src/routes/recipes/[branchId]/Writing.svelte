@@ -86,6 +86,15 @@
 	Branch: the answer's `branch_id` is the new one, so the page has to go
 	there or the cook is left reading the recipe they did not change.
 
+	WHILE A SAVE IS ON ITS WAY NOTHING HERE CAN BE WRITTEN (#959). The save
+	closes this screen when it lands, so a word typed after the tap would go
+	with it, under a page saying *Saved.* The recipe links and the Steps' ticks
+	are sent after the Version, counted in the lines as they stand here, and
+	must not find them moved. Cancel still answers, and leaves at once (#946).
+	So a field added to the draft goes inside the part that is `inert` while
+	`saving`, one added to the save sheet is `readonly` or `disabled` then, and
+	a sheet that changes the draft is closed by `openSheet`.
+
 	OFFLINE THIS SCREEN IS NOT REACHED (ADR 0013, #76). Editing needs the
 	server and the button that opens this says so, drawn with `NeedsServer`.
 	There is no queue, because an offline edit queue is a merge.
@@ -429,7 +438,10 @@
 	/** The row it is open for, or nothing — looked up by id, never by position. */
 	const pickingFor = $derived(lines.find((row) => row.id === picking));
 	let asking = $state(false);
+	/** A save is on its way, its recipe links and Steps' ticks included: nothing can be written. */
 	let saving = $state(false);
+	/** How the draft is drawn while it cannot be written on, once the sheet is put away (#959). */
+	const faded = $derived(saving && !asking ? 'opacity-55' : '');
 	let failed = $state<string | undefined>(undefined);
 	let versionName = $state('');
 	let changeNote = $state('');
@@ -551,8 +563,16 @@
 	let beside = $state(false);
 	let variationName = $state('');
 
-	/** The sheet states the outcome before the save, so every save opens it. */
+	/**
+	 * The sheet states the outcome before the save, so every save opens it. What
+	 * else is open over the draft closes first: Tab reaches Save from behind a
+	 * sheet, which could then change the draft while it is saved (#959).
+	 */
 	function openSheet() {
+		moreOpen = false;
+		pasteOpen = false;
+		picking = null;
+		choosingFor = null;
 		beside = false;
 		variationName = '';
 		asking = true;
@@ -895,9 +915,13 @@
 	 * sent. The recipe's photograph is covered while one is held over it, as
 	 * Recipes is; a Step is too small for that and is framed instead.
 	 */
-	const mainPlace = new FilePlace(isPicture, (file) => {
-		void takePhoto(file, 'main', (name) => (mainPhoto = name));
-	});
+	const mainPlace = new FilePlace(
+		isPicture,
+		(file) => {
+			void takePhoto(file, 'main', (name) => (mainPhoto = name));
+		},
+		() => !saving,
+	);
 	const MAIN_SAYS = {
 		ok: [m.drop_photo_recipe, m.drop_photo_recipe_then],
 		unsure: [m.drop_photo_recipe_unsure, m.drop_photo_recipe_then],
@@ -909,13 +933,17 @@
 	function stepPlace(id: number): FilePlace {
 		let place = stepPlaces.get(id);
 		if (!place) {
-			place = new FilePlace(isPicture, (file) => {
-				// Found again when the picture lands: the row may have moved since.
-				void takePhoto(file, id, (name) => {
-					const row = steps.find((step) => step.id === id);
-					if (row) row.photo = name;
-				});
-			});
+			place = new FilePlace(
+				isPicture,
+				(file) => {
+					// Found again when the picture lands: the row may have moved since.
+					void takePhoto(file, id, (name) => {
+						const row = steps.find((step) => step.id === id);
+						if (row) row.photo = name;
+					});
+				},
+				() => !saving,
+			);
 			stepPlaces.set(id, place);
 		}
 		return place;
@@ -1351,6 +1379,8 @@
 		if (beside && variationName.trim() === '') return;
 		// As pressed: the page forgets it when the cook goes to another recipe.
 		const into = translatingInto;
+		// A row under another finger is heard on the window, past any `inert`.
+		endDrag();
 		saving = true;
 		failed = undefined;
 		try {
@@ -1421,9 +1451,10 @@
 				stillHere(),
 			);
 		} catch (error) {
+			// Before the error is told apart: until then nothing can be written.
+			saving = false;
 			if (!(error instanceof OperationError)) throw error;
 			failed = error.message;
-			saving = false;
 			asking = false;
 			meanwhile = undefined;
 		}
@@ -1546,7 +1577,7 @@
 	const MATCHA = 'second-button matcha';
 </script>
 
-<div class="mx-auto recipe-page pb-tabbar">
+<div class="mx-auto recipe-page">
 	<!--
 		The bar that says you are writing. It stays at the top of the page
 		rather than following the scroll: this is one page, and a bar pinned
@@ -1573,7 +1604,7 @@
 			pasted text", not the offer's own words.
 		-->
 		{#if holdsSomething}
-			<div class="relative">
+			<div class="relative {faded}" inert={saving}>
 				<button
 					type="button"
 					aria-label={m.write_paste_more()}
@@ -1629,7 +1660,10 @@
 			{m.meanwhile_again_done()}
 		</p>
 	{/if}
+</div>
 
+<!-- The draft: everything that can be written, held still while a save is on its way (#959). -->
+<div class="mx-auto recipe-page {faded}" inert={saving}>
 	<!--
 		And in the open on a recipe that holds nothing yet, which is when you
 		actually have one as text and there is nothing to lose by pasting it.
@@ -2108,7 +2142,11 @@
 			<span class="block text-label text-ink-2 uppercase">{m.write_source_link()}</span>
 			<input bind:value={sourceLink} type="url" placeholder="https://" class="mt-1 {SMALL}" />
 		</label>
+	</div>
+</div>
 
+<div class="mx-auto recipe-page pb-tabbar">
+	<div class="roomy:mx-auto roomy:max-w-2xl">
 		{#if failed}
 			<!-- Announced once, by the line under the bar. -->
 			<p class="mt-4 px-gutter text-read text-support"><Refusal words={failed} /></p>
@@ -2367,12 +2405,11 @@
 				places a save of your own recipe can go, chosen here rather than
 				behind a button of their own. Onto is where it starts.
 			-->
-			<fieldset class="mt-3 grid gap-2">
+			<fieldset class="mt-3 grid gap-2" disabled={saving}>
 				<legend class="sr-only">{act.called}</legend>
 				{#each [false, true] as choice (choice)}
 					<label
-						class="flex cursor-pointer items-start gap-3 rounded-sm border bg-card p-3 {beside ===
-						choice
+						class="flex items-start gap-3 rounded-sm border bg-card p-3 {beside === choice
 							? 'border-accent'
 							: 'border-rule'}"
 					>
@@ -2402,21 +2439,21 @@
 		{#if beside}
 			<label class="mt-4 block">
 				<span class="block text-label text-ink-2 uppercase">{m.write_variation_name()}</span>
-				<input bind:value={variationName} class="mt-1 {SMALL}" />
+				<input bind:value={variationName} readonly={saving} class="mt-1 {SMALL}" />
 			</label>
 		{:else}
 			<label class="mt-4 block">
 				<span class="block text-label text-ink-2 uppercase">
 					{m.write_name_label()} · {m.write_optional()}
 				</span>
-				<input bind:value={versionName} class="mt-1 {SMALL}" />
+				<input bind:value={versionName} readonly={saving} class="mt-1 {SMALL}" />
 			</label>
 		{/if}
 		<label class="mt-3 block">
 			<span class="block text-label text-ink-2 uppercase">
 				{m.write_changed_label()} · {m.write_optional()}
 			</span>
-			<input bind:value={changeNote} class="mt-1 {SMALL}" />
+			<input bind:value={changeNote} readonly={saving} class="mt-1 {SMALL}" />
 		</label>
 		<p class="mt-1 text-read text-ink-2">{m.write_changed_now()}</p>
 		<button

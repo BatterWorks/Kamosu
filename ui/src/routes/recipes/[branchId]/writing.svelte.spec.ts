@@ -18,7 +18,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, render, screen, fireEvent, waitFor, within } from '@testing-library/svelte';
 import { tick } from 'svelte';
-import { standIn, type Answers } from '#lib/api/stand-in.js';
+import { standIn, type Answered, type Answers } from '#lib/api/stand-in.js';
 import type { GetRecipeOutput } from '#lib/api/catalogue.js';
 import type { Whose } from '#lib/cookbook.js';
 import type { Room } from '#lib/room.svelte.js';
@@ -26,6 +26,8 @@ import WritingTestHarness from './WritingTestHarness.svelte';
 import { changedSince } from '../../../testing/changed-since';
 import { recipeAnswer, writtenByMe } from '../../../testing/recipes';
 import { carrying } from '../../../testing/drops';
+import { heldBack } from '../../../testing/held-back';
+import { isInert } from '../../../testing/inert';
 import { m } from '#lib/paraglide/messages.js';
 
 type Content = GetRecipeOutput['versions'][number]['content'];
@@ -1789,6 +1791,26 @@ describe('dropping a photograph where it goes (#205)', () => {
 		expect(sent(kamosu)?.main_photo).toBe('p_dropped');
 	});
 
+	it('takes no photograph dropped while the save is on its way (#959)', async () => {
+		const saved = heldBack<Answered<'save_recipe_version'>>();
+		const photograph = vi.fn(async () => 'p_late');
+		const kamosu = standIn({ ...SAVED, save_recipe_version: () => saved.answer });
+		render(WritingTestHarness, {
+			props: { client: kamosu.client, content: content(), photograph },
+		});
+		await saveThrough(/Save onto mine/);
+		await vi.waitFor(() => expect(sent(kamosu)).toBeDefined());
+		await fireEvent.click(screen.getByRole('button', { name: 'Back' }));
+
+		const dataTransfer = carrying({ files: [picture()] });
+		for (const place of ['Title', 'Step 1']) {
+			await fireEvent.dragEnter(screen.getByLabelText(place), { dataTransfer });
+			await fireEvent.drop(screen.getByLabelText(place), { dataTransfer });
+		}
+		await tick();
+		expect(photograph).not.toHaveBeenCalled();
+	});
+
 	it('puts a photograph dropped on a Step on that Step, and on no other', async () => {
 		const { kamosu, photograph } = drawn();
 		const step = screen.getByLabelText('Step 2');
@@ -2149,6 +2171,48 @@ describe('which ingredients a Step uses (#456)', () => {
 		renderUses({}, { translatingInto: 'fr' });
 		await screen.findByRole('textbox', { name: 'Step 1' });
 		expect(screen.queryByRole('button', { name: /^Ingredients/ })).not.toBeInTheDocument();
+	});
+
+	it('holds the lines still until the ticks counted in them are sent (#959)', async () => {
+		const ticked = heldBack<Answered<'set_step_uses'>>();
+		const { kamosu, onSaved } = renderUses({ set_step_uses: () => ticked.answer });
+		await fireEvent.click(await screen.findByRole('button', { name: 'Ingredients · 1' }));
+		await fireEvent.click(tickBox('chilli oil'));
+		await fireEvent.click(screen.getByRole('button', { name: m.step_uses_done() }));
+		const line = screen.getByRole('textbox', { name: 'Ingredient line 1' });
+		expect(isInert(line)).toBe(false);
+		await saveThrough(/Save onto mine/);
+		await waitFor(() => expect(stepUses(kamosu)).toHaveLength(1));
+
+		// The Version has landed, and the ticks have not.
+		expect(isInert(line)).toBe(true);
+		expect(isInert(screen.getByRole('button', { name: m.write_add_line() }))).toBe(true);
+		expect(onSaved).not.toHaveBeenCalled();
+		ticked.release({ step_index: 0, uses: [], by_hand: false });
+		await waitFor(() => expect(onSaved).toHaveBeenCalled());
+	});
+
+	it('leaves no sheet open that could change the draft while it is saved (#959)', async () => {
+		renderUses();
+		// Tab reaches Save from behind a sheet, though a finger does not.
+		const save = () => fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+		const openers = [
+			() => fireEvent.click(screen.getByRole('button', { name: 'Ingredients · 1' })),
+			() => fireEvent.click(screen.getAllByRole('button', { name: m.write_line_recipe() })[0]!),
+			async () => {
+				await fireEvent.click(screen.getByRole('button', { name: m.write_paste_more() }));
+				await fireEvent.click(screen.getByRole('button', { name: m.write_paste_replace() }));
+			},
+		];
+		for (const open of openers) {
+			await open();
+			expect(screen.getAllByRole('dialog')).toHaveLength(1);
+			await save();
+			expect(screen.getByRole('dialog', { name: m.write_will_save() })).toBeInTheDocument();
+			expect(screen.getAllByRole('dialog')).toHaveLength(1);
+			await fireEvent.click(screen.getByRole('button', { name: m.write_back() }));
+			expect(screen.queryByRole('dialog')).toBeNull();
+		}
 	});
 
 	it('says the Version landed even when the ticks did not', async () => {
