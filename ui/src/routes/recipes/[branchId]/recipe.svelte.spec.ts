@@ -473,9 +473,9 @@ async function inMore(name: string | RegExp, role: 'button' | 'link' = 'button')
 	return within(await screen.findByRole('dialog', { name: title })).findByRole(role, { name });
 }
 
-/** A save that landed on your own version, as `save_recipe_version` answers it. */
+/** A save that landed on your own version, as `edit_recipe` answers it. */
 const SAVED_ONTO_MINE = {
-	save_recipe_version: {
+	edit_recipe: {
 		branch_id: 'mine',
 		version_id: 'v_new',
 		parent_version_id: 'v_mine',
@@ -488,6 +488,8 @@ const SAVED_ONTO_MINE = {
 		foods_created: [],
 	},
 } as Answers;
+/** The same, for the edit screen's save of the whole recipe. */
+const WROTE_MINE = { save_recipe_version: SAVED_ONTO_MINE.edit_recipe } as Answers;
 
 describe('a Divergence', () => {
 	it('wears the other colour on his version and your own on your variation (#131)', async () => {
@@ -1045,7 +1047,7 @@ describe('a Divergence', () => {
 
 		// It is on your recipe and it is not saved. Nothing has been sent yet.
 		expect(screen.getByText(/sitting on your recipe. Not saved/i)).toBeInTheDocument();
-		expect(kamosu.calls.map((call) => call.operation)).not.toContain('save_recipe_version');
+		expect(kamosu.calls.map((call) => call.operation)).not.toContain('edit_recipe');
 
 		// It becomes real only when an ordinary Version is saved, and *what
 		// changed* is pre-filled as a sentence rather than a pointer at his Branch.
@@ -1058,7 +1060,7 @@ describe('a Divergence', () => {
 			screen.getAllByRole('button', { name: /^Save a Version$/i }).at(-1) as HTMLElement,
 		);
 
-		const saved = kamosu.calls.find((call) => call.operation === 'save_recipe_version');
+		const saved = kamosu.calls.find((call) => call.operation === 'edit_recipe');
 		const input = saved?.input as {
 			branch_id: string;
 			ingredients: { text: string }[];
@@ -1123,7 +1125,7 @@ describe('a Divergence', () => {
 	type Sent = { change_note?: string; base_version_id?: string; ingredients: { text: string }[] };
 	const sent = (kamosu: ReturnType<typeof standIn>) =>
 		kamosu.calls
-			.filter((call) => call.operation === 'save_recipe_version')
+			.filter((call) => call.operation === 'edit_recipe')
 			.map((call) => call.input as Sent);
 	const texts = (input: Sent | undefined) => input?.ingredients.map((each) => each.text);
 	/** A recipe that is really saved: each save becomes the comparison's `mine`. */
@@ -1138,11 +1140,11 @@ describe('a Divergence', () => {
 			},
 			answers: {
 				divergence: () => nowMine(mine, saves === 0 ? 'v_mine' : `v_mine_${saves}`),
-				save_recipe_version: (input) => {
+				edit_recipe: (input) => {
 					mine = input.ingredients!.map((each) => each.text);
 					saves += 1;
 					return {
-						...(SAVED_ONTO_MINE.save_recipe_version as object),
+						...(SAVED_ONTO_MINE.edit_recipe as object),
 						version_id: `v_mine_${saves}`,
 					} as never;
 				},
@@ -1493,7 +1495,7 @@ describe('a Divergence', () => {
 	});
 
 	describe('a save that answers after the page moved to another recipe (#930)', () => {
-		const LANDED = SAVED_ONTO_MINE.save_recipe_version as Answered<'save_recipe_version'>;
+		const LANDED = SAVED_ONTO_MINE.edit_recipe as Answered<'edit_recipe'>;
 
 		/** `answer` as another version of the dish has it, or another recipe of yours. */
 		const onBranch = (branch_id: string, answer: GetRecipeOutput): GetRecipeOutput => ({
@@ -1505,9 +1507,9 @@ describe('a Divergence', () => {
 		 * `answer`. `hers` is a third version of the dish, with his words.
 		 */
 		async function savedAndWaiting() {
-			let answer!: (said: Answered<'save_recipe_version'>) => void;
+			let answer!: (said: Answered<'edit_recipe'>) => void;
 			let landed = false;
-			const held = new Promise<Answered<'save_recipe_version'>>((resolve) => (answer = resolve));
+			const held = new Promise<Answered<'edit_recipe'>>((resolve) => (answer = resolve));
 			const thread = forked().get_thread as GetThreadOutput;
 			const page = renderRecipe(
 				onTheirs({
@@ -1537,7 +1539,7 @@ describe('a Divergence', () => {
 							: divergence();
 						return { ...both, theirs: { ...both.theirs, branch_id: other_branch_id } };
 					},
-					save_recipe_version: () => held,
+					edit_recipe: () => held,
 				}),
 				'theirs',
 			);
@@ -1548,7 +1550,7 @@ describe('a Divergence', () => {
 			return {
 				...page,
 				reads: () => page.kamosu.calls.filter((call) => call.operation === 'get_recipe').length,
-				answer: async (said: Answered<'save_recipe_version'>) => {
+				answer: async (said: Answered<'edit_recipe'>) => {
 					landed = said === LANDED;
 					answer(said);
 					// Time for the page to do what it would with it.
@@ -1559,7 +1561,7 @@ describe('a Divergence', () => {
 		}
 		it.each([
 			['landed', LANDED],
-			['failed', { refuse: 'internal' } as Answered<'save_recipe_version'>],
+			['failed', { refuse: 'internal' } as Answered<'edit_recipe'>],
 		])('says nothing there, and keeps what was carried there, where it %s', async (_, said) => {
 			const { goTo, answer } = await savedAndWaiting();
 			await goTo('hers');
@@ -1698,7 +1700,7 @@ describe('a Divergence', () => {
 		await fireEvent.click(
 			screen.getAllByRole('button', { name: /^Save a Version$/i }).at(-1) as HTMLElement,
 		);
-		const saved = kamosu.calls.find((call) => call.operation === 'save_recipe_version');
+		const saved = kamosu.calls.find((call) => call.operation === 'edit_recipe');
 		expect((saved?.input as { steps: { text: string }[] }).steps.map((s) => s.text)).toEqual([
 			a,
 			b,
@@ -1746,17 +1748,15 @@ describe('a Divergence', () => {
 			screen.getAllByRole('button', { name: /^Save a Version$/i }).at(-1) as HTMLElement,
 		);
 
-		const saved = kamosu.calls.find((call) => call.operation === 'save_recipe_version');
+		const saved = kamosu.calls.find((call) => call.operation === 'edit_recipe');
 		const input = saved?.input as { branch_id: string; ingredients: { text: string }[] };
 		expect(input.branch_id).toBe('mine');
 		expect(input.ingredients.map((item) => item.text)).not.toContain('¼ cup brown sugar');
 	});
 
-	it('carries the nutrition figure through a save rather than erasing it', async () => {
-		// `save_recipe_version` replaces the whole recipe, so a field this
-		// screen forgets to send is a field the save deletes. The nutrition
-		// figure is one of the recipe's own words (#72), and taking one line
-		// across from another Branch is not a reason to lose it.
+	it('sends the two lists alone, so the recipe keeps every other field (#72, #967)', async () => {
+		// `edit_recipe` keeps what it is not sent, the nutrition figure among
+		// it, and a title stored before titles had a limit could not be sent.
 		const answers = onTheirs(SAVED_ONTO_MINE);
 		const d = (answers as Record<string, unknown>).divergence as ReturnType<typeof divergence>;
 		d.mine.content.nutrition = { calories: 308, basis: 'per_serving' };
@@ -1770,11 +1770,14 @@ describe('a Divergence', () => {
 			screen.getAllByRole('button', { name: /^Save a Version$/i }).at(-1) as HTMLElement,
 		);
 
-		const saved = kamosu.calls.find((call) => call.operation === 'save_recipe_version');
-		expect((saved?.input as { nutrition: unknown }).nutrition).toEqual({
-			calories: 308,
-			basis: 'per_serving',
-		});
+		const saved = kamosu.calls.find((call) => call.operation === 'edit_recipe');
+		expect(Object.keys(saved!.input as object).sort()).toEqual([
+			'base_version_id',
+			'branch_id',
+			'change_note',
+			'ingredients',
+			'steps',
+		]);
 	});
 
 	it('marks a single value the two versions do not agree on, with what yours says', async () => {
@@ -3930,7 +3933,7 @@ describe('the recipe screen', () => {
 	it('hands the edit screen what each Step uses, and says when a tick did not take (#456)', async () => {
 		renderRecipe({
 			...solo(),
-			...SAVED_ONTO_MINE,
+			...WROTE_MINE,
 			set_step_uses: { refuse: 'internal' },
 		} as Answers);
 		await fireEvent.click(await inMore('Edit this recipe'));
@@ -3952,7 +3955,7 @@ describe('the recipe screen', () => {
 		// shows the comparison's words, of the Version before.
 		const { kamosu } = renderRecipe(
 			onTheirs({
-				...SAVED_ONTO_MINE,
+				...WROTE_MINE,
 				get_recipe: { ...marcsRecipe(), head_version_id: 'v_after' },
 			}),
 			'theirs',
@@ -3979,7 +3982,7 @@ describe('the recipe screen', () => {
 		const before = opened.versions.at(-1)?.content;
 		const { kamosu } = renderRecipe({
 			...solo(),
-			...SAVED_ONTO_MINE,
+			...WROTE_MINE,
 			get_person: { person_id: 'p_x', name: 'Someone', is_operator: false },
 			changed_since: ({ version_id }) =>
 				version_id === 'v_newer'
@@ -5434,6 +5437,23 @@ describe("the recipe's acts (#649)", () => {
 
 		expect(sheet.getByRole('button', { name: 'Edit this recipe' })).toBeInTheDocument();
 		expect(sheet.queryByRole('button', { name: 'Delete this recipe' })).toBeNull();
+	});
+
+	it('puts a recipe on the list at an open cooking’s amount whose noun is too long to send (#967)', async () => {
+		const answers = forked(shopping()) as Record<string, unknown>;
+		const recipe = structuredClone(answers.get_recipe) as GetRecipeOutput;
+		const noun = 'n'.repeat(201);
+		const head = recipe.versions.at(-1)!;
+		head.content.yield = { amount: '4', noun };
+		head.scaled_to = { amount: '8', noun };
+		const { kamosu } = renderRecipe({ ...answers, get_recipe: recipe } as Answers);
+		await fireEvent.click(await screen.findByRole('button', { name: 'Shopping list' }));
+
+		await screen.findByText('3 ingredients added to the shopping list.');
+		expect(kamosu.calls.find((call) => call.operation === 'add_to_shopping_list')?.input).toEqual({
+			branch_id: 'mine',
+			shopping_yield: { amount: '2', noun: '' },
+		});
 	});
 
 	it('says how much went on the list, takes it back with Undo, and leads to the list once on it', async () => {

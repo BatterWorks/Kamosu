@@ -249,8 +249,8 @@ impl Core {
     ) -> Result<Value, OpError> {
         // Nobody signs in to a Demo; every visitor arrives (ADR 0052).
         self.refuse_in_a_demo()?;
-        let name = required_text(name, "name")?;
-        let session_name = required_text(session_name, "session_name")?;
+        let name = required_name(name, "name")?;
+        let session_name = required_name(session_name, "session_name")?;
         // Refused before the hash, which is the costly part (#138). The
         // reservation below still decides it, so two racing requests still
         // make one Operator.
@@ -332,7 +332,7 @@ impl Core {
         // Nobody signs in to a Demo; every visitor arrives (ADR 0052).
         self.refuse_in_a_demo()?;
         let name = required_text(name, "name")?;
-        let session_name = required_text(session_name, "session_name")?;
+        let session_name = required_name(session_name, "session_name")?;
         let turn = self.passwords.take_turn(name)?;
         let person: Option<(String, String)> = self.db().with_conn(|conn| {
             conn.query_row(
@@ -804,8 +804,8 @@ impl Core {
             .strip_prefix("/invite/")
             .filter(|s| !s.is_empty())
             .ok_or_else(|| OpError::bad_request("Invite link is invalid"))?;
-        let name = required_text(name, "name")?;
-        let session_name = required_text(session_name, "session_name")?;
+        let name = required_name(name, "name")?;
+        let session_name = required_name(session_name, "session_name")?;
         // Refused before the hash (#138); the transaction below looks again.
         if !self.link_is_live(secret, "invite")? {
             return Err(OpError::unauthorized(
@@ -988,7 +988,7 @@ impl Core {
             .strip_prefix("/recover/")
             .filter(|s| !s.is_empty())
             .ok_or_else(|| OpError::bad_request("recovery link is invalid"))?;
-        let session_name = required_text(session_name, "session_name")?;
+        let session_name = required_name(session_name, "session_name")?;
         // Refused before the hash (#138); the transaction below looks again.
         if !self.link_is_live(secret, "recovery")? {
             return Err(OpError::unauthorized(

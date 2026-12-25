@@ -15,11 +15,7 @@
 
 import { m } from '#lib/paraglide/messages.js';
 import { branchPlainName } from '#lib/cookbook.js';
-import type {
-	DivergenceOutput,
-	GetRecipeOutput,
-	SaveRecipeVersionInput,
-} from '#lib/api/catalogue.js';
+import type { DivergenceOutput, GetRecipeOutput, EditRecipeInput } from '#lib/api/catalogue.js';
 
 /**
  * A recipe's Nutrition figure, taken from the Catalogue rather than written
@@ -333,8 +329,7 @@ export function fieldText(value: unknown): string {
  * moved stays where you put it (#337).
  *
  * Untouched, this reproduces your own list exactly, which is what makes it safe
- * to send as a whole Version: `save_recipe_version` replaces what is on the
- * Branch, as it does for every other edit.
+ * to send whole: `edit_recipe` replaces each list it is given.
  */
 export function draftList(
 	rows: Row[],
@@ -464,28 +459,21 @@ export function find(divergence: DivergenceOutput, choice: Choice): Found {
 	};
 }
 
-/** Everything a save needs: your whole recipe as it now reads. */
+/**
+ * What a save changes: your recipe's two lists as they now read. Every other
+ * field is left out, so the recipe keeps its own, one stored too long to send
+ * included (#967).
+ */
 export function draftVersion(
 	divergence: DivergenceOutput,
 	taken: ReadonlyMap<string, Taken>,
 	changeNote: string,
 	/** `theirs` is an older Version of this same Branch (#211): see `draftList`. */
 	sameBranch = false,
-): SaveRecipeVersionInput {
+): EditRecipeInput {
 	const content = divergence.mine.content;
 	return {
 		branch_id: divergence.mine.branch_id,
-		title: content.title,
-		// Sent as written, nulls and all. `save_recipe_version` replaces the whole
-		// recipe, so a field dropped here would be a field erased — and a null is
-		// a real value the Catalogue declares, not an absence to tidy away.
-		yield: content.yield,
-		prep_time_minutes: content.prep_time_minutes,
-		cook_time_minutes: content.cook_time_minutes,
-		note: content.note,
-		main_photo: content.main_photo,
-		source: content.source,
-		nutrition: content.nutrition,
 		ingredients: draftList(divergence.ingredients, 'ingredients', taken).map(({ kind, text }) => ({
 			kind,
 			text,

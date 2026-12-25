@@ -51,6 +51,7 @@
 	flour recipe in as many words.
 -->
 <script lang="ts">
+	import { longest } from '#lib/longest.js';
 	import { m } from '#lib/paraglide/messages.js';
 	import Refusal from '#lib/Refusal.svelte';
 	import { demoRefusalOr } from '#lib/demo.svelte.js';
@@ -146,6 +147,7 @@
 				<span class="block text-label text-ink-2 uppercase">{m.reading_amount()}</span>
 				<input
 					bind:value={box.amount}
+					maxlength={longest('set_reading', 'amount')}
 					readonly={box.saving}
 					inputmode="decimal"
 					class="mt-1 w-full rounded-sm border border-rule bg-ground p-2 text-body"
@@ -155,6 +157,7 @@
 				<span class="block text-label text-ink-2 uppercase">{m.reading_unit()}</span>
 				<input
 					bind:value={box.unit}
+					maxlength={longest('set_reading', 'unit')}
 					readonly={box.saving}
 					class="mt-1 w-full rounded-sm border border-rule bg-ground p-2 text-body"
 				/>
@@ -196,6 +199,7 @@
 					<span class="block text-label text-ink-2 uppercase">{m.reading_target()}</span>
 					<input
 						bind:value={box.target}
+						maxlength={longest('set_reading', 'target')}
 						readonly={box.saving}
 						class="mt-1 w-full rounded-sm border border-rule bg-ground p-2 text-body"
 					/>

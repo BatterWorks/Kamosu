@@ -25,6 +25,7 @@
 </script>
 
 <script lang="ts">
+	import { longest } from '#lib/longest.js';
 	import { m } from '#lib/paraglide/messages.js';
 	import Refusal from '#lib/Refusal.svelte';
 	import SheetFrame from '#lib/SheetFrame.svelte';
@@ -139,6 +140,7 @@
 			<span class="block text-label text-ink-2 uppercase">{m.write_variation_name()}</span>
 			<input
 				bind:value={name}
+				maxlength={longest('start_variation', 'name')}
 				data-sheet-focus
 				class="mt-1 w-full rounded-sm border border-rule bg-card px-3 py-2 text-body"
 			/>

@@ -11,6 +11,7 @@ import {
 	nounFor,
 	said,
 	saidOf,
+	sendable,
 	stepped,
 	timesOf,
 	toSearch,
@@ -53,6 +54,35 @@ describe('how much', () => {
 		const half = { amount: '½', noun: '' };
 		expect(stepped(three, half, -1)).toEqual({ amount: '1', noun: 'servings' });
 		expect(stepped(three, half, 1)).toEqual({ amount: '2', noun: 'servings' });
+	});
+
+	it('chooses by multiplier where the noun is too long to send (#967)', () => {
+		const long = { amount: '4', noun: 'n'.repeat(201) };
+		expect(timesOf(long, 2)).toEqual({ amount: '2', noun: '' });
+		expect(stepped(long, null, 1)).toEqual({ amount: '1.25', noun: '' });
+		expect(stepped(long, { amount: '1.25', noun: '' }, -1)).toBeNull();
+		// A third of a serving more each time is rounded to be sent, and still
+		// lands on whole servings.
+		const three = { ...long, amount: '3' };
+		const four = stepped(three, null, 1)!;
+		expect(four).toEqual({ amount: '1.3333', noun: '' });
+		expect(stepped(three, four, 1)).toEqual({ amount: '1.6667', noun: '' });
+		expect(stepped(three, four, -1)).toBeNull();
+		// However many it makes, + goes on.
+		const gross = { ...long, amount: '144' };
+		const next = stepped(gross, null, 1)!;
+		expect(stepped(gross, next, 1)).toEqual({ amount: '1.0139', noun: '' });
+	});
+
+	it('sends a stored choice as the multiplier it comes to, where it is too long (#967)', () => {
+		const long = { amount: '4', noun: 'n'.repeat(201) };
+		expect(sendable({ ...long, amount: '8' }, long)).toEqual({ amount: '2', noun: '' });
+		expect(sendable(long, long)).toBeNull();
+		expect(sendable(null, long)).toBeNull();
+		expect(sendable({ amount: '8', noun: 'servings' }, long)).toEqual({
+			amount: '8',
+			noun: 'servings',
+		});
 	});
 
 	it('says a choice the way a reader would', () => {

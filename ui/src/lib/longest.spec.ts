@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { longest } from './longest.js';
+import { cutToFit, longest } from './longest.js';
 
 describe('longest', () => {
 	it('reads the limit each text box is held to from the Catalogue', () => {
@@ -11,7 +11,21 @@ describe('longest', () => {
 		expect(longest('rename_tag', 'name')).toBe(200);
 	});
 
+	it('finds a field inside another, and each text of a list', () => {
+		expect(longest('save_recipe_version', 'yield.noun')).toBe(200);
+		expect(longest('set_as_cooked', 'as_cooked.source.link')).toBe(2048);
+		expect(longest('set_food_names', 'names[]')).toBe(200);
+	});
+
 	it('says nothing of a field with no limit', () => {
 		expect(longest('add_loose_item', 'item_id')).toBeUndefined();
+	});
+});
+
+describe('cutToFit', () => {
+	it('keeps as many characters as the server counts, and none in half', () => {
+		expect(cutToFit('🍋🍋🍋', 2)).toBe('🍋🍋');
+		expect(cutToFit('🍋🍋', 2)).toBe('🍋🍋');
+		expect(cutToFit('tart', undefined)).toBe('tart');
 	});
 });

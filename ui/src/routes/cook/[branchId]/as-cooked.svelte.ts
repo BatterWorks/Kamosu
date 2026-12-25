@@ -25,6 +25,7 @@
  * matching lines by position would be wrong exactly when it matters.
  */
 import type { GetRecipeOutput, StartAttemptOutput } from '#lib/api/catalogue.js';
+import { asCookedToFit } from '#lib/longest.js';
 
 type Version = GetRecipeOutput['versions'][number];
 type Content = Version['content'];
@@ -118,11 +119,14 @@ export function seed(content: Content, served: Served | null): AsCooked {
  * Everything the cook cannot edit at the stove — the title, the Yield, the
  * times, the Main Photo — is carried straight through from the Version. A cook
  * standing at a hob is saying *I did this differently*, not renaming the dish.
+ *
+ * One stored before there was a limit may be too long to send, so as much of
+ * it goes as fits, and the Core reads that as the recipe's own (#967).
  */
 export function serialise(content: Content, asCooked: AsCooked) {
 	const written = <K extends string>(lines: Line<K>[]) =>
 		kept(lines).map((line) => ({ kind: line.kind, text: line.text.trim() }));
-	return {
+	return asCookedToFit({
 		title: content.title,
 		yield: content.yield,
 		prep_time_minutes: content.prep_time_minutes,
@@ -133,7 +137,7 @@ export function serialise(content: Content, asCooked: AsCooked) {
 		nutrition: content.nutrition,
 		ingredients: written(asCooked.ingredients),
 		steps: written(asCooked.steps),
-	};
+	});
 }
 
 /**

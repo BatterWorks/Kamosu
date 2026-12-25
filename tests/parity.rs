@@ -999,3 +999,141 @@ async fn an_undeclared_field_is_refused_at_both_doors() {
         "a valid MCP call was refused: {accepted}"
     );
 }
+
+/// Every text an Operation takes is held to a length by its declaration, or
+/// named here with why not (#967). A text with no limit is stored whole and
+/// sent back by every list that shows it, so a new field answers the question
+/// by being declared.
+#[test]
+fn every_text_taken_has_a_most_length_or_a_reason() {
+    /// By the field's own name, wherever it sits.
+    const WITH_NONE: [(&str, &[&str]); 4] = [
+        (
+            "an id or a Secret, matched and never kept as sent",
+            &[
+                "add_photographs",
+                "ceremony_id",
+                "credential",
+                "id",
+                "job_id",
+                "keep_tag_id",
+                "main_photo",
+                "mealie_household",
+                "merge_tag_id",
+                "photo",
+                "photographs",
+                "secret",
+                "token",
+                "upload_ids",
+            ],
+        ),
+        (
+            "a day, a week or a moment, parsed",
+            &[
+                "any_day_of",
+                "day",
+                "days",
+                "finished_at",
+                "from",
+                "sent_at",
+                "started_at",
+                "time_zone",
+                "to",
+                "week",
+                "weeks",
+                "written_at",
+            ],
+        ),
+        (
+            "a recipe's own lines, Steps and note, as long as the recipe is",
+            &["note", "ingredients[].text", "steps[].text"],
+        ),
+        ("who an Operator names, already there", &["name"]),
+    ];
+    /// Held to a length by the Core, or by the size of a request. Each is named
+    /// with its Operation, so a new `text` or `link` is asked the question.
+    const HELD_OTHERWISE: [&str; 33] = [
+        "add_this.files[].data",
+        "add_this.link",
+        "add_this.text",
+        "ask_for_work.ask",
+        "ask_for_work.runner_version",
+        "change_password.current_password",
+        "change_password.new_password",
+        "import_bundle.data",
+        "import_by_agent.data",
+        "import_by_agent.link",
+        "import_by_agent.pictures[].data",
+        "import_by_agent.text",
+        "import_crouton.data",
+        "import_from_another_app.data",
+        "import_web_link.url",
+        "make_shared_sheet.language",
+        "make_shared_sheet.locale",
+        "preview_shared_recipe.url",
+        "read_pasted_recipe.text",
+        "read_recipe_again.data",
+        "read_recipe_again.pictures[].data",
+        "read_recipe_again.text",
+        "read_recipe_pdf.data",
+        "report_on_job.reason",
+        "report_on_job.report.left_undone[]",
+        "report_on_job.report.likely_duplicates[]",
+        "report_on_job.report.unsure[]",
+        "report_on_job.report.unused_foods[]",
+        "set_house_notes.notes",
+        "set_public_address.public_address",
+        "share_recipe.public_address",
+        "start_adding_passkey.password",
+        "upload_photograph.data",
+    ];
+    /// The Operations that name somebody rather than call them something.
+    const NAMES_SOMEBODY: [&str; 5] = [
+        "delete_account",
+        "disable_account",
+        "enable_account",
+        "mint_recovery_link",
+        "set_operator",
+    ];
+    fn texts(schema: &Value, at: &str, found: &mut Vec<String>) {
+        let types = &schema["type"];
+        let a_string = types == "string"
+            || types
+                .as_array()
+                .is_some_and(|types| types.iter().any(|each| each == "string"));
+        if a_string && schema.get("enum").is_none() && schema.get("maxLength").is_none() {
+            found.push(at.to_string());
+        }
+        for (name, held) in schema["properties"].as_object().into_iter().flatten() {
+            texts(held, &format!("{at}.{name}"), found);
+        }
+        if let Some(items) = schema.get("items") {
+            texts(items, &format!("{at}[]"), found);
+        }
+    }
+
+    let mut unexplained = Vec::new();
+    for operation in catalogue::OPERATIONS.iter() {
+        let mut found = Vec::new();
+        texts(&operation.input_schema, "", &mut found);
+        for at in found {
+            let field = at.trim_end_matches("[]").rsplit('.').next().unwrap();
+            // An app's own name for a recipe is an id Kamosu keeps as sent.
+            let explained = (field.ends_with("_id") && field != "foreign_id")
+                || HELD_OTHERWISE.contains(&format!("{}{at}", operation.name).as_str())
+                || field.ends_with("_ids")
+                || WITH_NONE.iter().any(|(_, fields)| {
+                    fields
+                        .iter()
+                        .any(|each| *each == field || at.ends_with(&format!(".{each}")))
+                });
+            if !explained || (field == "name" && !NAMES_SOMEBODY.contains(&operation.name)) {
+                unexplained.push(format!("{}: {at}", operation.name));
+            }
+        }
+    }
+    assert!(
+        unexplained.is_empty(),
+        "each of these takes a text of any length: {unexplained:#?}"
+    );
+}

@@ -287,6 +287,28 @@ describe('writing with no network', () => {
 		expect(at.told).toHaveBeenCalledWith(expect.arrayContaining(['list_attempts']));
 	});
 
+	it('sends a cooking held since before the limit with as much of the title as fits (#967)', async () => {
+		const at = world({
+			set_as_cooked: (input) => attempt({ id: input.attempt_id as string }),
+			get_recipe: () => recipe,
+			get_current_attempt: () => ({ attempt: attempt() }),
+		});
+		await at.call('get_recipe', { branch_id: 'b_1' });
+		await at.call('get_current_attempt', { lineage_id: 'l_1' });
+		at.offline();
+		const steps = [{ kind: 'step', text: 'Fry it longer.' }];
+		await at.call('set_as_cooked', {
+			attempt_id: attempt().id,
+			as_cooked: { title: 't'.repeat(300), steps },
+		});
+		at.online();
+		await at.outbox.flush();
+		expect(at.sent.at(-1)).toMatchObject({
+			operation: 'set_as_cooked',
+			input: { as_cooked: { title: 't'.repeat(200), steps } },
+		});
+	});
+
 	it('keeps how much a cooking started offline is making, and sends it once there is a network (#109)', async () => {
 		const at = world({
 			get_recipe: () => recipe,

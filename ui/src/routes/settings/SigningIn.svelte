@@ -7,6 +7,7 @@
 	the menu at `/settings`.
 -->
 <script lang="ts">
+	import { longest } from '#lib/longest.js';
 	import { aDate, aMoment } from '#lib/dates.js';
 	import Refusal from '#lib/Refusal.svelte';
 	import { m } from '#lib/paraglide/messages.js';
@@ -187,6 +188,7 @@
 										<input
 											class="min-h-12 w-full rounded-sm border border-rule bg-ground px-3 text-body text-ink"
 											bind:value={draftName}
+											maxlength={longest('rename_session', 'name')}
 											required
 											{@attach (node) => node.focus()}
 										/>

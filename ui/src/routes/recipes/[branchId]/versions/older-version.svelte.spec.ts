@@ -398,7 +398,7 @@ describe('an older Version, opened as a recipe page (#211)', () => {
 				theirs: step(coat, 0),
 			},
 		];
-		renderOlder({ changed_since: answer, save_recipe_version: { ...SAVED, foods_created: [] } });
+		renderOlder({ changed_since: answer, edit_recipe: { ...SAVED, foods_created: [] } });
 
 		const moved = (await screen.findByText(fry)).closest('li')!;
 		expect(moved).toHaveTextContent('step 1 in the recipe now');
@@ -431,7 +431,7 @@ describe('an older Version, opened as a recipe page (#211)', () => {
 		});
 		const { kamosu } = renderOlder({
 			changed_since: answer,
-			save_recipe_version: { ...SAVED, foods_created: [] },
+			edit_recipe: { ...SAVED, foods_created: [] },
 		});
 		await fireEvent.click(await screen.findByText('Rest it.'));
 		await fireEvent.click(
@@ -442,15 +442,13 @@ describe('an older Version, opened as a recipe page (#211)', () => {
 			within(await screen.findByRole('dialog')).getByRole('button', { name: 'Save a Version' }),
 		);
 		await screen.findByText('Saved. The recipe has those lines now.');
-		expect(
-			kamosu.calls.find((call) => call.operation === 'save_recipe_version')?.input,
-		).toMatchObject({
+		expect(kamosu.calls.find((call) => call.operation === 'edit_recipe')?.input).toMatchObject({
 			steps: [STEPS_NOW[0], STEPS_NOW[1], { kind: 'step', text: 'Rest it.', photo: 'p_rest' }],
 		});
 	});
 
 	it('writes a line back into the recipe as an ordinary Version, once it is saved', async () => {
-		const { kamosu } = renderOlder({ save_recipe_version: { ...SAVED, foods_created: [] } });
+		const { kamosu } = renderOlder({ edit_recipe: { ...SAVED, foods_created: [] } });
 		await screen.findByText('¾ cup potato starch');
 
 		// The starch as it was, the vinegar back, the sesame oil out, and the
@@ -473,7 +471,7 @@ describe('an older Version, opened as a recipe page (#211)', () => {
 		);
 
 		// Nothing is saved yet, and each row says what a save will do.
-		expect(kamosu.calls.map((call) => call.operation)).not.toContain('save_recipe_version');
+		expect(kamosu.calls.map((call) => call.operation)).not.toContain('edit_recipe');
 		expect(
 			within(rowOf('1 Tbsp sesame oil')).getByText('leaving the recipe when you save'),
 		).toBeInTheDocument();
@@ -489,7 +487,7 @@ describe('an older Version, opened as a recipe page (#211)', () => {
 		await fireEvent.click(sheet.getByRole('button', { name: 'Save a Version' }));
 
 		expect(await screen.findByText('Saved. The recipe has those lines now.')).toBeInTheDocument();
-		const saved = kamosu.calls.find((call) => call.operation === 'save_recipe_version')?.input;
+		const saved = kamosu.calls.find((call) => call.operation === 'edit_recipe')?.input;
 		expect(saved).toMatchObject({
 			branch_id: 'b_1',
 			ingredients: [
@@ -508,14 +506,14 @@ describe('an older Version, opened as a recipe page (#211)', () => {
 	});
 
 	it('keeps a change made elsewhere since the page opened, and asks before replacing one (#928)', async () => {
-		const { kamosu } = renderOlder({ save_recipe_version: { ...SAVED, foods_created: [] } });
+		const { kamosu } = renderOlder({ edit_recipe: { ...SAVED, foods_created: [] } });
 		const save = async () => {
 			await fireEvent.click(screen.getByRole('button', { name: 'Save a Version' }));
 			await fireEvent.click(
 				within(await screen.findByRole('dialog')).getByRole('button', { name: 'Save a Version' }),
 			);
 		};
-		const sent = () => kamosu.calls.filter((call) => call.operation === 'save_recipe_version');
+		const sent = () => kamosu.calls.filter((call) => call.operation === 'edit_recipe');
 		await fireEvent.click(await screen.findByText('Coat the chicken.'));
 		await fireEvent.click(
 			screen.getByRole('button', { name: 'Write this line back into the recipe' }),
@@ -859,12 +857,12 @@ describe('going straight from one older version to another (#940)', () => {
 		['landed', { ...SAVED, foods_created: [] }],
 		['failed', { refuse: 'internal', message: 'Kamosu could not be reached.' }],
 	] as const)('says nothing there of a save that %s late', async (_, answer) => {
-		const save = heldBack<Answered<'save_recipe_version'>>();
-		const { kamosu, goTo } = onThePage({ save_recipe_version: () => save.answer });
+		const save = heldBack<Answered<'edit_recipe'>>();
+		const { kamosu, goTo } = onThePage({ edit_recipe: () => save.answer });
 		await writeBack('Coat the chicken.');
 		const sheet = await openTheSheet();
 		await fireEvent.click(sheet.getByRole('button', { name: 'Save a Version' }));
-		const sent = () => kamosu.calls.filter((call) => call.operation === 'save_recipe_version');
+		const sent = () => kamosu.calls.filter((call) => call.operation === 'edit_recipe');
 		await expect.poll(() => sent().length).toBe(1);
 
 		await goTo('v_earlier');
@@ -872,7 +870,7 @@ describe('going straight from one older version to another (#940)', () => {
 		const here = await openTheSheet();
 		await fireEvent.input(here.getByRole('textbox'), { target: { value: 'Less starch.' } });
 
-		save.release(answer as Answered<'save_recipe_version'>);
+		save.release(answer as Answered<'edit_recipe'>);
 		await settled();
 
 		// The save was the first Version's, and went to the recipe whole.
@@ -899,7 +897,7 @@ describe('going straight from one older version to another (#940)', () => {
 				opened = true;
 				return compared();
 			},
-			save_recipe_version: { ...SAVED, foods_created: [] },
+			edit_recipe: { ...SAVED, foods_created: [] },
 		});
 		await writeBack('Coat the chicken.');
 		const sheet = await openTheSheet();
@@ -910,7 +908,7 @@ describe('going straight from one older version to another (#940)', () => {
 		read.release(compared());
 		await settled();
 
-		const sent = kamosu.calls.find((call) => call.operation === 'save_recipe_version');
+		const sent = kamosu.calls.find((call) => call.operation === 'edit_recipe');
 		expect(sent?.input).toMatchObject({
 			change_note:
 				'Put back the step that starts “Coat the chicken.” from the version of 14 Aug 2026.',
@@ -918,12 +916,12 @@ describe('going straight from one older version to another (#940)', () => {
 	});
 
 	it('keeps the page where the recipe cannot be read again after a late save', async () => {
-		const save = heldBack<Answered<'save_recipe_version'>>();
+		const save = heldBack<Answered<'edit_recipe'>>();
 		let landed = false;
 		const { goTo } = onThePage({
 			changed_since: ({ version_id }) =>
 				landed ? { refuse: 'internal' } : version_id === 'v_earlier' ? earlier() : compared(),
-			save_recipe_version: () => save.answer,
+			edit_recipe: () => save.answer,
 		});
 		await writeBack('Coat the chicken.');
 		const sheet = await openTheSheet();
@@ -969,7 +967,7 @@ describe('going straight from one older version to another (#940)', () => {
 	});
 
 	it('folds an open line when the recipe is read again under it', async () => {
-		const save = heldBack<Answered<'save_recipe_version'>>();
+		const save = heldBack<Answered<'edit_recipe'>>();
 		let landed = false;
 		const { goTo } = onThePage({
 			changed_since: ({ version_id }) => {
@@ -979,7 +977,7 @@ describe('going straight from one older version to another (#940)', () => {
 				if (landed) answer.ingredients.splice(1, 1);
 				return answer;
 			},
-			save_recipe_version: () => save.answer,
+			edit_recipe: () => save.answer,
 		});
 		await writeBack('Coat the chicken.');
 		const sheet = await openTheSheet();

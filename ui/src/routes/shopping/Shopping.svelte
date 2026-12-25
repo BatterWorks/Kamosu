@@ -57,6 +57,7 @@
 		isMultiplier,
 		said,
 		saidOf,
+		sendable,
 		same,
 		stepped,
 		writtenCount,
@@ -265,7 +266,8 @@
 		// back to as written.
 		const kept =
 			amount && noun ? { amount, noun } : amount && sizingTimes ? { amount, noun: '' } : null;
-		void act(() => setAmount(branch_id, kept));
+		const written = list?.chosen.find((each) => each.branch_id === branch_id)?.written_yield;
+		void act(() => setAmount(branch_id, sendable(kept, written ?? null)));
 	}
 
 	/**
@@ -465,6 +467,7 @@
 														id="yield-amount"
 														class="mt-1 w-full rounded-sm border border-rule bg-card px-3 py-2 text-line"
 														bind:value={sizeAmount}
+														maxlength={longest('set_shopping_yield', 'shopping_yield.amount')}
 														placeholder={m.shopping_as_written()}
 														autocomplete="off"
 														inputmode="decimal"
@@ -478,6 +481,7 @@
 														id="yield-noun"
 														class="mt-1 w-full rounded-sm border border-rule bg-card px-3 py-2 text-line"
 														bind:value={sizeNoun}
+														maxlength={longest('set_shopping_yield', 'shopping_yield.noun')}
 														autocomplete="off"
 													/>
 												</span>

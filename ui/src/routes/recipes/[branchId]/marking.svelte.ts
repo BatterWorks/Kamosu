@@ -11,7 +11,7 @@
  * Point by the `divergence` Operation, which the recipe screen reads and
  * hands in.
  *
- * A save sends the whole recipe, so it is built from a comparison read just
+ * A save sends both lists whole, so it is built from a comparison read just
  * before it, never from the one the page opened with (#928): the lines chosen
  * are then the only ones it changes. Where a chosen line's own row changed in
  * the meantime, the page shows it and saves nothing until asked again.
@@ -20,6 +20,7 @@ import { m } from '#lib/paraglide/messages.js';
 import { answeredByThePhone, OperationError } from '#lib/api/client.js';
 import type { DivergenceOutput, KamosuClient } from '#lib/api/catalogue.js';
 import { timeText } from '#lib/duration.js';
+import { cutToFit, longest } from '#lib/longest.js';
 import {
 	choose,
 	draftVersion,
@@ -147,7 +148,7 @@ export function marking<Compared extends DivergenceOutput>(page: {
 	});
 	const taken = $derived(rowsOf(placed));
 	const said = (divergence: Compared, rows: ReadonlyMap<string, Taken>) =>
-		(page.older?.prose ?? prose)(divergence, rows);
+		cutToFit((page.older?.prose ?? prose)(divergence, rows), longest('edit_recipe', 'change_note'));
 
 	const shown = $derived(Boolean(page.divergence()) && marks);
 	const unshared = $derived.by(() => {
@@ -333,7 +334,7 @@ export function marking<Compared extends DivergenceOutput>(page: {
 				}
 				// None is left where another device wrote every one of them in.
 				if (rows.size > 0) {
-					await page.kamosu.saveRecipeVersion(
+					await page.kamosu.editRecipe(
 						draftVersion(newer, rows, own ?? said(newer, rows), page.older !== undefined),
 					);
 				}

@@ -262,10 +262,16 @@ fn join_wrapped(lines: Vec<String>) -> Vec<String> {
 fn read_lines(language: &'static str, title: Option<String>, rest: Vec<String>) -> Paste {
     let (rest, note) = take_notes(language, rest);
     let (title, rest, preamble) = take_preamble(language, title, rest);
-    let note = match (preamble, note) {
-        (Some(preamble), Some(note)) => Some(format!("{preamble}\n\n{note}")),
-        (preamble, note) => preamble.or(note),
+    // A paragraph is no title (#967): one past what a title may hold is about
+    // the recipe, as a preamble is, and goes with it.
+    let (title, paragraph) = match title {
+        Some(title) if crate::core::too_long(&title, crate::core::LONGEST_NAME) => {
+            (None, Some(title))
+        }
+        title => (title, None),
     };
+    let about: Vec<String> = [paragraph, preamble, note].into_iter().flatten().collect();
+    let note = (!about.is_empty()).then(|| about.join("\n\n"));
     let title = title.map(unbullet).filter(|title| !title.is_empty());
     // A marker on a line of its own is a line of nothing, and goes.
     let rest: Vec<String> = rest
@@ -899,6 +905,20 @@ Pile the noodles in and top them with the pork mixture.";
         let (ingredients, steps) = split_of(text);
         assert_eq!(ingredients, ["20 cl de crème fraîche", "2 gousses d'ail"]);
         assert_eq!(steps.len(), 1);
+    }
+
+    /// A title holds at most 200 characters, so a paragraph standing where one
+    /// would is said about the recipe, and is in its note whole (#967).
+    #[test]
+    fn a_paragraph_standing_first_is_a_note_and_no_title() {
+        let paragraph = "é".repeat(201);
+        let read = |text: &str| read_paste(&format!("{text}\n\n2 eggs\n100 g flour\nBeat them.\n"));
+        let paste = read(&paragraph);
+        assert_eq!(paste.title, None);
+        assert_eq!(paste.note.as_deref(), Some(paragraph.as_str()));
+        assert_eq!(paste.lines[0].text, "2 eggs");
+        let title = "é".repeat(200);
+        assert_eq!(read(&title).title, Some(title));
     }
 
     #[test]

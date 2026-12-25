@@ -113,6 +113,7 @@
 <script lang="ts">
 	import { tick, untrack } from 'svelte';
 	import { SvelteSet } from 'svelte/reactivity';
+	import { cutToFit, longest } from '#lib/longest.js';
 	import Refusal from '#lib/Refusal.svelte';
 	import type { Attachment } from 'svelte/attachments';
 	import { m } from '#lib/paraglide/messages.js';
@@ -993,6 +994,20 @@
 			}
 		}
 		if (calories.trim() !== '' && kcal(calories) === null) return m.write_needs_nutrition();
+		// A box stops at its limit, but a recipe stored before there was one opens
+		// longer (#967).
+		for (const [text, field, label] of [
+			[title, 'title', m.write_title_label()],
+			[amount, 'yield.amount', m.write_makes()],
+			[noun, 'yield.noun', m.write_makes()],
+			[sourceText, 'source.text', m.write_source_text()],
+			[sourceLink, 'source.link', m.write_source_link()],
+		] as const) {
+			const most = longest('save_recipe_version', field);
+			if (cutToFit(text.trim(), most) !== text.trim()) {
+				return m.write_too_long({ field: label, most: String(most) });
+			}
+		}
 		return undefined;
 	});
 
@@ -1700,6 +1715,7 @@
 				<span class="sr-only">{m.write_title_label()}</span>
 				<textarea
 					bind:value={title}
+					maxlength={longest('save_recipe_version', 'title')}
 					rows="1"
 					{@attach grows(title)}
 					class="block w-full resize-none rounded-sm border border-on-accent bg-card px-2 py-1 font-display text-title font-semibold text-ink"
@@ -1769,6 +1785,7 @@
 				<div class="w-[88px] shrink-0">
 					<input
 						bind:value={yieldAmount}
+						maxlength={longest('save_recipe_version', 'yield.amount')}
 						inputmode="numeric"
 						placeholder={m.write_makes_amount_example()}
 						aria-labelledby="{uid}-makes {uid}-makes-amount"
@@ -1781,6 +1798,7 @@
 				<div class="min-w-0 flex-1">
 					<input
 						bind:value={yieldNoun}
+						maxlength={longest('save_recipe_version', 'yield.noun')}
 						placeholder={m.write_makes_noun_example()}
 						aria-labelledby="{uid}-makes {uid}-makes-noun"
 						class={SMALL}
@@ -2136,11 +2154,21 @@
 		</label>
 		<label class="mt-4 block px-gutter">
 			<span class="block text-label text-ink-2 uppercase">{m.write_source_text()}</span>
-			<input bind:value={sourceText} class="mt-1 {SMALL}" />
+			<input
+				bind:value={sourceText}
+				maxlength={longest('save_recipe_version', 'source.text')}
+				class="mt-1 {SMALL}"
+			/>
 		</label>
 		<label class="mt-2 block px-gutter">
 			<span class="block text-label text-ink-2 uppercase">{m.write_source_link()}</span>
-			<input bind:value={sourceLink} type="url" placeholder="https://" class="mt-1 {SMALL}" />
+			<input
+				bind:value={sourceLink}
+				maxlength={longest('save_recipe_version', 'source.link')}
+				type="url"
+				placeholder="https://"
+				class="mt-1 {SMALL}"
+			/>
 		</label>
 	</div>
 </div>
@@ -2439,21 +2467,36 @@
 		{#if beside}
 			<label class="mt-4 block">
 				<span class="block text-label text-ink-2 uppercase">{m.write_variation_name()}</span>
-				<input bind:value={variationName} readonly={saving} class="mt-1 {SMALL}" />
+				<input
+					bind:value={variationName}
+					maxlength={longest('start_variation', 'name')}
+					readonly={saving}
+					class="mt-1 {SMALL}"
+				/>
 			</label>
 		{:else}
 			<label class="mt-4 block">
 				<span class="block text-label text-ink-2 uppercase">
 					{m.write_name_label()} · {m.write_optional()}
 				</span>
-				<input bind:value={versionName} readonly={saving} class="mt-1 {SMALL}" />
+				<input
+					bind:value={versionName}
+					maxlength={longest('save_recipe_version', 'name')}
+					readonly={saving}
+					class="mt-1 {SMALL}"
+				/>
 			</label>
 		{/if}
 		<label class="mt-3 block">
 			<span class="block text-label text-ink-2 uppercase">
 				{m.write_changed_label()} · {m.write_optional()}
 			</span>
-			<input bind:value={changeNote} readonly={saving} class="mt-1 {SMALL}" />
+			<input
+				bind:value={changeNote}
+				maxlength={longest('save_recipe_version', 'change_note')}
+				readonly={saving}
+				class="mt-1 {SMALL}"
+			/>
 		</label>
 		<p class="mt-1 text-read text-ink-2">{m.write_changed_now()}</p>
 		<button
