@@ -162,6 +162,10 @@ export async function emptyKeptReads(storage: CacheStorage, now: number): Promis
 	await storage.delete(READS_CACHE);
 }
 
+/** Keep this, or go without where storage refuses it, being full: it is still the answer. */
+const keepIfThereIsRoom = (store: Cache, request: Request, response: Response) =>
+	store.put(request, response.clone()).catch(() => undefined);
+
 export function createWorker(world: WorkerWorld) {
 	const announce = (operation: string) => world.tell({ type: 'kamosu:refreshed', operation });
 
@@ -190,9 +194,10 @@ export function createWorker(world: WorkerWorld) {
 		}
 	}
 
-	/** How many workers came before this one, asked once and noted for the next. */
+	/** How many workers came before this one, noted for the next. */
 	let earlier: Promise<number> | undefined;
-	let given = 0;
+	/** The last place given out. */
+	let last = 0;
 
 	async function countEarlier(): Promise<number> {
 		let before = 0;
@@ -201,8 +206,9 @@ export function createWorker(world: WorkerWorld) {
 			before = Number((await (await store.match(WORKERS))?.text()) ?? 0) || 0;
 			await store.put(WORKERS, new Response(String(before + 1)));
 		} catch {
-			// A phone refusing storage keeps no copy to put in order either, and a
-			// write must still reach the server.
+			// Storage refused it. What is asked or saved still reaches the server,
+			// and the next place tries again.
+			earlier = undefined;
 		}
 		return before;
 	}
@@ -214,14 +220,16 @@ export function createWorker(world: WorkerWorld) {
 	 */
 	async function nextPlace(): Promise<number> {
 		earlier ??= countEarlier();
-		return ((await earlier) + 1) * PLACES_EACH + ++given;
+		const start = ((await earlier) + 1) * PLACES_EACH;
+		last = Math.max(last, start) + 1;
+		return last;
 	}
 
 	/**
-	 * The place at which this phone last changed something on the server. Written to the
-	 * notes cache as well as held here, because the browser stops an idle
-	 * worker and a fresh one would otherwise start at zero — and show an older
-	 * copy over a change made a minute before.
+	 * The place at which this phone last changed something on the server.
+	 * Written to the notes cache as well as held here, because the browser stops
+	 * an idle worker and a fresh one would otherwise start at zero — and show an
+	 * older copy over a change made a minute before.
 	 */
 	let lastWrite: number | undefined;
 
@@ -241,9 +249,9 @@ export function createWorker(world: WorkerWorld) {
 	}
 
 	/**
-	 * The place at which a write last aged each read. One asked for before then and still on
-	 * its way owes a refresh too, once it is kept (#962). An answer awaited
-	 * keeps the worker running, so this needs no note.
+	 * The place at which a write last aged each read. One asked for before then
+	 * and still on its way owes a refresh too, once it is kept (#962). An answer
+	 * awaited keeps the worker running, so this needs no note.
 	 */
 	const agedAt = new Map<string, number>();
 
@@ -312,7 +320,8 @@ export function createWorker(world: WorkerWorld) {
 		if (envelope?.ok && write) {
 			const saved = await nextPlace();
 			const changed = readsChangedBy(operation);
-			await (changed ? aged(changed, saved) : wrote(saved));
+			// Kamosu saved it, so storage refusing the note is no failure of it.
+			await (changed ? aged(changed, saved) : wrote(saved)).catch(() => undefined);
 			// Ending the Session in this phone's hand is signing out, and the
 			// server says whether it was (#291). Another device's leaves this
 			// phone signed in and its library where it is.
@@ -375,7 +384,7 @@ export function createWorker(world: WorkerWorld) {
 				const standing = Number((await store.match(key))?.headers.get(ASKED_HEADER) ?? 0);
 				// Two asks may land out of order, and the later one's answer stays.
 				if (!since(standing)) {
-					await store.put(
+					const copy = store.put(
 						key,
 						new Response(body, {
 							headers: {
@@ -386,6 +395,9 @@ export function createWorker(world: WorkerWorld) {
 							},
 						}),
 					);
+					// Storage refused it, being full: this answer still stands, and the
+					// copy it is newer than goes, or the page would be handed that again.
+					await copy.catch(() => store.delete(key));
 				}
 				if (before !== undefined && before !== body) announce(operation);
 			} else if (namesNobody(envelope)) {
@@ -426,9 +438,9 @@ export function createWorker(world: WorkerWorld) {
 		const keptAt = Number(kept?.headers.get(KEPT_HEADER) ?? 0);
 		// A copy the library marked behind is the server's to answer first
 		// (#838), as one asked for before this phone's last write landed is (#962).
-		const askedAt = Number(kept?.headers.get(ASKED_HEADER) ?? 0);
+		const place = Number(kept?.headers.get(ASKED_HEADER) ?? 0);
 		const current =
-			kept !== undefined && !kept.headers.has(BEHIND_HEADER) && askedAt > (await lastWritten());
+			kept !== undefined && !kept.headers.has(BEHIND_HEADER) && place > (await lastWritten());
 		if (policy === 'phone-first' && current) {
 			// Kept ahead of the clock, it was kept before that was put back, and
 			// nothing says how long ago (#984).
@@ -457,7 +469,7 @@ export function createWorker(world: WorkerWorld) {
 		const kept = await store.match(request);
 		if (kept) return kept;
 		const response = await toServer(request);
-		if (response.status === 200) await store.put(request, response.clone());
+		if (response.status === 200) await keepIfThereIsRoom(store, request, response);
 		return response;
 	}
 
@@ -466,7 +478,7 @@ export function createWorker(world: WorkerWorld) {
 		const store = await world.caches.open(ASSETS_CACHE);
 		const kept = await store.match(request);
 		const refresh = toServer(request).then(async (response) => {
-			if (response.status === 200) await store.put(request, response.clone());
+			if (response.status === 200) await keepIfThereIsRoom(store, request, response);
 			return response;
 		});
 		if (kept) {
@@ -481,7 +493,7 @@ export function createWorker(world: WorkerWorld) {
 		const store = await world.caches.open(cache);
 		try {
 			const response = await toServer(request);
-			if (response.status === 200) await store.put(request, response.clone());
+			if (response.status === 200) await keepIfThereIsRoom(store, request, response);
 			return response;
 		} catch (error) {
 			const kept = await store.match(request);

@@ -13,6 +13,7 @@ import { Library } from './library.svelte';
 import { createWorker, emptyKeptReads } from './worker';
 import { fakeCaches } from '../../testing/fake-caches';
 import { heldBack } from '../../testing/held-back';
+import { HOUR } from '../../testing/the-phone';
 import {
 	ASKED_HEADER,
 	COUNT_CACHE,
@@ -652,7 +653,6 @@ describe('an answer a write overtook (#962)', () => {
 	});
 
 	describe('once the clock is put back (#984)', () => {
-		const HOUR = 3_600_000;
 		const recipe = { branch_id: 'b_1' };
 
 		it('has a copy kept before it refreshed behind, once', async () => {
@@ -724,7 +724,7 @@ describe('an answer a write overtook (#962)', () => {
 		});
 	});
 
-	it('still answers with no network, saying it was asked before the write (#984)', async () => {
+	it('says it was asked before the write, and one asked by a later worker says after (#984)', async () => {
 		let reachable = true;
 		const w = world(() => (reachable ? ok({ v: 1 }) : 'unreachable'));
 		const ask = async (operation: string, from = w) =>
@@ -760,20 +760,6 @@ describe('an answer a write overtook (#962)', () => {
 		const after = await ask('get_recipe', started);
 		expect(after.headers.has(KEPT_HEADER)).toBe(true);
 		expect(place(after, ASKED_HEADER)).toBeGreaterThan(place(first, SAVED_HEADER));
-	});
-
-	it('that the phone refuses to count still reaches the server', async () => {
-		const shared = { ...fakeCaches(ORIGIN), clock: { at: 1000 } };
-		const { open } = shared.caches;
-		shared.caches.open = async (name) => {
-			if (name === COUNT_CACHE) throw new DOMException('full', 'QuotaExceededError');
-			return open(name);
-		};
-		const w = world(() => ok({ v: 1 }), shared);
-		expect(await w.call('set_reading', { branch_id: 'b_1' })).toEqual({
-			ok: true,
-			result: { v: 1 },
-		});
 	});
 
 	it('that took longer than ten seconds is young all the same, so it is not chased', async () => {
@@ -821,6 +807,102 @@ describe('an answer a write overtook (#962)', () => {
 			expect(await checked).toBe('done');
 		});
 	});
+});
+
+describe('storage the browser refuses', () => {
+	/** Caches that refuse some of what is asked of them, for as long as `refusing` says. */
+	const refusingCaches = (what: 'open' | 'put', named: (name: string) => boolean) => {
+		const shared = { ...fakeCaches(ORIGIN), clock: { at: 1000 }, refusing: true };
+		const { open } = shared.caches;
+		const full = () => {
+			if (shared.refusing) throw new DOMException('full', 'QuotaExceededError');
+		};
+		shared.caches.open = async (name) => {
+			if (!named(name)) return open(name);
+			if (what === 'open') full();
+			const store = await open(name);
+			const { put } = store;
+			store.put = async (request, response) => {
+				if (what === 'put') full();
+				return put(request, response);
+			};
+			return store;
+		};
+		return shared;
+	};
+
+	it('never says a write Kamosu saved has failed', async () => {
+		const w = world(
+			() => ok({ v: 1 }),
+			refusingCaches('put', () => true),
+		);
+		expect(await w.call('set_reading', { branch_id: 'b_1' })).toEqual({
+			ok: true,
+			result: { v: 1 },
+		});
+	});
+
+	it('still hands over what Kamosu answered, and drops the copy it is newer than', async () => {
+		let v = 1;
+		const shared = refusingCaches('put', (name) => name === READS_CACHE);
+		shared.refusing = false;
+		const w = world(() => ok({ v }), shared);
+		await w.call('get_recipe', { branch_id: 'b_1' });
+		shared.refusing = true;
+		v = 2;
+		w.later();
+		await w.call('get_recipe', { branch_id: 'b_1' });
+		await w.settle();
+		expect(w.announced).toEqual(['get_recipe']);
+		expect((await w.call('get_recipe', { branch_id: 'b_1' })).result).toEqual({ v: 2 });
+		expect(w.announced).toEqual(['get_recipe']);
+	});
+
+	it('still shows a picture it cannot keep', async () => {
+		const w = world(
+			() => ({ body: 'webp' }),
+			refusingCaches('put', () => true),
+		);
+		const answer = await w.worker.handle(
+			new Request(`${ORIGIN}/api/photographs/p_1/card`),
+			() => undefined,
+		);
+		expect(await answer!.json()).toBe('webp');
+	});
+
+	it('is asked again for how far the count had got (#984)', async () => {
+		let v = 1;
+		const shared = refusingCaches('open', (name) => name === COUNT_CACHE);
+		shared.refusing = false;
+		const w = world(() => ok({ v }), shared);
+		await w.call('get_recipe', { branch_id: 'b_2' });
+		const second = w.restarted();
+		await second.call('get_recipe', { branch_id: 'b_1' });
+		const started = second.restarted();
+		shared.refusing = true;
+		await started.call('set_reading', { branch_id: 'b_2' });
+		shared.refusing = false;
+		v = 2;
+		started.later();
+		await started.call('get_recipe', { branch_id: 'b_1' });
+		await started.settle();
+		expect((await started.call('get_recipe', { branch_id: 'b_1' })).result).toEqual({ v: 2 });
+	});
+});
+
+it('replaces a copy a build before #984 stamped with a time', async () => {
+	const w = world(() => ok({ v: 2 }));
+	const store = await w.caches.open(READS_CACHE);
+	await store.put(
+		readKey(ORIGIN, 'get_recipe', { branch_id: 'b_1' }),
+		new Response(JSON.stringify({ ok: true, result: { v: 1 } }), {
+			headers: { [KEPT_HEADER]: '1', 'x-kamosu-asked': String(Date.UTC(2026, 11, 25)) },
+		}),
+	);
+	w.later();
+	await w.call('get_recipe', { branch_id: 'b_1' });
+	await w.settle();
+	expect((await w.call('get_recipe', { branch_id: 'b_1' })).result).toEqual({ v: 2 });
 });
 
 describe('a Session', () => {

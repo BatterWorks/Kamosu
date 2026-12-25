@@ -248,7 +248,7 @@
 	import { unfolding } from './unfolding.svelte';
 	import { openLines } from './open-lines.svelte';
 	import { keysOf } from './known-line';
-	import { corrections, type OpenCorrector, type Slot } from './corrections.svelte';
+	import { corrections, type OpenCorrector } from './corrections.svelte';
 	import { askedSince, LONG_AGO, thisMoment, type Asked, type Moment } from './moments';
 	import { marking } from './marking.svelte';
 	import { myPictures } from './my-pictures.svelte';
@@ -256,7 +256,7 @@
 	import { sharingAChain } from './sharing-a-chain';
 	import AgentWork from '#lib/agent/AgentWork.svelte';
 	import ReadAgain from './ReadAgain.svelte';
-	import type { GetJobOutput, GetRecipeJobOutput } from '#lib/api/catalogue.js';
+	import type { GetJobOutput, GetRecipeJobOutput, SetReadingOutput } from '#lib/api/catalogue.js';
 
 	interface Props {
 		branchId: string;
@@ -1199,14 +1199,14 @@
 	 */
 	const correctable = $derived(readHere);
 
-	function corrected(box: OpenCorrector, reading: Slot, measuredLine: string | null) {
+	function corrected(box: OpenCorrector, answer: SetReadingOutput) {
 		// The page that saved it is gone, and one opened since may have been read
 		// before it was saved.
 		if (!pageHere()) {
 			answeredLate += 1;
 			return;
 		}
-		const index = fixes.lay(box, reading, measuredLine);
+		const index = fixes.lay(box, answer);
 		if (box.openedOn.branchId !== branchId) return;
 
 		// **A correction on a line that is, or was, a Component re-reads the
@@ -1226,7 +1226,7 @@
 		// what was read while it was on its way may hold a newer one, made
 		// elsewhere, and nothing here can tell: that is asked again (#962).
 		const wasComponent = components.some(({ path }) => path.length === 1 && path[0] === index);
-		const isNowComponent = (reading?.lineage_id ?? null) !== null;
+		const isNowComponent = (answer.reading?.lineage_id ?? null) !== null;
 		const readSinceSent = askedSince(shownAsked, box.sentAt);
 		if (wasComponent || isNowComponent || (named === undefined && readSinceSent)) {
 			reread += 1;

@@ -71,7 +71,8 @@ interface Kept {
 	 * The last upgrade the library knows of, by when its worker noted it: it
 	 * arrived after that one, or has let go of what that one emptied (#838). 0 is
 	 * none. A note of any other is an upgrade since, whatever the clock says
-	 * (#984). Absent where a device kept its library before it saved this.
+	 * (#984). Absent where a device kept its library before it saved this, which
+	 * was before any upgrade left a note.
 	 */
 	emptiedSeen?: number;
 }
@@ -226,10 +227,7 @@ export class Library {
 	 */
 	async #forgetIfEmptied(): Promise<void> {
 		const emptied = await readsEmptiedAt();
-		if (emptied === undefined || emptied === this.#emptiedSeen) return;
-		if (!this.filledAt) return;
-		// Nothing says which upgrade the library knew of, so the clock does.
-		if (this.#emptiedSeen === undefined && emptied < this.filledAt.getTime()) return;
+		if (emptied === undefined || emptied === this.#emptiedSeen || !this.filledAt) return;
 		this.#emptiedSeen = emptied;
 		this.filledAt = undefined;
 		this.#refill = true;

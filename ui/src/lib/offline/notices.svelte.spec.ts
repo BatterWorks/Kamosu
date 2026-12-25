@@ -854,15 +854,13 @@ describe('keeping the library level with Kamosu (#838)', () => {
 
 		it('fetches it again where the clock was put back before the update (#984)', async () => {
 			const phone = aPhoneKeeping();
-			// Filled an hour ahead of the clock as it now stands, an earlier
-			// update's note seen by then.
+			// Filled an hour ahead of the clock as it now stands.
 			localStorage.setItem(
 				'kamosu.library',
 				JSON.stringify({
 					filledAt: Date.now() + 3_600_000,
 					held: ['b_1', 'b_2'],
 					recipes: 2,
-					emptiedSeen: 1_000,
 				}),
 			);
 			phone.emptied(Date.now() - 1_000);

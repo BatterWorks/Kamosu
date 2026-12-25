@@ -57,6 +57,7 @@
 	import { demoRefusalOr } from '#lib/demo.svelte.js';
 	import { useKamosu } from '#lib/kamosu.js';
 	import { OperationError } from '#lib/api/client.js';
+	import type { SetReadingOutput } from '#lib/api/catalogue.js';
 	import type { OpenCorrector, Slot } from './corrections.svelte';
 
 	interface Props {
@@ -65,12 +66,12 @@
 		/** The Reading as it stands, or null where Kamosu recorded none. */
 		reading: Slot;
 		/**
-		 * The corrected Reading and the one subordinate line it now produces,
-		 * handed back so the page redraws the whole row. The converted line is
+		 * Kamosu's answer: the corrected Reading and the one subordinate line it
+		 * now produces, handed back so the page redraws the whole row. The converted line is
 		 * the Core's answer rather than anything worked out here (#49). The box
 		 * it was saved from comes too, since it may be closed by then.
 		 */
-		onDone: (box: OpenCorrector, reading: Slot, measured: string | null) => void;
+		onDone: (box: OpenCorrector, answer: SetReadingOutput) => void;
 		onCancel: () => void;
 	}
 
@@ -112,8 +113,7 @@
 				line_index: index,
 				...next,
 			});
-			sent.saved(answered);
-			onDone(sent, answered.reading, answered.measured);
+			onDone(sent, answered);
 		} catch (error) {
 			if (!(error instanceof OperationError)) throw error;
 			sent.failed = demoRefusalOr(error, m.reading_failed());

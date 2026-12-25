@@ -92,7 +92,7 @@ self.addEventListener('activate', (event) => {
 });
 
 /**
- * One for the worker's life: it remembers when this phone last wrote, which
+ * One for the worker's life: it counts what this phone asks and saves, which
  * decides whether a kept read may still be shown first.
  */
 const worker = createWorker({

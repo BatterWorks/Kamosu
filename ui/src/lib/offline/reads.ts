@@ -24,8 +24,9 @@ export const ASSETS_CACHE = 'kamosu-assets';
  */
 export const NOTES_CACHE = 'kamosu-notes';
 /**
- * How far the worker's count had got (#984), on its own because a new Session
- * empties the notes and the count only ever goes up. It says nothing of anybody.
+ * How many workers have started on this phone, which is where the next one's
+ * count begins (#984). On its own because a new Session empties the notes, and
+ * the count only ever goes up. It says nothing of anybody.
  */
 export const COUNT_CACHE = 'kamosu-count';
 /** The header a kept answer carries: when it was kept, in milliseconds. */
@@ -36,13 +37,14 @@ export const KEPT_HEADER = 'x-kamosu-kept';
  * lately it was kept (#962). Counted and never timed, since a phone's clock can
  * be put back (#984): only `KEPT_HEADER`, which says how young a copy is, is a
  * time. The answer to a write carries it too, on its way through the worker.
+ * Not `x-kamosu-asked`, which held a time in builds before that.
  */
-export const ASKED_HEADER = 'x-kamosu-asked';
+export const ASKED_HEADER = 'x-kamosu-asked-place';
 /**
  * The header on Kamosu's answer to a write: the place in the same count at which
  * the worker heard it was saved. A copy asked at a later place holds it (#984).
  */
-export const SAVED_HEADER = 'x-kamosu-saved';
+export const SAVED_HEADER = 'x-kamosu-saved-place';
 /**
  * The header on a kept answer the library knows is behind the server, its
  * recipe saved or corrected since (#838, #869). The worker asks the server first for it, and

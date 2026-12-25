@@ -19,7 +19,7 @@
  * open box and each correction know their line by its words, and stand
  * wherever the list on screen now has it, or are not drawn.
  */
-import type { GetRecipeOutput } from '#lib/api/catalogue.js';
+import type { GetRecipeOutput, SetReadingOutput } from '#lib/api/catalogue.js';
 import { askedByThePhone, savedByThePhone } from '#lib/api/client.js';
 import type { NamedRecipe } from './ComponentPicker.svelte';
 import { reading } from './divergence';
@@ -84,8 +84,6 @@ export class OpenCorrector {
 	saving = $state(false);
 	/** When what is typed was last sent to Kamosu. */
 	sentAt = LONG_AGO;
-	/** When Kamosu was heard to have saved it. */
-	savedAt = LONG_AGO;
 	/** What a failed correction said, a Demo's refusal or the screen's own words. */
 	failed = $state<string | undefined>(undefined);
 
@@ -108,12 +106,6 @@ export class OpenCorrector {
 		this.saving = true;
 		this.failed = undefined;
 		this.sentAt = thisMoment();
-	}
-
-	/** Kamosu saved what was sent, and this is its answer. */
-	saved(answer: object) {
-		this.sentAt = { ...this.sentAt, onThePhone: askedByThePhone(answer) };
-		this.savedAt = thisMoment(savedByThePhone(answer));
 	}
 
 	/** What the picker chose. */
@@ -173,7 +165,7 @@ export interface Corrections {
 	 * Says where that line is now, or null where it, or its recipe, is not on
 	 * screen.
 	 */
-	lay(box: OpenCorrector, reading: Slot, measured: string | null): number | null;
+	lay(box: OpenCorrector, answer: SetReadingOutput): number | null;
 }
 
 export function corrections(page: Page): Corrections {
@@ -283,7 +275,8 @@ export function corrections(page: Page): Corrections {
 			const echo = reading(readingAt(index));
 			return echo && saysMoreThan(echo, page.lines()[index]?.text ?? '') ? echo : '';
 		},
-		lay(box, reading, measured) {
+		lay(box, answer) {
+			box.sentAt = { ...box.sentAt, onThePhone: askedByThePhone(answer) };
 			if (opened === box) opened = undefined;
 			left = left.filter((each) => each !== box);
 			fixed = [
@@ -291,10 +284,10 @@ export function corrections(page: Page): Corrections {
 				{
 					branchId: box.openedOn.branchId,
 					line: box.line,
-					reading,
-					measured,
+					reading: answer.reading,
+					measured: answer.measured,
 					title: box.namedRecipe?.title ?? null,
-					savedAt: box.savedAt,
+					savedAt: thisMoment(savedByThePhone(answer)),
 				},
 			];
 			return placeOfBox(box);
